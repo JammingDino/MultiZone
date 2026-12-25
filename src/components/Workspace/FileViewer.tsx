@@ -17,6 +17,7 @@ import type { PdfMatch, PdfRect } from "@/lib/pdfSearch";
 import type { FileText as FileTextData } from "@/lib/types";
 import { errorText } from "@/lib/errors";
 import { draftOf, keepDraft } from "@/lib/drafts";
+import { saveText } from "@/lib/unheardText";
 import { ErrorNote } from "@/components/common/ErrorNote";
 
 /**
@@ -81,8 +82,8 @@ function Zoom({ value, onChange }: { value: number; onChange: (z: number) => voi
 /** An edit past this is not kept: the storage it goes in holds a few MB for everything. */
 const KEEP_MAX = 1_000_000;
 
-/** What was typed into this file here and not saved, with the file's time when it was read. */
-function unsavedIn(path: string): { modifiedMs: number | null; text: string } | null {
+/** What was typed into this file here and not saved, with the file's time when it was read and the saves nobody answered. */
+function unsavedIn(path: string): { modifiedMs: number | null; text: string; tried?: string[] } | null {
   try { return JSON.parse(draftOf(`file:${path}`)); } catch { return null; }
 }
 
@@ -122,6 +123,8 @@ export function FileViewer({ path }: { path: string }) {
   const [version, setVersion] = useState(0);
   /** The last save was refused because something else changed the file after it was read here. */
   const [newer, setNewer] = useState(false);
+  /** The texts of saves nobody answered since the file was read: one may have landed. */
+  const [tried, setTried] = useState<string[]>([]);
 
   const kind = kindOf(path);
   // An image or a PDF has a preview and nothing else: the "source" is bytes,
@@ -155,10 +158,12 @@ export function FileViewer({ path }: { path: string }) {
         const kept = unsavedIn(path);
         const was = kept && boxed(kept.text) !== f.content ? kept : null;
         if (kept && !was) keepDraft(`file:${path}`, "");
-        setFile(was ? { ...f, modifiedMs: was.modifiedMs } : f);
+        const own = !!was?.tried?.includes(f.content);
+        setFile(was && !own ? { ...f, modifiedMs: was.modifiedMs } : f);
+        setTried(was && !own ? was.tried ?? [] : []);
         setDraft(was?.text ?? f.content);
         setSaveError(null);
-        setNewer(!!was && was.modifiedMs !== f.modifiedMs);
+        setNewer(!!was && !own && was.modifiedMs !== f.modifiedMs);
       })
       .catch((e) => setError(String(e)));
   }, [path]);
@@ -167,15 +172,15 @@ export function FileViewer({ path }: { path: string }) {
     load();
   }, [load]);
 
-  const dirty = file !== null && draft !== file.content;
+  const dirty = file !== null && (draft !== file.content || tried.length > 0);
   const tooBig = dirty && draft.length > KEEP_MAX;
   /** This viewer's own edit is kept: only then is it this one's to clear (the file may be open in a card on a board too). */
   const mine = useRef(false);
   useEffect(() => {
     if (file?.path !== path || !(dirty || mine.current)) return;
     mine.current = dirty;
-    keepDraft(`file:${path}`, dirty && !tooBig ? () => JSON.stringify({ modifiedMs: file.modifiedMs, text: draft }) : "");
-  }, [file, path, draft, dirty, tooBig]);
+    keepDraft(`file:${path}`, dirty && !tooBig ? () => JSON.stringify({ modifiedMs: file.modifiedMs, text: draft, tried: tried.join("").length > KEEP_MAX ? [] : tried }) : "");
+  }, [file, path, draft, dirty, tooBig, tried]);
   /** The file can't be read, and words typed into it before are still kept. */
   const stranded = error !== null && unsavedIn(path) !== null;
 
@@ -184,21 +189,27 @@ export function FileViewer({ path }: { path: string }) {
     setSaving(true);
     setSaveError(null);
     try {
-      const f = asTyped(await api.writeWorkspaceFile(path, file.oldMac ? draft.replace(/\n/g, "\r") : draft, over ? null : file.modifiedMs));
+      const f = await saveText({
+        read: () => api.readWorkspaceFile(path).then(asTyped),
+        write: (at) => api.writeWorkspaceFile(path, file.oldMac ? draft.replace(/\n/g, "\r") : draft, at).then(asTyped),
+      }, draft, over ? null : file.modifiedMs, tried, (now) => {
+        setNewer(now !== null && now.modifiedMs !== file.modifiedMs);
+        if (!now) setTried((t) => (t.includes(draft) ? t : [...t, draft]));
+        else if (now.modifiedMs === file.modifiedMs) setTried([]);
+      });
       setFile(f);
+      setTried([]);
       // What was typed while it saved stays, as an unsaved change.
       setDraft((d) => (d === draft ? f.content : d));
       setSavedAt(Date.now());
       setVersion((v) => v + 1);
       setNewer(false);
     } catch (e) {
-      const now = await api.readWorkspaceFile(path).catch(() => null);
-      setNewer(now !== null && now.modifiedMs !== file.modifiedMs);
       setSaveError(errorText(e));
     } finally {
       setSaving(false);
     }
-  }, [file, dirty, saving, path, draft]);
+  }, [file, dirty, saving, path, draft, tried]);
 
   useViewBadge(dirty || null);
   // Ctrl+W is one slip away from Ctrl+S; closing must not drop an unsaved edit.

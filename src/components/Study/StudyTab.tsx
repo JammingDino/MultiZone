@@ -26,6 +26,7 @@ import { inlineHtml, inlineStyles } from "@/lib/printPage";
 import { reportError } from "@/lib/reportError";
 import { lastPress } from "@/lib/keyboard";
 import { isNotFound } from "@/lib/goneIsDone";
+import { baseOf } from "@/lib/unheardText";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import type { StudyCard, StudyGrade, StudySetDetail } from "@/lib/types";
 import {
@@ -649,7 +650,7 @@ type Cols = "1" | "2" | "3";
 type Density = "comfortable" | "compact";
 
 /** Edits not saved yet, per sheet: on a phone another tab takes this one off the page. Not stored: the sheet may be under a lock. */
-const unsaved = new Map<string, { draft: string; title: string; base: string }>();
+const unsaved = new Map<string, { draft: string; title: string; base: string; tried: string[] }>();
 
 /**
  * A cheat sheet, to keep open beside the chat: laid out in one to three
@@ -673,6 +674,8 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
   const [draft, setDraft] = useState(kept?.draft ?? body);
   // The page as the edit found it, so a save keeps what the model added meanwhile.
   const base = useRef(kept?.base ?? body);
+  /** Saves that failed since: one may have landed, and only its answer been lost. */
+  const tried = useRef(kept?.tried ?? []);
   const [draftTitle, setDraftTitle] = useState(kept?.title ?? set.title);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -689,7 +692,7 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
     }
   }, [body, set.title, editing]);
   useEffect(() => {
-    if (editing) unsaved.set(set.id, { draft, title: draftTitle, base: base.current });
+    if (editing) unsaved.set(set.id, { draft, title: draftTitle, base: base.current, tried: tried.current });
     else unsaved.delete(set.id);
   }, [set.id, editing, draft, draftTitle]);
 
@@ -697,9 +700,11 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
     setSaving(true);
     setError(null);
     try {
+      if (tried.current.length) base.current = baseOf((await api.getStudySet(set.id)).body ?? "", base.current, tried.current);
       await api.updateStudyCheatsheet(set.id, draft, draftTitle, base.current);
       setEditing(false);
     } catch (e) {
+      tried.current.push(draft);
       setError(String(e));
     } finally {
       setSaving(false);
@@ -781,7 +786,7 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
             >
               <MessageSquarePlus size={12} /> Revise
             </ToolButton>
-            <ToolButton onClick={() => { base.current = body; setEditing(true); }} title="Edit the Markdown yourself">
+            <ToolButton onClick={() => { base.current = body; tried.current = []; setEditing(true); }} title="Edit the Markdown yourself">
               <Pencil size={12} /> Edit
             </ToolButton>
           </>
