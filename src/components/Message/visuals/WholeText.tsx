@@ -17,7 +17,7 @@ export function ScrollBox({ className = "", testid, children }: { className?: st
   }, []);
   return (
     <>
-      <div ref={box} onScroll={measure} tabIndex={below > 0 ? 0 : undefined} data-testid={testid} className={`overflow-y-auto ${below > 0 ? "[mask-image:linear-gradient(#000_calc(100%-1.75rem),transparent)]" : ""} ${className}`}>
+      <div ref={box} onScroll={measure} tabIndex={below > 0 ? 0 : undefined} data-testid={testid} className={`overflow-y-auto ${below > 0 ? "[mask-image:linear-gradient(#000_calc(100%-min(1.75rem,25%)),transparent)]" : ""} ${className}`}>
         <div ref={inner}>{children}</div>
       </div>
       {below > 0 && <p data-testid="more-below" className="mt-1 text-xs text-[var(--color-text-muted)]">{below === 1 ? "1 more line" : `${below} more lines`} below: scroll to read it all.</p>}
