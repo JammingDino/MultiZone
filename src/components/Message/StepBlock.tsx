@@ -16,7 +16,7 @@ import {
   Square,
 } from "lucide-react";
 import type { Step, ToolStep, ThinkingStep } from "@/lib/grouping";
-import { analyzeToolStep } from "@/lib/stepSummary";
+import { analyzeToolStep, setupIssueWords } from "@/lib/stepSummary";
 import { useToolName } from "@/lib/useToolName";
 import { useAppWords } from "@/lib/useAppWords";
 import { useThrottledStreaming } from "@/lib/useThrottledStreaming";
@@ -443,16 +443,7 @@ function SetupIssueBanner({
   hint?: string;
   language?: string;
 }) {
-  const title =
-    kind === "environment"
-      ? language
-        ? `${capitalize(language)} isn't installed on your computer`
-        : "A program it needs isn't installed"
-      : kind === "configuration"
-        ? "This zone isn't set up for that tool"
-        : kind === "timeout"
-          ? "It took too long and was stopped"
-          : "Something needs setting up";
+  const { title, text } = setupIssueWords(kind, message, hint, language && capitalize(language));
 
   return (
     <div className="flex items-start gap-2 border-t border-[var(--color-border)] bg-amber-500/5 p-3 text-xs">
@@ -460,8 +451,7 @@ function SetupIssueBanner({
       <div className="flex-1">
         <div className="font-medium text-[var(--color-text)]">{title}</div>
         <div className="mt-0.5 text-[var(--color-text-muted)]">
-          The model did nothing wrong: your computer needs setting up.{" "}
-          {hint || message}
+          {text}
         </div>
       </div>
     </div>

@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarizeRun, redoneKeys, resultStatus } from "../src/lib/stepSummary.ts";
+import { summarizeRun, redoneKeys, resultStatus, setupIssueWords } from "../src/lib/stepSummary.ts";
 
 let n = 0;
 const step = (name, args, result) => ({
@@ -76,4 +76,21 @@ test("a change the app refused has failed; a call that only loaded its tool and 
   assert.equal(summarizeRun([loaded, done]).errors, 0);
   assert.equal(summarizeRun([loaded]).errors, 1);
   assert.equal(summarizeRun([ok("read", {}), step("http_request", {}, { status: 404, ok: false })]).errors, 0, "a page that isn't there is an answer");
+});
+
+test("a step you said no to counts as declined, not as one that needs setup", () => {
+  const no = step("bash", { command: "ls" }, { error: "Tool execution denied by user.", error_kind: "denied" });
+  const setup = step("bash", { command: "ls" }, { error: "no shell", error_kind: "environment" });
+  const a = summarizeRun([ok("read", { path: "a" }), no]);
+  assert.deepEqual([a.errors, a.warnings, a.declined], [0, 1, 1]);
+  const b = summarizeRun([no, setup]);
+  assert.deepEqual([b.warnings, b.declined], [2, 1]);
+});
+
+test("a step that was declined, or waited for nobody, is not told as a computer that needs setting up", () => {
+  for (const [kind, msg] of [["denied", "Tool execution denied by user."], ["denied", "~/.aws was not opened"], ["unanswered", "Do not call it again"], ["timeout", "Stopped after 60 s"]])
+    assert.doesNotMatch(Object.values(setupIssueWords(kind, msg)).join(" "), /setting up|do not call/i);
+  assert.equal(setupIssueWords("denied", "Tool execution denied by user.").title, "You declined this");
+  assert.match(setupIssueWords("denied", "~/.aws was not opened").text, /~\/\.aws/);
+  assert.equal(setupIssueWords("environment", "x", undefined, "Python").title, "Python isn't installed on your computer");
 });

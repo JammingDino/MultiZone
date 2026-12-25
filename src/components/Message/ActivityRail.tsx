@@ -56,7 +56,7 @@ export function ActivityRail({
   chatId: string;
 }) {
   const [open, setOpen] = useKept(`rail${startIndex}`, false);
-  const { current, errors, warnings, stopped, unanswered, toolCount, active, visualSteps } = useMemo(
+  const { current, errors, warnings, stopped, declined, unanswered, toolCount, active, visualSteps } = useMemo(
     () => summarizeRun(steps),
     [steps],
   );
@@ -88,6 +88,7 @@ export function ActivityRail({
       ? steps.length === 1 ? "Failed" : `${errors}/${steps.length} steps failed`
       : unanswered.length > 0
         ? `${unanswered[0]} waited for approval and didn't run`
+        : declined === warnings ? (steps.length === 1 ? "Declined" : `${declined}/${steps.length} steps declined`)
         : steps.length === 1 ? "Needs setup" : `${warnings}/${steps.length} steps needed setup`;
 
   const icon = active ? (

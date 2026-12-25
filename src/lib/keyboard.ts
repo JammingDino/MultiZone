@@ -168,17 +168,20 @@ export function acceleratorOf(e: { key: string; code: string; altKey: boolean; c
 export const imeEnter = (e: { key: string; isComposing?: boolean; keyCode?: number }): boolean =>
   e.key === "Enter" && (e.isComposing === true || e.keyCode === 229);
 
-/** Whether the last thing pressed was a key, not a mouse, pen or finger (`keepFocus` keeps it). */
-export const lastPress = { key: false };
+/** Whether the last thing pressed was a key or the mouse, not a pen or finger (`keepFocus` keeps it). */
+export const lastPress = { key: false, mouse: false };
 
 /** After a press that removes its own button, focus falls to the page. For someone at the keyboard,
- * put it back on the first of these that shows; with `move`, also from where it is now. */
+ * put it back on the first of these that shows; with `move`, also from where it is now. After a click only the message
+ * box takes it, so the next words typed have somewhere to go: a finger would bring up the on-screen keyboard. */
 export function focusBack(selector: string, move = false) {
-  if (typeof document === "undefined" || !lastPress.key) return;
+  if (typeof document === "undefined" || !(lastPress.key || lastPress.mouse)) return;
   // What takes the focus may still be on its way (a chat being opened): it is looked for a few times.
   const look = (more: number) => setTimeout(() => {
+    // A selection is words being copied: the box would take it away.
+    if (!lastPress.key && !getSelection()?.isCollapsed) return;
     if (!move && document.activeElement !== document.body) return;
-    const el = [...document.querySelectorAll<HTMLElement>(selector)].find((el) => el.getClientRects().length && el.checkVisibility?.() !== false);
+    const el = [...document.querySelectorAll<HTMLElement>(selector)].find((el) => el.getClientRects().length && el.checkVisibility?.() !== false && (lastPress.key || el.matches("[data-composer]")));
     el?.focus();
     if (more && (!el || document.activeElement !== el)) look(more - 1); // not there yet, or still switched off
   }, 100);
