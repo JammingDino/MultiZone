@@ -1999,7 +1999,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     commit([...strokes.current, card]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
     const title = useApp.getState().chats.find((c) => c.id === chat)?.title;
-    toast(title && title !== "New Chat" ? `Put "${title}" on the board` : "Put the chat on the board");
+    toast(title && title !== "New Chat" ? `"${title}" is on the board` : "The chat is on the board");
   };
   dropRef.current = (e) => {
     const d = (e as CustomEvent<{ chat: string; x: number; y: number }>).detail, [x, y] = board(at({ clientX: d.x, clientY: d.y }));
@@ -2011,14 +2011,14 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const [w, h] = goalSize(g.itemsTotal);
     commit([...strokes.current, { t: "goal", goal: g.id, x: Math.round(x), y: Math.round(y), w, h }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
-    toast(`Put "${g.title}" on the board`);
+    toast(`"${g.title}" is on the board`);
   };
   /** Puts automation `t` on the board with its top-left at (x, y): a frame of its nodes, read left to right. */
   const putAuto = (t: Trigger, x: number, y: number) => {
     const [w, h] = autoSize(t);
     commit([...strokes.current, { t: "auto", trigger: t.id, x: Math.round(x), y: Math.round(y), w, h }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
-    toast(`Put "${t.name}" on the board`);
+    toast(`"${t.name}" is on the board`);
   };
   /** A deleted automation was saved as a new one: that is what its frame shows now. */
   const renewAuto = (from: string, t: Trigger) => {
@@ -2037,7 +2037,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const [w, h] = WINDOW_SIZE;
     commit([...strokes.current, { t: "window", tab, ...(chat && sectionOf(tab) ? { chat } : {}), x: Math.round(x), y: Math.round(y), w, h }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
-    toast(`Put ${windowOf(tab)?.name ?? "the window"} on the board: zoom in or click it to use it`);
+    toast(`${windowOf(tab)?.name ?? "The window"} is on the board: zoom in or click it to use it`);
   };
   /** A frame here that fills itself (The Grid, step 6): the server places it and its cards, and keeps them up to date. */
   const fillHere = (rule: "project" | "running", id: string | null, x: number, y: number, chosen: boolean) => {
@@ -4277,7 +4277,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     act("Ruler", Ruler, () => toggleStencil("ruler"), { on: stencilOn === "ruler" }),
     act("Protractor", Gauge, () => toggleStencil("protractor"), { on: stencilOn === "protractor" }),
     act("Write large", PenLine, toggleStrip, { on: stripOn }),
-    act("Clear the board", Expand, () => setApp({ boardClear: true }), { hint: `${MOD_KEY}\\` }),
+    act("Hide the panels", Expand, () => setApp({ boardClear: true }), { hint: `${MOD_KEY}\\` }),
   ];
   const canTouch = coarse || navigator.maxTouchPoints > 0, touchPans = shown.touch === "pan" || (shown.touch !== "draw" && fingerPans());
   const fingerTurn = () => { const boardTouch = touchPans ? "draw" : "pan"; setApp({ boardTouch }); setNote(boardTouch === "pan" ? "One finger moves the board now, and a pen draws" : "One finger draws now; two move the board"); };
@@ -4742,7 +4742,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       )}
       {up && !phone && !bottomOn && <EdgeTab side="bottom" what="zoom bar and pages" open={false} onToggle={() => setApp({ boardBottomShown: true })} className="bottom-0 left-14" />}
       {!present && (shown.clear || (!bottomOn && !phoneOn)) && (
-        <button type="button" aria-label={shown.clear ? "Show the panels" : "Clear the board"} title={`${shown.clear ? "Bring the panels back" : "Put every panel away"} (${MOD_KEY}\\)`} onClick={() => setApp({ boardClear: !shown.clear })} style={{ width: barH, height: barH }}
+        <button type="button" aria-label={shown.clear ? "Show the panels" : "Hide the panels"} title={`${shown.clear ? "Bring the panels back" : "Put every panel away"} (${MOD_KEY}\\)`} onClick={() => setApp({ boardClear: !shown.clear })} style={{ width: barH, height: barH }}
           className="pointer-events-auto absolute bottom-2 left-2 z-30 grid place-items-center mz-ink rounded-2xl bg-[var(--color-panel)] text-[var(--color-text-muted)] opacity-70 hover:text-[var(--color-text)] hover:opacity-100 focus-visible:opacity-100">{shown.clear ? <PanelsTopLeft size={17} /> : <Expand size={17} />}</button>
       )}
       {phoneOn && ( // a phone: one bar, for looking or for drawing
@@ -4797,7 +4797,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           <button type="button" aria-label="Fit to content" title="Fit the view to everything on the board (Shift+1)" onClick={fitNow} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Maximize2 /></button>
           {!fewActions && <button type="button" aria-label="Paper" title="Paper, units, one finger, cards (Ctrl+' steps the paper)" aria-pressed={paperMenu} onClick={() => setPaperMenu((m) => !m)} className={`rounded ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 /></button>}
           <button type="button" aria-label="Search the board" title="Search the board (Ctrl+F)" aria-pressed={!!find} onClick={() => (find ? setFind(null) : openFind())} className={`rounded ${find ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Search /></button>
-          {fewActions ? barMore("bottom", zoomMore) : <button type="button" aria-label="Clear the board" title={`Put every panel away (${MOD_KEY}\\)`} onClick={() => setApp({ boardClear: true })} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Expand /></button>}
+          {fewActions ? barMore("bottom", zoomMore) : <button type="button" aria-label="Hide the panels" title={`Put every panel away (${MOD_KEY}\\)`} onClick={() => setApp({ boardClear: true })} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Expand /></button>}
           <EdgeTab inline side="bottom" what="zoom bar and pages" open onToggle={() => setApp({ boardBottomShown: false })} className="" />
         </div>
         {!narrow && <div className={`min-w-0 max-w-full ${compact ? "" : "justify-self-end"}`}>{pageStrip()}</div>}

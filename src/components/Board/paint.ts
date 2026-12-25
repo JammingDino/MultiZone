@@ -363,7 +363,7 @@ function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {
 }
 
 /**
- * A chat card as a picture: what a guest, an export and the board's own tiles draw. It says "Private chat" unless the copy
+ * A chat card as a picture: what a guest, an export and the board's own tiles draw. It says "Private" unless the copy
  * being drawn was given the chat's name (an export that includes the chats); the window lays the live card over it.
  */
 function paintChat(ctx: CanvasRenderingContext2D, it: BoardChat, ink: string) {
@@ -376,7 +376,7 @@ function paintChat(ctx: CanvasRenderingContext2D, it: BoardChat, ink: string) {
   ctx.clip();
   ctx.textBaseline = "top"; ctx.fillStyle = tone.text;
   ctx.font = "600 15px Inter, system-ui, sans-serif";
-  const name = it.title ?? (it.chat ? "" : "Private chat"); // the owner's own board: the live card lies over this box
+  const name = it.title ?? (it.chat ? "" : "Private"); // a goal, notebook or widget comes as this box too; the owner's own board: the live card lies over this box
   if (name) ctx.fillText(name, it.x + pad, it.y + pad, Math.max(10, it.w - 2 * pad));
   const note = it.state ?? (!it.chat && it.title === undefined ? "Only the owner sees this" : ""); // a guest's box says why it is empty
   if (note) { ctx.globalAlpha = 0.7; ctx.font = "12px Inter, system-ui, sans-serif"; ctx.fillStyle = tone.word; ctx.fillText(note, it.x + pad, it.y + pad + 22, Math.max(10, it.w - 2 * pad)); ctx.globalAlpha = 1; }
