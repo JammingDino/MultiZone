@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useApp } from "@/store/app";
-import { isLong, plainly, wordLines, type AppWords, type SentField } from "./families";
+import { fieldName, isLong, plainly, wordLines, type AppWords, type SentField } from "./families";
 import { ScrollBox } from "./WholeText";
 
 /** What a change to the app would do, under its title: the rest in plain words, then a mark for the fields those don't say, one press
@@ -22,7 +22,7 @@ export function PlainWords({ words, sent, className = "" }: { words: AppWords; s
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
           {words.left.length > 0 && (
             <span data-testid="not-said" className="rounded-md border border-[var(--color-notice)]/50 bg-[var(--color-notice)]/10 px-2 py-1 text-[var(--color-text)]">
-              Not said in full above: {words.left.join(", ")}
+              Not said in full above: {words.left.map((k) => (/^[a-z]\w*$/.test(k) ? fieldName(k) : k)).join(", ")}
             </span>
           )}
           <button

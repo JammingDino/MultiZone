@@ -247,7 +247,7 @@ export function callText(tool: string, args: Record<string, unknown>): string {
 export interface SentField { name: string; value: string; code: boolean }
 
 /** "systemPrompt" reads as "System prompt". A name that isn't a plain one stays as it was sent, in quotes. */
-const fieldName = (k: string) => {
+export const fieldName = (k: string) => {
   if (!/^[a-z]\w*$/.test(k)) return JSON.stringify(k);
   const said = k.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/_+/g, " ").trim().toLowerCase().replace(/\b(api|id|url|usd)\b/g, (w) => w.toUpperCase());
   return said.charAt(0).toUpperCase() + said.slice(1);

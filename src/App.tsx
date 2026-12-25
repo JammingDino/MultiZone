@@ -104,7 +104,8 @@ function TopBars({ children }: { children: ReactNode }) {
     return () => seen.disconnect();
   }, []);
   // Taller than a phone's window (five approvals, the keyboard up), they scroll: the last Approve has to be in reach.
-  return <div ref={ref} className="min-h-0 overflow-y-auto narrow:has-[[data-approval-queue=open]]:h-full">{children}</div>;
+  // Several approvals opened on a phone cover the page, rather than push it: squeezed to nothing, the chat lost its place.
+  return <div ref={ref} className="min-h-0 overflow-y-auto narrow:has-[[data-approval-queue=open]]:absolute narrow:has-[[data-approval-queue=open]]:inset-0 narrow:has-[[data-approval-queue=open]]:z-[60] narrow:has-[[data-approval-queue=open]]:bg-[var(--color-bg)]">{children}</div>;
 }
 
 export default function App() {
@@ -324,6 +325,7 @@ export default function App() {
       <div className="relative z-10 flex h-full w-full flex-col">
         {/* The window chrome is the desktop's; a phone has the system's. */}
         {!remote.shell && <TitleBar />}
+        <div className="relative flex min-h-0 flex-1 flex-col">
         <TopBars>
           {remote.session && <ConnectionBanner state={remote.connection} />}
           {/* Above the chat, not inside it: the call that is waiting is often not
@@ -352,6 +354,7 @@ export default function App() {
           {/* Above the panels but inside the content area, so the title bar
               stays draggable while it is up (same reasoning as onboarding). */}
           <CommandPalette />
+        </div>
         </div>
       </div>
       {/* App-wide so the confirmation can sit above onboarding as well as the

@@ -164,7 +164,7 @@ test("a change to the app reads in the app's plain words on every surface, and n
   assert.match(src("src/store/app.ts"), /askedOf\(event\.name, event\.arguments\)\.does\?\.title/);
   for (const f of ["Remote/ApprovalQueue.tsx", "Chat/ChatPanel.tsx"]) assert.match(src(`src/components/${f}`), /<PlainWords words=/, f);
   const words = src("src/components/Message/visuals/PlainWords.tsx");
-  assert.match(words, /words\.left\.join/);
+  assert.match(words, /words\.left\.map\(.*\.join/);
   assert.match(words, /const shown = open \|\| words\.whole/);
 });
 
@@ -206,5 +206,5 @@ test("two approvals opened: each says its own time left, once, and one left is n
   assert.match(bar, /const open = expanded && queue\.length > 1;/);
   assert.match(bar, /first\.expiresInSecs !== null && !open &&/);
   assert.match(bar, /\{open && \(/);
-  assert.match(readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8"), /narrow:has-\[\[data-approval-queue=open\]\]:h-full/);
+  assert.match(readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8"), /narrow:has-\[\[data-approval-queue=open\]\]:absolute/, "over the page, which keeps its place");
 });

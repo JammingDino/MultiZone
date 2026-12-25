@@ -139,7 +139,7 @@ export function ApprovalQueue() {
   const open = expanded && queue.length > 1; // one left: the bar itself has all of it
 
   return (
-    // Opened on a phone it is the whole page (TopBars, App.tsx): a strip of the chat under it had half a composer in it.
+    // Opened on a phone it is the whole page (TopBars, App.tsx): the strip of chat left under it had half a composer in it.
     <div data-approval-queue={open ? "open" : ""} role="region" aria-label="Waiting for your approval" className="border-b border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10 narrow:data-[approval-queue=open]:min-h-full">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 coarse:py-3.5">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldQuestion size={18} /></span>
