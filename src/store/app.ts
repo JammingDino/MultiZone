@@ -2509,8 +2509,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     if (event.type === "user_message_saved" && get().messagesByChat[chatId]) void get().refreshTurnState(chatId);
 
     // Deriving the title from the user's own text costs no provider call, so it
-    // can land the moment the message is saved.
-    if (event.type === "user_message_saved" && !get().appSettings.autoTitle) {
+    // can land the moment the message is saved. Also when the opening turn fails: a chat with no answer gets no
+    // generated name, and stayed "New Chat" (one that works later is named as ever).
+    if (event.type === (get().appSettings.autoTitle ? "error" : "user_message_saved")) {
       const msgs = get().messagesByChat[chatId] ?? [];
       const firstUserMsg = msgs.find((m) => m.role === "user");
       if (isOpeningTurn() && firstUserMsg) {

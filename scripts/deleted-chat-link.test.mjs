@@ -37,3 +37,18 @@ test("deleting a zone reads its chats again, or their message box stays off for 
   await refreshZones();
   assert.equal(read, 1);
 });
+
+test("a chat whose first answer fails takes its name from what was asked, not \"New Chat\" for good (T337)", () => {
+  const at = src.indexOf("if (event.type === (get().appSettings.autoTitle"), code = src.slice(at, src.indexOf("catchUp(chatId", at));
+  const named = (type, autoTitle, opening = true) => {
+    const out = [], content = JSON.stringify([{ type: "text", text: "Prune the plums?" }]);
+    new Function("event", "get", "isOpeningTurn", "api", "chatId", "refreshChatsSoon", stripTypeScriptTypes(code))(
+      { type }, () => ({ appSettings: { autoTitle }, messagesByChat: { c: [{ role: "user", content }] } }), () => opening,
+      { renameChat: async (id, title, ifUntitled) => { out.push([id, title, ifUntitled]); } }, "c", () => {});
+    return out;
+  };
+  assert.deepEqual(named("error", true), [["c", "Prune the plums?", true]], "only over New Chat");
+  assert.deepEqual(named("user_message_saved", true), [], "an answer on its way brings a generated name");
+  assert.deepEqual(named("user_message_saved", false).length, 1);
+  assert.deepEqual(named("error", true, false), [], "later turns leave it alone");
+});
