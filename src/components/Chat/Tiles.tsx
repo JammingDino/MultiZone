@@ -915,17 +915,20 @@ function TabOverflow({ ws, tab }: { ws: WorkspaceHandle; tab: string }) {
   useEffect(() => {
     const strip = ref.current?.closest('[data-trellis-part="tabbar"]')?.querySelector<HTMLElement>('[data-trellis-part="tabs"]');
     if (!strip) return;
+    let whole = true; // the tab in front was all in sight, last measured
     const measure = () => {
       const tabs = [...strip.querySelectorAll<HTMLElement>('[data-trellis-part="tab"]')], box = strip.getBoundingClientRect(), rects = tabs.map((t) => t.getBoundingClientRect());
       const ids = clippedTabs(box, rects).map((i) => tabs[i].dataset.view ?? "");
+      whole = !ids.includes(tabs.find((t) => t.getAttribute("aria-selected") === "true")?.dataset.view ?? "");
       // Less than an icon of it in sight: it is in the list, and half a mark beside the tab in front only looks broken.
       tabs.forEach((t, i) => t.toggleAttribute("data-sliver", clippedTabs(box, [rects[i]]).length > 0 && Math.min(rects[i].right, box.right) - Math.max(rects[i].left, box.left) < 24));
       setCut((was) => (was.join("\n") === ids.join("\n") ? was : ids));
     };
-    // The tab in front grew (a new chat got its name) or the strip shrank: its end, with the ✕, stays in sight.
+    // The tab in front grew (a new chat got its name) or the strip shrank: its end, with the ✕, stays in sight. Not once the
+    // user has scrolled it away.
     const fit = () => {
       const t = strip.querySelector('[data-trellis-part="tab"][aria-selected="true"]')?.getBoundingClientRect(), box = strip.getBoundingClientRect();
-      if (t) strip.scrollLeft += Math.min(Math.max(0, t.right - box.right), t.left - box.left);
+      if (t && whole) strip.scrollLeft += Math.min(Math.max(0, t.right - box.right), t.left - box.left);
       measure();
     };
     // Never in the middle of a change: reading sizes there made the page lay itself out an extra time on every chat switch.
