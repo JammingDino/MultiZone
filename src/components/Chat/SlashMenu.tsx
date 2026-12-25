@@ -4,7 +4,7 @@ import { useSkillCommands } from "./PromptHighlight";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { runParams, type McpPrompt, type McpResource, type SavedRun } from "@/lib/types";
-import { skillLine } from "@/lib/skillFile";
+import { nameRank, skillLine } from "@/lib/skillFile";
 import { reportError } from "@/lib/reportError";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 
@@ -137,6 +137,7 @@ export function SlashMenu({
         const hay = `${entryLabel(e)} ${entryDetail(e) ?? ""}`.toLowerCase();
         return hay.includes(q);
       })
+      .sort((a, b) => nameRank(entryLabel(a), q) - nameRank(entryLabel(b), q))
       .slice(0, 30);
   }, [entries, skills, savedRuns, query, builtins]);
 

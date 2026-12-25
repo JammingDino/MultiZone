@@ -107,6 +107,7 @@ function NewGoal() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const words = useRef<HTMLTextAreaElement>(null);
+  const blanksBox = useRef<HTMLDivElement>(null);
   // A frame later: the dialog it was asked from hands the focus back as it closes.
   useEffect(() => {
     if (!first) return;
@@ -119,6 +120,8 @@ function NewGoal() {
   useTemplatesAsked(() => setListOpen(true));
   const pick = (t: GoalTemplate) => {
     setListOpen(false);
+    // The list goes with what was pressed: on to the first blank, or the words. By touch that would bring up the keyboard.
+    if (!matchMedia("(pointer: coarse)").matches) requestAnimationFrame(() => (blanksBox.current?.querySelector("input") ?? words.current)?.focus());
     set({
       template: t, blanks: {}, kind: t.kind, description: t.description, finishLine: t.finishLine ?? "", testCommand: t.testCommand ?? "",
       ...(t.kind === "code" ? { folder: t.folder ?? "" } : { copyFolder: t.folder ?? "" }),
@@ -183,7 +186,7 @@ function NewGoal() {
         {template && !listOpen && <p className="text-xs text-[var(--color-text-muted)]" data-testid="goal-template-chosen">From the template “{plainName(template.name)}”. Change anything below before you start.</p>}
       </div>
       {template && template.blanks.length > 0 && (
-        <div className="grid gap-3 rounded-lg bg-[var(--color-panel)] p-3 sm:grid-cols-2" role="group" aria-label="Blanks to fill in">
+        <div ref={blanksBox} className="grid gap-3 rounded-lg bg-[var(--color-panel)] p-3 sm:grid-cols-2" role="group" aria-label="Blanks to fill in">
           {template.blanks.map((b) => (
             <label key={b} className="block text-xs font-medium text-[var(--color-text)]">{b.charAt(0).toUpperCase() + b.slice(1)}
               <input className={`${INPUT} mt-1 font-normal`} value={blanks[b] ?? ""} onChange={(e) => set({ blanks: { ...blanks, [b]: e.target.value } })} placeholder={`Fill in the ${b}`} />

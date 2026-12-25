@@ -120,7 +120,7 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
     const where = f.projectName(b.projectId);
     rows.push({
       key: `board:${b.id}`, kind: b.notebookId ? "notebook" : "board", id: b.id, title: b.title, at: drawnAt(b),
-      detail: b.notebookId ? (where ? `Meeting notebook in ${where}` : "Meeting notebook") : where ? `Board in ${where}` : "Board",
+      detail: b.notebookId ? (where ? `Board with a notebook, in ${where}` : "Board with a notebook") : where ? `Board in ${where}` : "Board",
     });
   }
   for (const g of f.goals) {

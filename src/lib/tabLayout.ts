@@ -79,6 +79,8 @@ export const isFileTab = (tab: string) =>
  * workspace panel and the composer's shortcuts stay with that chat.
  */
 export const isAuxTab = (tab: string) => !!tab && tab !== HOME_TAB && !tab.startsWith("chat:");
+/** A tab that has its own place in the sidebar: with it in front, the list marks no chat. */
+export const isOwnPlace = (tab: string) => !!boardOf(tab) || !!goalOf(tab) || tab === SETTINGS_TAB || tab === EVERYTHING_TAB;
 
 export type TabGroup = { kind: "group"; id: string; tabs: string[]; active: string };
 export type TabSplit = { kind: "split"; id: string; dir: "row" | "col"; children: TabNode[]; sizes: number[] };
@@ -143,12 +145,14 @@ export function activeChat(layout: TabLayout, kept: string | null): string | nul
 
 /**
  * The same as the app starts again, `last` being the chat it was about when it closed. A file, board or goal left in
- * front keeps that one while it still has a tab; failing that, a chat in its pane, then one on screen.
+ * front keeps that one while it still has a tab; failing that, a chat in its pane, then one on screen. A new chat in front
+ * is about none, as before the restart.
  */
 export function restoredChat(layout: TabLayout, last: string | null): string | null {
   const g = focusedGroup(layout);
-  const kept = isAuxTab(g.active) && last && allGroups(layout).some((x) => x.tabs.includes(chatTab(last))) ? last : null;
-  return kept ?? chatOf(g.active) ?? g.tabs.map(chatOf).find(Boolean) ?? activeChat(layout, null);
+  if (!isAuxTab(g.active)) return chatOf(g.active);
+  const kept = last && allGroups(layout).some((x) => x.tabs.includes(chatTab(last))) ? last : null;
+  return kept ?? g.tabs.map(chatOf).find(Boolean) ?? activeChat(layout, null);
 }
 
 /** The focused group if it is tiled, else the first tiled one: what a split splits. */

@@ -68,7 +68,7 @@ test("sub-agents, empty untitled boards and a goal's board are left out", () => 
     goals: [{ id: "g", title: "G", status: "done", itemsTotal: 0, itemsMerged: 0, openCards: 0, updatedAt: 2, leadChatId: null, boardId: "gb", kind: "general" }],
   }));
   assert.deepEqual(rest.map((r) => [r.id, r.kind]), [["drawn", "board"], ["n", "notebook"], ["g", "goal"]]);
-  assert.equal(rest[1].detail, "Meeting notebook in Weather station");
+  assert.equal(rest[1].detail, "Board with a notebook, in Weather station");
   assert.equal(rest[2].detail, "Nothing finished");
 });
 

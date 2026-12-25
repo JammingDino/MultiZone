@@ -109,12 +109,15 @@ export function SavedRunsTab() {
               <Plus size={14} /> New saved run
             </button>
           )}
-          <button
-            onClick={() => fileRef.current?.click()}
-            className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)]"
-          >
-            <FileUp size={14} /> Import…
-          </button>
+          {/* It would slide under the pointer that just pressed New: a second click opened a file window. */}
+          {!draft && (
+            <button
+              onClick={() => fileRef.current?.click()}
+              className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)]"
+            >
+              <FileUp size={14} /> Import…
+            </button>
+          )}
           <input
             ref={fileRef}
             type="file"
@@ -129,7 +132,7 @@ export function SavedRunsTab() {
       {draft && gaps && (
         <section className="rounded border border-[var(--color-border)] p-3">
           <Field label="Name">
-            <input className={INPUT} value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="Release notes" />
+            <input className={INPUT} autoFocus={!draft.id} value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="Release notes" />
           </Field>
           <Field label="Description (optional)">
             <input className={INPUT} value={draft.description ?? ""} onChange={(e) => set({ description: e.target.value || null })} placeholder="Draft the notes for a tagged version" />
@@ -155,7 +158,7 @@ export function SavedRunsTab() {
                     <input type="checkbox" checked={!!p.required} onChange={(e) => setParam(i, { required: e.target.checked || undefined })} /> required
                   </label>
                   <button
-                    aria-label={`Remove ${p.name || "parameter"}`}
+                    aria-label={`Remove ${p.name || "blank"}`}
                     onClick={() => set({ params: draft.params.filter((_, j) => j !== i) })}
                     className="rounded p-1 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
                   >
@@ -170,7 +173,7 @@ export function SavedRunsTab() {
               onClick={() => set({ params: [...draft.params, { name: "" }] })}
               className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 hover:border-[var(--color-accent)]"
             >
-              <Plus size={11} /> Parameter
+              <Plus size={11} /> Blank
             </button>
             {gaps.missing.map((n) => (
               <button

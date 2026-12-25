@@ -66,3 +66,9 @@ export function skillLine(description: string): string {
     .split(/[.:;!?](?: |$)| [—–-] | when(?:ever)? /)[0].trim();
   return line ? line[0].toUpperCase() + line.slice(1) : description;
 }
+
+/** How well a name answers what was typed after `/`: it starts with it, a word in it does, it is somewhere in it, or only in the description. */
+export const nameRank = (name: string, typed: string): number => {
+  const n = name.toLowerCase(), q = typed.toLowerCase();
+  return n.startsWith(q) ? 0 : n.split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(q)) ? 1 : n.includes(q) ? 2 : 3;
+};

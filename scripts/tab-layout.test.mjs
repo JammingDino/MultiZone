@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import {
   HOME_TAB, chatTab, initialLayout, openTab, closeTab, closeWhere, moveTab, navigate,
   groups, groupOf, isShowing, parseLayout, isTabId,
-  openBeside, studySetTab, studyReviewTab, studyOf, isFileTab, isAuxTab, floatTab,
+  openBeside, studySetTab, studyReviewTab, studyOf, isFileTab, isAuxTab, isOwnPlace, floatTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, sectionTab, sectionOf, dockPanel, revealSection, ensureHome,
   SETTINGS_TAB, settingsOpensIn, AT_TABS, WS_SECTIONS,
 } from "../src/lib/tabLayout.ts";
@@ -310,4 +310,9 @@ test("the window's tab ids are the backend's: AT_TABS and WS_SECTIONS match comm
   assert.deepEqual(list("WS_SECTIONS"), [...WS_SECTIONS].sort());
   // And a section type the window adds can't be left out of the list.
   for (const s of DEFAULT_SECTIONS) assert.ok(WS_SECTIONS.includes(s), s);
+});
+
+test("one place is marked in the sidebar: a page with its own place there, or the chat in front", () => {
+  for (const t of ["board:b1", "goal:all", "goal:g1", "@settings", "@everything"]) assert.ok(isOwnPlace(t), t);
+  for (const t of ["chat:c1", "/work/plan.md", "@home", "@sidebar", "@ws:files", ""]) assert.ok(!isOwnPlace(t), t);
 });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { skillLine } from "../src/lib/skillFile.ts";
+import { nameRank, skillLine } from "../src/lib/skillFile.ts";
 
 test("a skill's model-facing description reads as one short line", () => {
   for (const [from, to] of [
@@ -12,4 +12,9 @@ test("a skill's model-facing description reads as one short line", () => {
     ["Version 2.0 notes", "Version 2.0 notes"],
     ["", ""],
   ]) assert.equal(skillLine(from), to);
+});
+
+test("typing / puts the names that start with the words first", () => {
+  const names = ["embedded-captions", "notes for a bed", "other", "Bed notes"];
+  assert.deepEqual(names.sort((a, b) => nameRank(a, "bed") - nameRank(b, "bed")), ["Bed notes", "notes for a bed", "embedded-captions", "other"]);
 });

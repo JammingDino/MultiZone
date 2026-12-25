@@ -1363,7 +1363,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Prompt",
       "Write the release notes for {{version}} from the commits since {{previous}}. Keep them {{tone}}.",
       "Blanks to fill in",
-      "Parameter",
+      "Blank",
       "Not in the prompt:",
       "Zone",
       "— the chat's zone —",
