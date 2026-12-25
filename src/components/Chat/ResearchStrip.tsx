@@ -184,6 +184,9 @@ export function ResearchStrip({ chatId }: { chatId: string }) {
   const [open, setOpen] = useState(true);
   const [, rerender] = useState(0);
   const run = runs[0];
+  // Asked on: the answer above lists the pages, so the card folds to its line and leaves the room to the next one.
+  useEffect(() => setOpen(true), [run?.id]);
+  useEffect(() => { if (streaming && run && !live(run)) setOpen(false); }, [streaming]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!run || hidden.has(run.id) || (!live(run) && !heard.has(run.id))) return null;
   // Running with no turn going, as loaded: the app quit mid-run. Close closes it (the backend's "interrupted").
   const orphan = !heard.has(run.id) && run.status === "running" && !streaming;

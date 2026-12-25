@@ -53,6 +53,18 @@ test("carried sources: the last search before the turn, as a walk from the start
   }
 });
 
+test("a question after research can cite every page it read, not only the last few (T337)", () => {
+  const said = (id, role, extra) => ({ id, chatId: "c", role, content: text(id), toolCalls: null, toolCallId: null, createdAt: 1, ...extra });
+  const fetched = (id, rows) => [said(`a${id}`, "assistant", { toolCalls: JSON.stringify([{ id, type: "function", function: { name: "smart_fetch", arguments: "{}" } }]) }),
+    said(`t${id}`, "tool", { toolCallId: id, content: text(JSON.stringify({ results: rows.map(([ref, page]) => ({ ref, url: `https://e.x/${page}`, title: page })) })) })];
+  const refs = (msgs) => collectCarriedCitations(msgs, "q2").map((c) => [c.refs, c.title]);
+  assert.deepEqual(refs([said("q1", "user"), ...fetched("1", [[1, "plum"], [2, "compost"]]), ...fetched("2", [[3, "water"], [4, "plum"]]), said("q2", "user")]),
+    [[[1, 4], "plum"], [[2], "compost"], [[3], "water"]]);
+  // Two searches that each start from 1 (an old chat), or an earlier question's: the last one's numbers.
+  assert.deepEqual(refs([said("q1", "user"), ...fetched("1", [[1, "plum"]]), ...fetched("2", [[1, "water"]]), said("q2", "user")]), [[[1], "water"]]);
+  assert.deepEqual(refs([said("q0", "user"), ...fetched("1", [[1, "plum"]]), said("q1", "user"), ...fetched("2", [[2, "water"]]), said("q2", "user")]), [[[2], "water"]]);
+});
+
 test("byId and indexOfId", () => {
   const l = [{ id: "a" }, { id: "b" }];
   assert.equal(byId(l, "b"), l[1]); assert.equal(indexOfId(l, "b"), 1);
