@@ -97,7 +97,7 @@ export function Sidebar() {
     setSearchOpen(true);
   }, [searchNonce]);
   const searchBtn = useRef<HTMLButtonElement>(null);
-  const closeSearch = useCallback(() => { setSearchOpen(false); setSearching(false); requestAnimationFrame(() => searchBtn.current?.focus()); }, []);
+  const closeSearch = useCallback((left?: boolean) => { setSearchOpen(false); setSearching(false); if (!left) requestAnimationFrame(() => searchBtn.current?.focus()); }, []);
 
   // Tag filtering: a chat matches when no filter is set, or it carries any of
   // the selected tags (union). Built from the flat chat↔tag link list.
