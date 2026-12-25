@@ -72,11 +72,16 @@ export function McpTab() {
     return () => { un.then((f) => f()).catch(() => {}); };
   }, [refreshMcpServers]);
 
+  /** What "Find the problem" said is about the server as it was then. */
+  const forgetDiagnosis = (id: string) => setDiagById(({ [id]: _old, ...rest }) => rest);
+
   async function connect(s: McpServerView) {
     working(s.id, true);
-    setDiagById(({ [s.id]: _old, ...rest }) => rest); // what was wrong before this try
+    forgetDiagnosis(s.id);
     setErrorById((e) => ({ ...e, [s.id]: "" }));
     try {
+      // One that is off is switched on, or it would say Connected while no chat gets its tools.
+      if (!s.enabled) await api.upsertMcpServer({ ...s, enabled: true }, s.updatedAt);
       await api.connectMcpServer(s.id);
     } catch (e) {
       setErrorById((prev) => ({ ...prev, [s.id]: String(e) }));
@@ -109,6 +114,7 @@ export function McpTab() {
   }
 
   async function disconnect(s: McpServerView) {
+    forgetDiagnosis(s.id);
     await api.disconnectMcpServer(s.id).catch(reportError("Couldn't disconnect it"));
     await refreshMcpServers();
   }
@@ -245,7 +251,7 @@ export function McpTab() {
                     className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
                   >
                     {busyIds.has(s.id) ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
-                    {s.status.state === "connected" ? "Refresh" : "Connect"}
+                    {!s.enabled ? "Switch on" : s.status.state === "connected" ? "Refresh" : "Connect"}
                   </button>
                   <button
                     onClick={() => diagnose(s)}
@@ -258,7 +264,7 @@ export function McpTab() {
                   {s.status.state === "connected" && (
                     <button onClick={() => disconnect(s)} className="rounded px-2 py-1 coarse:min-h-11 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Disconnect</button>
                   )}
-                  <button onClick={() => setEditing(s)} className="rounded px-2 py-1 coarse:min-h-11 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
+                  <button onClick={() => { forgetDiagnosis(s.id); setEditing(s); }} className="rounded px-2 py-1 coarse:min-h-11 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
                   </>}
                   <button onClick={() => remove(s)} aria-label={`Delete ${s.name}`} className="rounded p-1 coarse:flex coarse:min-h-11 coarse:min-w-11 coarse:items-center coarse:justify-center text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Delete">
                     <Trash2 size={12} />
@@ -284,7 +290,7 @@ export function McpTab() {
               {diagById[s.id] && (
                 <DiagnosisPanel
                   diagnosis={diagById[s.id]}
-                  onDismiss={() => setDiagById(({ [s.id]: _drop, ...rest }) => rest)}
+                  onDismiss={() => forgetDiagnosis(s.id)}
                 />
               )}
 
@@ -393,7 +399,8 @@ function ApprovedBy({ server: s, onRevoke }: { server: McpServerView; onRevoke: 
   );
 }
 
-/** "Tools: ask me / always allow / always deny" for this server, kept with the other approval rules. */
+/** "Tools: as in Approvals / always allow / always deny" for this server, kept with the other approval rules. The first is
+ *  no rule at all: whether they ask is up to Settings > Approvals, whose usual level asks for nothing (T337). */
 function ToolsRule({ server: s }: { server: McpServerView }) {
   const approvals = useApp((st) => st.appSettings.approvals);
   const setAppSettings = useApp((st) => st.setAppSettings);
@@ -406,10 +413,10 @@ function ToolsRule({ server: s }: { server: McpServerView }) {
       <OptionCards<McpToolRule>
         value={rule}
         onChange={(v) => void setAppSettings((now) => ({ approvals: withMcpToolRule(now.approvals, s, v) }))}
-        options={[["ask", "Ask me"], ["allow", "Always allow"], ["deny", "Always deny"]]}
+        options={[["ask", "As in Approvals"], ["allow", "Always allow"], ["deny", "Always deny"]]}
       />
       </span>
-      {changed && <span className="text-amber-500">Changed since you allowed its tools, so they ask again.</span>}
+      {changed && <span className="text-amber-500">Changed since you allowed its tools, so they follow Approvals again.</span>}
     </div>
   );
 }
@@ -1114,7 +1121,7 @@ export function McpServerEditor({
 
       <label className="block">
         <div className="mb-1 text-xs text-[var(--color-text-muted)]">Name</div>
-        <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 coarse:min-h-11 text-sm outline-none focus:border-[var(--color-accent)]" placeholder="e.g. Filesystem" />
+        <input autoFocus={!server && !name} value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 coarse:min-h-11 text-sm outline-none focus:border-[var(--color-accent)]" placeholder="e.g. Filesystem" />
       </label>
 
       {!ALONE && <label className="block">
@@ -1129,7 +1136,7 @@ export function McpServerEditor({
         <>
           <label className="block">
             <div className="mb-1 text-xs text-[var(--color-text-muted)]">Command</div>
-            <input value={command} onChange={(e) => setCommand(e.target.value)} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 coarse:min-h-11 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="npx -y @modelcontextprotocol/server-filesystem ." />
+            <input value={command} onChange={(e) => setCommand(e.target.value)} autoCapitalize="none" autoCorrect="off" spellCheck={false} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 coarse:min-h-11 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="npx -y @modelcontextprotocol/server-filesystem ." />
           </label>
           <SecretRows label="Environment variables" value={env} onChange={setEnv} name="API_KEY" />
         </>

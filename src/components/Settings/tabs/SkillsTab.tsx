@@ -461,7 +461,7 @@ function SkillEditor({
 
       <label className="block">
         <div className="mb-1 text-xs text-[var(--color-text-muted)]">Name</div>
-        <input value={name} onChange={(e) => setName(e.target.value)} onBlur={() => { if (skill && !name.trim()) setName(skill.name); }} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)]" placeholder="e.g. release-notes" />
+        <input autoFocus={!skill} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => { if (skill && !name.trim()) setName(skill.name); }} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)]" placeholder="e.g. release-notes" />
       </label>
 
       <label className="block">

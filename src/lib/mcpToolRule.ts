@@ -1,6 +1,6 @@
-// "Tools: ask me / always allow / always deny" for one MCP server (R24), kept in
+// "Tools: as in Approvals / always allow / always deny" for one MCP server (R24), kept in
 // the global approvals. An allow names the server as it is now (`toolRule`,
-// `<id>@<pin>`), so any edit to the server makes its tools ask again.
+// `<id>@<pin>`), so any edit to the server takes the allow away.
 
 type Rules = { mcpAllow?: string[]; mcpDeny?: string[] };
 type Server = { id: string; toolRule: string };
