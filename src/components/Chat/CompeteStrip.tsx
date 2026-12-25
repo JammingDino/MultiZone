@@ -12,7 +12,7 @@ const open = (r: CompeteRun) => r.status === "armed" || r.status === "running" |
 const STATUS: Record<CompeteRun["status"], string> = {
   armed: "Starts with your message",
   running: "Candidates working",
-  ranked: "Waiting for the pick",
+  ranked: "Picking the best",
   applied: "Applied",
   stopped: "Stopped",
   failed: "Failed",
@@ -165,7 +165,7 @@ function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate
           </button>
         )}
       </div>
-      {winner && run.reason && <div className="mt-0.5 pl-4 text-2xs text-[var(--color-text-muted)]">Why: {run.reason}</div>}
+      {winner && run.reason && <div className="mt-0.5 pl-4 text-2xs text-[var(--color-text-muted)]">{run.reason === "picked by the user" ? "Your pick" : `Why: ${run.reason}`}</div>}
       {diff && <div className="mt-1"><DiffView runId={run.id} k={c.k} /></div>}
     </li>
   );
@@ -221,7 +221,8 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
           {run.task || "Compete"}
         </span>
         <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]" data-testid="compete-status">
-          {STATUS[run.status]}
+          {/* The lead has finished without picking: it is the user's turn. */}
+          {run.status === "ranked" && !streaming ? "Yours to pick" : STATUS[run.status]}
         </span>
         {run.n != null && (
           <span className="hidden shrink-0 tabular-nums text-[var(--color-text-muted)] sm:inline">
