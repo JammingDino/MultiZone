@@ -4,6 +4,7 @@ import { lastFirst } from "@/lib/lastFirst";
 import { holdsCommandOrPath, replaceTyped, segments, slashAt } from "@/lib/promptTokens";
 import { skillPartText } from "@/lib/skillRuns";
 import { usePaneChatId } from "@/lib/paneChat";
+import { useApp } from "@/store/app";
 
 /**
  * Everything a composer needs for commands and folders as words (0.20.1): the
@@ -176,7 +177,10 @@ export function useSkillCommands(home?: string | null): { list: Command[]; names
     listeners.add(f);
     if (!cached.has(key)) load(key);
     window.addEventListener("focus", reload);
-    return () => { listeners.delete(f); window.removeEventListener("focus", reload); };
+    // One made, switched off or deleted in Settings: the menu went on offering it.
+    const said = ({ skills, skillPacks }: { skills: unknown; skillPacks: unknown }) => JSON.stringify([skills, skillPacks]);
+    const settings = useApp.subscribe((s, p) => { if ((s.skills !== p.skills || s.skillPacks !== p.skillPacks) && said(s) !== said(p)) reload(); });
+    return () => { listeners.delete(f); window.removeEventListener("focus", reload); settings(); };
   }, [key]);
   // Until the chat's own list arrives, the app-wide one stands in.
   const all = cached.get(key) ?? cached.get("") ?? [];
