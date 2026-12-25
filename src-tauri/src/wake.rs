@@ -46,16 +46,17 @@ pub fn local_mac(address: Option<&str>) -> Option<String> {
     use std::net::IpAddr;
     let ifaces = if_addrs::get_if_addrs().ok()?;
     let wanted: Option<IpAddr> = address.and_then(|a| a.parse().ok()).filter(|ip: &IpAddr| !ip.is_unspecified());
-    let name = ifaces
+    let iface = ifaces
         .iter()
         .find(|i| match (wanted, i.addr.ip()) {
             (Some(w), ip) => w == ip,
             (None, IpAddr::V4(v4)) => !v4.is_loopback() && !v4.is_link_local(),
             _ => false,
-        })?
-        .name
-        .clone();
-    mac_of(&name)
+        })?;
+    #[cfg(windows)]
+    return mac_of(&iface.adapter_name);
+    #[cfg(not(windows))]
+    mac_of(&iface.name)
 }
 
 #[cfg(desktop)]
@@ -67,12 +68,18 @@ fn mac_of(name: &str) -> Option<String> {
         let s = String::from_utf8_lossy(&out.stdout).to_string();
         s.lines().find_map(|l| l.trim().strip_prefix("ether ").map(|m| m.trim().to_string()))?
     } else {
-        // shortcut: Windows has no per-name lookup here; the first adapter `getmac` lists, upgrade if a machine has several.
         let out = crate::util::program::no_window(&mut std::process::Command::new("getmac")).args(["/fo", "csv", "/nh"]).output().ok()?;
-        let s = String::from_utf8_lossy(&out.stdout).to_string();
-        s.lines().next()?.split(',').next()?.trim_matches('"').to_string()
+        mac_line(&String::from_utf8_lossy(&out.stdout), name)?
     };
     parse_mac(&text).map(|m| m.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":"))
+}
+
+/// The address of `adapter` (its `{id}`) in what `getmac` lists, one line an adapter with the id in its second column.
+/// A laptop has several (Wi-Fi, Bluetooth, virtual ones); when none is named so, the first.
+#[cfg(desktop)]
+fn mac_line(listed: &str, adapter: &str) -> Option<String> {
+    let line = listed.lines().find(|l| !adapter.is_empty() && l.to_lowercase().contains(&adapter.to_lowercase())).or_else(|| listed.lines().find(|l| !l.trim().is_empty()))?;
+    Some(line.split(',').next()?.trim().trim_matches('"').to_string())
 }
 
 #[cfg(not(desktop))]
@@ -133,6 +140,14 @@ mod tests {
         assert!(mac_entry_fresh(&e, Some("192.168.1.3"), now));
         assert!(!mac_entry_fresh(&e, Some("10.0.0.2"), now));
         assert!(!mac_entry_fresh(&e, Some("192.168.1.3"), now + MAC_TTL));
+    }
+
+    #[test]
+    fn the_adapter_the_app_is_reached_on_is_the_one_to_wake() {
+        let listed = "\r\n\"AA-AA-AA-AA-AA-01\",\"Media disconnected\"\r\n\"AA-AA-AA-AA-AA-02\",\"\\Device\\Tcpip_{4D36E972-E325-11CE-BFC1-08002BE10318}\"\r\n";
+        assert_eq!(mac_line(listed, "{4d36e972-e325-11ce-bfc1-08002be10318}").as_deref(), Some("AA-AA-AA-AA-AA-02"));
+        assert_eq!(mac_line(listed, "").as_deref(), Some("AA-AA-AA-AA-AA-01"));
+        assert_eq!(mac_line("", "x"), None);
     }
 
     #[test]
