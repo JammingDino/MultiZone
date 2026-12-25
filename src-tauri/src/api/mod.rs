@@ -327,7 +327,7 @@ async fn board_body_limit(req: axum::extract::Request, next: axum::middleware::N
 fn guest_routes(state: &ApiState) -> Router<ApiState> {
     Router::new()
         .route("/api/guest/me", get(crate::remote::share::me).patch(crate::remote::share::set_me))
-        .route("/api/guest/messages", get(crate::remote::share::messages).post(crate::remote::share::say))
+        .route("/api/guest/messages", get(crate::remote::share::messages).merge(made_once(post(crate::remote::share::say))))
         .route("/api/guest/typing", post(crate::remote::share::typing))
         .route("/api/guest/key", post(crate::remote::share::set_key_route).delete(crate::remote::share::forget_key_route))
         .route("/api/guest/events", get(crate::remote::share::events))
@@ -346,7 +346,7 @@ pub(crate) fn build_public_router(state: ApiState) -> Router {
     Router::new()
         .route("/guest", get(crate::remote::share::page))
         .route("/guest/board", get(crate::remote::share::board_page))
-        .route("/api/guest/join", post(crate::remote::share::join_route).route_layer(middleware::from_fn(crate::remote::funnel::join_limit)))
+        .route("/api/guest/join", made_once(post(crate::remote::share::join_route).route_layer(middleware::from_fn(crate::remote::funnel::join_limit))))
         .merge(guest_routes(&state))
         .fallback(crate::remote::funnel::public_asset)
         .layer(middleware::from_fn(json_errors_mw))
@@ -419,7 +419,12 @@ async fn same_as_before(req: axum::extract::Request, next: Next) -> Response {
 }
 
 /// The header our own page puts on a change it asks for: a new key for each, the same one when the same request is sent again.
-const ONCE_KEY: &str = "x-once-key";
+pub(crate) const ONCE_KEY: &str = "x-once-key";
+
+/// [`once`] for a route outside the app's own: only what makes something, so nobody can have a large read kept.
+fn made_once<S: Clone + Send + Sync + 'static>(route: axum::routing::MethodRouter<S>) -> axum::routing::MethodRouter<S> {
+    route.route_layer(middleware::from_fn(once))
+}
 
 /// A change whose answer was lost is not made twice. A browser sends a request again by itself when a kept connection drops
 /// before the answer, and the page does once more: the second gets the first one's answer. An answer is kept two minutes, by who asked.
@@ -945,14 +950,14 @@ fn build_router(state: ApiState) -> Router {
         // keeps that honest is on the other side — see `remote::pairing`. There
         // is no window unless the user opened one on the desktop, the code is
         // single-use, it expires, and five wrong answers burn it.
-        .route("/api/pair", post(h::pair).route_layer(middleware::from_fn(own_pages_only)))
+        .route("/api/pair", made_once(post(h::pair)).route_layer(middleware::from_fn(own_pages_only)))
         .route("/api/pair/request", post(h::pair_request).route_layer(middleware::from_fn(own_pages_only)))
         // A webhook carries its own token (docs/TRIGGERS.md), so apps and
         // scripts that can't hold a bearer token can call it.
         .route("/api/hooks/:id", post(h::webhook))
         .route("/guest", get(crate::remote::share::page))
         .route("/guest/board", get(crate::remote::share::board_page))
-        .route("/api/guest/join", post(crate::remote::share::join_route).route_layer(middleware::from_fn(crate::remote::funnel::join_limit)))
+        .route("/api/guest/join", made_once(post(crate::remote::share::join_route).route_layer(middleware::from_fn(crate::remote::funnel::join_limit))))
         .merge(guest)
         .layer(middleware::from_fn(never_on_a_dry_run))
         .merge(protected)

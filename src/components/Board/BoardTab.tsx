@@ -61,7 +61,7 @@ import { useBoardSound } from "./useBoardSound";
 import { applySteps, asHeld, deltaOf, joinPages, newPageId, openLists, normPages, packBlob, packDelta, pageName, placeWanted, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { holdPictures, sharpen } from "./sharpPdf";
 import { Held, carries, muchInk, restOf, toOf, type Carry, type Mat } from "@/lib/boardHeld";
-import { LiveSync, isStale, indexOfItem, merge3, keyOf, mergeKnown, mergePages, mergeStep, named, oneOfEach, sameList, withIds } from "@/lib/boardLive";
+import { LiveSync, Unheard, isStale, indexOfItem, merge3, keyOf, mergeKnown, mergePages, mergeStep, named, oneOfEach, sameList, withIds } from "@/lib/boardLive";
 import { applyUnsaved, dropUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readUnsaved, unsavedKey, type Unsaved } from "@/lib/boardUnsaved";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
 import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
@@ -877,6 +877,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const closed = useRef(false), deleted = useRef(false);
   /** The board as the app last had it, and its revision: what a save is made from, and what others' changes are told by. */
   const agreed = useRef<{ items: BoardItem[]; pages: BoardPage[]; rev: number; /** the items as the app sent or was sent them, in its order: what a save counts from. None: the next save sends everything */ wire?: BoardItem[] }>({ items: [], pages: normPages(), rev: 0 });
+  const unheard = useRef(new Unheard());
   const saving = useRef<Promise<void>>(Promise.resolve()), saveMs = useRef<number[]>([]), wanted = useRef(0);
   const idle = () => !gesture.current && !pointers.current.size && editIdx.current < 0 && !editing.current && !trial.current;
   /** The hand is off the board (and no words are being typed): what is on it may be swapped for a merged list. */
@@ -944,8 +945,10 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const push = async () => { // one at a time, each from the revision the last one left
       if (live.current) { live.current.save(); return; }
       const items = allItems(), wire = withOdd(items), pages = pagesRef.current, t0 = performance.now(), landed = sending(items, pages);
+      unheard.current.add(items, pages);
       try {
         const b = await put(wire, pages);
+        unheard.current.clear();
         agreed.current = { items, pages, rev: b.updatedAt, wire };
         saveMs.current = [...saveMs.current.slice(-4), performance.now() - t0]; // the last five: one slow save doesn't hold up the next
         if (b.size) setRoom(b.size);
@@ -1015,9 +1018,10 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const take = (b: Board, l = live.current) => {
     if (b.size) setRoom(b.size);
     noteMeta(b);
-    const first = !(live.current ?? agreed.current).rev, was = live.current ? { items: live.current.base, pages: live.current.basePages } : agreed.current;
-    const pages = normPages(b.pages), theirs = asHeld(readItems(b.items), pages), [base, mine] = named(was.items, allItems(), theirs);
+    const first = !(live.current ?? agreed.current).rev, pages = normPages(b.pages), theirs = asHeld(readItems(b.items), pages);
+    const was = live.current ? live.current.since(theirs, pages) : unheard.current.since(agreed.current, theirs, pages), [base, mine] = named(was.items, allItems(), theirs);
     live.current = l;
+    if (b.updatedAt !== agreed.current.rev) unheard.current.clear(); // else one of them may land yet
     if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt, wire: b.items };
     if (sameList(mine, base) && JSON.stringify(pagesRef.current) === JSON.stringify(was.pages)) { show(theirs, pages); return; }
     // Done before the board was read: on top of it, where it was seen to go.

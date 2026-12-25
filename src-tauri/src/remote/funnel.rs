@@ -138,9 +138,11 @@ pub(crate) async fn run<S: AsRef<std::ffi::OsStr>>(cli: &Path, args: &[S]) -> Re
         }
     };
     let mut text = String::from_utf8_lossy(&out.await.unwrap_or_default()).into_owned();
+    if status.is_some_and(|s| s.success()) {
+        return Ok(text); // without its warnings (another version than its service): they would spoil the JSON
+    }
     text.push_str(&String::from_utf8_lossy(&err.await.unwrap_or_default()));
     match status {
-        Some(s) if s.success() => Ok(text),
         Some(_) => Err(text),
         None => Err(format!("Tailscale didn't finish in {} seconds. {text}", CLI_TIMEOUT.as_secs())),
     }
@@ -512,6 +514,17 @@ mod tests {
         std::fs::write(&marker, "").unwrap();
         off_blocking(Some(&cli("exit 0")), Some(&marker));
         assert!(!marker.exists());
+    }
+
+    /// `tailscale` updated and its service not yet: every answer comes with a warning beside it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_warning_beside_an_answer_is_no_part_of_it() {
+        let sh = Path::new("/bin/sh");
+        let args = ["-c", r#"echo 'Warning: client version "1.2" != tailscaled server version "1.1"' >&2; echo '{"BackendState":"Running","Self":{"DNSName":"mac.tail1.ts.net."}}'"#];
+        assert_eq!(parse_status(&run(sh, &args).await.unwrap()).unwrap(), "mac.tail1.ts.net");
+        assert_eq!(parse_status(&super::super::tailnet::run_blocking(sh, &args).unwrap()).unwrap(), "mac.tail1.ts.net");
+        assert!(run(sh, &["-c", "echo no >&2; exit 1"]).await.unwrap_err().contains("no"));
     }
 
     #[test]

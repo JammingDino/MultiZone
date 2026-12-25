@@ -245,8 +245,8 @@ if (localBrowser || browserRemote) {
 
 async function appVersion(): Promise<string> {
   if (localReady) await localReady;
-  const res = await fetch(`${session?.baseUrl ?? location.origin}/api/health`);
-  return ((await readBody(res)) as { version?: string } | undefined)?.version ?? "";
+  const { body } = await heard(`${session?.baseUrl ?? location.origin}/api/health`);
+  return (body as { version?: string } | undefined)?.version ?? "";
 }
 
 setWordsOwner(() => (localBrowser ? undefined : session?.deviceId));
@@ -323,8 +323,7 @@ export function useConnection(id: string | null) {
   if (id === null) deactivate();
   else if (!activate(id)) return;
   session = fromSaved();
-  ahead.clear(); // another computer's answers
-  answers.clear();
+  forgetAll(); // another computer's answers
   closeEventStream();
   if (session) ensureEventStream();
   // Forced rather than left to `setConnectionState`, which is a no-op when the
@@ -402,15 +401,17 @@ export async function requestPairingCode(opts: {
   platform: string;
 }): Promise<{ expiresAt: number }> {
   const baseUrl = normalizeBaseUrl(opts.baseUrl);
-  const res = await fetch(`${baseUrl}/api/pair/request`, {
+  const { res, body } = await heard(`${baseUrl}/api/pair/request`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name: opts.name, platform: opts.platform }),
   });
-  const body = await readBody(res);
   if (!res.ok) throw new Error(errorMessage(body, res.status));
   return body as { expiresAt: number };
 }
+
+/** This page's part of a pairing's once key. */
+let pairing: string | undefined;
 
 /**
  * Redeem a code for this device's own token, and remember the desktop.
@@ -425,12 +426,14 @@ export async function pair(opts: {
   platform: string;
 }): Promise<RemoteSession> {
   const baseUrl = normalizeBaseUrl(opts.baseUrl);
-  const res = await fetch(`${baseUrl}/api/pair`, {
+  // A code works once. When the answer is lost it is asked again under the same key (typed again, too), and the computer says
+  // what it said; an older one says the code is used up.
+  const ask = () => heard(`${baseUrl}/api/pair`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Once-Key": `${(pairing ??= crypto.randomUUID())}-${opts.code}` },
     body: JSON.stringify({ code: opts.code, name: opts.name, platform: opts.platform }),
   });
-  const body = await readBody(res);
+  const { res, body } = await ask().catch(async () => { await sleep(700); return ask(); });
   if (!res.ok) throw new Error(errorMessage(body, res.status));
   const grant = body as PairResult;
   unpaired = false;
@@ -453,8 +456,8 @@ export async function pair(opts: {
 async function refreshMac() {
   if (!session) return;
   try {
-    const res = await fetch(`${session.baseUrl}/api/health`, { headers: { Authorization: `Bearer ${session.token}` } });
-    const mac = ((await res.json()) as { mac?: string | null }).mac;
+    const { body } = await heard(`${session.baseUrl}/api/health`, { headers: { Authorization: `Bearer ${session.token}` } });
+    const mac = (body as { mac?: string | null }).mac;
     if (mac) setConnectionMac(session.deviceId, mac);
   } catch {}
 }
@@ -463,11 +466,11 @@ async function refreshMac() {
  *  computer, forget it here, and go back to the pairing screen. */
 export async function signOutThisBrowser(): Promise<void> {
   if (!session) throw new Error("not connected to a computer");
-  const res = await fetch(`${session.baseUrl}/api/devices/${session.deviceId}`, {
+  const { res, body } = await heard(`${session.baseUrl}/api/devices/${session.deviceId}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${session.token}` },
   });
-  if (!res.ok && res.status !== 401) throw new Error(errorMessage(await readBody(res), res.status));
+  if (!res.ok && res.status !== 401) throw new Error(errorMessage(body, res.status));
   // What was typed here and not sent or saved is as private as the chats.
   clearDrafts();
   clearUnsent();
@@ -479,7 +482,7 @@ export async function signOutThisBrowser(): Promise<void> {
 /** Rename this device on the desktop it is paired with. */
 export async function renameThisDevice(name: string): Promise<void> {
   if (!session) throw new Error("not connected to a computer");
-  const res = await fetch(`${session.baseUrl}/api/devices/${session.deviceId}`, {
+  const { res, body } = await heard(`${session.baseUrl}/api/devices/${session.deviceId}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${session.token}`,
@@ -487,7 +490,7 @@ export async function renameThisDevice(name: string): Promise<void> {
     },
     body: JSON.stringify({ name }),
   });
-  if (!res.ok) throw new Error(errorMessage(await readBody(res), res.status));
+  if (!res.ok) throw new Error(errorMessage(body, res.status));
   setConnectionName(session.deviceId, name);
   session = fromSaved();
 }
@@ -544,6 +547,11 @@ function keepAnswer(url: string, tag: string | null, text: string) {
 /** Lets go of the answers about these chats: they are under a lock. */
 export function forgetAnswers(gone: (chatId: string) => boolean) {
   for (const u of [...answers.keys()]) { const id = /\/api\/chats\/([^/?]+)/.exec(u)?.[1]; if (id && gone(decodeURIComponent(id))) answers.delete(u); }
+}
+
+function forgetAll() {
+  ahead.clear();
+  answers.clear();
 }
 
 /** This window, as [`tellOthers`] signs with. */
@@ -678,10 +686,23 @@ export async function invokeJson<T>(command: string, raw: string, path: Record<s
   const binding = ROUTE_MAP[command];
   if (!binding) throw new Error(`That can't be used from here. Use it on the computer (${command}).`);
   const { method, url } = buildRequest(binding, command, path, session.baseUrl);
-  const res = await fetch(url, { method, headers: { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json" }, body: json });
+  const res = await fetch(url, { method, headers: { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json", "X-Once-Key": crypto.randomUUID() }, body: json });
   const parsed = await readBody(res);
   if (!res.ok) throw new Error(errorMessage(parsed, res.status));
   return unwrapValue(binding, parsed) as T;
+}
+
+/** One short question and its answer. An address nobody is at says nothing for over a minute: it is given up sooner, in the words of a dead network. */
+async function heard(url: string, init: RequestInit = {}): Promise<{ res: Response; body: unknown }> {
+  const controller = new AbortController(), deadline = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    return { res, body: await readBody(res) };
+  } catch (e) {
+    throw controller.signal.aborted ? new TypeError("Failed to fetch") : e;
+  } finally {
+    clearTimeout(deadline);
+  }
 }
 
 async function readBody(res: Response): Promise<unknown> {
@@ -838,6 +859,7 @@ async function runEventStream() {
           unpaired = true;
         }
         session = null;
+        forgetAll();
         streamStarted = false;
         // Said after the session is gone, so the screen re-reads it and pairs again.
         announceConnection();

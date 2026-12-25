@@ -2,7 +2,7 @@
 // undo takes back only your own edit, and two editors saving at once both keep their work.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { indexOfItem, LiveSync, isStale, isUnreachable, merge3, mergeKnown, named, mergePages, mergePlain, mergeStep, oneOfEach, withIds } from "../src/lib/boardLive.ts";
+import { indexOfItem, landed, LiveSync, isStale, isUnreachable, merge3, mergeKnown, named, mergePages, mergePlain, mergeStep, oneOfEach, withIds } from "../src/lib/boardLive.ts";
 import { relink } from "../src/lib/board.ts";
 
 const note = (u, s, x = 0) => ({ t: "note", u, x, y: 0, w: 100, h: 80, s, bg: "#ff0" });
@@ -220,6 +220,33 @@ test("a save that timed out but landed on the host leaves nothing waiting: the o
   await wait(120);
   assert.equal(ed.sync.offline, false);
   assert.equal(server.rev, 2, "nothing sent twice");
+});
+
+// The answer to a save was lost, not the save, and the board was worked on before it was read again.
+test("a save that landed unheard, on a shared board: what was moved, rubbed out or put back since stays so", async () => {
+  const server = { items: [note("a", "A"), note("b", "B")], pages: [], rev: 1 };
+  const ed = offlineEditor(server);
+  ed.items = [note("a", "A2"), server.items[1], note("m", "new"), ink("q", 1)];
+  ed.sync.save();
+  await wait(5);
+  Object.assign(server, { items: JSON.parse(JSON.stringify(ed.items)), rev: 2 });
+  ed.items = [note("a", "A"), ed.items[1], note("m", "new, and more")]; // a as it was, m written on, q rubbed out
+  ed.up = true;
+  await wait(120);
+  assert.deepEqual(server.items.map((i) => i.s ?? i.u), ["A", "B", "new, and more"]);
+  assert.deepEqual(ed.items.map((i) => i.s ?? i.u), ["A", "B", "new, and more"]);
+});
+
+test("a save that landed unheard, on a board of one's own: nothing is there twice and nothing rubbed out comes back", () => {
+  const n = (s, x = 0) => ({ t: "note", x, y: 0, w: 9, h: 9, s, bg: "#fff" }), read = (l) => JSON.parse(JSON.stringify(l));
+  const [a, b, twin] = [n("a"), n("b"), n("twin")], base = [a, b, twin];
+  const sent = [n("a", 5), b, twin, { ...twin }, n("new"), n("gone")];
+  const now = [n("a", 9), b, twin, sent[3], n("new", 7)];
+  const by = (l) => l.map((i) => `${i.s} ${i.x}`).sort();
+  const agent = n("agent"), theirs = [...read(sent), agent]; // an agent wrote after it
+  assert.deepEqual(by(mergeKnown(landed(base, sent, theirs), now, theirs)), by([...now, agent]));
+  // One that never arrived changes nothing: not a twin of mine taken for theirs, nor what another took away.
+  for (const theirs of [read(base), read([a, twin, agent])]) assert.equal(landed(base, sent, theirs), base);
 });
 
 test("a board that is not shared: what an agent and the user did at the same time both stay", () => {

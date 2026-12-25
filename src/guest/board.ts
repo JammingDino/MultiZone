@@ -11,9 +11,11 @@ import { onImageLoaded, paintItem, paintPaper } from "@/components/Board/paint";
 import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/livePaint";
 import type { BoardCursor, BoardItem, BoardPaper } from "@/lib/types";
 import { plainError } from "@/lib/errors";
+import { uuid } from "@/lib/plainHttp";
 import { emptyAsk, onStream, reread, stripThink, type HostAsk } from "@/lib/hostAsk";
 import type { GuestCards } from "./cards";
 import { beOn, CHATS, codeIn, draftOf, forgetChat, fromBoard, joinedChats, keepChat, keepDraft, leaveBoard, linkCode } from "./chats";
+import { askOnce } from "./once";
 import { BOARD_KEY as KEY, keepWho, recall, recallHere, remember, rememberHere, who } from "./who";
 
 // For a dev page served by Vite: ?api=http://127.0.0.1:port. Served by the app, the API is this page's own origin.
@@ -59,7 +61,9 @@ const AWAY = "Couldn't reach the host just now. Try again in a moment.";
 const LOST = "Can't reach the host just now. This page keeps trying.";
 
 async function call(method: string, path: string, body?: unknown, chats?: string) {
-  const r = await fetch(API + path, { method, headers: { ...(body instanceof Blob ? {} : { "Content-Type": "application/json" }), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(chats ? { "X-Guest-Chats": chats } : {}) }, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body) }).catch(() => { throw new Error(AWAY); });
+  const headers = { ...(body instanceof Blob ? {} : { "Content-Type": "application/json" }), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(chats ? { "X-Guest-Chats": chats } : {}) };
+  const once = method === "POST" && (path === "/api/guest/join" || path === "/api/guest/messages");
+  const r = await (once ? askOnce(API + path, { method, headers, body: JSON.stringify(body) }) : fetch(API + path, { method, headers, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body) })).catch(() => { throw new Error(AWAY); });
   const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
   if (r.status === 401) { ended(); throw new Error("ended"); }
   if (r.status === 423 && es) { es.close(); location.reload(); } // locked while this page was away: what it shows goes, and the invite is kept
@@ -403,7 +407,8 @@ function onDouble(e: MouseEvent) {
 
 /** One picture to the board (size-capped there); the host and everyone else get it through the board's stream. */
 async function upload(blob: Blob, x: number, y: number, w: number, h: number) {
-  const q = new URLSearchParams({ x: String(x), y: String(y), w: String(w), h: String(h) });
+  // Its own `u`: sent again by the browser, it is the picture that is there already.
+  const q = new URLSearchParams({ x: String(x), y: String(y), w: String(w), h: String(h), u: uuid().replace(/-/g, "").slice(0, 12) });
   const pg = pageId();
   if (pg) q.set("pg", pg);
   await call("POST", `/api/guest/board/image?${q}`, blob);

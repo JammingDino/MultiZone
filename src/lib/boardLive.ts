@@ -141,6 +141,37 @@ export function mergeKnown(base: BoardItem[], mine: BoardItem[], theirs: BoardIt
   return out;
 }
 
+/** `a` without what is in `b` (twins are counted). */
+const without = (a: BoardItem[], b: BoardItem[]) => { const m = tally(b.map(keyOf)); return a.filter((it) => !take(m, keyOf(it))); };
+
+/**
+ * `base` with what `theirs` shows was done of `tried`, a save of mine no answer came to. Merged from the board before it, an
+ * item moved again since it went would be there twice, and one rubbed out since would come back.
+ */
+export function landed(base: BoardItem[], tried: BoardItem[], theirs: BoardItem[]): BoardItem[] {
+  const came = tally(without(theirs, base).map(keyOf)), went = tally(without(base, theirs).map(keyOf));
+  const added = without(tried, base), gone = without(base, tried);
+  const not = new Set(added.filter((it) => !take(came, keyOf(it)))), still = gone.filter((it) => !take(went, keyOf(it)));
+  if (added.length === not.size && gone.length === still.length) return base; // it never arrived
+  return [...tried.filter((it) => !not.has(it)), ...still];
+}
+
+/** A board's saves no answer came to yet, for `landed`. */
+export class Unheard {
+  private sent: { items: BoardItem[]; pages: BoardPage[] }[] = [];
+  add(items: BoardItem[], pages: BoardPage[]) {
+    if (this.sent.length && sameList(items, this.sent.at(-1)!.items) && this.sent.at(-1)!.pages === pages) return;
+    this.sent.push({ items, pages });
+    if (this.sent.length > 100) this.sent.splice(1, 1); // shortcut: the first and the last 99 while a computer is away; keep all if one in between is ever the one that landed
+  }
+  clear() { this.sent = []; }
+  /** `was` (the board as last agreed) as `theirs` shows it became by one of them: they were all made from it, so no more than one landed. */
+  since(was: { items: BoardItem[]; pages: BoardPage[] }, theirs: BoardItem[], pages: BoardPage[]) {
+    for (const s of this.sent) was = { items: landed(was.items, s.items, theirs), pages: same(s.pages, pages) ? s.pages : was.pages };
+    return was;
+  }
+}
+
 /** What the app itself sizes, moves or fills after the step that put it there: automation frames (flow/canvas.tsx), a
  * notebook's card (grown to record in, and what it carries of the write-up), frames
  * that fill themselves (grid.rs), and the lines tied to an automation. The name says which one it is, whatever its size now. */
@@ -288,6 +319,7 @@ export class LiveSync {
   private wantSave = false;
   private wantPull = false;
   private io: LiveIo;
+  private unheard = new Unheard();
   offline = false;
   /** How long to wait before trying the host again while it is unreachable. */
   retryMs = 5000;
@@ -296,10 +328,14 @@ export class LiveSync {
 
   /** A fresh read of the whole board. */
   reset(items: BoardItem[], pages: BoardPage[], rev: number) {
+    if (rev !== this.rev) this.unheard.clear(); // else one of them may land yet
     this.base = items;
     this.basePages = pages;
     this.rev = rev;
   }
+
+  /** What a read of the board is merged from. */
+  since(theirs: BoardItem[], pages: BoardPage[]) { return this.unheard.since({ items: this.base, pages: this.basePages }, theirs, pages); }
 
   save() {
     this.wantSave = true;
@@ -323,7 +359,9 @@ export class LiveSync {
           if (ids !== items) this.io.apply(ids, pages);
           if (sameList(ids, this.base) && same(pages, this.basePages)) { this.back(); continue; }
           try {
+            this.unheard.add(ids, pages);
             this.rev = await this.io.put(ids, pages, this.rev);
+            this.unheard.clear();
             this.base = ids;
             this.basePages = pages;
             this.back();
@@ -369,8 +407,9 @@ export class LiveSync {
     if (t.rev < this.rev) return;
     await this.handsOff();
     const { items, pages } = this.io.local();
-    const merged = merge3(this.base, withIds(items), t.items);
-    const mergedPages = mergePages(this.basePages, pages, t.pages);
+    const was = this.since(t.items, t.pages);
+    const merged = merge3(was.items, withIds(items), t.items);
+    const mergedPages = mergePages(was.pages, pages, t.pages);
     this.reset(t.items, t.pages, t.rev);
     this.io.apply(merged, mergedPages);
     if (!sameList(merged, t.items) || !same(mergedPages, t.pages)) this.wantSave = true;
