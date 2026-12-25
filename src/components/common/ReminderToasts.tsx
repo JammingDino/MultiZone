@@ -34,7 +34,7 @@ export function ReminderToasts() {
   // The card goes once it is saved: one that failed would have been a to-do nobody hears of again.
   const settle = (id: string, patch: Parameters<typeof api.updateReminder>[1], failed: string) => void goneIsDone(api.updateReminder(id, patch)).then(() => drop(id), reportError(failed));
   return (
-    <div className="pointer-events-none fixed bottom-[4.5rem] left-4 narrow:bottom-auto narrow:top-12 z-[60] flex w-[21.25rem] max-w-[calc(100vw-32px)] flex-col gap-2">
+    <div className="pointer-events-none fixed bottom-[4.5rem] left-4 narrow:bottom-auto narrow:top-[max(5.25rem,var(--mz-bars,0px)+3rem)] z-[60] flex w-[21.25rem] max-w-[calc(100vw-32px)] flex-col gap-2">
       {items.map((r) => (
         <div key={r.id} role="alert" aria-label={`Reminder: ${r.title}`} className="pointer-events-auto flex gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-3 text-sm shadow-lg">
           <Bell size={16} className="mt-0.5 shrink-0 text-[var(--color-accent)]" />
@@ -42,12 +42,12 @@ export function ReminderToasts() {
             <p className="font-medium">{r.title}</p>
             {r.body && <p className="text-xs text-[var(--color-text-muted)]">{r.body}</p>}
             <div className="mt-2 flex gap-1.5 text-xs">
-              <button type="button" onClick={() => settle(r.id, { done: true }, "Couldn't mark it done")} className="rounded bg-[var(--color-accent-fill)] px-2 py-0.5 text-[var(--color-on-accent)]">Done</button>
-              <button type="button" onClick={() => settle(r.id, { dueAt: Date.now() + 3_600_000 }, "Couldn't snooze it")} className="rounded border border-[var(--color-border)] px-2 py-0.5">In an hour</button>
-              {r.boardId && <button type="button" onClick={() => { openBoard(r.boardId!, r.notebookId && `nb:${r.notebookId}:`); drop(r.id); }} className="rounded border border-[var(--color-border)] px-2 py-0.5">Open the board</button>}
+              <button type="button" onClick={() => settle(r.id, { done: true }, "Couldn't mark it done")} className="mz-hit rounded bg-[var(--color-accent-fill)] px-2 py-0.5 text-[var(--color-on-accent)]">Done</button>
+              <button type="button" onClick={() => settle(r.id, { dueAt: Date.now() + 3_600_000 }, "Couldn't snooze it")} className="mz-hit rounded border border-[var(--color-border)] px-2 py-0.5">In an hour</button>
+              {r.boardId && <button type="button" onClick={() => { openBoard(r.boardId!, r.notebookId && `nb:${r.notebookId}:`); drop(r.id); }} className="mz-hit rounded border border-[var(--color-border)] px-2 py-0.5">Open the board</button>}
             </div>
           </div>
-          <button type="button" aria-label="Dismiss" onClick={() => drop(r.id)} className="self-start text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><X size={14} /></button>
+          <button type="button" aria-label="Dismiss" onClick={() => drop(r.id)} className="mz-hit self-start text-[var(--color-text-muted)] coarse:-my-1 coarse:-mr-3 coarse:px-3.5 coarse:py-1 hover:text-[var(--color-text)]"><X size={14} /></button>
         </div>
       ))}
     </div>

@@ -14,7 +14,7 @@ export function ErrorToasts({ drawer = false }: { drawer?: boolean }) {
   const items = useReported((s) => s.items), out = useApp((s) => s.sidebarOpen), covered = useReported((s) => s.dialogs > 0), narrow = useIsNarrow();
   if (items.length === 0 || (narrow && out && !covered) !== drawer) return null;
   return (
-    <div className={drawer ? "flex shrink-0 flex-col gap-2 p-2" : "pointer-events-none fixed bottom-32 right-4 narrow:bottom-auto narrow:top-[5.25rem] z-[60] flex w-[22.5rem] max-w-[calc(100vw-32px)] flex-col gap-2"}>
+    <div className={drawer ? "flex shrink-0 flex-col gap-2 p-2" : "pointer-events-none fixed bottom-32 right-4 narrow:bottom-auto narrow:top-[min(max(5.25rem,var(--mz-bars,0px)+3rem),100dvh-9rem)] z-[61] flex w-[22.5rem] max-w-[calc(100vw-32px)] flex-col gap-2"}>
       {items.map((item) => <Toast key={item.id} item={item} />)}
     </div>
   );
@@ -67,7 +67,8 @@ function Toast({ item }: { item: Reported }) {
     >
       <AlertCircle size={15} className="mt-px shrink-0 text-[var(--color-danger-ink)]" />
       <ErrorNote error={item.error} context={item.context} className="min-w-0 flex-1 text-xs text-[var(--color-danger-ink)]" />
-      <button onClick={() => dismiss(item.id)} aria-label="Dismiss" className={`shrink-0 rounded p-0.5 ${CHROME_QUIET}`}>
+      {/* A finger's 44 px lies over the card's own edge, so a one-line notice stays one line tall. */}
+      <button onClick={() => dismiss(item.id)} aria-label="Dismiss" className={`shrink-0 rounded p-0.5 coarse:-my-3.5 coarse:-mr-3 coarse:grid coarse:place-items-center ${CHROME_QUIET}`}>
         <X size={13} />
       </button>
     </div>

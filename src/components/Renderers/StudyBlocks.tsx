@@ -254,19 +254,21 @@ export function Flashcard({
           large ? "min-h-[clamp(16.25rem,58cqh,30rem)] px-8 py-8" /* most of the pane it is in */ : "min-h-[7.5rem] px-4 py-4"
         }`}
       >
-        <span className="absolute right-2 top-1.5 text-2xs text-[var(--color-text-muted)]">
+        <span className={`absolute text-[var(--color-text-muted)] ${large ? "right-4 top-3 text-xs" : "right-2 top-1.5 text-2xs"}`}>
           {flipped ? "Answer" : "Question"}
         </span>
-        {/* The question stays over its answer, so what you are marking yourself on is in sight. */}
-        {flipped && (
-          <div data-card-question className="mb-3 border-b border-[var(--color-border)] pb-3 text-sm text-[var(--color-text-muted)]">
-            <StudyMarkdown source={front} />
+        <div className={large ? "mx-auto max-w-full" : ""}>
+          {/* The question stays over its answer, so what you are marking yourself on is in sight. */}
+          {flipped && (
+            <div data-card-question className="mb-3 border-b border-[var(--color-border)] pb-3 text-sm text-[var(--color-text-muted)]">
+              <StudyMarkdown source={front} />
+            </div>
+          )}
+          <div className={large ? "text-xl" : "text-sm"}>
+            <StudyMarkdown source={flipped ? back : front} fontSize={large ? "1.25rem" : undefined} />
           </div>
-        )}
-        <div className={large ? "text-xl" : "text-sm"}>
-          <StudyMarkdown source={flipped ? back : front} fontSize={large ? "1.25rem" : undefined} />
+          {flipped && <SourceLine source={source} />}
         </div>
-        {flipped && <SourceLine source={source} />}
       </button>
       {flipped && onGrade ? (
         <div className="grid grid-cols-4 gap-1.5">
@@ -284,7 +286,7 @@ export function Flashcard({
           ))}
         </div>
       ) : !flipped ? (
-        <div className="text-center text-2xs text-[var(--color-text-muted)]">
+        <div className={`text-center text-[var(--color-text-muted)] ${large ? "text-xs" : "text-2xs"}`}>
           {/* A touchscreen has no Space key and nothing to click. */}
           <span className="coarse:hidden">{large ? "Click the card or press Space to see the answer" : "Click the card to see the answer"}</span>
           <span className="hidden coarse:inline">Tap the card to see the answer</span>

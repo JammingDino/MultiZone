@@ -284,10 +284,10 @@ button {
   font-family: inherit;
 }
 
+/* The font is the reset's: set here, outside the layers, it beat font-mono, and code was typed in the app's own font. */
 input,
 textarea,
 select {
-  font-family: inherit;
   background: transparent;
   outline: none;
 }
@@ -418,7 +418,7 @@ input[type="color"]:focus-visible,
 }
 /* Placeholder text was the text colour at half strength: under 4.5:1. */
 @layer base {
-  input::placeholder, textarea::placeholder { color: var(--color-text-muted); opacity: 1; }
+  input::placeholder, textarea::placeholder { color: var(--color-text-muted); opacity: 1; font-family: var(--font-family, "Inter", system-ui, sans-serif); } /* a code field's hint is mostly a sentence, and has to fit a phone */
 }
 
 /* Disabled state: dim and remove the pointer affordance. */
@@ -3030,6 +3030,7 @@ html.light [data-board-tab] {
 :where(.mz-fields-zone) .input { padding: 0.5rem 0.625rem; }
 :where(.mz-fields-project) .input { padding: 0.375rem 0.5rem; }
 :where(.mz-fields) .input:focus { border-color: var(--color-accent); }
+:where(.mz-fields) .input[aria-invalid="true"] { border-color: var(--color-danger); }
 :where(.mz-fields-zone, .mz-fields-project) .input:focus { outline: none; }
 /* Find in a chat (MessageThread): every match drawn, and the current one. */
 /* The notice colour, not the accent: a match inside the user's own bubble (accent) still shows. */
@@ -3128,6 +3129,11 @@ nav.mz-strip { scroll-padding-left: 0.5rem; }
 }
 
 nav.mz-fade-end::after { height: 1rem; } @media (max-width: 767px) { nav.mz-fade-end::after { display: none; } } /* there it is a row */
+/* The same at the head of a page scrolled on from its start, over the page's own top padding (--mz-fade-top). */
+.mz-fade-start::before {
+  content: ""; display: block; position: sticky; top: calc(-1 * var(--mz-fade-top)); z-index: 1; height: var(--mz-fade-top); margin-top: calc(-1 * var(--mz-fade-top)); pointer-events: none;
+  background: linear-gradient(var(--mz-fade, var(--color-panel)), transparent);
+}
 .mz-slash { --mz-fade-in: 0.3125rem; } [data-settings-content] { --mz-fade-in: 1.25rem; } .mz-settings-tab [data-settings-content] { --mz-fade-in: 1rem; } /* the scroller's own padding, which would hold the fade off its edge */
 
 /* The command palette on a phone has the whole screen: the keyboard takes its share of the window itself, except on iOS. */

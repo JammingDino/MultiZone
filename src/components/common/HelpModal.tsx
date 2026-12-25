@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronRight, Search } from "lucide-react";
 import { EmptyState } from "./EmptyState";
 import { Modal, ModalTitle } from "./Modal";
-import { HELP_TOPICS, searchHelp } from "@/lib/help";
+import { HELP_TOPICS, helpLine, searchHelp } from "@/lib/help";
 
 /** The in-app help: short topics, searchable, one list on a phone and a list beside the text on a wide window. */
 export function HelpModal({ topic, onClose }: { topic: string | null; onClose: () => void }) {
@@ -11,8 +11,9 @@ export function HelpModal({ topic, onClose }: { topic: string | null; onClose: (
   const shown = searchHelp(query);
   // A topic opened from elsewhere (a Try-it, a "?") can sit below the fold of the list.
   useEffect(() => { if (topic) document.getElementById(`help-${topic}`)?.scrollIntoView({ block: "nearest" }); }, [topic]);
+  // On a phone the sheet keeps its height, or the box you type in would move with every letter.
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Help</ModalTitle>} size="dialog" className="mz-help h-[min(52rem,86vh)] w-[35rem]">
+    <Modal onClose={onClose} header={<ModalTitle>Help</ModalTitle>} size="dialog" className="mz-help h-[min(52rem,86vh)] w-[35rem] narrow:min-h-[92%]">
       <div className="flex min-h-0 flex-1 flex-col">
         <label className="mx-4 mt-3 flex shrink-0 items-center gap-2 rounded-md border border-[var(--color-border)] px-2.5">
           <Search size={14} className="text-[var(--color-text-muted)]" />
@@ -29,16 +30,19 @@ export function HelpModal({ topic, onClose }: { topic: string | null; onClose: (
           {/* One grouped list (polish round 2), not a stack of boxes; the chevron turns as a chat's steps do. */}
           <div data-ring-in="" className={`flex flex-col divide-y divide-[var(--color-border)] overflow-hidden rounded-lg border border-[var(--color-border)] ${shown.length ? "" : "hidden"}`}>
             {shown.map((t) => {
-              const isOpen = query ? open !== t.id : open === t.id; // a search opens them all; a press then folds that one
+              const isOpen = open === t.id || (shown.length === 1 && open === null); // the only match opens itself
               return (
               <section key={t.id} id={`help-${t.id}`}>
                 <button
-                  onClick={() => setOpen(open === t.id ? null : t.id)}
+                  onClick={() => setOpen(isOpen ? "" : t.id)}
                   aria-expanded={isOpen}
-                  className="mz-tap flex w-full items-center justify-between px-3 py-2.5 text-left text-sm font-medium transition-colors hover:bg-[var(--color-panel-hover)]"
+                  className="mz-tap flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm font-medium transition-colors hover:bg-[var(--color-panel-hover)]"
                 >
-                  {t.title}
-                  <ChevronRight size={14} className={`text-[var(--color-text-muted)] transition-transform duration-150 ${isOpen ? "rotate-90" : ""}`} />
+                  <span className="min-w-0">
+                    {t.title}
+                    {query.trim() && !isOpen && <span className="mt-0.5 line-clamp-2 text-[0.8125rem] font-normal text-[var(--color-text-muted)]">{helpLine(t, query).map((s, i) => (i % 2 ? <mark key={i} className="mz-ev-mark">{s}</mark> : s))}</span>}
+                  </span>
+                  <ChevronRight size={14} className={`shrink-0 text-[var(--color-text-muted)] transition-transform duration-150 ${isOpen ? "rotate-90" : ""}`} />
                 </button>
                 {isOpen && (
                   <div className="whitespace-pre-line px-3 pb-3 text-[0.8125rem] leading-relaxed text-[var(--color-text-muted)]">{t.body.split("**").map((part, i) => (i % 2 ? <b key={i} className="font-medium text-[var(--color-text)]">{part}</b> : part))}</div>

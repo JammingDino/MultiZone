@@ -1,4 +1,5 @@
 import { typeahead, wrapTab } from "@/lib/keyboard";
+import { useDropOpeningPress } from "@/components/common/Popover";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { ChevronRight, Ellipsis } from "lucide-react";
@@ -30,6 +31,7 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
   const [path, setPath] = useState<{ sub: string; label: string }[]>([]), sub = path[path.length - 1]?.sub ?? null; // the sub-menus open, one in another
   const back = () => setPath((p) => p.slice(0, -1));
   const [at, setAt] = useState({ left: x, top: y });
+  const dropIfOpening = useDropOpeningPress(path); // kept inside the board, the menu or a sub-menu can come up under the finger
   const ring = !!model.ring && !sub, R = big ? RING_BIG : RING;
   // The ring's middle opens More…; it wakes a moment after the press that opened the ring lets go, so neither a hand held still nor
   // the click that letting go in place sends lands on it.
@@ -87,7 +89,7 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
     ));
     return (
       <div ref={ref} role="menu" aria-label="Board menu" data-board-menu data-ring style={{ left: at.left, top: at.top, width: R.d, height: R.d }}
-        onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()} tabIndex={-1} onKeyDown={keys}
+        onPointerDown={(e) => e.stopPropagation()} onClickCapture={dropIfOpening} onContextMenu={(e) => e.preventDefault()} tabIndex={-1} onKeyDown={keys}
         className="mz-ink mz-ink-pop pointer-events-auto absolute z-40 select-none rounded-full bg-[var(--color-panel)] text-xs outline-none">
         <span aria-hidden className="pointer-events-none absolute rounded-full shadow-[0_0_0_1px_var(--color-border)]" style={{ inset: R.d / 2 - R.line }} />
         <span aria-hidden className="pointer-events-none absolute rounded-full bg-[color-mix(in_srgb,var(--color-text)_5%,transparent)]" style={{ inset: R.d / 2 - R.hub - 4 }} />
@@ -108,7 +110,7 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
   }
   return (
     <div ref={ref} role="menu" aria-label="Board menu" data-board-menu style={{ left: at.left, top: at.top, maxHeight: "calc(100% - 8px)" }}
-      onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => e.stopPropagation()} onClickCapture={dropIfOpening} onContextMenu={(e) => e.preventDefault()}
       tabIndex={-1}
       onKeyDown={keys}
       className={`mz-ink mz-ink-pop pointer-events-auto absolute z-40 flex select-none ${big ? "w-[288px] [&_button]:min-h-11" : "w-[248px]"} outline-none max-w-[calc(100%-8px)] flex-col gap-1 overflow-y-auto rounded-2xl bg-[var(--color-panel)] p-1.5 text-xs`}>

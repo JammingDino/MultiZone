@@ -759,8 +759,9 @@ export function ReviewSession({
             style={{ width: `${pct}%` }}
           />
         </div>
-        <button type="button" onClick={onDone} className="text-2xs hover:text-[var(--color-text)]">
+        <button type="button" onClick={onDone} className={`${large ? "text-xs" : "text-2xs"} hover:text-[var(--color-text)]`}>
           {card ? "Stop" : "Back"}
+          {large && card && <span className="ml-1.5 text-2xs coarse:hidden">Esc</span>}
         </button>
       </div>
       {card ? (
@@ -775,9 +776,10 @@ export function ReviewSession({
             busy={busy}
             large={large}
           />
-          <div className="text-center text-2xs text-[var(--color-text-muted)] coarse:hidden">
+          {/* At full size each button names its own key. */}
+          {!large && <div className="text-center text-2xs text-[var(--color-text-muted)] coarse:hidden">
             Space flips · 1 Again · 2 Hard · 3 Good · 4 Easy · Esc stops
-          </div>
+          </div>}
         </>
       ) : (
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 text-center">

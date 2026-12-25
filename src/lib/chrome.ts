@@ -59,7 +59,7 @@ export const CHROME_OUTLINED = `${TAP} border border-[var(--color-border)] text-
  * Layout is the caller's: these buttons are legitimately different sizes.
  */
 export const PRIMARY_ACTION =
-  "coarse:min-h-11 coarse:min-w-11 bg-[var(--color-accent-fill)] text-[var(--color-on-accent)] transition hover:bg-[var(--color-accent-fill-hover)] disabled:cursor-not-allowed disabled:opacity-50";
+  "coarse:min-h-11 coarse:min-w-11 coarse:[&>svg:only-child]:mx-auto bg-[var(--color-accent-fill)] text-[var(--color-on-accent)] transition hover:bg-[var(--color-accent-fill-hover)] disabled:cursor-not-allowed disabled:opacity-50";
 
 /**
  * A control that is currently on or open. Same accent as the hover state, held

@@ -186,7 +186,7 @@ export function PromptSections({
           <ChevronRight size={12} className={`transition-transform ${listOpen ? "rotate-90" : ""}`} />
           Request size
         </button>
-        <span className="font-mono text-[var(--color-text-muted)]">
+        <span className="tabular-nums text-[var(--color-text-muted)]">
           {now ? `${formatTokens(now.totalTokens)} tokens · ${formatTokens(now.systemTokens)} prompt + ${formatTokens(now.toolsTokens)} tools` : "…"}
         </span>
         <button
@@ -197,7 +197,7 @@ export function PromptSections({
         >
           {lean ? "Lean ✓" : "Lean"}
           {now && other && (
-            <span className="ml-1 font-mono text-2xs text-[var(--color-text-muted)]">
+            <span className="ml-1 text-2xs tabular-nums text-[var(--color-text-muted)]">
               {lean
                 ? `${formatTokens(other.totalTokens)} → ${formatTokens(now.totalTokens)}`
                 : `${formatTokens(now.totalTokens)} → ${formatTokens(other.totalTokens)}`}

@@ -17,3 +17,10 @@ export function searchHelp(query: string, topics: HelpTopic[] = HELP_TOPICS): He
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return topics.filter((t) => words.every((w) => `${t.title} ${t.body}`.toLowerCase().includes(w)));
 }
+
+/** `topic` from the sentence that says most of `query` on, cut at the words looked for: every second piece is one of them. */
+export function helpLine(topic: HelpTopic, query: string): string[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean), held = (s: string) => words.filter((w) => s.toLowerCase().includes(w)).length;
+  const said = topic.body.replace(/\*\*/g, "").split(/(?<=[.!?])\s+/), at = said.reduce((a, s, i) => (held(s) > held(said[a]) ? i : a), 0);
+  return said.slice(at).join(" ").split(new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi"));
+}

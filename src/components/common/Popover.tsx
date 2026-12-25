@@ -143,6 +143,15 @@ export function openedByIt(click: { clientX: number; clientY: number; detail: nu
   return click.detail > 0 && now - Math.max(openedAt, from.up) < AGAIN_MS && Math.hypot(click.clientX - from.x, click.clientY - from.y) < AGAIN_PX;
 }
 
+/** A menu's `onClickCapture`: the press that opened it, or that brought up the lines it now `shows`, chooses nothing. */
+export function useDropOpeningPress(shows: unknown) {
+  const opening = useRef({ from: press, at: 0 });
+  useLayoutEffect(() => { opening.current = { from: press, at: performance.now() }; }, [shows]);
+  return (e: MouseEvent) => {
+    if (openedByIt(e, opening.current.from, opening.current.at, performance.now())) { e.preventDefault(); e.stopPropagation(); }
+  };
+}
+
 interface PopoverProps {
   open: boolean;
   onClose: () => void;
@@ -197,10 +206,7 @@ export function Popover({
 }: PopoverProps) {
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<PlacementResult | null>(null);
-  const opening = useRef({ from: press, at: 0 });
-  const dropIfOpening = (e: MouseEvent) => {
-    if (openedByIt(e, opening.current.from, opening.current.at, performance.now())) { e.preventDefault(); e.stopPropagation(); }
-  };
+  const dropIfOpening = useDropOpeningPress(open);
 
   useDismissOnEscape(open, onClose);
 
@@ -231,8 +237,6 @@ export function Popover({
         : next,
     );
   }, [anchorRect, anchorRef, side, align, matchAnchorWidth]);
-
-  useLayoutEffect(() => { if (open) opening.current = { from: press, at: performance.now() }; }, [open]);
 
   useLayoutEffect(() => {
     if (!open) {

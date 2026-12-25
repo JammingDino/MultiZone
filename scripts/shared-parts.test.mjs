@@ -21,5 +21,7 @@ test("the right-click menu says when the clipboard refused", () => {
 });
 
 test("Help: a heading folds its topic while searching too", () => {
-  assert.match(read("HelpModal.tsx"), /const isOpen = query \? open !== t\.id : open === t\.id/);
+  // "" is "folded by hand": the only match, which opens itself, stays folded too.
+  assert.match(read("HelpModal.tsx"), /const isOpen = open === t\.id \|\| \(shown\.length === 1 && open === null\)/);
+  assert.match(read("HelpModal.tsx"), /setOpen\(isOpen \? "" : t\.id\)/);
 });
