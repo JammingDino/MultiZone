@@ -834,7 +834,6 @@ input[type="color"]:hover { border-color: var(--color-accent); }
   background: var(--color-panel);
   font-weight: 600;
 }
-@media (pointer: coarse) { .mz-datatable th { padding-block: 0; } } /* its sort button is the height */
 
 .markdown :not(pre) > code {
   background: var(--color-panel);

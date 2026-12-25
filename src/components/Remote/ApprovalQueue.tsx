@@ -171,9 +171,8 @@ export function ApprovalQueue() {
             >
               <div className="min-w-[14rem] flex-1">
                 <div className={`text-[13px] font-semibold ${wantsTo(item.tool, item.arguments) ? "[overflow-wrap:anywhere]" : "truncate"}`}>{callName(item)}{wantsTo(item.tool, item.arguments) ? "" : where(item)}</div>
-                {wantsTo(item.tool, item.arguments) && <div className="text-xs text-[var(--color-text-muted)]">Asked{where(item) || " in this chat"}{item.expiresInSecs !== null && <span className="whitespace-nowrap"> · {formatRemaining(item.expiresInSecs)}</span>}</div>}
+                <div className="text-xs text-[var(--color-text-muted)]">{[wantsTo(item.tool, item.arguments) && `Asked${where(item) || " in this chat"}`, item.expiresInSecs !== null && formatRemaining(item.expiresInSecs)].filter(Boolean).join(" · ")}</div>
                 <Asked item={item} />
-                {!wantsTo(item.tool, item.arguments) && <div className="mt-1 whitespace-nowrap text-xs text-[var(--color-text-muted)]">{formatRemaining(item.expiresInSecs)}</div>}
               </div>
               <Answer item={item} busy={answering === item.key} onAnswer={answer} />
             </div>
@@ -240,7 +239,7 @@ function Asked({ item }: { item: PendingApproval }) {
     <>
       {said && <div data-testid="approval-reason" className="mt-0.5 text-[0.8125rem] [overflow-wrap:anywhere]">{said}</div>}
       <ToolChanged tool={item.tool} />
-      {does ? <div className="mt-1"><PlainWords words={does} call={call} className="max-h-24" /></div> : <div className="mt-1"><WholeText testid="approval-call" text={call} className="max-h-24 text-xs" /></div>}
+      {does ? <div className="mt-1 text-[0.8125rem] leading-normal"><PlainWords words={does} call={call} className="max-h-24" /></div> : <div className="mt-1"><WholeText testid="approval-call" text={call} className="max-h-24 text-xs" /></div>}
       {extra && <div className="mt-1 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]"><ScrollBox testid="approval-extra" className="max-h-9">The agent also wrote: {extra}</ScrollBox></div>}
     </>
   );
