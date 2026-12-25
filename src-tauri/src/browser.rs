@@ -2976,25 +2976,49 @@ mod tests {
         assert!(wipe_kept("t-zone-two").await);
     }
 
-    #[tokio::test]
-    async fn a_page_stuck_in_a_loop_is_said_soon_and_another_can_be_opened() {
-        if test_browser().is_none() { return eprintln!("skipped: no Playwright Chromium here"); }
-        let (db, page) = on("t-hang", "/smooth").await;
-        run_js("t-hang", "setTimeout(() => { while (true); }, 50); 1").await;
+    // Three tests, not one: each waits out the real limits, so side by side they take as long as the longest.
+    /// A tab on /smooth whose script has stopped answering.
+    async fn hung(chat: &'static str) -> (SqlitePool, String) {
+        let (db, page) = on(chat, "/smooth").await;
+        run_js(chat, "setTimeout(() => { while (true); }, 50); 1").await;
         tokio::time::sleep(Duration::from_millis(300)).await;
+        (db, page)
+    }
+
+    #[tokio::test]
+    async fn a_page_stuck_in_a_loop_is_said_soon() {
+        if test_browser().is_none() { return eprintln!("skipped: no Playwright Chromium here"); }
+        let (db, _) = hung("t-hang").await;
         let at = Instant::now();
         for (tool, args) in [("browser_look", json!({})), ("browser_click", json!({ "x": 5, "y": 5 }))] {
             assert_eq!(step(&db, "t-hang", tool, args).await.unwrap_err(), STUCK);
         }
-        assert!(view("t-hang", true).await.url.ends_with("/smooth"));
-        let r = step(&db, "t-hang", "browser_open", json!({ "url": page })).await.unwrap();
-        assert_eq!(r["url"], json!(page));
-        assert!(step(&db, "t-hang", "browser_tabs", json!({})).await.unwrap()["tabs"].as_array().unwrap().len() == 1);
-        // And one that stops as it opens.
-        let r = step(&db, "t-hang", "browser_open", json!({ "url": page.replace("/smooth", "/loop") })).await.unwrap();
-        assert_eq!(r["note"], json!(STUCK));
-        assert!(at.elapsed() < Duration::from_secs(80), "{:?}", at.elapsed());
+        assert!(at.elapsed() < Duration::from_secs(32), "{:?}", at.elapsed());
         close("t-hang").await;
+    }
+
+    #[tokio::test]
+    async fn another_page_can_be_opened_from_a_stuck_one() {
+        if test_browser().is_none() { return eprintln!("skipped: no Playwright Chromium here"); }
+        let (db, page) = hung("t-hang-open").await;
+        let at = Instant::now();
+        assert!(view("t-hang-open", true).await.url.ends_with("/smooth"));
+        let r = step(&db, "t-hang-open", "browser_open", json!({ "url": page })).await.unwrap();
+        assert_eq!(r["url"], json!(page));
+        assert!(step(&db, "t-hang-open", "browser_tabs", json!({})).await.unwrap()["tabs"].as_array().unwrap().len() == 1);
+        assert!(at.elapsed() < Duration::from_secs(18), "{:?}", at.elapsed());
+        close("t-hang-open").await;
+    }
+
+    #[tokio::test]
+    async fn a_page_that_stops_as_it_opens_is_said_soon() {
+        if test_browser().is_none() { return eprintln!("skipped: no Playwright Chromium here"); }
+        let (db, page) = on("t-hang-load", "/smooth").await;
+        let at = Instant::now();
+        let r = step(&db, "t-hang-load", "browser_open", json!({ "url": page.replace("/smooth", "/loop") })).await.unwrap();
+        assert_eq!(r["note"], json!(STUCK));
+        assert!(at.elapsed() < Duration::from_secs(30), "{:?}", at.elapsed());
+        close("t-hang-load").await;
     }
 
     #[tokio::test]
