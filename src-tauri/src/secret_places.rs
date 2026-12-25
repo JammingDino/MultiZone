@@ -112,7 +112,12 @@ pub fn home() -> PathBuf {
     #[cfg(test)]
     return test_home();
     #[cfg(not(test))]
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/empty"))
+    own_home(|v| std::env::var_os(v)).unwrap_or_else(|| PathBuf::from("/var/empty"))
+}
+
+/// Windows' own name for it first: HOME is set there only by the user or a program, and can be another folder.
+pub(crate) fn own_home(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    ["USERPROFILE", "HOME"].iter().find_map(|v| var(v).filter(|h| !h.is_empty())).map(PathBuf::from)
 }
 
 /// Shutting one of these would shut far more than a secret: a file linked to `/dev/null`, a folder linked to the home folder.
@@ -125,6 +130,10 @@ pub fn places(home: &Path) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = PLACES.iter().map(|p| home.join(p)).collect();
     if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         all.extend(PLACES.iter().filter_map(|p| p.strip_prefix(".config/")).map(|p| Path::new(&x).join(p)));
+    }
+    // Git and what comes with it go by HOME.
+    if let Some(h) = std::env::var_os("HOME").map(PathBuf::from).filter(|h| cfg!(windows) && h.is_absolute() && h != home) {
+        all.extend(PLACES.iter().map(|p| h.join(p)));
     }
     if cfg!(any(windows, test)) {
         // In tests, only the made-up home's own.
@@ -420,6 +429,14 @@ mod tests {
         let home = crate::grants::strip_verbatim(&t.path().canonicalize().unwrap()).join("me");
         fill(&home);
         (t, home)
+    }
+
+    #[test]
+    fn the_home_folder_on_windows_is_windows_own_name_for_it() {
+        let home = |set: &'static [(&str, &str)]| own_home(|v| set.iter().find(|(k, _)| *k == v).map(|(_, p)| p.into()));
+        assert_eq!(home(&[("HOME", "H:/"), ("USERPROFILE", "C:/Users/me")]), Some("C:/Users/me".into()));
+        assert_eq!(home(&[("HOME", "/Users/me"), ("USERPROFILE", "")]), Some("/Users/me".into()));
+        assert_eq!(home(&[]), None);
     }
 
     #[test]

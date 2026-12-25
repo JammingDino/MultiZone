@@ -206,6 +206,36 @@ pub async fn needs(tool: &str, args: &Value, zone_config: &Value, project_dir: O
     out
 }
 
+/// The answer to a call that names a path on another computer when no folder of this chat is there. Asked before anything looks at
+/// the path, by its name alone.
+pub async fn elsewhere(tool: &str, args: &Value, zone_config: &Value, project_dir: Option<&str>, db: &SqlitePool) -> Option<String> {
+    let home = secret_places::home();
+    let paths: Vec<PathBuf> = if matches!(tool, "app_read" | "app_control") {
+        let (segs, said) = words(args);
+        let had = stored(&segs.iter().map(String::as_str).collect::<Vec<_>>(), &args["body"], db).await;
+        said.into_iter().filter(|(k, s)| !WORDS.contains(&k.as_str()) && !had.contains(s)).filter_map(|(_, s)| as_path(&s, &home)).collect()
+    } else if crate::mcp::is_mcp_tool(tool) {
+        return None;
+    } else {
+        let more = ["cwd", "url"].iter().filter_map(|k| args[*k].as_str()).chain(args["files"].as_array().into_iter().flatten().filter_map(Value::as_str));
+        call_paths(&args.to_string()).into_iter().chain(more.map(String::from)).map(|p| crate::own_data::file_url(&p).unwrap_or_else(|| p.trim().into())).collect()
+    };
+    let given = filesystem::given_roots(zone_config, project_dir);
+    let p = paths.iter().find(|p| crate::own_data::away(p, &given))?;
+    Some(json!({ "error": format!(
+        "{} is on another computer, and none of this chat's folders is there. Nothing ran. If the work needs it, ask the user to add that folder to this chat (Add folder)", p.display()
+    ), "error_kind": "denied", "blocked_path": p }).to_string())
+}
+
+/// What an `app_read` or `app_control` call says: the parts of its route, and every string in its query and body with its field.
+fn words(args: &Value) -> (Vec<String>, Vec<(String, String)>) {
+    let url = reqwest::Url::parse(&format!("http://app{}", app_control::normalize(args["path"].as_str().unwrap_or("")))).ok();
+    let segs = url.iter().flat_map(|u| u.path_segments()).flatten().filter(|s| !s.is_empty()).map(crate::tools::web_util::percent_decode).collect();
+    let mut said: Vec<(String, String)> = url.iter().flat_map(|u| u.query_pairs()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+    strings("", &args["body"], &mut said);
+    (segs, said)
+}
+
 /// The file tools. Names stay visible, so listing a folder and finding files by name need nothing.
 fn file_needs(tool: &str, args: &Value, zone_config: &Value, project_dir: Option<&str>) -> Vec<Need> {
     let edits = category_for(tool) == Category::Edit;
@@ -234,16 +264,13 @@ fn file_needs(tool: &str, args: &Value, zone_config: &Value, project_dir: Option
 /// call's own words, so a route added later is held too.
 async fn app_needs(reads: bool, args: &Value, zone_config: &Value, project_dir: Option<&str>, db: &SqlitePool) -> Vec<Need> {
     let method = args["method"].as_str().unwrap_or("GET").trim().to_uppercase();
-    let url = reqwest::Url::parse(&format!("http://app{}", app_control::normalize(args["path"].as_str().unwrap_or("")))).ok();
-    let segs: Vec<String> = url.iter().flat_map(|u| u.path_segments()).flatten().filter(|s| !s.is_empty()).map(crate::tools::web_util::percent_decode).collect();
+    let (segs, said) = words(args);
     let segs: Vec<&str> = segs.iter().map(String::as_str).collect();
     // Taking a folder back is not reaching it (`remove` means that on this one route and nothing on any other), and names are no secret.
     let back = matches!(segs[..], ["api", "zones", _, "sandbox-allow"]) && args["body"]["remove"] == true;
     if !reads && (method == "DELETE" || back) || reads && matches!(segs[..], ["api", "fs", "list" | "stat" | "context"]) {
         return vec![];
     }
-    let mut said: Vec<(String, String)> = url.iter().flat_map(|u| u.query_pairs()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
-    strings("", &args["body"], &mut said);
     let home = secret_places::home();
     let mut said: Vec<(String, String, PathBuf)> = said.into_iter().filter_map(|(k, s)| { let p = as_path(&s, &home).filter(|_| !only_a_mark(&k, &s))?; Some((k, s, p)) }).collect();
     if said.is_empty() {
@@ -299,9 +326,11 @@ fn as_path(s: &str, home: &Path) -> Option<PathBuf> {
         .or_else(|| t.contains(['/', '\\']).then(|| t.into()))
 }
 
+/// Fields that hold words, not a path.
+const WORDS: &[&str] = &["text", "content", "message", "title", "name", "description", "prompt", "template", "note", "query", "label", "separator", "instructions"];
+
 /// A lone `/` or `~` in a field that holds words: a separator or a note. In any other field it is the disk or the home folder.
 fn only_a_mark(field: &str, s: &str) -> bool {
-    const WORDS: &[&str] = &["text", "content", "message", "title", "name", "description", "prompt", "template", "note", "query", "label", "separator", "instructions"];
     matches!(s.trim(), "/" | "~" | "~/") && WORDS.contains(&field)
 }
 
@@ -437,6 +466,23 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_path_on_another_computer_is_refused_by_name_on_windows_only() {
+        let (db, none) = (db().await, json!({}));
+        let on = |tool: &'static str, args: Value| { let (db, none) = (db.clone(), none.clone()); async move { elsewhere(tool, &args, &none, None, &db).await.is_some() } };
+        let nas = r"\\nas\docs\a.md";
+        for (tool, args) in [
+            ("read", json!({ "path": nas })), ("glob", json!({ "path": "//nas/docs", "pattern": "*" })), ("present_file", json!({ "path": nas })), ("edit", json!({ "edits": [{ "path": nas }] })),
+            ("copy_file", json!({ "from": "a.md", "to": nas })), ("terminal_start", json!({ "cwd": nas })), ("browser_upload", json!({ "files": [nas] })), ("browser_open", json!({ "url": "file://nas/docs/a.html" })),
+            ("app_read", json!({ "path": "/api/fs/stat?path=%5C%5Cnas%5Cdocs" })), ("app_control", json!({ "method": "POST", "path": "/api/projects", "body": { "directory": nas } })),
+        ] {
+            assert_eq!(on(tool, args.clone()).await, cfg!(windows), "{tool} {args}");
+        }
+        for (tool, args) in [("read", json!({ "path": "docs/a.md" })), ("app_control", json!({ "method": "POST", "path": "/api/x", "body": { "text": nas } })), ("browser_open", json!({ "url": "https://nas/docs" })), ("mcp__a__b", json!({ "path": nas }))] {
+            assert!(!on(tool, args.clone()).await, "{tool} {args}");
+        }
+    }
+
     /// Both askers need a running chat, so that they ask at all is read from the source (docs/SANDBOX.md has the live run).
     #[test]
     fn the_turn_and_the_dispatch_both_ask_before_a_tool_runs() {
@@ -444,8 +490,11 @@ mod tests {
         let at = dispatch.find("pub async fn dispatch(").unwrap();
         let (asks, runs) = (dispatch[at..].find("crate::key_guard::needs(name, &args, zone_config, project_dir, db)").unwrap(), dispatch[at..].find("dispatch_inner(").unwrap());
         assert!(asks < runs && dispatch[at + asks..at + asks + 300].contains("return Ok(crate::key_guard::refusal("));
+        assert!(dispatch[at..].find("crate::key_guard::elsewhere(").unwrap() < asks);
         let turn = include_str!("commands/messages/mod.rs");
         let (asks, runs) = (turn.find("crate::key_guard::needs(&tc.function.name, ").unwrap(), turn.find("tools::dispatch(\n").unwrap());
+        let named = turn.find("crate::key_guard::elsewhere(").unwrap();
+        assert!(named < turn.find("app_control::foreseen(").unwrap() && named < turn.find("policy.decide(").unwrap() && named < asks);
         assert!(asks < runs && turn[asks..runs].contains("crate::approvals::Decision::Deny { reason: crate::key_guard::refusal(") && turn[asks..runs].contains("_ => crate::approvals::Decision::Ask,"));
     }
 

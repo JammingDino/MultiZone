@@ -150,6 +150,9 @@ pub fn linked_file(token: &str, rel: &str) -> Option<PathBuf> {
         .iter()
         .find(|(t, _, _)| t == token)
         .map(|(_, p, r)| (p.clone(), r.clone()))?;
+    if crate::own_data::away(Path::new(rel), std::slice::from_ref(&root)) {
+        return None;
+    }
     let target = root.join(rel).canonicalize().ok()?;
     let inside = target.strip_prefix(&root).ok()?;
     let ok = target == page || !inside.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
