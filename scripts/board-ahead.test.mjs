@@ -1,7 +1,9 @@
 // A board is read as the mouse goes down on it, and the tab that opens takes that read once (T222).
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { dropAhead, readAhead, takeAhead } from "../src/lib/boardAhead.ts";
+
+mock.timers.enable({ apis: ["setTimeout"] }); // the 2 s hold of an untaken read would keep the file open
 
 test("the tab takes the early read once, and only its own board's", async () => {
   readAhead("a", Promise.resolve({ id: "a" }));
@@ -19,6 +21,6 @@ test("a failed read is the tab's to tell, and goes unsaid when no tab comes", as
   readAhead("a", Promise.reject(new Error("gone")));
   await assert.rejects(takeAhead("a"), /gone/);
   readAhead("a", Promise.reject(new Error("gone")));
-  await new Promise((r) => setTimeout(r, 5)); // an unhandled rejection would fail this file
+  await new Promise(setImmediate); // an unhandled rejection would fail this file
   dropAhead("a");
 });
