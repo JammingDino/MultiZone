@@ -776,7 +776,7 @@ Also fixed: a layout set over the API while a phone page was open could save the
 
 ## Round 38: did the phone and touch fixes make a screen worse? (26 Dec)
 
-0.23.13 (d99d414d) against the joined page after T323, T326 and T328, the same made-up data and mock model, 390 px with touch and 1600×1067 at 1.5×, dark and light. At laptop size 21 of 52 screens were the same to the pixel in dark, and most of the rest differed in a few words. 79 pairs that did change were marked by two fresh markers, six criteria. **Scores compare only inside each marking.**
+0.23.13 (d99d414d) against the joined page after T323, T326 and T328, the same made-up data and mock model, 390 px with touch and 1600×1067 at 1.5×, dark and light. At laptop size 25 of 57 screens were the same to the pixel in dark, and most of the rest differed in a few words. 79 pairs that did change were marked by two fresh markers, six criteria. **Scores compare only inside each marking.**
 
 | First marking | Pairs | 0.23.13 | Joined | Newer / older / same better |
 |---|---|---|---|---|
@@ -792,7 +792,7 @@ A check marker had 14 of them with the sides swapped: the same verdict in 13, th
 
 | Phone screen (2 pairs each) | Before | Now | Newer / older / same | What changed |
 |---|---|---|---|---|
-| Sidebar at 150% text | 5.50 | 7.00 | 2 / 0 / 0 | the drawer is a little wider with large text (never at the normal size on a 390 px phone), and the three tab names fit |
+| Sidebar at 150% text | 5.50 | 7.00 | 2 / 0 / 0 | the drawer is a little wider with large text (at the normal size nothing changes on a 390 px phone; a 360 px one gets 14 px more), and the three tab names fit |
 | Two approvals, opened | 5.83 | 6.50 | 2 / 0 / 0 | shorter cards, the time left in one place |
 | The agent wants to ask something | 5.00 | 7.33 | 2 / 0 / 0 | the question and its answers in words, not JSON |
 | Automations | 6.17 | 6.67 | 2 / 0 / 0 | actions in line, the address quieter |
