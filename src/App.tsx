@@ -104,7 +104,7 @@ function TopBars({ children }: { children: ReactNode }) {
     return () => seen.disconnect();
   }, []);
   // Taller than a phone's window (five approvals, the keyboard up), they scroll: the last Approve has to be in reach.
-  return <div ref={ref} className="min-h-0 overflow-y-auto">{children}</div>;
+  return <div ref={ref} className="min-h-0 overflow-y-auto narrow:has-[[data-approval-queue=open]]:h-full">{children}</div>;
 }
 
 export default function App() {

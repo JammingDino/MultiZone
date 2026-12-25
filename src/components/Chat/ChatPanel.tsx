@@ -1091,7 +1091,8 @@ function ToolApprovalBanner({
           <ToolChanged tool={toolName} />
           {asked.extra && <p className="mb-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">The agent also wrote: {asked.extra}</p>}
           <div className="mb-3">
-          <ScrollBox className="narrow:max-h-[30vh]">
+          {/* Opened to all it sends, it is being read: it may take more of the page. */}
+          <ScrollBox className="narrow:max-h-[34vh] narrow:has-[[aria-expanded=true]]:max-h-[45vh]">
             {hunkCount > 0 && diff ? (
               <>
                 <DiffView
@@ -1109,7 +1110,7 @@ function ToolApprovalBanner({
               <>
               {/* No changed lines to show (too big, binary, or an edit that will not match): the reason, then the call itself. */}
               {diff && <DiffView diff={diff} />}
-              {asked.does ? <div className="text-sm leading-relaxed"><PlainWords words={asked.does} call={asked.call} className="max-h-60 narrow:max-h-none" /></div>
+              {asked.does && asked.sent ? <div className="text-sm"><PlainWords words={asked.does} sent={asked.sent} className="max-h-60 narrow:max-h-none" /></div>
               : <IntentVisual name={toolName} args={(({ submits: _said, "other fields": _other, "submits (from the agent)": _theirs, ...rest }) => rest)(parsedArgs ?? {})} />}
               </>
             )}

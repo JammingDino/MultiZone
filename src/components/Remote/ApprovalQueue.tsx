@@ -35,8 +35,10 @@ import { usePoll } from "@/lib/usePoll";
 import { onConnectionChange } from "@/lib/remote/transport";
 import { humanizeTool, parseMcpName } from "@/lib/useToolName";
 
-/** "enter_plan_mode" reads as "Enter plan mode"; an MCP tool by its own name; a change to the app by what it does. */
-const callName = (i: PendingApproval) => askedOf(i.tool, i.arguments).does?.title ?? humanizeTool(parseMcpName(i.tool)?.tool ?? i.tool);
+/** What a call would do, as the end of "wants to …", where there are words for it. */
+const wants = (i: PendingApproval) => wantsTo(i.tool, i.arguments) ?? (i.tool === "bash" ? "run a command" : null);
+/** "enter_plan_mode" reads as "Enter plan mode"; an MCP tool by its own name; a command, or a change to the app, by what it does. */
+const callName = (i: PendingApproval) => { const w = wants(i) ?? humanizeTool(parseMcpName(i.tool)?.tool ?? i.tool); return w.charAt(0).toUpperCase() + w.slice(1); };
 
 /** How often the queue is re-read when something is waiting.
  *
@@ -134,16 +136,18 @@ export function ApprovalQueue() {
   }
 
   const first = queue[0];
+  const open = expanded && queue.length > 1; // one left: the bar itself has all of it
 
   return (
-    <div data-approval-queue="" role="region" aria-label="Waiting for your approval" className="border-b border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10">
+    // Opened on a phone it is the whole page (TopBars, App.tsx): a strip of the chat under it had half a composer in it.
+    <div data-approval-queue={open ? "open" : ""} role="region" aria-label="Waiting for your approval" className="border-b border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10 narrow:data-[approval-queue=open]:min-h-full">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 coarse:py-3.5">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldQuestion size={18} /></span>
         <div className="min-w-0 flex-1 leading-snug">
           <div className="text-[15px] font-semibold">
-            {queue.length === 1 ? wantsTo(first.tool, first.arguments) ? <>An agent{where(first)} wants to {wantsTo(first.tool, first.arguments)}</> : <>“{callName(first)}” is waiting for you{where(first)}</> : <>{queue.length} tool calls are waiting for you</>}
+            {queue.length === 1 ? wants(first) ? <>An agent{where(first)} wants to {wants(first)}</> : <>“{callName(first)}” is waiting for you{where(first)}</> : <>{queue.length} approvals are waiting for you</>}
           </div>
-          {first.expiresInSecs !== null && (
+          {first.expiresInSecs !== null && !open && ( // opened, each card says its own
             <div className="mt-0.5 whitespace-nowrap text-[13px] text-[var(--color-text-muted)]">{formatRemaining(first.expiresInSecs)}</div>
           )}
         </div>
@@ -151,7 +155,7 @@ export function ApprovalQueue() {
           <button
             onClick={() => setExpanded((v) => !v)}
             className="shrink-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 coarse:flex coarse:size-11 coarse:items-center coarse:justify-center"
-            aria-label={expanded ? "Hide the waiting tool calls" : "Show the waiting tool calls"}
+            aria-label={expanded ? "Hide the waiting approvals" : "Show the waiting approvals"}
             aria-expanded={expanded}
           >
             {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
@@ -162,16 +166,16 @@ export function ApprovalQueue() {
         {queue.length === 1 && <div className="basis-full pl-12 narrow:pl-0"><Asked item={first} /></div>}
       </div>
 
-      {expanded && (
+      {open && (
         <div className="flex flex-col gap-2 px-4 pb-4 coarse:gap-2.5">
           {queue.map((item) => (
             <div
               key={item.key}
-              className="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-3.5 py-3 coarse:px-4"
+              className="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-3.5 py-3"
             >
               <div className="min-w-[14rem] flex-1">
-                <div className={`text-[13px] font-semibold ${wantsTo(item.tool, item.arguments) ? "[overflow-wrap:anywhere]" : "truncate"}`}>{callName(item)}{wantsTo(item.tool, item.arguments) ? "" : where(item)}</div>
-                <div className="text-xs text-[var(--color-text-muted)]">{[wantsTo(item.tool, item.arguments) && `Asked${where(item) || " in this chat"}`, item.expiresInSecs !== null && formatRemaining(item.expiresInSecs)].filter(Boolean).join(" · ")}</div>
+                <div className="text-sm font-semibold leading-snug [overflow-wrap:anywhere]">{callName(item)}</div>
+                <div className="text-xs text-[var(--color-text-muted)]">{[`Asked${where(item) || " in this chat"}`, item.expiresInSecs !== null && formatRemaining(item.expiresInSecs)].filter(Boolean).join(" · ")}</div>
                 <Asked item={item} />
               </div>
               <Answer item={item} busy={answering === item.key} onAnswer={answer} />
@@ -234,12 +238,12 @@ function Answer({
 /** What Approve here would run: the app's own reason for asking (a place with saved keys, a form about to be sent), then the call itself,
  *  whole, since this bar can approve it. */
 function Asked({ item }: { item: PendingApproval }) {
-  const { said, call, extra, does } = askedOf(item.tool, item.arguments);
+  const { said, call, extra, does, sent } = askedOf(item.tool, item.arguments);
   return (
     <>
       {said && <div data-testid="approval-reason" className="mt-0.5 text-[0.8125rem] [overflow-wrap:anywhere]">{said}</div>}
       <ToolChanged tool={item.tool} />
-      {does ? <div className="mt-1 text-[0.8125rem] leading-normal"><PlainWords words={does} call={call} className="max-h-24" /></div> : <div className="mt-1"><WholeText testid="approval-call" text={call} className="max-h-24 text-xs" /></div>}
+      {does && sent ? <div className="mt-1.5 text-[0.8125rem]"><PlainWords words={does} sent={sent} className="max-h-40" /></div> : <div className="mt-1.5"><WholeText testid="approval-call" text={call} className="max-h-24 text-xs" /></div>}
       {extra && <div className="mt-1 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]"><ScrollBox testid="approval-extra" className="max-h-9">The agent also wrote: {extra}</ScrollBox></div>}
     </>
   );

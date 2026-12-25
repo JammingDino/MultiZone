@@ -215,7 +215,7 @@ export function pathsOf(args: Record<string, unknown>): string[] {
 
 /** What a call waiting for a yes would do, whole: its command, the path it touches or the address it calls, then every other field it was
  *  sent. Read by the tool's family, so a field the tool doesn't take can't stand in for the one it does. */
-export function callText(tool: string, args: Record<string, unknown>, indent?: number): string {
+export function callText(tool: string, args: Record<string, unknown>): string {
   const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "");
   const family = familyOf(tool);
   let said = "";
@@ -235,13 +235,38 @@ export function callText(tool: string, args: Record<string, unknown>, indent?: n
     said = `${(str("method") || "GET").toUpperCase()} ${str("url")}`;
     shown.push("method", "url");
   } else if (tool === "app_control") {
-    said = `${str("method").toUpperCase()} ${str("path")} ${JSON.stringify(args.body ?? {}, null, indent)}`;
+    said = `${str("method").toUpperCase()} ${str("path")} ${JSON.stringify(args.body ?? {})}`;
     shown.push("method", "path", "body");
   }
   if (said) return [plainly(said), fieldLines(args, shown)].filter(Boolean).join("\n");
   const { submits: _said, ...rest } = args;
   return plainly(JSON.stringify(rest));
 }
+
+/** One thing a call sends: its name, its value whole, and whether the value is not text (a number, a list). */
+export interface SentField { name: string; value: string; code: boolean }
+
+/** "systemPrompt" reads as "System prompt". A name that isn't a plain one stays as it was sent, in quotes. */
+const fieldName = (k: string) => {
+  if (!/^[a-z]\w*$/.test(k)) return JSON.stringify(k);
+  const said = k.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/_+/g, " ").trim().toLowerCase().replace(/\b(api|id|url|usd)\b/g, (w) => w.toUpperCase());
+  return said.charAt(0).toUpperCase() + said.slice(1);
+};
+const isJson = (text: string) => { try { JSON.parse(text); return true; } catch { return false; } };
+
+/** Every field a call sends, whole, for a list a person can read: one inside another by both names, the short ones first. Text that would
+ *  read as something else (nothing, a number, spaces at an end) keeps its quotes. */
+export function sentFields(args: Record<string, unknown>, above = ""): SentField[] {
+  const names = Object.keys(args).map(fieldName);
+  return Object.entries(args).flatMap(([k, v], i): SentField[] => {
+    const name = above + plainly(names.indexOf(names[i]!) === names.lastIndexOf(names[i]!) ? names[i]! : JSON.stringify(k)); // two that would read alike: as sent
+    if (v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length) return sentFields(v as Record<string, unknown>, `${name} › `);
+    const text = typeof v === "string";
+    return [{ name, value: plainly(text && v.trim() && (v === v.trim() || v.length > 60) && !isJson(v) ? v : JSON.stringify(v, null, 2)), code: !text }];
+  }).sort((a, b) => Number(isLong(a)) - Number(isLong(b)));
+}
+/** Too long to stand beside its name. */
+export const isLong = (f: SentField) => f.value.length > 28 || f.value.includes("\n");
 
 /** Tools that act in the user's name (Rust `tools::ALWAYS_ASK`): approved only where their whole text is shown, the chat's card. */
 export const OUTWARD = ["gmail_create_draft", "github_comment", "github_add_label"];
@@ -267,7 +292,7 @@ function questionWords(args: Record<string, unknown>): AppWords | undefined {
 
 /** What to show for a call waiting for a yes: the app's own reason for asking, the call itself, and what the model wrote that its tool
  *  doesn't take (Rust `shown_arguments` sorts the three). The last is the model's words, never to be shown as the app's. */
-export function askedOf(tool: string, raw: string): { said: string; call: string; extra: string; does?: AppWords } {
+export function askedOf(tool: string, raw: string): { said: string; call: string; extra: string; does?: AppWords; sent?: { to: string; fields: SentField[] } } {
   let args: Record<string, unknown>;
   try {
     args = Object(readJson(raw));
@@ -277,8 +302,22 @@ export function askedOf(tool: string, raw: string): { said: string; call: string
   const { "other fields": other, "submits (from the agent)": theirs, "in plain words": given, "in plain words (from the agent)": claimed, ...own } = args;
   const does = tool === "ask_user" ? questionWords(own) : (given as AppWords | undefined);
   const extra = [other, theirs, claimed].filter((x) => x !== undefined).map((x) => JSON.stringify(x)).join(" ");
-  return { said: typeof args.submits === "string" ? plainly(args.submits) : "", call: callText(tool, own, does && !does.whole ? 2 : undefined), extra: plainly(extra), ...(does ? { does } : {}) };
+  return { said: typeof args.submits === "string" ? plainly(args.submits) : "", call: callText(tool, own), extra: plainly(extra), ...(does ? { does, sent: sentOf(tool, own) } : {}) };
 }
+
+/** A call the app has words for, taken apart: where it goes, and each field. */
+function sentOf(tool: string, args: Record<string, unknown>): { to: string; fields: SentField[] } {
+  if (tool !== "app_control") return { to: "", fields: sentFields(args) };
+  const { method, path, body, ...rest } = args, flat = !Object.keys(rest).length && Object(body) === body && !Array.isArray(body);
+  return { to: plainly(`${String(method).toUpperCase()} ${path}`), fields: sentFields(flat ? (body as Record<string, unknown>) : { ...rest, ...(body === undefined || body === null ? {} : { body }) }) };
+}
+
+/** The app's words as lines: a long sentence has its own, short ones share one. Never cut inside “ and ”, where the call's own text is. */
+export const wordLines = (line: string): string[] => line.split(/(?<=[.?!…]”?) (?![^“]*”)/).reduce<string[]>((lines, s, i, all) => {
+  if (i && s.length < 45 && all[i - 1]!.length < 45) lines.push(`${lines.pop()} ${s}`);
+  else lines.push(s);
+  return lines;
+}, []);
 
 /** What a waiting call would do, as the end of "wants to …": in the app's plain words where it has them, else null. */
 export function wantsTo(tool: string, raw: string): string | null {
