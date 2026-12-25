@@ -43,7 +43,8 @@ import {
   DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf, revealSection,
   isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, goalOf, type DropZone, type Section, type TabLayout,
 } from "@/lib/tabLayout";
-import { clippedTabs, dropZone, evenPanels, fromDocument, nearDivider, onScreen, paneMinimums, resizePanel, sameLayout, samePanes, tabBarMetrics, toDocument } from "@/lib/trellisLayout";
+import { clippedTabs, dropZone, evenPanels, focusAfter, fromDocument, nearDivider, onScreen, paneMinimums, resizePanel, sameLayout, samePanes, tabBarMetrics, toDocument } from "@/lib/trellisLayout";
+import { backToComposer, lastPress } from "@/lib/keyboard";
 import { nextInPanes } from "@/lib/paneTab";
 import { widthsShown } from "@/lib/sideWidths";
 import { startSideBySide } from "@/components/Home/SideBySide";
@@ -388,7 +389,7 @@ export function Tiles({ renderTab, renderBar }: {
           title={(v) => nameOf(v.id, useApp.getState())}
           icon={<TabIcon />}
           menu={MENUS[k]}
-          accessory={(v) => <>{v.selected && <TabOverflow ws={v.workspace} />}{k === "chat" && renderBar(v.id)}{v.selected && <MaximizeButton ws={v.workspace} tab={v.id} />}</>}
+          accessory={(v) => <>{v.selected && <TabOverflow ws={v.workspace} tab={v.id} />}{k === "chat" && renderBar(v.id)}{v.selected && <MaximizeButton ws={v.workspace} tab={v.id} />}</>}
         >
           <Tile render={renderTab} />
         </ViewType>
@@ -396,7 +397,7 @@ export function Tiles({ renderTab, renderBar }: {
     [renderTab, renderBar],
   );
   return (
-    <div ref={host} className="relative min-h-0 flex-1 overflow-hidden">
+    <div ref={host} className="relative min-h-0 flex-1 overflow-hidden" onClick={toChat}>
       <Workspace
         ref={setWs}
         theme={mode === "light" ? "light" : "dark"}
@@ -423,7 +424,9 @@ export function Tiles({ renderTab, renderBar }: {
           const off = doc.floating.some((f) => JSON.stringify(onScreen(f.rect)) !== JSON.stringify(f.rect));
           if (off) ws?.setDocument({ ...doc, floating: doc.floating.map((f) => ({ ...f, rect: onScreen(f.rect) })) });
           const cur = useApp.getState().tabLayout;
-          take({ ...fromDocument(doc, cur.focused), sides: (cur.sides && (doc as Patched).mzSides) ?? cur.sides });
+          const view = ws?.getSnapshot().focusedView, front = focusAfter(cur, doc, view), chat = view && front !== cur.focused && chatOf(view);
+          if (chat) backToComposer(chat); // dragged with the words' box in it: the move took the focus out
+          take({ ...fromDocument(doc, front), sides: (cur.sides && (doc as Patched).mzSides) ?? cur.sides });
         }}
         onFocus={(viewId) => {
           const l = useApp.getState().tabLayout;
@@ -878,6 +881,12 @@ function SectionView({ section }: { section: Section }) {
   );
 }
 
+/** A click on a chat's tab puts you in its message box, as a click on its row in the sidebar does. */
+function toChat(e: React.MouseEvent) {
+  const tab = (e.target as HTMLElement).closest<HTMLElement>('[data-trellis-part="tab"]'), chat = tab && chatOf(tab.dataset.view ?? "");
+  if (chat && lastPress.mouse && !(e.target as HTMLElement).closest('[data-trellis-part="tab-close"]')) backToComposer(chat, true);
+}
+
 /** The pane to the whole window and back (Ctrl+Shift+Enter, or a double-click on the bar). Nothing to show with one pane open. */
 function MaximizeButton({ ws, tab }: { ws: WorkspaceHandle; tab: string }) {
   const pane = useApp((s) => (allGroups(s.tabLayout).length > 1 ? groupOf(s.tabLayout, tab)?.id : undefined));
@@ -897,8 +906,10 @@ function MaximizeButton({ ws, tab }: { ws: WorkspaceHandle; tab: string }) {
  * by name. Picking one makes it the pane's tab through the app's layout, the
  * same layout /api/layout reads and sets. Shown only while something is cut.
  */
-function TabOverflow({ ws }: { ws: WorkspaceHandle }) {
+function TabOverflow({ ws, tab }: { ws: WorkspaceHandle; tab: string }) {
   const ref = useRef<HTMLSpanElement>(null);
+  // It goes with its tab to another pane, whose strip it then measures.
+  const pane = useApp((s) => groupOf(s.tabLayout, tab)?.id);
   const [cut, setCut] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -919,7 +930,7 @@ function TabOverflow({ ws }: { ws: WorkspaceHandle }) {
     mo.observe(strip, { childList: true, subtree: true, characterData: true });
     strip.addEventListener("scroll", measure, { passive: true });
     return () => { cancelAnimationFrame(frame); ro.disconnect(); mo.disconnect(); strip.removeEventListener("scroll", measure); };
-  }, []);
+  }, [pane]);
   const pick = (tab: string) => {
     setOpen(false);
     useApp.getState().updateTabLayout((l) => {

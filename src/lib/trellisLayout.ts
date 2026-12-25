@@ -1,5 +1,5 @@
 import type { LayoutDocument, LayoutNode, PanelNode, SplitNode } from "@danfessler/trellis";
-import { HOME_TAB, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, chatOf, initialLayout, isPanelTab, isStudyTab, planOf, boardOf, goalOf, sectionOf, type DropZone, type TabGroup, type TabLayout, type TabNode } from "./tabLayout.ts";
+import { HOME_TAB, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, chatOf, groupOf, initialLayout, isPanelTab, isStudyTab, planOf, boardOf, goalOf, sectionOf, type DropZone, type TabGroup, type TabLayout, type TabNode } from "./tabLayout.ts";
 import { sideKinds } from "./sideWidths.ts";
 
 /**
@@ -82,6 +82,12 @@ export function fromDocument(doc: LayoutDocument, focused: string): TabLayout {
   const ids = [...(root.kind === "group" ? [root.id] : []), ...tabsGroups(root), ...floating.map((f) => f.group.id)];
   if (!ids.includes(focused)) l.focused = ids[0];
   return l;
+}
+
+/** The pane in front after the tiles changed: a tab dragged from it to another pane takes that along, as it took the focus. */
+export function focusAfter(was: TabLayout, doc: LayoutDocument, view: string | null | undefined): string {
+  if (!view || isPanelTab(view) || (groupOf(was, view)?.id ?? was.focused) !== was.focused) return was.focused;
+  return groupOf(fromDocument(doc, was.focused), view)?.id ?? was.focused;
 }
 
 /** A share worked out from pixels and back is off in its last digit, which is not a change. */
