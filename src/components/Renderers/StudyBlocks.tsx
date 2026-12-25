@@ -297,7 +297,7 @@ export function Flashcard({
 
 // ─── The deck, inline ────────────────────────────────────────────────────────
 
-export function FlashcardDeckBlock({ setId, title, cards }: DeckData) {
+export function FlashcardDeckBlock({ setId, title, cards, inStudy }: DeckData & { /** Drawn in the Study tab itself. */ inStudy?: boolean }) {
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -337,9 +337,11 @@ export function FlashcardDeckBlock({ setId, title, cards }: DeckData) {
         {reviewed > 0 && <span>· {reviewed} reviewed</span>}
         <span className="ml-auto flex items-center gap-2">
           <PopOutButton setId={setId} title={title} />
-          <button type="button" onClick={openStudy} className="mz-hit text-2xs hover:text-[var(--color-accent)]">
-            Open in Study
-          </button>
+          {!inStudy && (
+            <button type="button" onClick={openStudy} className="mz-hit text-2xs hover:text-[var(--color-accent)]">
+              Open in Study
+            </button>
+          )}
         </span>
       </div>
       <Flashcard

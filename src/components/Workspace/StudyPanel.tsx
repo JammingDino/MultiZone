@@ -602,7 +602,7 @@ function SetRow({ set }: { set: StudySet }) {
           <span className="flex shrink-0 items-center gap-1 text-2xs coarse:text-xs">
             <button
               type="button"
-              onClick={() => api.deleteStudySet(set.id)}
+              onClick={() => api.deleteStudySet(set.id).catch(reportError("Couldn't delete the set"))}
               className="text-[var(--color-danger-ink)] hover:underline coarse:min-h-11 coarse:px-2"
             >
               Delete
@@ -625,7 +625,7 @@ function SetRow({ set }: { set: StudySet }) {
       {open && detail && (
         <div className="border-t border-[var(--color-border)] p-2">
           {set.kind === "flashcards" ? (
-            <FlashcardDeckBlock setId={set.id} title={set.title} cards={detail.cards} />
+            <FlashcardDeckBlock setId={set.id} title={set.title} cards={detail.cards} inStudy />
           ) : set.kind === "cheatsheet" || set.kind === "scratchpad" ? (
             <CheatsheetBlock
               setId={set.id}
