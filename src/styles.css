@@ -2831,7 +2831,7 @@ html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--
   .mz-fold-acts button:not([role="switch"]) { display: inline-flex; min-width: 2.75rem; min-height: 2.75rem; align-items: center; justify-content: center; }
   .mz-fold-words > button { padding: 0 0.625rem; font-size: 0.8125rem; }
   /* Two rows of actions line up under one another. */
-  @container mz-fold (max-width: 34rem) { .mz-fold-line > .mz-fold-words { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; } .mz-fold-acts.mz-fold-words > button { justify-content: flex-start; padding: 0 0.5rem; white-space: nowrap; } }
+  @container mz-fold (min-width: 20rem) and (max-width: 34rem) { .mz-fold-line > .mz-fold-words { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; } .mz-fold-acts.mz-fold-words > button { justify-content: flex-start; padding: 0 0.5rem; white-space: nowrap; } }
 }
 /* ── end: settings rows ── */
 
