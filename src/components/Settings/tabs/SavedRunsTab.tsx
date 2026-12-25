@@ -7,7 +7,7 @@ import { reportError } from "@/lib/reportError";
 import { saveTextFile } from "@/lib/saveFile";
 import { runParams, type RunParam, type SavedRun } from "@/lib/types";
 import { runFileName, runFromFile, runToFile, templateGaps, type RunInput } from "@/lib/savedRunFile";
-import { ChangedNote, GoneNote, Field, SettingSelect } from "../controls";
+import { EditBox, ChangedNote, GoneNote, Field, SettingSelect } from "../controls";
 import { EmptyState } from "@/components/common/EmptyState";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { oneAtATime } from "@/lib/oneAtATime";
@@ -130,7 +130,7 @@ export function SavedRunsTab() {
       </section>
 
       {draft && gaps && (
-        <section className="rounded border border-[var(--color-border)] p-3">
+        <EditBox key={draft.id}>
           <Field label="Name">
             <input className={INPUT} autoFocus={!draft.id} value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="Release notes" />
           </Field>
@@ -210,7 +210,7 @@ export function SavedRunsTab() {
               Cancel
             </button>
           </div>
-        </section>
+        </EditBox>
       )}
 
       {runs.length === 0 && !draft && (

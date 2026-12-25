@@ -11,7 +11,7 @@ import { reportError } from "@/lib/reportError";
 import { friendlyError, lastRunProblem } from "@/lib/errors";
 import type { ScheduleInput, ScheduledRun } from "@/lib/types";
 import { TypedInput } from "@/components/common/Typed";
-import { ChangedNote, GoneNote, Field, NumberInput, SettingSelect } from "../controls";
+import { EditBox, ChangedNote, GoneNote, Field, NumberInput, SettingSelect } from "../controls";
 import { ToggleRow } from "@/components/common/Toggle";
 import { SchedulesNudge, useNudgeRun } from "../UsageNudge";
 
@@ -139,9 +139,9 @@ export function SchedulesTab() {
       </section>
 
       {draft && (
-        <section className="rounded border border-[var(--color-border)] p-3">
+        <EditBox key={draft.id}>
           <Field label="Name">
-            <input className={INPUT} value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="Inbox sweep" />
+            <input className={INPUT} autoFocus={!draft.id} value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="Inbox sweep" />
           </Field>
           <Field label="Prompt">
             <textarea
@@ -248,7 +248,7 @@ export function SchedulesTab() {
               Cancel
             </button>
           </div>
-        </section>
+        </EditBox>
       )}
 
       {runs.length === 0 && !draft && (

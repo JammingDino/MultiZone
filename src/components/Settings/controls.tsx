@@ -413,6 +413,14 @@ export function Field({ label, children }: { label: string; children: React.Reac
   );
 }
 
+/** The form that Edit on a row opens above the list. From far down a long list that is out of sight, and the button looked
+ *  dead: its top is brought into view. Keyed by the item, so another row's Edit does too. */
+export function EditBox({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => ref.current?.firstElementChild?.scrollIntoView({ block: "nearest" }), []);
+  return <section ref={ref} className="rounded border border-[var(--color-border)] p-3 [&>:first-child]:scroll-mt-4">{children}</section>;
+}
+
 /** Above Save, when what the form edits was changed while it was open (`useEditForm`). */
 export function ChangedNote({ show }: { show: boolean }) {
   return show && <p role="status" className="my-2 text-xs text-amber-600 dark:text-amber-400">This changed while the form was open. The new values are in the form now, and what you typed is kept. Check it, then save.</p>;

@@ -22,7 +22,7 @@ import { BTN, DAYS, INPUT, SourceFields, hookUrl, blankConfig } from "../Automat
 import { RunAsks } from "@/components/Automations/WaitingRun";
 import { useAutomationRuns } from "@/lib/automationRuns";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
-import { ChangedNote, GoneNote, Field, NumberInput, SettingSelect, radioKeys } from "../controls";
+import { EditBox, ChangedNote, GoneNote, Field, NumberInput, SettingSelect, radioKeys } from "../controls";
 import { usePoll } from "@/lib/usePoll";
 import { rovingTab } from "@/lib/keyboard";
 import { curatedEntries } from "@/lib/zoneLibrary";
@@ -208,7 +208,7 @@ export function AutomationsTab() {
       </section>
 
       {draft && kind && (
-        <section className="rounded border border-[var(--color-border)] p-3">
+        <EditBox key={draft.id}>
           {/* Not a Field: its label would press the first of these buttons for a click anywhere near them. */}
           <div className="mb-2">
             <div className="mb-1 text-xs text-[var(--color-text-muted)]">When</div>
@@ -308,7 +308,7 @@ export function AutomationsTab() {
             <button onClick={save} disabled={!draft.prompt.trim() && !draft.steps?.length} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">{gone ? "Save as new" : "Save"}</button>
             <button onClick={() => { setDraft(null); focusBack("[data-new-automation]"); }} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">Cancel</button>
           </div>
-        </section>
+        </EditBox>
       )}
 
       {triggers.length === 0 && !draft && (
