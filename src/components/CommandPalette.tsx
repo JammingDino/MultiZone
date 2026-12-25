@@ -325,16 +325,16 @@ function Palette() {
     return items
       .map((it) => {
         if (it.score) {
-          const s = it.score(q);
-          return s === null ? null : { it, score: s };
+          const s = it.score(q); // behind what does the thing: "goal" is New goal before it is the Goals setting ("New " costs 4)
+          return s === null ? null : { it, score: s + 4.5 };
         }
         // Score the label and the detail separately and keep the better of the
         // two, so a zone found by its model name still ranks on that match
         // rather than on a poor read of its title.
         const a = fuzzyScore(q, it.label);
         const b = it.detail ? fuzzyScore(q, it.detail) : null;
-        const best = a === null ? b : b === null ? a : Math.min(a, b);
-        return best === null ? null : { it, score: best + (b !== null && b < (a ?? Infinity) ? 3 : 0) };
+        const best = Math.min(a ?? Infinity, b === null ? Infinity : b + 3);
+        return best === Infinity ? null : { it, score: best };
       })
       .filter((r): r is { it: Item; score: number } => r !== null)
       .sort((x, y) => x.score - y.score)
