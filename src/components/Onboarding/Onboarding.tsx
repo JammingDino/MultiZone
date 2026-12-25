@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Layers, Loader2, Server, Sparkles, ArrowRight, Check, ChevronDown, FileUp, Upload, ExternalLink, Gift } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -21,6 +21,7 @@ import { ProblemNote } from "@/components/Settings/ProblemNote";
 import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText, rawError } from "@/lib/errors";
+import { useDialogFocus } from "@/lib/useDialogFocus";
 import { setupWrite, type ProviderForm } from "@/lib/rebase";
 import { isPlanProvider, type AgentsMode } from "@/lib/agentsMode";
 
@@ -277,6 +278,11 @@ export function Onboarding() {
 
   const [showPrivacy, setShowPrivacy] = useState(false);
 
+  // The message box behind this had the focus: what you typed went under the card. The card takes it, with no ring on any button.
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => card.current?.focus({ preventScroll: true }), []);
+  useDialogFocus(card);
+
   /** Dismiss setup without a provider. The banner in App.tsx takes over. */
   async function onSkip() {
     await setAppSettings({ onboardingSkipped: true });
@@ -302,7 +308,7 @@ export function Onboarding() {
           taller than the window then starts at the top instead of overflowing
           above it, where its header could not be scrolled back into view. */}
       <div className="absolute inset-0 flex overflow-y-auto p-4">
-      <div className="m-auto w-[28.75rem] max-w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-6 shadow-2xl">
+      <div ref={card} tabIndex={-1} role="dialog" aria-label="Welcome to MultiZone" className="m-auto w-[28.75rem] max-w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-6 shadow-2xl outline-none">
         <div className="mb-5 flex items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-accent)]">
             <Layers size={18} color="white" />

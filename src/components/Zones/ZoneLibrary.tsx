@@ -213,6 +213,13 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
     else setView("library");
   }
 
+  /** A zone just made stays open, so it's plain where it went; one made on the way to something else goes back there. */
+  async function afterCreate(made: Zone) {
+    await refreshZones();
+    if (openedAsEditor) leavePanel();
+    else openEditor(made.id);
+  }
+
   // Rename / export / delete plus the right-click menu offering them, shared
   // with the installed list and hung off the library cards below.
   const zoneActions = useZoneActions({ onEdit: openEditor, onNotify: flash });
@@ -468,7 +475,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
                 isDefault={!!editorZone && defaultZoneId === editorZone.id}
                 onToggleDefault={() => { if (editorZone) setDefaultZone(defaultZoneId === editorZone.id ? null : editorZone.id); }}
                 onBack={showLibrary}
-                onSaved={afterEditor}
+                onSaved={afterCreate}
                 onDeleted={afterEditor}
               />
             ) : view === "detail" && selected ? (

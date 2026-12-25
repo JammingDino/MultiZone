@@ -860,6 +860,8 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
             <ColorPicker value={accentColor} onChange={setAccentColor} label="Colour" />
           </IconPicker>
           <input
+            key={zone ? "is" : "new"}
+            autoFocus={!zone}
             value={name}
             onChange={(e) => setName(e.target.value)}
             onBlur={() => { if (zone && !name.trim()) setName(zone.name); }} // nothing saves without a name
