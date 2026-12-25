@@ -5004,7 +5004,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           onFocus={(e) => e.currentTarget.setSelectionRange(edit.s.length, edit.s.length)} // go on from the end, not the start
           onMouseDown={(e) => { if (performance.now() - dblAt.current < 400) e.preventDefault(); }} // a finger's double tap opened this: its own mouse press would mark a word, and typing would replace it
           onBlur={() => finishEdit(edit)}
-          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" || isModEnter(e)) { e.preventDefault(); e.currentTarget.blur(); wrapRef.current?.focus({ preventScroll: true }); } }} // the board keeps the keys, so N or T goes on at once
+          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" || isModEnter(e)) { e.preventDefault(); const n = strokes.current.length; e.currentTarget.blur(); wrapRef.current?.focus({ preventScroll: true });
+            if (tool === "select" && strokes.current.length > n) { sel.current = [n]; setSelN(1); redraw(); } } }} // the board keeps the keys: N or T goes on at once, and the arrows move what was just put down
           className="absolute resize-none overflow-hidden border border-dashed border-[var(--color-accent)] bg-transparent text-center outline-none"
           style={edit.kind === "label"
             ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, fontSize: 15 * view.current.z, lineHeight: 1.25, color: "var(--color-text)", background: "var(--color-bg)" }

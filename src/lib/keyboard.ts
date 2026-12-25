@@ -79,14 +79,14 @@ export function typeaheadIndex(labels: string[], from: number, query: string): n
   return -1;
 }
 
-/** Letters typed in a menu within this long of each other make one word. */
+/** Letters typed in one menu within this long of each other make one word (`menu`: its first item, so a sub-menu starts afresh). */
 const TYPEAHEAD_MS = 700;
-let typed = { text: "", at: 0 };
+let typed: { text: string; at: number; menu?: unknown } = { text: "", at: 0 };
 
 /** A letter pressed in a menu: the item it jumps to (item `i` has the focus), or null for any other key and for no match. */
 export function typeahead(e: { key: string; timeStamp: number }, items: { textContent: string | null }[], i: number): number | null {
   if (e.key.length !== 1 || e.key === " ") return null;
-  typed = { text: (e.timeStamp - typed.at < TYPEAHEAD_MS ? typed.text : "") + e.key, at: e.timeStamp };
+  typed = { text: (typed.menu === items[0] && e.timeStamp - typed.at < TYPEAHEAD_MS ? typed.text : "") + e.key, at: e.timeStamp, menu: items[0] };
   const hit = typeaheadIndex(items.map((el) => el.textContent ?? ""), i, typed.text);
   return hit === -1 ? null : hit;
 }

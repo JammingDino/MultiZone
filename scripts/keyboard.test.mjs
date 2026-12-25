@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceleratorOf, rovingIndex, rovingTab, shortcutFires, typeaheadIndex, imeEnter, isModEnter } from "../src/lib/keyboard.ts";
+import { acceleratorOf, rovingIndex, rovingTab, shortcutFires, typeahead, typeaheadIndex, imeEnter, isModEnter } from "../src/lib/keyboard.ts";
 
 const none = { settings: false, zones: false, projects: false, palette: false, help: false };
 
@@ -69,6 +69,13 @@ test("typing jumps to the next item starting with it", () => {
   assert.equal(typeaheadIndex(labels, 3, "cl"), 3, "and keeps a match it already has");
   assert.equal(typeaheadIndex(labels, 1, "ss"), 4, "a repeated letter steps on");
   assert.equal(typeaheadIndex(labels, 0, "z"), -1);
+});
+
+test("the letters that opened a sub-menu are not the start of a word in it", () => {
+  const menu = (...labels) => labels.map((textContent) => ({ textContent })), main = menu("Paste here", "Add here…"), sub = menu("← Board", "Shape", "Sticky note");
+  assert.equal(typeahead({ key: "a", timeStamp: 1000 }, main, -1), 1);
+  assert.equal(typeahead({ key: "s", timeStamp: 1300 }, sub, -1), 1);
+  assert.equal(typeahead({ key: "t", timeStamp: 1400 }, sub, 1), 2, "while its own go on making one");
 });
 
 test("a recorded quick-assistant shortcut is an accelerator the backend parses", () => {

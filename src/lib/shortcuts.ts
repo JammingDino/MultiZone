@@ -59,7 +59,7 @@ export const GLOBAL_SHORTCUTS: GlobalShortcut[] = [
   { action: "focusComposer", mod: true, key: "j", display: [MOD, "J"], description: "Focus the message input" },
   { action: "prevChat", alt: true, key: "ArrowUp", display: ["Alt", "↑"], description: "Previous chat" },
   { action: "nextChat", alt: true, key: "ArrowDown", display: ["Alt", "↓"], description: "Next chat" },
-  { action: "toggleShortcutsHelp", mod: true, key: "/", display: [MOD, "/"], description: "Open this shortcuts reference" },
+  { action: "toggleShortcutsHelp", mod: true, key: "/", display: [MOD, "/"], description: "Open this shortcuts reference (also ? outside a text field)" },
 ];
 
 export type ShortcutGroup = {
@@ -168,7 +168,6 @@ export function globalShortcutsGroup(): ShortcutGroup {
     title: "App",
     items: [
       ...GLOBAL_SHORTCUTS.map((s) => ({ keys: s.display, description: s.description })),
-      { keys: ["?"], description: "Open this shortcuts reference" },
       { keys: ["Esc"], description: "Close the top-most dialog, menu or popover" },
     ],
   };

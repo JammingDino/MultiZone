@@ -473,7 +473,7 @@ function EverythingBody() {
 
       <div className="mz-ev-foot">
         <span className="min-w-0 truncate" title={status?.embeddingNote ?? undefined}>
-          {status ? `${counts || "Nothing read yet"}${status.pendingChanges ? ` · ${status.pendingChanges} changes to read` : ""}${status.search === "keyword" ? "" : " · by words and meaning"}` : ""}
+          {status ? `${counts || "Nothing read yet"}${status.pendingChanges ? ` · ${status.pendingChanges} ${status.pendingChanges === 1 ? "change" : "changes"} to read` : ""}${status.search === "keyword" ? "" : " · by words and meaning"}` : ""}
         </span>
         <button onClick={() => void refresh()} title="Read new changes now" aria-label="Refresh" className="ml-auto"><RefreshCw size={13} /></button>
         <button onClick={() => setShowSettings(!showSettings)} title="Everything settings" aria-label="Everything settings" aria-pressed={showSettings}><Settings2 size={13} /> <span>Sources &amp; settings</span></button>
