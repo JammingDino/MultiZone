@@ -922,11 +922,17 @@ function TabOverflow({ ws, tab }: { ws: WorkspaceHandle; tab: string }) {
       tabs.forEach((t, i) => t.toggleAttribute("data-sliver", clippedTabs(box, [rects[i]]).length > 0 && Math.min(rects[i].right, box.right) - Math.max(rects[i].left, box.left) < 24));
       setCut((was) => (was.join("\n") === ids.join("\n") ? was : ids));
     };
+    // The tab in front grew (a new chat got its name) or the strip shrank: its end, with the ✕, stays in sight.
+    const fit = () => {
+      const t = strip.querySelector('[data-trellis-part="tab"][aria-selected="true"]')?.getBoundingClientRect(), box = strip.getBoundingClientRect();
+      if (t) strip.scrollLeft += Math.min(Math.max(0, t.right - box.right), t.left - box.left);
+      measure();
+    };
     // Never in the middle of a change: reading sizes there made the page lay itself out an extra time on every chat switch.
-    const ro = new ResizeObserver(measure); // measures once by itself, after layout
+    const ro = new ResizeObserver(fit); // measures once by itself, after layout
     ro.observe(strip);
     let frame = 0;
-    const mo = new MutationObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); });
+    const mo = new MutationObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); });
     mo.observe(strip, { childList: true, subtree: true, characterData: true });
     strip.addEventListener("scroll", measure, { passive: true });
     return () => { cancelAnimationFrame(frame); ro.disconnect(); mo.disconnect(); strip.removeEventListener("scroll", measure); };
