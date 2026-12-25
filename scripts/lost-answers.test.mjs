@@ -88,6 +88,46 @@ test("signed out by the computer, the page keeps none of its answers", async () 
   t.disconnect();
 });
 
+test("a press that makes something, pressed again after its answer was lost, is the same press (T333)", async () => {
+  const keys = [];
+  let link = true, status = 200;
+  globalThis.fetch = async (url, init = {}) => {
+    if (url.endsWith("/api/pair")) return Response.json({ token: "tok", deviceId: "d", deviceName: "Phone" });
+    if (url.endsWith("/api/health")) return Response.json({});
+    if (url.endsWith("/api/events")) return silent(url, init);
+    keys.push(init.headers["X-Once-Key"]);
+    return link ? Response.json({ id: "x" }, { status }) : lost();
+  };
+  await t.pair({ ...computer, code: "666666" });
+  const goal = (description) => t.invoke("create_goal", { goal: { description } }), same = () => keys.at(-1) === keys.at(-2);
+  link = false;
+  await assert.rejects(goal("a"));
+  await assert.rejects(goal("a"));
+  assert.ok(same());
+  link = true; status = 502;
+  await assert.rejects(goal("a"));
+  assert.ok(same());
+  status = 200;
+  await goal("a");
+  assert.ok(same(), "something in between answered for the computer: not heard yet");
+  await goal("a");
+  assert.ok(!same(), "answered: the next is another");
+  // Saved with no id it makes one each time; with one, saving A, B and A again is three saves.
+  for (const [args, is] of [[{ memory: { content: "m" } }, true], [{ memory: { id: "m", content: "m" } }, false]]) {
+    link = false;
+    await assert.rejects(t.invoke("upsert_memory", args));
+    await assert.rejects(t.invoke("upsert_memory", args));
+    assert.equal(same(), is);
+  }
+  await assert.rejects(goal("b"));
+  const lostKey = keys.at(-1);
+  link = true;
+  await t.invoke("delete_goal", { id: "x", deleteBoard: false });
+  await goal("b");
+  assert.notEqual(keys.at(-1), lostKey, "it was seen and deleted meanwhile: this one is new");
+  t.disconnect();
+});
+
 test("a guest's join or message goes again by itself, and pressed again it is still the same one", async () => {
   const { askOnce } = await load("src/guest/once.ts");
   const keys = [];

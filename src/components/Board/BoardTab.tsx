@@ -61,7 +61,7 @@ import { useBoardSound } from "./useBoardSound";
 import { applySteps, asHeld, deltaOf, joinPages, newPageId, openLists, normPages, packBlob, packDelta, pageName, placeWanted, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { holdPictures, sharpen } from "./sharpPdf";
 import { Held, carries, muchInk, restOf, toOf, type Carry, type Mat } from "@/lib/boardHeld";
-import { LiveSync, Unheard, isStale, indexOfItem, merge3, keyOf, mergeKnown, mergePages, mergeStep, named, oneOfEach, sameList, withIds } from "@/lib/boardLive";
+import { LiveSync, Unheard, type Sent, isStale, indexOfItem, merge3, keyOf, mergeKnown, mergePages, mergeStep, named, oneOfEach, sameList, withIds } from "@/lib/boardLive";
 import { applyUnsaved, dropUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readUnsaved, unsavedKey, type Unsaved } from "@/lib/boardUnsaved";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
 import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
@@ -209,7 +209,7 @@ const META: Meta = { paper: "plain", paperColor: "", touch: "draw", pressure: "n
  * shortcut: every change redraws every stroke; fine for a page of notes, cache
  * the settled strokes in a bitmap if large boards start to lag.
  */
-type Kept = { items: BoardItem[]; pages: BoardPage[]; base: BoardItem[]; basePages: BoardPage[]; rev: number };
+type Kept = { items: BoardItem[]; pages: BoardPage[]; base: BoardItem[]; basePages: BoardPage[]; rev: number; unheard?: Sent };
 
 const ENDED = "The share has ended: this copy is read-only.";
 
@@ -890,7 +890,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const l = live.current;
     if (deleted.current) return true;
     const was = l ? { items: l.base, pages: l.basePages } : agreed.current;
-    if (!keepUnsaved(keepKey, packUnsaved(was.items, was.pages, allItems(), pagesRef.current))) return false;
+    if (!keepUnsaved(keepKey, packUnsaved(was.items, was.pages, allItems(), pagesRef.current, (l?.unheard ?? unheard.current).sent()))) return false;
     brought.current.delete(keepKey);
     dropUnsaved(brought.current); // in this copy now
     brought.current.clear();
@@ -945,7 +945,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const push = async () => { // one at a time, each from the revision the last one left
       if (live.current) { live.current.save(); return; }
       const items = allItems(), wire = withOdd(items), pages = pagesRef.current, t0 = performance.now(), landed = sending(items, pages);
-      unheard.current.add(items, pages);
+      unheard.current.add(agreed.current, items, pages);
       try {
         const b = await put(wire, pages);
         unheard.current.clear();
@@ -1171,6 +1171,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           keptRef.current = kept;
           show(merge3(live.current!.base, withIds(allItems()), cleanItems(kept.items)), mergePages(live.current!.basePages, pagesRef.current, kept.pages));
           live.current!.reset(kept.base, kept.basePages, kept.rev);
+          live.current!.unheard = new Unheard(kept.unheard);
           setOffline(true);
           live.current!.offline = true; // so the first answer from the host clears the note and the kept copy
           live.current!.save();
@@ -1251,7 +1252,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     for (const id of cursors.current.keys()) if (!on || !here.has(id)) cursors.current.delete(id);
     const l = live.current;
     if (on === !!(l ?? soon.current)) { redraw(); return; }
-    if (!on) { if (l) agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; live.current = soon.current = null; if (l && !readOnly.current && !sameList(allItems(), l.base)) saveSoon(); /* drawn since the last save that went through */ redraw(); return; }
+    if (!on) { if (l) { agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; unheard.current = l.unheard; } live.current = soon.current = null; if (l && !readOnly.current && !sameList(allItems(), l.base)) saveSoon(); /* drawn since the last save that went through */ redraw(); return; }
     soon.current = new LiveSync({
       get: () => api.getBoard(boardId).then((b) => { noteJoined(b.joined); return { items: readItems(b.items), pages: normPages(b.pages), rev: b.updatedAt }; }),
       put: (items, pages, baseRev) => { const landed = sending(items, pages); return api.updateBoard(boardId, { items: withOdd(items), pages, baseRev }, SOURCE).then((b) => { landed(); return b.updatedAt; }); },
@@ -1279,7 +1280,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     setOffline(false);
     try { localStorage.removeItem(offKey); } catch { /* private window */ }
     void makeEditableCopy(boardId).then(async (c) => {
-      await api.updateBoard(c.id, { items: [...merge3(kept.base, kept.items, cleanItems(c.items)), ...undrawn(c.items)], pages: mergePages(kept.basePages, kept.pages, normPages(c.pages)) }, SOURCE);
+      const theirs = cleanItems(c.items), pages = normPages(c.pages), was = new Unheard(kept.unheard).since({ items: kept.base, pages: kept.basePages }, theirs, pages);
+      await api.updateBoard(c.id, { items: [...merge3(was.items, kept.items, theirs), ...undrawn(c.items)], pages: mergePages(was.pages, kept.pages, pages) }, SOURCE);
       setNote(`The host stopped sharing while you were offline. Your changes are in "${c.title}", a board of your own, in a tab beside this one.`);
     }).catch((e) => setNote(`The host stopped sharing and your waiting changes could not be copied: ${plainError(e)}`));
   }, [joinEnded]); // eslint-disable-line react-hooks/exhaustive-deps -- refs and stable setters

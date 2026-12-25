@@ -431,7 +431,8 @@ fn made_once<S: Clone + Send + Sync + 'static>(route: axum::routing::MethodRoute
 }
 
 /// A change whose answer was lost is not made twice. A browser sends a request again by itself when a kept connection drops
-/// before the answer, and the page does once more: the second gets the first one's answer. An answer is kept two minutes, by who asked.
+/// before the answer, and the page does once more: the second gets the first one's answer. An answer is kept two minutes, by who
+/// asked, and a small one longer: on a link gone silent a page hears of it only after minutes, and then the person presses again.
 async fn once(req: axum::extract::Request, next: Next) -> Response {
     use axum::{body::{Body, Bytes, HttpBody}, http::{header::CONTENT_TYPE, HeaderMap}};
     use std::sync::{Arc, Mutex};
@@ -470,14 +471,14 @@ async fn once(req: axum::extract::Request, next: Next) -> Response {
             body = Body::from(bytes);
         }
         // A refusal is not kept: it may be about the half that arrived.
-        let keep = answer.is_some();
+        let kept_for = answer.as_ref().map(|(_, _, body)| if (1..=16 * 1024).contains(&body.len()) { 15 * 60 } else { 120 });
         drop(answer);
         tokio::spawn(async move {
-            if keep {
-                tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+            if let Some(secs) = kept_for {
+                tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
             }
             // Two hold what nobody else waits for: the list and this. One who waits makes the change, and comes by here after.
-            KEPT.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, a)| !Arc::ptr_eq(a, &kept) || (!keep && Arc::strong_count(a) > 2));
+            KEPT.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, a)| !Arc::ptr_eq(a, &kept) || (kept_for.is_none() && Arc::strong_count(a) > 2));
         });
         Response::from_parts(parts, body)
     }));

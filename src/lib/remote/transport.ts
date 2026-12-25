@@ -552,6 +552,7 @@ export function forgetAnswers(gone: (chatId: string) => boolean) {
 function forgetAll() {
   ahead.clear();
   answers.clear();
+  unheard.clear();
 }
 
 /** This window, as [`tellOthers`] signs with. */
@@ -565,6 +566,14 @@ function tellOthers(command: string) {
   const to = changesList(ROUTE_MAP[command]);
   if (to) void tauriEmit("app-data-changed", { ...to, from: THIS_WINDOW }).catch(() => {});
 }
+
+/** What makes, adds or starts something each time it is asked for; so does saving an item that has no id yet. */
+const MAKES = /^(create_|copy_|branch_chat$|import_(chat|dpo)|add_(flowchart|notebook_entry|pdf_pages|project_)|schedule_reminder$|start_research$|fire_trigger$|run_(scheduled_now|reminder_automation)$)/;
+const makes = (command: string, args: Record<string, any>) => MAKES.test(command) || (command.startsWith("upsert_") && !Object.values(args).some((v) => v?.id));
+/** Changes the page makes without anyone asking for one, or that make nothing. */
+const QUIET = /^(patch|set)_|cursor|presence|activity/;
+/** The last of each kind no answer came to, with its key: pressed again it is the same one, which the computer may have made. */
+const unheard = new Map<string, { what: string; key: string }>();
 
 async function send<T>(command: string, args: Record<string, any>): Promise<T> {
   if (localReady) await localReady;
@@ -635,7 +644,9 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
   });
   // The computer does a change once for each key, so one whose answer was lost can be asked again. A page from the computer
   // itself knows it keeps them; the phone app may be newer than the computer. A turn is held and sent again by the outbox.
-  const once = method === "GET" ? null : crypto.randomUUID();
+  const what = makes(command, args) ? `${url}\n${String(body)}` : null, before = unheard.get(command);
+  const once = method === "GET" ? null : what && before?.what === what ? before.key : crypto.randomUUID();
+  if (what) unheard.set(command, { what, key: once! });
   try {
     res = await ask().catch(async (e) => {
       if (!once || STREAMING.has(command) || !browserRemote || controller.signal.aborted) throw e;
@@ -656,7 +667,13 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
   // /api/events like every other event, so holding this response open until the
   // turn ends would only mean `sendMessage` did not resolve until the model
   // stopped talking.
+  const answered = () => {
+    if (method === "GET" || res.status === 502 || res.status === 504) return; // those two: something in between, answering for the computer
+    if (what) unheard.delete(command);
+    else if (!QUIET.test(command)) unheard.clear(); // something else was done since: the next is another
+  };
   if (STREAMING.has(command)) {
+    answered();
     if (!res.ok) throw new Error(errorMessage(await readBody(res), res.status));
     void res.body?.cancel().catch(() => {});
     return undefined as T;
@@ -664,6 +681,7 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
 
   const same = had && res.status === 304;
   const text = same ? had.text : res.status === 204 ? "" : await res.text();
+  answered();
   if (method === "GET" && !same) keepAnswer(url, res.ok ? res.headers.get("ETag") : null, text);
   const parsed = parseBody(text);
   if (!res.ok && !same) throw new Error(errorMessage(parsed, res.status));

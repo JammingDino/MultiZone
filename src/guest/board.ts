@@ -5,7 +5,7 @@
 // /api/guest/… only.
 import { bounds, PX, cleanItems, undrawn, eraseAt, fitView, hits, inlineTex, moveItem, toBoard, zoomAt, type Units, type View } from "@/lib/board";
 import { isLight } from "@/lib/ink";
-import { isUnreachable, LiveSync, merge3, mergePages, personColour, sameList, withIds } from "@/lib/boardLive";
+import { isUnreachable, LiveSync, merge3, mergePages, personColour, sameList, Unheard, withIds } from "@/lib/boardLive";
 import { joinPages, newPageId, normPages, splitPages, type BoardPage } from "@/lib/boardPages";
 import { onImageLoaded, paintItem, paintPaper } from "@/components/Board/paint";
 import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/livePaint";
@@ -459,16 +459,17 @@ const UNSENT = "mzGuestUnsent";
 function keepUnsent() {
   if (!token || !me.id) return; // not open yet: what is kept waits to be put back
   keepDraft(me.id, $<HTMLTextAreaElement>("text").value);
-  const sent = !me.canEdit || (sameList(items, sync.base) && JSON.stringify(pages) === JSON.stringify(sync.basePages));
-  rememberHere(UNSENT, sent ? null : JSON.stringify({ me: me.id, items: withIds(items), pages, base: sync.base, basePages: sync.basePages }));
+  const sent = !me.canEdit || (!sync.unheard.sent().pages.length && sameList(items, sync.base) && JSON.stringify(pages) === JSON.stringify(sync.basePages));
+  rememberHere(UNSENT, sent ? null : JSON.stringify({ me: me.id, items: withIds(items), pages, base: sync.base, basePages: sync.basePages, unheard: sync.unheard.sent() }));
 }
 /** Put back what `keepUnsent` kept, merged like any save. */
 function bringBack() {
   try {
     const k = JSON.parse(recallHere(UNSENT) ?? "null");
     if (k?.me !== me.id || !me.canEdit) return;
-    items = merge3(k.base, k.items, items);
-    pages = mergePages(k.basePages, k.pages, pages);
+    const was = new Unheard(k.unheard).since({ items: k.base, pages: k.basePages }, items, pages);
+    items = merge3(was.items, k.items, items);
+    pages = mergePages(was.pages, k.pages, pages);
     sync.save();
   } catch { /* none */ }
 }

@@ -156,19 +156,35 @@ export function landed(base: BoardItem[], tried: BoardItem[], theirs: BoardItem[
   return [...tried.filter((it) => !not.has(it)), ...still];
 }
 
-/** A board's saves no answer came to yet, for `landed`. */
+/** What a board's saves no answer came to yet added and took away, and the pages they went with. Kept on the device with the board. */
+export interface Sent { added: BoardItem[]; gone: BoardItem[]; pages: BoardPage[][] }
+type AsAgreed = { items: BoardItem[]; pages: BoardPage[] };
+
+/** A board's saves no answer came to yet, for `landed`. They were all made from the same board, so no more than one landed. */
 export class Unheard {
-  private sent: { items: BoardItem[]; pages: BoardPage[] }[] = [];
-  add(items: BoardItem[], pages: BoardPage[]) {
-    if (this.sent.length && sameList(items, this.sent.at(-1)!.items) && this.sent.at(-1)!.pages === pages) return;
-    this.sent.push({ items, pages });
-    if (this.sent.length > 100) this.sent.splice(1, 1); // shortcut: the first and the last 99 while a computer is away; keep all if one in between is ever the one that landed
+  private all: Sent;
+  private last: (AsAgreed & { was: AsAgreed }) | null = null;
+  constructor(kept?: Sent) { this.all = kept ?? { added: [], gone: [], pages: [] }; }
+  add(was: AsAgreed, items: BoardItem[], pages: BoardPage[]) { this.sent(); this.last = { was, items, pages }; }
+  clear() { this.last = null; this.all = { added: [], gone: [], pages: [] }; }
+  /** All of them together. The last is told apart only here: most saves are heard, and a full board takes a while to compare. */
+  sent(): Sent {
+    const { last, all } = this;
+    if (last) {
+      this.last = null;
+      this.all = {
+        added: [...all.added, ...without(without(last.items, last.was.items), all.added)],
+        gone: [...all.gone, ...without(without(last.was.items, last.items), all.gone)],
+        pages: all.pages.some((p) => same(p, last.pages)) ? all.pages : [...all.pages, last.pages],
+      };
+    }
+    return this.all;
   }
-  clear() { this.sent = []; }
-  /** `was` (the board as last agreed) as `theirs` shows it became by one of them: they were all made from it, so no more than one landed. */
-  since(was: { items: BoardItem[]; pages: BoardPage[] }, theirs: BoardItem[], pages: BoardPage[]) {
-    for (const s of this.sent) was = { items: landed(was.items, s.items, theirs), pages: same(s.pages, pages) ? s.pages : was.pages };
-    return was;
+  /** `was` (the board as last agreed) as `theirs` shows it became by one of them. */
+  since(was: AsAgreed, theirs: BoardItem[], pages: BoardPage[]): AsAgreed {
+    const s = this.sent();
+    if (!s.pages.length) return was;
+    return { items: landed(was.items, [...without(was.items, s.gone), ...s.added], theirs), pages: s.pages.find((p) => same(p, pages)) ?? was.pages };
   }
 }
 
@@ -303,7 +319,7 @@ export interface LiveIo {
   idle(): boolean;
   error?(e: unknown): void;
   /** The host can't be reached (on) with these edits waiting, as made from `base` at `rev`; or it is back and they went (off). */
-  offline?(on: boolean, kept?: { items: BoardItem[]; pages: BoardPage[]; base: BoardItem[]; basePages: BoardPage[]; rev: number }): void;
+  offline?(on: boolean, kept?: { items: BoardItem[]; pages: BoardPage[]; base: BoardItem[]; basePages: BoardPage[]; rev: number; unheard: Sent }): void;
 }
 
 /**
@@ -319,7 +335,7 @@ export class LiveSync {
   private wantSave = false;
   private wantPull = false;
   private io: LiveIo;
-  private unheard = new Unheard();
+  unheard = new Unheard();
   offline = false;
   /** How long to wait before trying the host again while it is unreachable. */
   retryMs = 5000;
@@ -357,9 +373,9 @@ export class LiveSync {
           const { items, pages } = this.io.local();
           const ids = withIds(items);
           if (ids !== items) this.io.apply(ids, pages);
-          if (sameList(ids, this.base) && same(pages, this.basePages)) { this.back(); continue; }
+          if (!this.unheard.sent().pages.length && sameList(ids, this.base) && same(pages, this.basePages)) { this.back(); continue; }
           try {
-            this.unheard.add(ids, pages);
+            this.unheard.add({ items: this.base, pages: this.basePages }, ids, pages);
             this.rev = await this.io.put(ids, pages, this.rev);
             this.unheard.clear();
             this.base = ids;
@@ -392,7 +408,7 @@ export class LiveSync {
   /** What the editor holds now (edits made since the failed save too), with the host's board it was made from. */
   private keep() {
     const { items, pages } = this.io.local();
-    this.io.offline?.(true, { items: withIds(items), pages, base: this.base, basePages: this.basePages, rev: this.rev });
+    this.io.offline?.(true, { items: withIds(items), pages, base: this.base, basePages: this.basePages, rev: this.rev, unheard: this.unheard.sent() });
   }
 
   /** The host answered, or nothing is waiting any more. */
