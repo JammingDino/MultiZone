@@ -741,6 +741,15 @@ pub fn search_definitions(_project_dir: Option<&str>) -> Vec<Tool> {
 ///   }
 /// }
 pub(crate) fn allowed_roots(zone_config: &Value, project_dir: Option<&str>) -> Vec<PathBuf> {
+    let mut roots = given_roots(zone_config, project_dir);
+    // Output `bash` had to cut is parked here and the model is handed the path.
+    roots.extend(super::outputs::roots(zone_config));
+    roots.push(super::shell::old_spill_dir());
+    roots
+}
+
+/// The folders the user gave: the zone's, the chat's and the project's.
+pub(crate) fn given_roots(zone_config: &Value, project_dir: Option<&str>) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = zone_config
         .get("file_system")
         .and_then(|v| v.get("allowed_roots"))
@@ -761,9 +770,6 @@ pub(crate) fn allowed_roots(zone_config: &Value, project_dir: Option<&str>) -> V
             roots.push(PathBuf::from(dir));
         }
     }
-    // Output `bash` had to cut is parked here and the model is handed the path.
-    roots.extend(super::outputs::roots(zone_config));
-    roots.push(super::shell::old_spill_dir());
     roots
 }
 
@@ -930,18 +936,13 @@ fn is_within_roots(path: &Path, roots: &[PathBuf]) -> bool {
     })
 }
 
-/// Read bytes from a file and decode as UTF-8, stripping BOM and replacing
-/// any invalid sequences with the replacement character (U+FFFD). This handles
-/// Windows files that may use a UTF-8 BOM or have occasional non-UTF-8 bytes.
-fn bytes_to_string(mut bytes: Vec<u8>) -> String {
-    // Strip UTF-8 BOM (0xEF 0xBB 0xBF)
-    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        bytes.drain(..3);
+/// A file's bytes as text: UTF-8 with or without its mark, any invalid part as U+FFFD, and UTF-16 with its mark, which is how
+/// Windows PowerShell saves what `>` sends to a file.
+fn bytes_to_string(bytes: Vec<u8>) -> String {
+    if let Some((encoding, mark)) = encoding_rs::Encoding::for_bom(&bytes) {
+        return encoding.decode_without_bom_handling(&bytes[mark..]).0.into_owned();
     }
-    match String::from_utf8(bytes) {
-        Ok(s) => s,
-        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
-    }
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
 /// A whole file's bytes. A named pipe or device is refused (opening one can wait for ever), and so
@@ -2090,7 +2091,7 @@ pub async fn search_file_text(
                 Err(_) => continue,
             };
             // Binary sniff: a NUL byte in the first block means don't treat it as text.
-            if bytes.iter().take(1024).any(|b| *b == 0) {
+            if bytes.iter().take(1024).any(|b| *b == 0) && encoding_rs::Encoding::for_bom(&bytes).is_none() {
                 continue;
             }
             files_searched += 1;
@@ -4088,6 +4089,15 @@ mod tests {
         // Nothing alike: no invented hint.
         let err = resolve_edit(src, "zzzzzzzz qqqq", "x", false).unwrap_err();
         assert!(!err.contains("closest"), "{err}");
+    }
+
+    #[test]
+    fn a_file_saved_by_windows_powershell_reads_as_text() {
+        let utf16 = |t: &str, f: fn(u16) -> [u8; 2]| std::iter::once(0xFEFF).chain(t.encode_utf16()).flat_map(f).collect::<Vec<u8>>();
+        for bytes in [utf16("é ok\r\n", u16::to_le_bytes), utf16("é ok\r\n", u16::to_be_bytes), "\u{feff}é ok\r\n".into(), "é ok\r\n".into()] {
+            assert_eq!(bytes_to_string(bytes), "é ok\r\n");
+        }
+        assert_eq!(bytes_to_string(vec![b'a', 0xE9]), "a\u{fffd}");
     }
 
     /// An edit keeps a UTF-8 BOM, and refuses a file that is not UTF-8 rather
