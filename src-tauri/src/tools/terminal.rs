@@ -686,8 +686,11 @@ fn launches(shell: &str, command: Option<&str>) -> Vec<Launch> {
                 "-NoLogo".into(),
                 "-NoProfile".into(),
                 "-NonInteractive".into(),
+                // Else its errors come out as XML: with an encoded command it takes the reader for another PowerShell.
+                "-OutputFormat".into(),
+                "Text".into(),
                 "-EncodedCommand".into(),
-                encode_command(c),
+                encode_command(&format!("$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8; {c}")),
             ],
             label: "powershell".into(),
         },

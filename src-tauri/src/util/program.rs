@@ -85,6 +85,7 @@ pub fn quiet(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
 /// Give a shell its arguments. What `cmd /C` is to run goes as it was written: std quotes for programs that read `\"` as a
 /// quote, and cmd doesn't, so a command with quotes in it broke.
 pub fn shell_args(cmd: &mut std::process::Command, prog: &str, args: &[String]) {
+    utf8_python(cmd);
     match cmd_line(prog, args) {
         #[cfg(windows)]
         Some(line) => std::os::windows::process::CommandExt::raw_arg(cmd, line),
@@ -92,12 +93,35 @@ pub fn shell_args(cmd: &mut std::process::Command, prog: &str, args: &[String]) 
     };
 }
 
-/// With `/S`, cmd takes off the first and the last quote and runs what is between.
+/// Python prints to a pipe on Windows in the old Windows letters (its docs, `sys.stdout`): `é` came out broken, and `→` ended the script with an error.
+pub fn utf8_python(cmd: &mut std::process::Command) {
+    if std::env::var_os("PYTHONIOENCODING").is_none() {
+        cmd.env("PYTHONIOENCODING", "utf-8");
+    }
+}
+
+/// With `/S`, cmd takes off the first and the last quote and runs what is between. `chcp`: what it prints is UTF-8, not the console's old letters.
 fn cmd_line(prog: &str, args: &[String]) -> Option<String> {
     match args {
-        [c, line] if prog == "cmd" && c == "/C" => Some(format!("/S /C \"{line}\"")),
+        [c, line] if prog == "cmd" && c == "/C" => Some(format!("/S /C \"chcp 65001 >nul & {line}\"")),
         _ => None,
     }
+}
+
+/// What starts PowerShell for one whole script, which it reads as [`powershell_script`] gives it. With `-Command -` it reads a script as if
+/// typed at its prompt (Microsoft's about_Pwsh): a block over several lines at the end, or with an empty line in it, was not
+/// run at all and still ended well, and accents came in by the console's old letters.
+pub const POWERSHELL: [&str; 4] = [
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+    "$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8; . ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))))",
+];
+
+/// `script` for the standard input of [`POWERSHELL`], ending with the exit code of its last command.
+pub fn powershell_script(script: &str) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(format!("{script}\n\nif ($?) {{ exit 0 }} elseif ($LASTEXITCODE) {{ exit $LASTEXITCODE }} else {{ exit 1 }}"))
 }
 
 /// Run a script for a test. On Windows with the `sh` that comes with git, which isn't on its PATH; a path in it goes in single
@@ -121,9 +145,31 @@ mod tests {
     #[test]
     fn cmd_gets_a_command_with_quotes_as_it_was_written() {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(cmd_line("cmd", &args(&["/C", r#""C:\a b\t.exe" -k "x y""#])).unwrap(), r#"/S /C ""C:\a b\t.exe" -k "x y"""#);
+        assert_eq!(cmd_line("cmd", &args(&["/C", r#""C:\a b\t.exe" -k "x y""#])).unwrap(), r#"/S /C "chcp 65001 >nul & "C:\a b\t.exe" -k "x y"""#);
         assert_eq!(cmd_line("bash", &args(&["-c", "x"])), None);
+        let mut c = std::process::Command::new("bash");
+        shell_args(&mut c, "bash", &args(&["-c", "x"]));
+        assert!(std::env::var_os("PYTHONIOENCODING").is_some() || c.get_envs().any(|(k, v)| k == "PYTHONIOENCODING" && v == Some("utf-8".as_ref())));
         assert_eq!(cmd_line("cmd", &args(&[])), None);
+    }
+
+    /// Run by PowerShell itself where there is one: always on Windows, elsewhere with `MZ_PWSH=<path of pwsh>`.
+    #[test]
+    fn powershell_runs_a_whole_script_and_says_how_it_ended() {
+        use std::io::Write;
+        let shell = std::env::var("MZ_PWSH").ok().or_else(|| cfg!(windows).then(|| "powershell".into()));
+        let block = "if ($true) {\n  \"a é\"\n\n  \"b\"\n}";
+        assert!(powershell_script(block).is_ascii());
+        let Some(shell) = shell else { return };
+        for (script, out, code) in [(block, "a é b", 0), ("exit 5", "", 5), ("\"x\"\nthrow 'no'", "x", 1), ("param($a = 3)\n\"a=$a\" # end", "a=3", 0), ("if (", "", 1)] {
+            let mut c = std::process::Command::new(&shell);
+            no_window(&mut c).args(POWERSHELL).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+            let mut child = c.spawn().unwrap();
+            child.stdin.take().unwrap().write_all(powershell_script(script).as_bytes()).unwrap();
+            let o = child.wait_with_output().unwrap();
+            let said = String::from_utf8(o.stdout).unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!((said.trim_start_matches('\u{feff}'), o.status.code()), (out, Some(code)), "{script}");
+        }
     }
 
     #[cfg(windows)]

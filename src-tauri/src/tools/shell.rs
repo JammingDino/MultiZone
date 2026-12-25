@@ -391,24 +391,13 @@ fn put_output(v: &mut Value, stdout: &str, stderr: &str, chat: Option<&str>) {
     }
 }
 
-/// Prefix that forces PowerShell to emit UTF-8 on its piped stdout/stderr so the
-/// captured bytes decode cleanly instead of arriving in the OEM code page.
-const PS_UTF8_PREFIX: &str =
-    "$OutputEncoding=[Console]::OutputEncoding=[System.Text.Encoding]::UTF8\n";
-
-/// PowerShell candidate: read the command from stdin (`-Command -`) rather than
-/// passing it as an argument. This avoids Windows argument-quoting corruption
-/// for commands containing quotes, `$`, or newlines.
+/// PowerShell candidate: the command is read from stdin rather than passed as an argument, which Windows' quoting would
+/// spoil for one with quotes, `$` or newlines.
 fn powershell_candidate(prog: &str, command: &str) -> Candidate {
     Candidate {
         prog: prog.into(),
-        args: vec![
-            "-NoProfile".into(),
-            "-NonInteractive".into(),
-            "-Command".into(),
-            "-".into(),
-        ],
-        stdin: Some(format!("{PS_UTF8_PREFIX}{command}")),
+        args: crate::util::program::POWERSHELL.map(String::from).to_vec(),
+        stdin: Some(crate::util::program::powershell_script(command)),
     }
 }
 
