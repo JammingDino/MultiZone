@@ -97,17 +97,17 @@ export function unreachableText(u: Unreachable): { headline: string; hint: strin
     };
   }
   if (u.cutOff) {
-    return { headline: "The answer was cut off.", hint: "What arrived is kept above. Tap Continue to pick it up from there." };
+    return { headline: "The answer was cut off.", hint: "What arrived is kept above. Press Continue to pick it up from there." };
   }
   const who = u.name ?? (u.host ? `your model at ${u.host}` : "your model");
   const ask = u.tailscale ? " Is Tailscale on?" : u.name && u.local ? " Is the server running?" : "";
   return {
     headline: `Can't reach ${who}.${ask}`,
     hint: u.local === false
-      ? "Check your internet connection. Your message is saved and retries when you're back online, or tap Retry."
+      ? "Check your internet connection. Your message is saved and retries when you're back online, or press Retry."
       : u.local
         // The headline has already asked about a named server.
-        ? u.name && !u.tailscale ? "Your message is saved: tap Retry when it is." : "Check the server is running. Your message is saved: tap Retry when it is."
-        : "Your message is saved. It retries when the network is back, or tap Retry.",
+        ? u.name && !u.tailscale ? "Your message is saved: press Retry when it is." : "Check the server is running. Your message is saved: press Retry when it is."
+        : "Your message is saved. It retries when the network is back, or press Retry.",
   };
 }
