@@ -401,7 +401,14 @@ async fn one_shot(command: &str, timeout: Duration, fence: Option<&Fence>) -> St
         }
     };
 
-    match tokio::time::timeout(timeout, super::shell::output_of(child)).await {
+    let pid = child.id();
+    let mut ran = Box::pin(super::shell::output_of(child));
+    let mut tree = crate::util::children::Tree::of(pid); // after the child, so it goes first
+    let ran = tokio::time::timeout(timeout, &mut ran).await;
+    if matches!(ran, Ok(Ok(_))) {
+        tree.finished();
+    }
+    match ran {
         Err(_) => json!({
             "error": format!("timed out after {}s", timeout.as_secs()),
             "error_kind": "timeout",

@@ -406,10 +406,8 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
         Err(e) => return TestRun { exit_code: Some(-1), tail: format!("could not start: {e}"), ..Default::default() },
     };
     let pid = child.id();
-    #[cfg(unix)]
-    crate::util::children::track(pid);
     let (out, err) = (child.stdout.take(), child.stderr.take());
-    let mut tree = crate::util::children::Tree(pid);
+    let mut tree = crate::util::children::Tree::of(pid);
     let (mut said, mut more) = (Said::default(), Said::default());
     let (ended, over) = tokio::sync::oneshot::channel();
     let whole = async { tokio::join!(read_run(out, &mut said), read_run(err, &mut more)) };
@@ -425,7 +423,7 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
     match output {
         Ok((Ok(status), closed)) => {
             if closed {
-                tree.0 = None;
+                tree.finished();
             }
             let ((mut failing, out), (more, err)) = (said.all(), more.all());
             failing.extend(more);

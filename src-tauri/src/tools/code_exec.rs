@@ -167,8 +167,6 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
     };
 
     let pid = child.id();
-    #[cfg(unix)]
-    crate::util::children::track(pid);
     if let Some(stdin) = child.stdin.take() {
         // For PowerShell, force UTF-8 on its piped output so captured bytes
         // decode cleanly instead of arriving in the OEM code page.
@@ -177,13 +175,13 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
     }
 
     let mut exec = Box::pin(super::shell::output_of(child));
-    let mut group = crate::util::children::Tree(pid); // after the child, so it goes first
+    let mut group = crate::util::children::Tree::of(pid); // after the child, so it goes first
 
     let result = timeout(Duration::from_secs(timeout_secs), &mut exec).await;
 
     match result {
         Ok(Ok(output)) => {
-            group.0 = None; // finished: what it left running is its to keep
+            group.finished(); // finished: what it left running is its to keep
             let mut v = json!({
                 "exit_code": output.status.code(),
                 "stdout": String::from_utf8_lossy(&output.stdout),

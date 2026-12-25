@@ -44,7 +44,9 @@ static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 pub fn set_root(dir: PathBuf, app: tauri::AppHandle) {
     let _ = APP.set(app);
     let d = dir.clone();
-    std::thread::spawn(move || sweep(&d));
+    if !crate::util::children::another_copy() {
+        std::thread::spawn(move || sweep(&d));
+    }
     let _ = ROOT.set(dir);
 }
 
@@ -510,6 +512,8 @@ async fn launch(exe: &Path, profile: &Path, restore: bool, dl_dir: &Path, dl: &A
         .map_err(|e| format!("could not start {}: {e}", exe.display()))?;
     // A crash of ours must not leave it behind, least of all a window on the screen.
     crate::util::children::track(child.id());
+    #[cfg(all(test, unix))]
+    crate::util::children::ends_with_the_test(child.id());
     match connect(&mut child, exe, profile, dl_dir, dl, hands).await {
         Ok((cdp, port, id)) => Ok((child, cdp, port, id)),
         Err(e) => {

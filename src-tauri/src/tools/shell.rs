@@ -245,9 +245,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
         }).to_string());
     };
 
-    #[cfg(unix)] // on Windows the job would also end, at a plain quit, what a finished command left running
-    crate::util::children::track(child.id());
-    let mut group = crate::util::children::Tree(child.id());
+    let mut group = crate::util::children::Tree::of(child.id());
     // Read the pipes as the command runs, so a timeout still returns what it
     // printed (a test runner's last lines say how far it got).
     let deadline = Instant::now() + Duration::from_secs(timeout_secs);
@@ -264,7 +262,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
     let result = match timeout_at(deadline, child.wait()).await {
         Ok(Ok(status)) => {
             // Finished: a job it left running in the background is its to keep.
-            group.0 = None;
+            group.finished();
             // EOF on the pipes, bounded by the same deadline: a job the
             // command left running in the background can hold them open.
             let _ = timeout_at(deadline, readers).await;
