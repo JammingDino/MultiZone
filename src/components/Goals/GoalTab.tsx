@@ -178,7 +178,8 @@ function NewGoal() {
   const guessText = estimateText(guess?.items[0]);
   const guessCap = capWarning(guess?.total, cap.trim() && !capBad ? Number(cap) : null);
   return (
-    <section aria-labelledby="new-goal" className="space-y-3 rounded-lg border border-[var(--color-border)] p-3">
+    <section aria-labelledby="new-goal" className="space-y-3 rounded-lg border border-[var(--color-border)] p-3"
+      onKeyDown={(e) => { if (isModEnter(e)) { e.preventDefault(); e.currentTarget.querySelector<HTMLButtonElement>("[data-start]")?.click(); } }}>
       <h2 id="new-goal" className="text-sm font-semibold">New goal</h2>
       <div className="space-y-2">
         <TemplateToggle open={listOpen} onClick={() => setListOpen((v) => !v)} />
@@ -277,7 +278,7 @@ function NewGoal() {
       )}
       {error && <p ref={intoView} role="alert" className="text-xs text-[var(--color-danger-ink,#c33)]">{error}</p>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <button type="button" className={`${BTN} border-transparent bg-[var(--color-accent-fill)] text-[var(--color-on-accent)] hover:text-[var(--color-on-accent)] hover:brightness-110 disabled:opacity-40`} disabled={busy || !description.trim() || (code && !folder.trim()) || capBad || blanksLeft.length > 0} onClick={() => void start()}>
+        <button type="button" data-start className={`${BTN} border-transparent bg-[var(--color-accent-fill)] text-[var(--color-on-accent)] hover:text-[var(--color-on-accent)] hover:brightness-110 disabled:opacity-40`} disabled={busy || !description.trim() || (code && !folder.trim()) || capBad || blanksLeft.length > 0} onClick={() => void start()}>
           <Play size={13} /> {busy ? "Starting…" : "Start goal"}
         </button>
         <span className="text-2xs text-[var(--color-text-muted)]">{code
@@ -498,7 +499,7 @@ function GoalView({ id }: { id: string }) {
       <section aria-labelledby="goal-plan">
         <h2 id="goal-plan" className="mb-2 text-sm font-semibold">Plan</h2>
         {goal.items.length === 0 ? (
-          <p className="text-sm text-[var(--color-text-muted)]">{goal.status === "planning" ? "The lead is writing the plan." : "No items."}</p>
+          <p className="text-sm text-[var(--color-text-muted)]">{goal.status === "planning" ? "No plan yet." : "No items."}</p>
         ) : (
           <ol className="space-y-1.5">
             {goal.items.map((it) => (
