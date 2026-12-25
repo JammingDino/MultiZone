@@ -1,5 +1,6 @@
 import { useNewDraft } from "@/lib/kept";
 import { keepInStep, keepKeys } from "@/lib/rebase";
+import { useMaker } from "@/lib/useMaker";
 import { useEffect, useRef, useState } from "react";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
@@ -1074,13 +1075,14 @@ export function McpServerEditor({
     setEnv(now.env); setHeaders(now.headers); setEnabled(now.enabled);
   }, [server?.id, server?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const make = useMaker(form, (f, id) => api.upsertMcpServer({ ...payload(f), id }));
   async function onCreate() {
     const problem = invalid();
     if (problem) { setError(problem); return; }
     setSaving(true);
     setError("");
     try {
-      const { id } = await api.upsertMcpServer(payload());
+      const { id } = await make();
       keepNew(null);
       onDone(id);
     } catch (e) {

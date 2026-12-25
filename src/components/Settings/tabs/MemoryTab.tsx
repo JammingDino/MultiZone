@@ -30,7 +30,7 @@ export function MemoryTab() {
   const refreshMemories = useApp((s) => s.refreshMemories);
   const projects = useApp((s) => s.projects);
   const chats = useApp((s) => s.chats);
-  const { draft, changed, open: setForm, edit, look, gone, toSave } = useEditForm<ReturnType<typeof asInput>>("memory");
+  const { draft, changed, open: setForm, edit, look, gone, save: send } = useEditForm<ReturnType<typeof asInput>>("memory");
   const stored = (l: Memory[]) => { const m = l.find((x) => x.id === draft?.id); return m && asInput(m); };
   const now = async () => stored(await api.listMemories());
   useEffect(() => { look(now).catch(() => {}); }, [memories]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -62,7 +62,7 @@ export function MemoryTab() {
     // A fact's short title: blank clears it, and the list derives one from the text. A topic keeps its old name.
     const title = draft.title.trim();
     const named = draft.topic ? { title: title || (gone ? "New topic" : undefined) } : { label: title };
-    await api.upsertMemory({ id: toSave!.id, scope: draft.scope, scopeId: draft.scopeId, content: draft.content, ...named });
+    await send(({ id }) => api.upsertMemory({ id, scope: draft.scope, scopeId: draft.scopeId, content: draft.content, ...named }));
     setForm(null);
     await refreshMemories();
   }

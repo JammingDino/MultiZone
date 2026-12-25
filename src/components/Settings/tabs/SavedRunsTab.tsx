@@ -29,7 +29,7 @@ export function SavedRunsTab() {
   const refresh = useApp((s) => s.refreshSavedRuns);
   const zones = useApp((s) => s.zones);
   const [ask, dialog] = useConfirmDelete();
-  const { draft, changed, open: setDraft, edit: change, look, gone, toSave } = useEditForm<RunInput>("savedRun");
+  const { draft, changed, open: setDraft, edit: change, look, gone, save: send } = useEditForm<RunInput>("savedRun");
   const stored = (l: SavedRun[]) => { const r = l.find((x) => x.id === draft?.id); return r && asInput(r); };
   const now = async () => stored(await api.listSavedRuns());
   useEffect(() => { look(now).catch(() => {}); }, [runs]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -54,7 +54,7 @@ export function SavedRunsTab() {
     try {
       if (await look(now)) return;
       // A row left without a name is a row nobody finished; it can't be filled in.
-      await api.upsertSavedRun({ ...toSave!, params: draft.params.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim() })) });
+      await send((d) => api.upsertSavedRun({ ...d, params: d.params.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim() })) }));
       setDraft(null);
       await refresh();
     } catch (e) {

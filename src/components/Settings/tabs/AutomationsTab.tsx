@@ -83,7 +83,7 @@ export function AutomationsTab() {
   const [triggers, setTriggers] = useState<Trigger[]>([]);
   const [waiting, setWaiting] = useState<TriggerRun[]>([]);
   const [running, setRunning] = useState<Set<string>>(new Set());
-  const { draft, changed, open: setDraft, edit, look, gone, toSave } = useEditForm<TriggerInput>("automation");
+  const { draft, changed, open: setDraft, edit, look, gone, save: send } = useEditForm<TriggerInput>("automation");
   const stored = (l: Trigger[]) => { const t = l.find((x) => x.id === draft?.id); return t && asInput(t); };
   const now = async () => stored(await api.listTriggers());
   useEffect(() => { look(now).catch(() => {}); }, [triggers]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -127,7 +127,7 @@ export function AutomationsTab() {
     if (!draft) return;
     try {
       if (await look(now)) return;
-      await api.upsertTrigger(toSave!);
+      await send(api.upsertTrigger);
       setDraft(null);
       focusBack("[data-new-automation]");
     } catch (e) {

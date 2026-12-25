@@ -268,6 +268,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
   // starting from the id the last one came back with, so the first write creates
   // the provider and a Test pressed mid-debounce can't create a second one.
   const saves = useRef<Promise<string | null>>(Promise.resolve(value.id ?? null));
+  const newId = useRef(crypto.randomUUID());
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const latest = useRef(form);
   latest.current = form;
@@ -280,7 +281,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
       try {
         let id = known;
         if (!id) {
-          const made = await api.upsertProvider(f);
+          const made = await api.upsertProvider({ ...f, id: newId.current }); // the same when tried again: the first may have been made, and only its answer lost
           id = made.id;
           step.arrived({ ...f, id, updatedAt: made.updatedAt }, form);
           setId(id);

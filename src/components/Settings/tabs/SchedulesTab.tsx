@@ -76,7 +76,7 @@ const asInput = (r: ScheduledRun): ScheduleInput => ({
  */
 export function SchedulesTab() {
   const [runs, setRuns] = useState<ScheduledRun[]>([]);
-  const { draft, changed, open: setDraft, edit: change, look, gone, toSave } = useEditForm<ScheduleInput>("schedule");
+  const { draft, changed, open: setDraft, edit: change, look, gone, save: send } = useEditForm<ScheduleInput>("schedule");
   const [askDelete, setAskDelete] = useState<ScheduledRun | null>(null);
   const zones = useApp((s) => s.zones);
   const projects = useApp((s) => s.projects);
@@ -104,7 +104,7 @@ export function SchedulesTab() {
     if (!draft) return;
     try {
       if (await look(now)) return;
-      await api.upsertScheduledRun(toSave!);
+      await send(api.upsertScheduledRun);
       setDraft(null);
     } catch (e) {
       reportError("Couldn't save the scheduled run")(e);
