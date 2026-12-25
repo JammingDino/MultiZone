@@ -808,3 +808,33 @@ A first try made the words of every approval smaller and lost four pairs, so onl
 **Left.** At 175% text on a 390 px phone the tab names are still 3 or 4 px short. The two decisions of round 37 stand; a question that needs an approval first now at least reads as one.
 
 **Limits.** Stills only, Chromium, a mock model, made-up data. No real phone, no 4K, no motion.
+
+## Round 39: the weakest approval screens, and the menu under the finger (26 Dec)
+
+Seven approval screens (T334), 390 px with touch and 1600×1067 at 1.5×, dark and light, the same made-up data and mock model. The new page against the page before this round (230d2d74), and against 0.23.13 (d99d414d), each by a fresh marker, six criteria. **Scores compare only inside each marking.**
+
+| Marking | Pairs | Older | New | Newer / older / same better |
+|---|---|---|---|---|
+| Against 230d2d74 | 28 | 5.95 | 6.77 | 28 / 0 / 0 |
+| Phone | 14 | 5.85 | 6.76 | 14 / 0 / 0 |
+| Laptop | 14 | 6.05 | 6.79 | 14 / 0 / 0 |
+| Against 0.23.13 | 28 | 5.32 | 6.96 | 28 / 0 / 0 |
+
+A check marker had 12 of the first 28 with the sides swapped: the same verdict in all 12.
+
+| Screen (2 pairs each) | 230d2d74 | New | 0.23.13 | New | What changed |
+|---|---|---|---|---|---|
+| Phone: an approval opened to all it sends | 5.17 | 6.50 | 3.83 | 6.17 | a named field to a row instead of JSON, an id with its name, more of the page while it is open |
+| Phone: an approval with no plain words | 5.50 | 6.83 | 5.00 | 7.00 | the same list |
+| Phone: two approvals, opened | 5.00 | 7.00 | 4.67 | 7.33 | the whole page, each card with its own time and nothing above repeating it |
+| Laptop: two approvals, opened | 5.83 | 6.83 | 4.83 | 7.00 | the time left stands once a card; the words in lines |
+
+The list leaves nothing out: every value is whole, text that would read as something else (a number, nothing, a space at its end) keeps its quotes, and two names that would read alike stay as they were sent.
+
+**The menu under the finger.** Round 38 slid a tall menu over the point it opened from. A second tap 120 ms after the first on a chat's "⋯" at 390 px then pressed a line of the menu in 9 of 13 rows (Delete in 3, Archive and Lock among the rest), and in 4 of 13 in 0.23.13, which had the fault too. Now 0 of 13, and the menu stays open. The shared menu (`Popover.tsx`) drops a press within half a second and 20 px of the one that opened it; a quick press on any other line still counts. Boards, and a mouse double click at laptop size, pressed nothing before or after. By keyboard a chat's menu began on "Include in Everything", so two Enters switched it; it begins on the first line now.
+
+**Weakest now, phone, in this marking:** a calendar approval 6.33 (one of its two pictures had reminders over the chat, on both sides), an approval opened to all it sends 6.50.
+
+**Left.** A second tap more than half a second later counts as meant, wherever the menu is. The board's own right-click menu is another part and was not changed. The order of Approve and Deny and the amber strip wait for the user.
+
+**Limits.** Stills only, Chromium, a mock model, made-up data. No real phone, no 4K, no motion.
