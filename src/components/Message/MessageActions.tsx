@@ -199,7 +199,7 @@ function ActionBar({
       // (or the bubble's edge) rather than with the avatar. `mz-actions-inset`
       // drops it again on a wide thread, where the avatar hangs outside the
       // column and there is no column to skip past — see styles.css.
-      className={`mz-actions-inset mt-1 flex items-center gap-1 text-xs text-[var(--color-text-muted)] ${
+      className={`mz-actions-inset mt-1 flex flex-wrap items-center gap-1 text-xs text-[var(--color-text-muted)] ${
         variant === "user" && !start ? "justify-end pr-10" : variant !== "perspective" ? "pl-10" : ""
       }`}
     >
@@ -825,7 +825,7 @@ function ActionButton({
     <button
       onClick={onClick}
       disabled={disabled}
-      className={`flex items-center gap-1 rounded px-1.5 py-1 ${CHROME_QUIET} disabled:cursor-not-allowed disabled:opacity-40`}
+      className={`flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 ${CHROME_QUIET} disabled:cursor-not-allowed disabled:opacity-40`}
       title={label}
       aria-label={label}
     >
