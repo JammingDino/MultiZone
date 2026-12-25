@@ -95,6 +95,8 @@ test("a file's edit moves with a real change only", async () => {
   await later();
   await revoke("a");
   assert.equal(draftOf("file:x"), "two");
+  await revoke("b"); // whose they are now: noted at all, and not only left alone
+  assert.equal(draftOf("file:x"), "");
 });
 
 test("a chat's draft and its held message are owned apart", async () => {
