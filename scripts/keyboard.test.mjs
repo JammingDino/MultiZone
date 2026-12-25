@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceleratorOf, rovingIndex, rovingTab, shortcutFires, typeahead, typeaheadIndex, imeEnter, isModEnter } from "../src/lib/keyboard.ts";
+import { acceleratorOf, browserKey, rovingIndex, rovingTab, shortcutFires, typeahead, typeaheadIndex, imeEnter, isModEnter } from "../src/lib/keyboard.ts";
 
 const none = { settings: false, zones: false, projects: false, palette: false, help: false };
 
@@ -111,4 +111,13 @@ test("a dismissed stop notice is remembered past a reload, in the synced ui row"
   assert.match(src("lib/uiState.ts"), /"putAwayNotes"/);
   assert.match(src("store/app.ts"), /!putAwayNotes\(\)\.includes\(noteKey\)/);
   assert.match(src("store/app.ts"), /setUi\("putAwayNotes"/);
+});
+
+test("the keys Edge would answer are known, and typing and the app's other keys are not among them", () => {
+  const k = (key, mods = {}) => browserKey({ key, ctrlKey: false, altKey: false, ...mods });
+  for (const key of ["F3", "F5", "F7"]) assert.ok(k(key) && k(key, { ctrlKey: true }), key);
+  for (const key of ["f", "g", "p", "r", "R"]) assert.ok(k(key, { ctrlKey: true }), key);
+  for (const key of ["f", "r", "F2", "F6", "F10", "Enter"]) assert.ok(!k(key), key);
+  for (const key of ["c", "v", "x", "z", "a", "Control", "Enter"]) assert.ok(!k(key, { ctrlKey: true }), key);
+  assert.ok(!k("r", { ctrlKey: true, altKey: true }));
 });

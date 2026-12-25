@@ -7,13 +7,14 @@ import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import "./styles.css";
 import "katex/dist/katex.min.css";
 import { mark } from "./lib/perf";
-import { imeEnter } from "./lib/keyboard";
+import { browserKey, imeEnter } from "./lib/keyboard";
+import { IS_MAC } from "./lib/shortcuts";
 import { keepFocus } from "./lib/focusKeep";
 import { installLinkClicks } from "./lib/linkClicks";
 import { openPath } from "./lib/tauri";
 import { reportError } from "./lib/reportError";
 import { phoneStandalone, syncPhoneMode } from "./lib/remote/phone";
-import { needsPairing } from "./lib/remote/transport";
+import { isLocalBrowser, isRemoteShell, needsPairing } from "./lib/remote/transport";
 import { primeAppData } from "./lib/useAppData";
 
 // Someone moving with Tab gets a ring on fields (styles.css); a click takes it away again. The ring is
@@ -29,6 +30,10 @@ installLinkClicks((url) => void openPath(url).catch(reportError("Couldn't open i
 
 // Kept from every handler in the app (composer, palette, menus), so ending a composition never sends or picks.
 window.addEventListener("keydown", (e) => { if (imeEnter(e)) e.stopPropagation(); }, true);
+
+// Last of all, so whatever in the app uses the key has had it. A browser keeps its keys, and so does a developer.
+if (!IS_MAC && !import.meta.env.DEV && "__TAURI_INTERNALS__" in window && !isLocalBrowser() && !isRemoteShell())
+  window.addEventListener("keydown", (e) => { if (browserKey(e)) e.preventDefault(); });
 
 // The phone's "Connect to my computer" mode, as its HTTP API may have set it.
 void syncPhoneMode();

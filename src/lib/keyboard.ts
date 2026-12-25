@@ -168,6 +168,10 @@ export function acceleratorOf(e: { key: string; code: string; altKey: boolean; c
 export const imeEnter = (e: { key: string; isComposing?: boolean; keyCode?: number }): boolean =>
   e.key === "Enter" && (e.isComposing === true || e.keyCode === 229);
 
+/** Keys the Windows web view answers itself, as Edge does, when nothing in the app took them: load the page again, find, print, move by a text cursor. */
+export const browserKey = (e: { key: string; ctrlKey: boolean; altKey: boolean }): boolean =>
+  ["F3", "F5", "F7"].includes(e.key) || (e.ctrlKey && !e.altKey && "fgpr".includes(e.key.toLowerCase()));
+
 /** Whether the last thing pressed was a key or the mouse, not a pen or finger (`keepFocus` keeps it). */
 export const lastPress = { key: false, mouse: false };
 
