@@ -27,8 +27,9 @@ test("a zone or a prompt starts a chat", () => {
   }
   assert.equal(useApp.getState().homeScreenDraft, "Sum this up");
 });
-test("New chat alone keeps what was picked, and a picture alone keeps the words too", () => {
-  for (const start of ["side", "research", "goal", "board", "meeting"]) assert.equal(after(start, null), start);
+test("New chat alone keeps a way to chat that was picked, never a board, goal or recording (T369); a picture alone keeps the words too", () => {
+  for (const start of ["side", "research"]) assert.equal(after(start, null), start);
+  for (const start of ["goal", "board", "meeting"]) assert.equal(after(start, null), "chat", start);
   assert.equal(after("side", undefined, { attachments: [] }), "side");
   assert.equal(useApp.getState().homeScreenDraft, "Sum this up");
 });
