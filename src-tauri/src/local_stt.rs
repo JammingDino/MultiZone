@@ -670,6 +670,7 @@ mod tests {
     /// engine stay.
     #[test]
     fn removing_the_gpu_engine_keeps_models_and_the_cpu_engine() {
+        let _alone = ONE_AT_A_TIME.blocking_lock(); // it stops every server in the list
         let dir = tempfile::tempdir().unwrap();
         let w = root(dir.path());
         for d in ["v1.9.2-cuda/bin", "v1.8.0-cuda", "v1.9.2", "models"] {
@@ -688,8 +689,7 @@ mod tests {
         remove_gpu_engine(dir.path()).unwrap();
     }
 
-    /// The tests that put a server of their own in the list.
-    #[cfg(unix)]
+    /// The tests that put a server of their own in the list, or stop what is in it.
     static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     /// Longer than [`IDLE`] is an ordinary time for a long recording on a computer without a graphics card.
@@ -709,7 +709,7 @@ mod tests {
         let url = format!("http://127.0.0.1:{port}/v1");
         let ask = crate::stt_api::transcribe_via_provider(&http, &url, None, "tiny.en", vec![0; 10], "a.wav", None, false);
         let answer = async {
-            let (mut s, _) = l.accept().await.unwrap();
+            let (mut s, _) = tokio::time::timeout(Duration::from_secs(60), l.accept()).await.expect("never asked").unwrap();
             let _ = s.read(&mut [0u8; 4096]).await;
             let during = now_idle();
             let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{\"text\":\"hi\"}").await;

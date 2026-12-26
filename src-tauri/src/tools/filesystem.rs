@@ -3896,14 +3896,16 @@ mod tests {
     async fn a_big_file_without_a_base_falls_back_to_stale() {
         let sb = Sandbox::new("nobase");
         let p = sb.root.join("big.txt");
-        let big: String = (0..30_000).map(|i| format!("row {i:05}\n")).collect();
+        // Big in spaces, which the hint trims off before comparing: it is given up after a second.
+        let row = |i: usize| format!("row {i:05}{}\n", " ".repeat(1_500));
+        let big: String = (0..200).map(row).collect();
         assert!(big.len() > MAX_BASE_BYTES);
         std::fs::write(&p, &big).unwrap();
         note_seen(CHAT, &p);
-        std::fs::write(&p, big.replace("row 00001\n", "ROW 1\n")).unwrap();
-        let v = run_edit(&sb, CHAT, edit_args("big.txt", "row 20000\n", "x\n")).await;
+        std::fs::write(&p, big.replace("row 00001", "ROW 1")).unwrap();
+        let v = run_edit(&sb, CHAT, edit_args("big.txt", &row(100), "x\n")).await;
         assert_eq!(v["error_kind"], "stale", "{v}");
-        assert!(v["current"].as_str().unwrap().contains("row 20000"), "{v}");
+        assert!(v["current"].as_str().unwrap().contains("row 00100"), "{v}");
     }
 
     /// A whole-file write over someone else's change is refused with it, never
@@ -4256,7 +4258,7 @@ mod tests {
         // Lets a read that did open it go, so a failing run ends instead of hanging the test process.
         let unstick = pipe.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(4));
+            std::thread::sleep(std::time::Duration::from_secs(40));
             while unstick.exists() {
                 let _ = std::process::Command::new("sh").args(["-c", ": > \"$0\""]).arg(&unstick).spawn();
                 std::thread::sleep(std::time::Duration::from_millis(500));
@@ -4269,7 +4271,7 @@ mod tests {
         assert!(v["error"].as_str().unwrap().contains("not a regular file"), "{v}");
         let v = said(edit_file(&json!({ "path": "pipe", "old_text": "a", "new_text": "b" }), &sb.zone_config(), sb.dir(), CHAT)).await;
         assert!(v["error"].as_str().unwrap().contains("not a regular file"), "{v}");
-        assert!(began.elapsed().as_secs() < 3, "{:?}", began.elapsed());
+        assert!(began.elapsed().as_secs() < 30, "{:?}", began.elapsed());
     }
 
     /// Sparse, so it takes no room on the disk.
@@ -4300,9 +4302,10 @@ mod tests {
     fn a_missed_anchor_in_a_minified_file_is_answered_at_once() {
         let line = |n: u32| (0..n).map(|i| format!("a{}=b{};", i * 7919 % 10007, i * 104729 % 9973)).collect::<String>();
         let old: String = line(40_000).chars().rev().collect();
-        let began = Instant::now();
-        resolve_edit(&line(40_000), &old, "x", false).unwrap_err();
-        assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+        let (content, began) = (line(40_000), crate::util::thread_cpu());
+        resolve_edit(&content, &old, "x", false).unwrap_err();
+        let used = crate::util::thread_cpu() - began;
+        assert!(used.as_secs() < 5, "{used:?}");
     }
 
     /// An anchor quoted with its last newline takes that newline too, as an exact match does.

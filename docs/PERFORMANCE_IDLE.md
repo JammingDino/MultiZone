@@ -216,3 +216,62 @@ This is where the new version had got dearer: each run made a hidden window read
 - The idle Rust process still wakes a few times a minute more than in 0.23.11 (46 to 52 against 41 to 44; probably the note of when the app was last up, every 20 s).
 - While hidden, a run still reads the chat list: a notice needs the chat's name.
 - While an answer streams, `/session_context_usage` is read every few seconds: it is the meter in view.
+
+# Idle again, against 0.23.13 (26 December 2026)
+
+Two minutes of settling, then one minute measured, both versions side by side: the page in Chromium as above, plus the engine's own processor time and that of the programs it started (`ps`). Test builds on both sides, so the engine's column is higher than a release's. % of one core, 0.23.13 → next.
+
+| State | Engine | Its programs | Page + drawing | Reads a minute |
+|---|---|---|---|---|
+| Home | 0.7 to 0.8 → 0.1 to 0.7 | 0 | 1.6 → 1.6 | 0 → 0 |
+| Finished chat, 300 messages | 0.1 → 0.1 | 0 | 0.03 → 0.03 | 3 → 3 |
+| Board, 8 chat cards | 0.6 to 0.8 → 0.6 to 0.8 | 0 | 0.03 → 0.03 | 0 → 0 |
+| Four panes | 0.1 → 0.1 | 0 | 1.3 → 1.3 | 2 → 2 |
+| Browser pane on a still page | 0.6 → 0.2 | 1.3 → 0.6 | 0.2 → 0.1 | 62 → 22 |
+| Window hidden | 0.1 → 0.1 | 0 | 0.03 → 0.05 | 3 → 3 |
+
+- **The browser pane** took a picture of the page every second for as long as it was open. After ten that are the same it now looks every 3 s, and every second again from the first change, a step of the agent's or a click of yours.
+- Home and four panes: the drawing is the text cursor blinking in the message box (0.1% with nothing focused).
+- The engine's 0.6 to 0.8% comes and goes in both versions: on this Mac, WebKit's screen clock (`CVDisplayLink`) sometimes keeps ticking for the app's own hidden window. It is WebKit's and not on Windows; left.
+- Not measured: Windows, release builds, the app's own window in front.
+
+# A long day again, with everything in it (26 December 2026)
+
+What the day of 23 December (docs/RESOURCE_USAGE.md, A long day) left out: windows on boards, PDFs and photos, the editor, 3,000 steps, long command results, plots, the built-in browser. One round: 20 chats of 4 to 300 messages and one of 3,000 steps opened and closed; three long answers with tables, code, maths and a diagram, and a plot; three boards with ink, photos, PDF pages, chat cards, widgets and windows; four panes; files read, one edited and saved; three searches in Everything; a goal with two workers; 240 commands with 100 KB of output each; the browser and three terminals opened and closed. Then the empty home screen, a forced collection, and a count. 12 rounds after a first look, nothing reloaded, a fresh profile for each side, about 1.8 minutes a round. Chromium 131 on the Mac mini, test build, mock model. Scripts: `t340-run.sh` and `t340-day.mjs` in the test harness's `pw` folder.
+
+| | Before: round 2 → 7 → 12 | A round, 7 → 12 | After: round 2 → 7 → 12 | A round, 7 → 12 |
+|---|---|---|---|---|
+| Page's process, MB | 286 → 342 → 398 | **+11** | 287 → 310 → 328 | **+4** |
+| Page's own memory (JS heap), MB | 50 → 57 → 60 | +0.5 | 49 → 56 → 57 | +0.3 |
+| Elements | 19,700 → 60,300 → 105,400 | **+9,000** | 13,400 → 17,200 → 17,000 | **0** |
+| Of those, no longer on screen | 17,800 → 58,200 → 103,400 | +9,000 | 11,500 → 15,200 → 14,900 | 0 |
+| Listeners | 4,460 → 5,080 → 5,650 | +114 | 4,250 → 4,320 → 4,310 | 0 |
+| Canvases, observers, picture addresses | 5 (0.2 MB), 24 to 26, 0 | 0 | the same | 0 |
+| Engine: footprint, MB | 114 → 100 → 97 | 0 | 98 → 101 → 104 | 0 |
+| Engine: threads / open files | 40 / 96 → 38 / 92 | 0 | 36 / 95 → 41 / 90 | 0 |
+| Database / its log, MB | 98 → 157 → 217 / 5 to 7 | +12 / 0 | the same | +12 / 0 |
+
+The engine's figures go up and down by 40 MB with no direction. The database grows by what is written into it, mostly the 240 results a round; the whole of each long one is also kept in a file beside it, until its chat is deleted. The drawing process jumps between about 180 and 440 MB on both sides.
+
+**What grew, and now doesn't**
+
+1. **Every window ever shown on a board left a copy of itself** (a Files window on a folder of 240 files: 2,100 elements), for showing it at once when you go back. Now an open board keeps its own; of the others the latest 12,000 elements stay, about 25 ordinary windows. A deleted chat's go at once. Closed and opened again, a board showed all its windows' pictures within 0.7 s, before and after.
+2. **Every plot ever drawn stayed**, page elements, listeners and all: the plotting library keeps them for a redraw by name, which MultiZone never asks for.
+
+**The suspect that wasn't: the messages of chats opened today.** Since 17 December only the 12 read last keep them (and those open or busy). Chats opened, in ms, first time / again: 4 to 80 messages 73 / 37, 300 messages 74 / 39, 3,000 steps 450 / 35, 500 commands of 79 KB 1,875 / 191. Left alone. The limit counts chats, not size: 3,000 short steps are 6 MB, but 500 long results are 46 MB, so twelve such chats would be about 550 MB.
+
+**What is left:** 3 to 4 MB a round in Chromium's own store, with no element, listener or canvas to go with it. Each kind of use repeated alone levels off within a few rounds, so no single one was found behind it. One edited file's page (14,000 elements for 600 lines) stays in Chromium after it is closed; the app holds nothing of it and more files edited don't add to it.
+
+**One ordinary state, each in a fresh page** (MB; the engine is a test build)
+
+| State | Page | Drawing | Engine | JS heap | Biggest part of the page |
+|---|---|---|---|---|---|
+| Home | 103 | 302 | 78 | 10 | drawn tiles 32, the app's code 11 |
+| A chat of 300 messages | 131 | 142 | 101 | 17 | drawn tiles 57 |
+| Four panes of chats | 147 | 357 | 106 | 21 | drawn tiles 62, elements and styles 29 |
+| A board with 8 chat cards | 108 | 150 | 98 | 11 | canvases 42, drawn tiles 32 |
+| The chat of 3,000 steps | 124 | 117 | 104 | 19 | drawn tiles 44 |
+
+Pictures of the page, not its data, are the largest part everywhere. "Drawing" moves by 200 MB from run to run.
+
+Not measured: WebView2 and Windows, the app's own Mac window, release builds, real hours (12 rounds took 22 minutes).

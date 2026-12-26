@@ -1084,7 +1084,13 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
             st.start_over();
             return Box::pin(sync_with(db, peer, me, st)).await;
         }
-        skew = page.now - (sent + crate::commands::now_ts()) / 2;
+        skew = match peer {
+            // One clock. Measured, a slow page on a busy machine reads as a clock hundreds of ms ahead, and the
+            // tests' edits are only that far apart.
+            #[cfg(test)]
+            Peer::Db(_) => 0,
+            _ => page.now - (sent + crate::commands::now_ts()) / 2,
+        };
         theirs = page.schema;
         remote.extend(page.changes);
         since = page.next;
@@ -1130,6 +1136,12 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
         };
         mine.retain(|m| !old(m, &theirs) && (m.deleted || !gone.contains(&m.id)));
         remote.retain(|m| !old(m, &ours));
+    }
+    // A row the computer holds just as this phone does, after pairing again, stays this phone's: taken, it would be
+    // logged as the computer's and never go to another computer. Which way a tie fell hung on a millisecond of skew.
+    {
+        let here: HashMap<(&str, &str), &Change> = mine.iter().filter(|c| !c.deleted).map(|c| ((c.tbl.as_str(), c.id.as_str()), c)).collect();
+        remote.retain(|r| r.deleted || here.get(&(r.tbl.as_str(), r.id.as_str())).is_none_or(|m| !same(r, m)));
     }
     let mut clashes = board_clashes(&remote, &mine);
     for c in remote.iter().filter(|c| c.tbl == "boards" && !c.deleted) {

@@ -43,23 +43,29 @@ export function BrowserWindowButton({ chatId, view, main }: { chatId: string; vi
   );
 }
 
+/** The same picture this many times in a row: the page stands still, and is looked at every STILL_MS until it moves. */
+const STILL_AFTER = 10, STILL_MS = 3000;
+
 /**
  * The agent's browser, live (docs/BROWSER.md): what it sees about once a
- * second, who has it, and the ways to use it yourself: in its own window, or
+ * second while it moves, who has it, and the ways to use it yourself: in its own window, or
  * here on the picture.
  */
 export function BrowserPanel({ chatId }: { chatId: string }) {
   const [view, setView] = useState<BrowserView | null>(null);
   const [text, setText] = useState("");
   const [closed, setClosed] = useState<string | null>(null);
-  const busy = useRef(false);
+  const busy = useRef(false), last = useRef(""), same = useRef(0);
+  const [still, setStill] = useState(false);
+  const moves = () => { same.current = 0; setStill(false); };
 
   async function refresh() {
     if (busy.current) return;
     busy.current = true;
     try {
       const v = await browserView(chatId), j = JSON.stringify(v);
-      setView((p) => (p && JSON.stringify(p) === j ? p : v)); // the same answer draws nothing
+      if (j !== last.current) { last.current = j; moves(); setView(v); } // the same answer draws nothing
+      else if (++same.current === STILL_AFTER) setStill(true);
     } catch {
       /* the next tick tries again */
     } finally {
@@ -67,23 +73,23 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
     }
   }
 
-  useEffect(() => setView(null), [chatId]);
+  useEffect(() => { last.current = ""; setView(null); }, [chatId]);
   // Behind another tab of its pane nobody is watching; it reads again when shown.
   const inFront = useInFront();
   useEffect(() => {
     if (!inFront) return;
     void refresh();
-    const un = onBrowserChanged((id) => id === chatId && void refresh());
+    const un = onBrowserChanged((id) => { if (id === chatId) { moves(); void refresh(); } });
     return () => void un.then((f) => f());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId, inFront]);
   // The page itself moves without saying so; with no browser open, the event above says when there is one.
-  usePoll(refresh, view?.open ? 1000 : 10_000, inFront);
+  usePoll(refresh, !view?.open ? 10_000 : still ? STILL_MS : 1000, inFront);
 
   // True once the page took it, so what was typed is only cleared then.
   const send = (input: BrowserInput) =>
     browserInput(chatId, input).then(
-      () => (void refresh(), true),
+      () => (moves(), void refresh(), true),
       (e) => (reportError("The browser didn't take that")(e), false),
     );
   const takeOver = (on: boolean) => browserTakeOver(chatId, on).then(refresh).catch(reportError(on ? "Couldn't take over the browser" : "Couldn't hand the browser back"));

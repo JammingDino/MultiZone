@@ -1,6 +1,6 @@
 // What was typed and not sent outlives the box, a reload and a restart (T158).
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 const disk = new Map();
 globalThis.localStorage = {
@@ -11,7 +11,9 @@ let heard, hide = () => {};
 globalThis.addEventListener = (type, f) => { if (type === "pagehide") hide = f; else heard = f; };
 globalThis.removeEventListener = () => { heard = undefined; };
 const { draftOf, holdDraft, keepDraft, pruneDrafts, returnDraft, watchDraft } = await import("../src/lib/drafts.ts");
-const later = () => new Promise((r) => setTimeout(r, 450));
+// The clock is the test's own: the hold passes at once, and exactly.
+mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+const later = async () => mock.timers.tick(450);
 
 test("a draft is on disk a moment after the last key, and gone the moment it is sent", async () => {
   keepDraft("a", "half a");
@@ -38,7 +40,7 @@ test("a big file's words are only put together when they are stored", async () =
 test("typing without a pause is stored as it goes, and a reload stores the last keys", async () => {
   for (let i = 0; i < 12; i++) {
     keepDraft("fast", "w".repeat(i + 1));
-    await new Promise((r) => setTimeout(r, 100));
+    mock.timers.tick(100);
   }
   assert.ok(disk.has("ui.draft.fast"), "a second of typing with no gap of 400 ms is on disk");
   keepDraft("quick", "last keys");

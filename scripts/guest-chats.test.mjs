@@ -11,6 +11,9 @@ const T = (c) => c.repeat(64);
 const box = new Map();
 const storage = { getItem: (k) => box.get(k) ?? null, setItem: (k, v) => void box.set(k, String(v)), removeItem: (k) => void box.delete(k) };
 globalThis.localStorage = storage;
+// A dropped stream waits 3 s to try again; one still waiting when the tests are done would hold the file open.
+const later = globalThis.setTimeout;
+globalThis.setTimeout = (f, ms) => { const t = later(f, ms); if (ms === 3000) t.unref(); return t; };
 
 test("a chat joined again keeps only its new token, newest first", () => {
   keepChat({ chat: "a", token: T("1"), code: "AAAA-BBBB-CCCC" });

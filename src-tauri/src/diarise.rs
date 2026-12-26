@@ -259,6 +259,7 @@ pub fn speakers_for(prints: &[Option<Vec<f64>>]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::thread_cpu;
 
     /// A buzzy "voice": a pitch with harmonics shaped by two formants, and a little noise.
     fn voice(f0: f64, formants: (f64, f64), secs: f64, seed: u64) -> Vec<f32> {
@@ -436,8 +437,8 @@ mod tests {
         let mut s = 7u64;
         let mut noise = || { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (s >> 33) as f64 / (1u64 << 31) as f64 - 0.5 };
         let prints: Vec<_> = (0..900).map(|i| Some((0..28).map(|c| (i % 3 * (c % 3)) as f64 * 12.0 + noise()).collect::<Vec<f64>>())).collect();
-        let t = std::time::Instant::now();
+        let t = thread_cpu();
         assert_eq!(speakers_for(&prints), (0..900).map(|i| i % 3).collect::<Vec<_>>());
-        assert!(t.elapsed().as_secs() < 8, "{:?}", t.elapsed());
+        assert!((thread_cpu() - t).as_secs() < 8, "{:?}", thread_cpu() - t);
     }
 }

@@ -674,9 +674,9 @@ struct Run {
     cli: Cli,
     model: String,
     tools_sig: u64,
-    /// On Windows, where a CLI from npm is `cmd` running node: ending `child` alone leaves it writing its answer. Before
+    /// A CLI from npm is a small program that runs the real one: ending `child` alone leaves that writing its answer. Before
     /// `child`, so that it goes first.
-    _tree: Option<crate::util::children::Tree>,
+    _tree: crate::util::children::Tree,
     child: tokio::process::Child,
     /// Claude's stdin, held open for the next turn. Codex reads one prompt.
     stdin: Option<tokio::process::ChildStdin>,
@@ -1200,6 +1200,8 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
 
     let mut child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
@@ -1212,7 +1214,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
             AppError::Provider(format!("could not start {}: {e}", cli.label()))
         }
     })?;
-    crate::util::children::track(child.id());
+    let tree = crate::util::children::Tree::of(child.id());
 
     let mut stdin = child.stdin.take().expect("piped");
     let stdin = match cli {
@@ -1243,7 +1245,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
         cli,
         model: req.model.clone(),
         tools_sig: tools_sig(req),
-        _tree: cfg!(windows).then(|| crate::util::children::Tree(child.id())),
+        _tree: tree,
         child,
         stdin,
         lines,
@@ -1901,6 +1903,7 @@ mod tests {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true)
+            .process_group(0)
             .spawn()
             .unwrap();
         let pid = child.id().unwrap();
@@ -1911,7 +1914,7 @@ mod tests {
         let run = Run {
             cli: Cli::Claude, model: "m".into(), tools_sig: tools_sig(&next),
             stdin: child.stdin.take(), lines: BufReader::new(child.stdout.take().unwrap()).lines(), stderr: drained(child.stderr.take()),
-            _tree: None, child, calls, users: Vec::new(), sent: (0, 0), gen: 0, _server: None, thread: None, _files: vec![],
+            _tree: crate::util::children::Tree::of(Some(pid)), child, calls, users: Vec::new(), sent: (0, 0), gen: 0, _server: None, thread: None, _files: vec![],
         };
         let key = run_key(session, Cli::Claude, &next, None);
         park(key.clone(), run, &req(base));
@@ -1988,9 +1991,13 @@ sleep 60"#,
         end_answered("cli-test-moved-on", &moved);
         until(|| !alive(pid4)).await;
         // Stop ends a parked run's process.
-        let (_, _, pid2) = parked("cli-test-stop", "sleep 60").await;
+        // And what it runs: a CLI from npm is a small program that starts the real one.
+        let real = dir.join("real");
+        let (_, _, pid2) = parked("cli-test-stop", &format!("sleep 60 & echo $! > '{}'; wait", real.display())).await;
+        let started = || std::fs::read_to_string(&real).ok().and_then(|s| s.trim().parse::<u32>().ok());
+        until(|| started().is_some()).await;
         drop_runs("cli-test-stop");
-        until(|| !alive(pid2)).await;
+        until(|| !alive(pid2) && !alive(started().unwrap())).await;
         let _ = std::fs::remove_dir_all(dir);
     }
 

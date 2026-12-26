@@ -1011,7 +1011,8 @@ mod tests {
             let (db, files) = turn_of(&d, "tpipe", || assert!(Command::new("mkfifo").arg(d.join("pipe")).status().unwrap().success())).await;
             let _ = file_diff(&db, "c", "tpipe", &files[0].path).await.unwrap();
         };
-        let ended = tokio::time::timeout(Duration::from_secs(5), run).await.is_ok();
+        // A reader stuck on the pipe never ends, so a long limit tells it from a busy machine just as well.
+        let ended = tokio::time::timeout(Duration::from_secs(60), run).await.is_ok();
         // Lets a reader that is stuck go, so the test itself ends.
         let _ = std::fs::OpenOptions::new().read(true).write(true).open(d.join("pipe"));
         assert!(ended);
@@ -1188,7 +1189,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_folder_that_does_not_answer_is_left_out() {
         let (guarded, open) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        crate::util::folder_read::seam::block(guarded.path());
+        let blocked = crate::util::folder_read::seam::block(guarded.path());
         begin("t-guarded", vec![guarded.path().to_string_lossy().into(), open.path().to_string_lossy().into()]);
         let t = Instant::now();
         before_tool("t-guarded").await;
@@ -1196,7 +1197,7 @@ mod tests {
         let turn = turn("t-guarded").unwrap();
         let roots: Vec<PathBuf> = turn.tracker.lock().await.as_ref().unwrap().roots.iter().map(|r| r.dir.clone()).collect();
         assert_eq!(roots, [open.path()]);
-        crate::util::folder_read::seam::release(guarded.path());
+        drop(blocked);
         TURNS.lock().unwrap().remove("t-guarded");
     }
 

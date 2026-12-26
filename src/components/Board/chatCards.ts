@@ -27,7 +27,7 @@ import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, rowsOf, type View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardNotebook, BoardWidget, BoardWindow, Chat, Message, StagedEdit, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
-import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, sameWidgets, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
+import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, sameWidgets, widgetTitle, windowChat, windowOf, winPicturesToDrop, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
 import { askedOf, onePress, wantsTo } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
 import { reportError } from "@/lib/reportError";
@@ -108,9 +108,17 @@ interface Live { key: string; chat: string; tab?: string; el: HTMLDivElement; ti
 interface WinEl { key: string; it: BoardWindow; z: number; el: HTMLDivElement; title: HTMLSpanElement; sub: HTMLSpanElement; pic: HTMLDivElement; L: Layer | null; lv: -1 | 0 | 1; sw: number; sh: number; covered: boolean; drawn: string; shot: number }
 
 /** Each window's picture, a still copy of what it last showed, for every board that shows it (this session): by tab and chat. */
-const pictures = new Map<string, { el: HTMLElement; w: number; h: number; at: number }>();
+const pictures = new Map<string, { el: HTMLElement; w: number; h: number; at: number; parts: number }>();
 const picKey = (w: { tab: string; chat?: string }) => `${w.tab}\n${w.chat ?? ""}`;
 let picAt = 0;
+/** The boards open now: the pictures of their windows stay. */
+const openGrids = new Set<ChatCards>();
+/** A board closed, or a chat was locked or deleted: lets go of the pictures nobody can go back to, and of the oldest. */
+function trimWinPictures() {
+  const shown = new Set([...openGrids].flatMap((g) => g.windowKeys()));
+  const gone = (key: string) => { const [tab, chat] = key.split("\n"), of = windowChat({ tab: tab!, chat }); return !!of && !canRead(of); };
+  for (const key of winPicturesToDrop(pictures, shown, gone)) pictures.delete(key);
+}
 /** A still copy of what `body` shows: no handlers (React's are on the root), its scroll places kept to put back once shown. */
 function snapshot(body: HTMLElement, w: number, h: number) {
   const copy = body.cloneNode(true) as HTMLElement, from = [body, ...body.querySelectorAll<HTMLElement>("*")], to = [copy, ...copy.querySelectorAll<HTMLElement>("*")];
@@ -122,7 +130,7 @@ function snapshot(body: HTMLElement, w: number, h: number) {
     if (e instanceof HTMLCanvasElement && e.width && e.height) { try { (c as HTMLCanvasElement).getContext("2d")?.drawImage(e, 0, 0); } catch { /* a tainted canvas stays blank */ } }
     c.removeAttribute("id");
   });
-  return { el: copy, w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)), at: ++picAt };
+  return { el: copy, w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)), at: ++picAt, parts: to.length };
 }
 /** A window card's mark (paths in a 16 px box), by what its tab is. */
 const WINDOW_ICON: Record<string, string> = {
@@ -199,7 +207,7 @@ function rowsFor(chat: string, updatedAt: number): Message[] | null {
 }
 /** Nothing of a chat stays here once it is locked or deleted, whether or not a board is open. */
 const canRead = (chat: string) => { const { chats } = useApp.getState(); return chats.some((c) => c.id === chat) && !isLockedNow(chats, chat, useChatLocks.getState().unlocked); };
-const forget = () => { tails.keep(canRead); newest.keep(canRead); };
+const forget = () => { tails.keep(canRead); newest.keep(canRead); trimWinPictures(); };
 useApp.subscribe((s, p) => { if (s.chats !== p.chats) forget(); });
 useChatLocks.subscribe(forget);
 
@@ -467,6 +475,7 @@ export class ChatCards {
     /** A window's "open beside the board": its tab in a pane (a workspace section about chat `chat`). */
     openTab?: (tab: string, chat: string) => void;
   }) {
+    openGrids.add(this);
     goalWatch.add(this.onGoal);
     this.unsub.push(() => goalWatch.delete(this.onGoal));
     const farWins = () => { for (const w of this.wins.values()) if (w.lv === 0) this.drawWin(w); }; // a window on every goal or automation counts them from far out
@@ -599,6 +608,9 @@ export class ChatCards {
     else { for (const c of this.cards.values()) c.want = true; this.V = null; }
   }
 
+  /** Each of this board's windows, as its picture is kept by. */
+  windowKeys(): string[] { return [...this.wins.values()].map((w) => picKey(w.it)); }
+
   destroy() {
     window.clearInterval(this.asking);
     this.unsub.forEach((u) => u());
@@ -609,6 +621,7 @@ export class ChatCards {
     this.widgets.clear();
     this.stopCamera();
     this.wins.clear();
+    openGrids.delete(this); trimWinPictures();
     this.revs.clear();
     this.live = []; this.entered = null;
     cancelAnimationFrame(this.raf); window.clearTimeout(this.timer); this.hush();
@@ -1777,7 +1790,7 @@ export class ChatCards {
   /** The picture of real window `l` as it shows now, for its still card and every other board's. */
   private keepPicture(l: Live) {
     const w = this.wins.get(l.key);
-    if (!w || !l.mounted || !l.tab || !l.body.isConnected) return;
+    if (!w || !l.mounted || !l.tab || !l.body.isConnected || !this.canShow(w.it)) return; // locked or deleted meanwhile: none is kept
     pictures.set(picKey(w.it), snapshot(l.body, l.body.clientWidth, l.body.clientHeight));
   }
 

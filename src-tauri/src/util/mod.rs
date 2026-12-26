@@ -4,6 +4,24 @@ pub mod folder_read;
 pub mod names;
 pub mod program;
 
+/// The time this thread has worked, not the time that passed: a busy machine waits without working.
+/// Where there is no such clock here, it is the time that passed.
+#[cfg(test)]
+pub fn thread_cpu() -> std::time::Duration {
+    #[cfg(target_os = "macos")]
+    {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: the clock writes one timespec, which `t` is.
+        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
+        std::time::Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+        START.elapsed()
+    }
+}
+
 /// A named test profile from `MULTIZONE_PROFILE` (letters, digits, `-` and `_`,
 /// up to 32): its own data folder and no single-instance hand-off, so several
 /// copies of the app can run side by side, each on its own database. Anything

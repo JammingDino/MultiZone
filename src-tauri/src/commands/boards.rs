@@ -410,7 +410,8 @@ fn spliced(current: &str, delta: &Value, of: Option<u64>) -> AppResult<(String, 
 struct Step { from: i64, to: i64, of: usize, len: usize, mark: u64, delta: std::sync::Arc<str> }
 const STEPS_KEPT: usize = 12;
 const STEPS_BYTES: usize = 2 << 20; // a step bigger than this is not kept: the whole board is as quick to send
-const STEP_BOARDS: usize = 24;
+// Every test's boards share the list, and a full one drops any of them: under test there is room for all.
+const STEP_BOARDS: usize = if cfg!(test) { usize::MAX } else { 24 };
 static STEPS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::collections::VecDeque<Step>>>> = std::sync::LazyLock::new(Default::default);
 
 /// A list's text told apart cheaply: its length, its two ends and every 61st byte (a full hash of 10 MB takes longer than the

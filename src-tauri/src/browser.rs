@@ -44,7 +44,9 @@ static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 pub fn set_root(dir: PathBuf, app: tauri::AppHandle) {
     let _ = APP.set(app);
     let d = dir.clone();
-    std::thread::spawn(move || sweep(&d));
+    if !crate::util::children::another_copy() {
+        std::thread::spawn(move || sweep(&d));
+    }
     let _ = ROOT.set(dir);
 }
 
@@ -510,6 +512,8 @@ async fn launch(exe: &Path, profile: &Path, restore: bool, dl_dir: &Path, dl: &A
         .map_err(|e| format!("could not start {}: {e}", exe.display()))?;
     // A crash of ours must not leave it behind, least of all a window on the screen.
     crate::util::children::track(child.id());
+    #[cfg(all(test, unix))]
+    crate::util::children::ends_with_the_test(child.id());
     match connect(&mut child, exe, profile, dl_dir, dl, hands).await {
         Ok((cdp, port, id)) => Ok((child, cdp, port, id)),
         Err(e) => {
@@ -2176,7 +2180,8 @@ fn upload_path_in(name: &str, attachments: &[(String, String)], project: Option<
     if let Some(why) = sensitive(&real, home, data) {
         return Err(format!("`{name}` is {why}, so it is never uploaded, even from the project folder"));
     }
-    Ok(real)
+    // Last, after the checks: on Windows the real path starts with `\\?\`, which Chrome may refuse.
+    Ok(crate::grants::strip_verbatim(&real))
 }
 
 /// A saved file is taken into the chat's files, so what a page may not open it may not save either: the word that ends such a download.
@@ -2930,7 +2935,8 @@ mod tests {
     async fn a_very_long_page_is_read_and_a_letter_cut_in_half_is_no_matter() {
         if test_browser().is_none() { return eprintln!("skipped: no Playwright Chromium here"); }
         let (db, _) = on("t-long", "/smooth").await;
-        run_js("t-long", "document.body.innerText = 'x'.repeat(2e7); 1").await;
+        // Waited for: laying out that much can outlast the ten seconds a step gives a page before calling it stuck.
+        run_js("t-long", "document.body.innerText = 'x'.repeat(2e7); new Promise((ok) => requestAnimationFrame(() => setTimeout(() => ok(1))))").await;
         let r = step(&db, "t-long", "browser_read", json!({ "max_chars": 500 })).await.unwrap();
         assert_eq!((r["text"].as_str().unwrap().len(), &r["truncated"]), (500, &json!(true)));
         run_js("t-long", "document.body.innerHTML = `<button>${'a'.repeat(79)}\u{1F600}</button>`; 1").await;
@@ -2975,25 +2981,50 @@ mod tests {
         assert!(wipe_kept("t-zone-two").await);
     }
 
-    #[tokio::test]
-    async fn a_page_stuck_in_a_loop_is_said_soon_and_another_can_be_opened() {
-        if test_browser().is_none() { return eprintln!("skipped: no Playwright Chromium here"); }
-        let (db, page) = on("t-hang", "/smooth").await;
-        run_js("t-hang", "setTimeout(() => { while (true); }, 50); 1").await;
+    // Three tests, not one: each waits out the real limits, so side by side they take as long as the longest.
+    // 60 s only says that it ends: a busy machine takes far longer than the 22 s of a quiet one.
+    /// A tab on /smooth whose script has stopped answering.
+    async fn hung(chat: &'static str) -> (SqlitePool, String) {
+        let (db, page) = on(chat, "/smooth").await;
+        run_js(chat, "setTimeout(() => { while (true); }, 50); 1").await;
         tokio::time::sleep(Duration::from_millis(300)).await;
+        (db, page)
+    }
+
+    #[tokio::test]
+    async fn a_page_stuck_in_a_loop_is_said_soon() {
+        if test_browser().is_none() { return eprintln!("skipped: no Playwright Chromium here"); }
+        let (db, _) = hung("t-hang").await;
         let at = Instant::now();
         for (tool, args) in [("browser_look", json!({})), ("browser_click", json!({ "x": 5, "y": 5 }))] {
             assert_eq!(step(&db, "t-hang", tool, args).await.unwrap_err(), STUCK);
         }
-        assert!(view("t-hang", true).await.url.ends_with("/smooth"));
-        let r = step(&db, "t-hang", "browser_open", json!({ "url": page })).await.unwrap();
-        assert_eq!(r["url"], json!(page));
-        assert!(step(&db, "t-hang", "browser_tabs", json!({})).await.unwrap()["tabs"].as_array().unwrap().len() == 1);
-        // And one that stops as it opens.
-        let r = step(&db, "t-hang", "browser_open", json!({ "url": page.replace("/smooth", "/loop") })).await.unwrap();
-        assert_eq!(r["note"], json!(STUCK));
-        assert!(at.elapsed() < Duration::from_secs(80), "{:?}", at.elapsed());
+        assert!(at.elapsed() < Duration::from_secs(60), "{:?}", at.elapsed());
         close("t-hang").await;
+    }
+
+    #[tokio::test]
+    async fn another_page_can_be_opened_from_a_stuck_one() {
+        if test_browser().is_none() { return eprintln!("skipped: no Playwright Chromium here"); }
+        let (db, page) = hung("t-hang-open").await;
+        let at = Instant::now();
+        assert!(view("t-hang-open", true).await.url.ends_with("/smooth"));
+        let r = step(&db, "t-hang-open", "browser_open", json!({ "url": page })).await.unwrap();
+        assert_eq!(r["url"], json!(page));
+        assert!(step(&db, "t-hang-open", "browser_tabs", json!({})).await.unwrap()["tabs"].as_array().unwrap().len() == 1);
+        assert!(at.elapsed() < Duration::from_secs(60), "{:?}", at.elapsed());
+        close("t-hang-open").await;
+    }
+
+    #[tokio::test]
+    async fn a_page_that_stops_as_it_opens_is_said_soon() {
+        if test_browser().is_none() { return eprintln!("skipped: no Playwright Chromium here"); }
+        let (db, page) = on("t-hang-load", "/smooth").await;
+        let at = Instant::now();
+        let r = step(&db, "t-hang-load", "browser_open", json!({ "url": page.replace("/smooth", "/loop") })).await.unwrap();
+        assert_eq!(r["note"], json!(STUCK));
+        assert!(at.elapsed() < Duration::from_secs(60), "{:?}", at.elapsed());
+        close("t-hang-load").await;
     }
 
     #[tokio::test]
@@ -3274,7 +3305,12 @@ mod tests {
         assert_eq!(upload_path("notes.txt", &rows, None).unwrap(), att, "no project needed for an attachment");
         assert!(upload_path("sub/cv.txt", &rows, p).unwrap().ends_with("sub/cv.txt"), "a project file by relative path");
         let abs = project.canonicalize().unwrap().join("sub/cv.txt");
-        assert_eq!(upload_path(&abs.display().to_string(), &rows, p).unwrap(), abs, "or absolute");
+        let handed = crate::grants::strip_verbatim(&abs);
+        assert_eq!(upload_path(&abs.display().to_string(), &rows, p).unwrap(), handed, "or absolute");
+        assert!(!handed.to_string_lossy().starts_with(r"\\?\"), "Chrome gets a plain path: {}", handed.display());
+        for (real, plain) in [(r"\\?\C:\Users\me\my proj\cv.txt", r"C:\Users\me\my proj\cv.txt"), (r"\\?\UNC\desk\share\cv.txt", r"\\desk\share\cv.txt")] {
+            assert_eq!(crate::grants::strip_verbatim(Path::new(real)), Path::new(plain));
+        }
         assert!(upload_path(&secret.display().to_string(), &rows, p).is_err(), "a file outside both is refused");
         assert!(upload_path("../secret.txt", &rows, p).is_err(), "so is a climb out of the project");
         assert!(upload_path("sub/cv.txt", &rows, None).is_err(), "no project, no project files");

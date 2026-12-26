@@ -1,5 +1,5 @@
 // A revoked phone clears what was typed for that computer; nothing else does.
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 const disk = new Map();
 globalThis.localStorage = {
@@ -15,7 +15,9 @@ const { clearIfRevoked } = await import("../src/lib/revoked.ts");
 let computer;
 setWordsOwner(() => computer);
 const held_ = (id) => ({ at: Date.now(), opts: { clientId: id } });
-const later = () => new Promise((r) => setTimeout(r, 450));
+// The clock is the test's own: the hold passes at once, and exactly.
+mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+const later = async () => mock.timers.tick(450);
 const answer = (status, body) => new Response(body, { status });
 
 async function typed() {
@@ -93,6 +95,8 @@ test("a file's edit moves with a real change only", async () => {
   await later();
   await revoke("a");
   assert.equal(draftOf("file:x"), "two");
+  await revoke("b"); // whose they are now: noted at all, and not only left alone
+  assert.equal(draftOf("file:x"), "");
 });
 
 test("a chat's draft and its held message are owned apart", async () => {

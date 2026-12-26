@@ -87,19 +87,36 @@ pub async fn read_within<T: Send + 'static>(
     tokio::time::timeout(limit, tokio::task::spawn_blocking(f)).await.ok()?.ok()
 }
 
-/// Test seam: a folder whose probe blocks, as a guarded folder does, until released.
+/// Test seam: a folder whose probe blocks, as a guarded folder does, until what [`seam::block`] gave is dropped.
 #[cfg(test)]
 pub mod seam {
     use super::*;
-    static BLOCKED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-    pub fn block(folder: &Path) {
-        BLOCKED.lock().unwrap().insert(key(folder));
+    /// Each blocked folder, and how many probes have come to wait on it.
+    static BLOCKED: Mutex<std::collections::BTreeMap<String, usize>> = Mutex::new(std::collections::BTreeMap::new());
+    /// Dropped by a failed assertion too: a probe left waiting keeps the test's runtime from ever closing.
+    #[must_use]
+    pub struct Blocked(String);
+    impl Drop for Blocked {
+        fn drop(&mut self) {
+            BLOCKED.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+        }
     }
-    pub fn release(folder: &Path) {
-        BLOCKED.lock().unwrap().remove(&key(folder));
+    pub fn block(folder: &Path) -> Blocked {
+        BLOCKED.lock().unwrap().insert(key(folder), 0);
+        Blocked(key(folder))
+    }
+    /// How many times the folder has been tried since it was blocked. Counted as each probe starts, so asked
+    /// after a read gave up it is at least one.
+    pub fn probes(folder: &Path) -> usize {
+        BLOCKED.lock().unwrap().get(&key(folder)).copied().unwrap_or(0)
     }
     pub(super) fn wait(k: &str) {
-        while BLOCKED.lock().unwrap().contains(k) {
+        if let Some(n) = BLOCKED.lock().unwrap().get_mut(k) {
+            *n += 1;
+        }
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while BLOCKED.lock().unwrap().contains_key(k) {
+            assert!(std::time::Instant::now() < until, "{k} was blocked by a test and not released within a minute");
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -122,7 +139,7 @@ mod tests {
     #[tokio::test]
     async fn a_stuck_probe_is_given_up_on_and_skipped_until_it_returns() {
         let dir = Path::new("/folder-read-test/stuck");
-        seam::block(dir);
+        let blocked = seam::block(dir);
         let t = Instant::now();
         assert!(read(dir, || 1).await.is_none());
         assert!(t.elapsed() < LIMIT + Duration::from_millis(500));
@@ -131,12 +148,11 @@ mod tests {
         // Later reads skip at once rather than starting another stuck thread.
         let ran = Arc::new(AtomicBool::new(false));
         let r2 = ran.clone();
-        let t = Instant::now();
         assert!(read(dir, move || r2.store(true, Ordering::SeqCst)).await.is_none());
-        assert!(t.elapsed() < Duration::from_millis(50) && !ran.load(Ordering::SeqCst));
+        assert!(seam::probes(dir) == 1 && !ran.load(Ordering::SeqCst), "tried again: {} probes", seam::probes(dir));
 
         // The prompt is answered: the stuck probe returns and the folder reads again.
-        seam::release(dir);
+        drop(blocked);
         until_unstuck(dir).await;
         assert_eq!(read(Path::new("/folder-read-test/stuck/"), || 7).await, Some(7));
     }

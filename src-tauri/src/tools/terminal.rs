@@ -2019,7 +2019,9 @@ mod tests {
         for round in 0..6 {
             let t = ui_start(&db, "cchat", Some("for i in $(seq 1 4000); do echo \"line $i\"; done".into()), Some("bash".into()), None, None).await.unwrap();
             let (mut got, mut cursor) = (String::new(), 0);
+            let until = std::time::Instant::now() + Duration::from_secs(120);
             loop {
+                assert!(std::time::Instant::now() < until, "round {round}: the command never ended");
                 let r = ui_read(&db, "cchat", &t.id, Some(cursor), Some(10_000)).await.unwrap();
                 got.push_str(&r.output);
                 cursor = r.cursor;

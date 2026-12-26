@@ -376,13 +376,18 @@ pub mod fake {
         fn read(&self, key: &str) -> Read {
             let Some(v) = self.0.items.lock().unwrap().get(key).cloned() else { return Read::Missing };
             self.0.asked.lock().unwrap().push(key.into());
+            // A test that fails before it answers would otherwise keep its runtime, and the whole run, from ending.
+            let until = std::time::Instant::now() + Duration::from_secs(60);
             loop {
                 let mood = *self.0.mood.lock().unwrap();
                 match mood {
                     Mood::Opens => return Read::Value(v),
                     Mood::Refuses => return Read::Refused,
                     Mood::Fails => return Read::Failed,
-                    Mood::Hangs => std::thread::sleep(Duration::from_millis(5)),
+                    Mood::Hangs => {
+                        assert!(std::time::Instant::now() < until, "a test left the keychain hanging for a minute");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
                 }
             }
         }
@@ -448,9 +453,8 @@ mod tests {
 
     /// The question's thread has ended.
     async fn answered() {
-        while status().waiting {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        let waiting = async { while status().waiting { tokio::time::sleep(Duration::from_millis(5)).await } };
+        tokio::time::timeout(Duration::from_secs(60), waiting).await.expect("the question's thread never ended");
     }
 
     #[tokio::test]

@@ -1428,11 +1428,11 @@ mod tests {
         sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)").bind(cfg).execute(&db).await.unwrap();
         let written = || std::fs::read_dir(dir.path()).unwrap().count();
 
-        crate::util::folder_read::seam::block(dir.path());
+        let blocked = crate::util::folder_read::seam::block(dir.path());
         let t = std::time::Instant::now();
         mirror_chat_best_effort(&db, "c").await;
         assert!(t.elapsed() < crate::util::folder_read::LIMIT + std::time::Duration::from_secs(1) && written() == 0);
-        crate::util::folder_read::seam::release(dir.path());
+        drop(blocked);
         for _ in 0..200 {
             if !crate::util::folder_read::stuck(dir.path()) { break }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;

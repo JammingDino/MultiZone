@@ -245,6 +245,7 @@ fn build_updater_plugin<R: tauri::Runtime>(
 /// The desktop entry point, called by `main`.
 #[cfg(desktop)]
 pub fn run() {
+    util::children::mark();
     use_runtime();
     // From here on the app counts as up: a file or a call that comes while it is still starting is not one it missed.
     triggers::started();
