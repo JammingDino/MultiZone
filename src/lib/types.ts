@@ -2536,6 +2536,14 @@ export interface DbStats {
 }
 
 /** What `vacuum_database` freed: the database file plus its WAL, in bytes. */
+/** Long command results older versions left in the temporary folder. */
+export interface OldResults {
+  files: number;
+  bytes: number;
+  /** Not to be deleted: a chat points to them, or a locked one may. */
+  kept: number;
+}
+
 export interface VacuumResult {
   bytesBefore: number;
   bytesAfter: number;

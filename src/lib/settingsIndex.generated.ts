@@ -2283,6 +2283,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "data",
     "tabLabel": "Data",
+    "heading": "Old command results",
+    "description": "Older versions left long command results in this computer's temporary folder. New ones are kept with their chat.",
+    "keywords": [
+      "clean up",
+      "disk space",
+      "Delete",
+      "Keep",
+      "Count them…"
+    ]
+  },
+  {
+    "tab": "data",
+    "tabLabel": "Data",
     "heading": "Settings backup & transfer",
     "description": "Providers, zones, skills, MCP servers, memories and preferences in one file. No chats.",
     "keywords": [

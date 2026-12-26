@@ -520,6 +520,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/usage/nudge/dismiss", "Hide a CLI's unused-plan nudge until its weekly reset: {cli} → {cli, snoozedUntil (s)}"),
     r("GET", "/api/stats", "Row counts: chats, messages, zones, projects, tags"),
     r("POST", "/api/data/vacuum", "Compact the database (VACUUM + PRAGMA optimize): { bytesBefore, bytesAfter }. Refused with 400 while any chat is running"),
+    r("GET", "/api/old-results", "Long command results that versions before 0.23.14 left in the temporary folder: {files, bytes} that can be deleted, and how many are {kept} because a chat points to them, or a locked one may"),
+    r("DELETE", "/api/old-results", "Delete them (?files=, the number you were told; another number now deletes nothing): {deleted}. The user's to ask for: not for agents"),
     r("GET", "/api/settings/export", "A settings export, the file Settings → Data → Settings backup & transfer writes: providers, zones (with their approval rules), skills, MCP servers, global memories, preferences (with the knowledge base's embedding provider and model, as `knowledge`) and theme (machine-local settings never). ?includeKeys=true puts provider API keys and MCP env/header values in (never for app_read); without it keys are left out, those values blanked, names kept, and a key inside a command or an address reads [removed]"),
     r("POST", "/api/settings/export", "The same with a selection: {selection: {preferences, theme, memories, includeSecrets, providerIds, zoneIds, skillIds, mcpServerIds}}; an id list of null takes all of that kind"),
     r("POST", "/api/settings/import/plan", "What importing an export would do, written nowhere: {bundle} (or the export itself) → a row per item with disposition create (new), update (same id here) or skip (same name here; the local one wins), the provider and zone id maps, and zones whose provider can't be found, the preferences it would write (appSettings) and the machine-local ones it keeps from here instead (keptLocal: the API settings, openIn, restoreWindow, local paths). A file from an older version than this build has its values equal to 0.23.1's defaults dropped, since those files wrote every setting"),
@@ -1011,6 +1013,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("usage::session_context_usage", Route("GET /api/chats/:id/usage")),
     ("settings::get_db_stats", Route("GET /api/stats")),
     ("settings::vacuum_database", Route("POST /api/data/vacuum")),
+    ("settings::count_old_results", Route("GET /api/old-results")),
+    ("settings::delete_old_results", Route("DELETE /api/old-results -> deleted")),
     ("settings::get_setting", Route("GET /api/settings/:key -> value")),
     ("settings::set_setting", Route("PUT /api/settings/:key")),
     ("settings::patch_setting", Route("PATCH /api/settings/:key -> value")),
@@ -4479,6 +4483,19 @@ pub async fn usage_nudge_dismiss(State(st): State<ApiState>, Json(b): Json<Value
 
 pub async fn db_stats(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::settings::get_db_stats(app_state(&st)).await?).into_response())
+}
+
+pub async fn count_old_results(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::settings::count_old_results(app_state(&st)).await?).into_response())
+}
+
+/// `?files=`: the number that was counted.
+pub async fn delete_old_results(
+    State(st): State<ApiState>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let files = q.get("files").and_then(|n| n.parse().ok()).ok_or_else(|| invalid("files is the number GET /api/old-results gave".into()))?;
+    Ok(Json(json!({ "deleted": commands::settings::delete_old_results(app_state(&st), files).await? })).into_response())
 }
 
 pub async fn vacuum_database(State(st): State<ApiState>) -> ApiResult<Response> {

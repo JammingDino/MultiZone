@@ -431,6 +431,18 @@ pub async fn vacuum_database(state: State<'_, AppState>) -> AppResult<VacuumResu
     result
 }
 
+/// How many long command results older versions left in the temporary folder, and their size. Nothing is deleted.
+#[tauri::command(root = "crate")]
+pub async fn count_old_results(state: State<'_, AppState>) -> AppResult<crate::tools::outputs::Old> {
+    Ok(crate::tools::outputs::old(&state.db, &crate::tools::shell::old_spill_dir()).await?)
+}
+
+/// Delete the `files` that were counted.
+#[tauri::command(root = "crate")]
+pub async fn delete_old_results(state: State<'_, AppState>, files: usize) -> AppResult<usize> {
+    crate::tools::outputs::delete_old(&state.db, &crate::tools::shell::old_spill_dir(), files).await
+}
+
 pub(crate) async fn vacuum(db: &SqlitePool, db_path: &Path) -> AppResult<VacuumResult> {
     let bytes_before = on_disk(db_path);
     sqlx::query("VACUUM").execute(db).await?;

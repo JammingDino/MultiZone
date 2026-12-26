@@ -154,9 +154,105 @@ pub async fn sweep(db: &SqlitePool, root: &Path) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+/// What versions before 0.23.14 left in the temporary folder: what may go, and how many stay because a chat points to them.
+#[derive(Debug, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Old {
+    pub files: usize,
+    pub bytes: u64,
+    pub kept: usize,
+    #[serde(skip)]
+    paths: Vec<PathBuf>,
+}
+
+/// Look through `dir` ([`super::shell::old_spill_dir`]) for them. Only plain files with a name those versions gave, no link followed.
+/// shortcut: a chat of another copy of MultiZone on this account (another profile) isn't known here.
+pub async fn old(db: &SqlitePool, dir: &Path) -> Result<Old, sqlx::Error> {
+    use futures_util::TryStreamExt;
+    static NAME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\b(?:out|err|mcp)-(\d{13})(?:-[0-9a-f]{8})?\.txt\b").unwrap());
+    let mut old = Old::default();
+    if !std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
+        return Ok(old);
+    }
+    let (mut named, folder) = (std::collections::HashSet::new(), dir.file_name().unwrap_or_default().to_string_lossy());
+    let mut told = sqlx::query_scalar::<_, String>("SELECT content || COALESCE(tool_calls, '') FROM messages WHERE instr(content || COALESCE(tool_calls, ''), ?1)").bind(&*folder).fetch(db);
+    while let Some(text) = told.try_next().await? {
+        named.extend(NAME.find_iter(&text).map(|m| m.as_str().to_string()));
+    }
+    drop(told);
+    // What a locked chat points to can't be read: everything from its days stays.
+    let shut: Vec<(i64, i64)> = sqlx::query_as("SELECT MIN(created_at), MAX(created_at) FROM messages WHERE chat_id IN (SELECT chat_id FROM messages WHERE content LIKE 'mzenc:v1:%') GROUP BY chat_id").fetch_all(db).await?;
+    const DAY: i64 = 86_400_000;
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(at) = NAME.captures(&name).filter(|c| c[0] == name).and_then(|c| c[1].parse::<i64>().ok()) else { continue };
+        if !e.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        if named.contains(&name) || shut.iter().any(|(from, to)| (from - DAY..=to + DAY).contains(&at)) {
+            old.kept += 1;
+            continue;
+        }
+        old.files += 1;
+        old.bytes += e.metadata().map_or(0, |m| m.len());
+        old.paths.push(e.path());
+    }
+    Ok(old)
+}
+
+/// Delete them, when they are still the `counted` the user said yes to. Returns how many went.
+pub async fn delete_old(db: &SqlitePool, dir: &Path, counted: usize) -> crate::error::AppResult<usize> {
+    let old = old(db, dir).await?;
+    if old.files != counted {
+        return Err(crate::error::AppError::Invalid(format!("There are {} old results now, not {counted}. Nothing was deleted: count them again.", old.files)));
+    }
+    let gone = old.paths.iter().filter(|p| std::fs::remove_file(p).inspect_err(|e| tracing::warn!("could not delete an old result: {e}")).is_ok()).count();
+    let _ = std::fs::remove_dir(dir); // only when that leaves it empty
+    Ok(gone)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Counted first, and only what the older versions wrote themselves goes: not what a chat points to, a locked chat may point to,
+    /// is named another way, or is a link.
+    #[tokio::test]
+    async fn old_results_are_counted_then_deleted_and_nothing_else_is() {
+        let db = chats(&[("c", None, false), ("shut", None, false)]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, away) = (tmp.path().join("multizone-bash-output"), tmp.path().join("away.txt"));
+        assert_eq!(old(&db, &dir).await.unwrap().files, 0, "no folder");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(&away, "mine").unwrap();
+        let day = 86_400_000i64;
+        let shut = 1_700_000_000_000 + 100 * day;
+        let (goes, used, may) = (["out-1700000000000.txt", "err-1700000000001-0a1b2c3d.txt", "mcp-1700000000002.txt"], "out-1700000000003.txt", format!("out-{}.txt", shut + day / 2));
+        let stays = [used, &may, "notes.txt", "out-1700000000000.txt.bak", "my-out-1700000000000.txt", "out-17.txt"];
+        for name in goes.iter().chain(&stays) {
+            std::fs::write(dir.join(name), "12345").unwrap();
+        }
+        std::fs::create_dir(dir.join("out-1700000000009.txt")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&away, dir.join("out-1700000000008.txt")).unwrap();
+        for (id, chat, text, at) in [("m1", "c", json!([{ "type": "text", "text": format!("whole output: {}", dir.join(used).display()) }]).to_string(), 0), ("m2", "shut", "mzenc:v1:AAAA".into(), shut)] {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, ?2, 'tool', ?3, ?4)").bind(id).bind(chat).bind(text).bind(at).execute(&db).await.unwrap();
+        }
+        let found = old(&db, &dir).await.unwrap();
+        assert_eq!((found.files, found.bytes, found.kept), (3, 15, 2));
+        assert!(delete_old(&db, &dir, 2).await.is_err() && dir.join(goes[0]).exists(), "another number than was counted");
+        assert_eq!(delete_old(&db, &dir, 3).await.unwrap(), 3);
+        assert!(goes.iter().all(|n| !dir.join(n).exists()) && stays.iter().all(|n| dir.join(n).exists()) && dir.join("out-1700000000009.txt").is_dir());
+        assert_eq!(std::fs::read(&away).unwrap(), b"mine");
+        // The folder itself a link: not looked into.
+        #[cfg(unix)]
+        {
+            let link = tmp.path().join("link");
+            std::fs::write(dir.join(goes[0]), "x").unwrap();
+            std::os::unix::fs::symlink(&dir, &link).unwrap();
+            assert_eq!(old(&db, &link).await.unwrap().files, 0);
+        }
+    }
     use crate::tools::filesystem::{read_for_test, search_file_text};
 
     async fn chats(rows: &[(&str, Option<&str>, bool)]) -> SqlitePool {
