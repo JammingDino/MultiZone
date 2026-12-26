@@ -408,10 +408,9 @@ pub async fn list_interrupted(ctx: &EngineCtx) -> Vec<Interrupted> {
     let running = ctx.active_streams.read().await;
     let mut out = Vec::new();
     for id in chats.into_iter().filter(|id| !running.contains_key(id)) {
-        if crate::limit_resume::get(&ctx.db, &id).await.ok().flatten().is_some() || crate::triggers::restart::owns(&ctx.db, &id).await {
-            continue;
-        }
-        if let Some(i) = interrupted_turn(&ctx.db, &id).await.filter(|i| i.reason != "stopped") {
+        // Few chats have one, and `owns` reads through every run: asked last.
+        let Some(i) = interrupted_turn(&ctx.db, &id).await.filter(|i| i.reason != "stopped") else { continue };
+        if crate::limit_resume::get(&ctx.db, &id).await.ok().flatten().is_none() && !crate::triggers::restart::owns(&ctx.db, &id).await {
             out.push(i);
         }
     }
