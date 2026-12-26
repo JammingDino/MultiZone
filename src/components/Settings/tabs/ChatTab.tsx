@@ -192,7 +192,7 @@ export function ChatTab() {
         <div className="flex flex-col gap-2">
           <ToggleRow
             label="Continue after reset"
-            description="An answer the limit stopped goes on at the reset, up to three tries."
+            description="A stopped answer goes on at the reset, up to three tries."
             checked={appSettings.autoResumeOnLimit}
             onChange={(v) => setAppSettings({ autoResumeOnLimit: v })}
           />

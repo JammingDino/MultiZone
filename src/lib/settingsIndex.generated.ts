@@ -447,7 +447,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "resets",
       "continue",
       "Continue after reset",
-      "An answer the limit stopped goes on at the reset, up to three tries.",
+      "A stopped answer goes on at the reset, up to three tries.",
       "Hold runs near the limit",
       "Due runs wait while weekly use is at or above the level below.",
       "% of the weekly limit"
