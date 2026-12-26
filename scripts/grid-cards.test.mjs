@@ -352,3 +352,13 @@ test("a goal's card counts what the goal's page counts: an item left out of the 
   assert.equal(plannedCount([{ status: "merged" }, { status: "skipped" }, { status: "pending" }, { status: "failed" }]), 3);
   assert.doesNotMatch(readFileSync(new URL("../src/components/Board/chatCards.ts", import.meta.url), "utf8"), /const n = g\.items\.length|of \$\{steps\.length\}/);
 });
+
+test("a small card gives its name the second line before its state has one of its own", () => {
+  // 5% zoom on a laptop: a goal's card about 60 by 41 on screen
+  const p = farPlan(60, 41, { title: "Find a caterer for the summer fair", word: 9 });
+  assert.equal(p.lines, 2);
+  assert.equal(p.word, "mark");
+  assert.ok(2 * p.t * 1.22 + p.gap <= 41 - 2 * p.pad + p.gap, "both lines fit");
+  // a short name keeps how it is under it
+  assert.equal(farPlan(60, 41, { title: "Tiles", word: 9 }).word, "below");
+});

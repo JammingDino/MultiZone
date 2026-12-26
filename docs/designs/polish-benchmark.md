@@ -916,3 +916,19 @@ A try at the helpers' waiting lines (buttons beside or under the words) lost, 0 
 - In the sidebar a chat's sub-agents begin further left than the chat's own title.
 
 **Limits.** Stills only, Chromium, a mock model, made-up data put into the database; the goals were frozen so both versions showed the same. The phone's sync states, old command results and the study-set question were answered by the test page. The app's own lock dialog is the new page told it is not remote. No real phone, no 4K, no motion.
+
+## Round 43: what round 42 found (26 Dec)
+
+T362. Waiting goals say so everywhere; a plan names a model only where it differs; the phone's Undo notice at the foot; Try again on its own line; sidebar sub-agents under their chat; card names get a second line. Same made-up data on one instance, the page at the round's start (f3085d35) and after, 1600×1067 at 1.5× and 390 px with touch, dark, light for some. One fresh Sonnet marker, pictures and rubric only, six criteria (the marker wrote its file with a script, not the Write tool).
+
+| Marking | Pairs | Before | After | Newer / older / same |
+|---|---|---|---|---|
+| All | 42 | 6.53 | 7.03 | 31 / 0 / 11 |
+| Phone | 21 | 6.48 | 7.06 | 16 / 0 / 5 |
+| Laptop | 21 | 6.59 | 7.01 | 15 / 0 / 6 |
+
+Board far out 4.75 to 5.92, close up 5.50 to 5.83, fitted 6.75 to 7.42, waiting goal 6.00 to 7.29. Nothing taken back. **Weakest still:** the board close up (the view lands among cut cards under the toolbar, and step rows in a goal's frame end in "…").
+
+A 60-card board, pan and zoom (grid-trial.mjs, laptop, three runs each, in turn): p95 and p99 the same within the runs' spread.
+
+**Limits.** Stills, Chromium, a mock model. No real phone or iOS keyboard, no 4K. Retry waits (provider down, plan limit) live in the engine's memory, so the pictures show the disk and question waits; the others are covered by tests of the shared helper.
