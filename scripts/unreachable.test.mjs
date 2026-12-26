@@ -108,4 +108,7 @@ test("a delete whose answer was lost is asked again: gone already is done, a ref
   const no = asks(new Error("this chat is locked"), "never");
   await assert.rejects(goneIsDone(askedAgain(no.ask, [0, 0])), /locked/);
   assert.equal(no.n(), 1);
+  const now = Date.now, slow = asks(lost, "never");
+  try { let t = 0; Date.now = () => (t += 20_000); await assert.rejects(askedAgain(slow.ask, [0, 0]), /Failed to fetch/); } finally { Date.now = now; }
+  assert.equal(slow.n(), 1, "a link that took its time to fail is not waited for again");
 });

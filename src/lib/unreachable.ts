@@ -94,8 +94,10 @@ export async function unlessArrived<T>(sent: Promise<T>, waits: () => Promise<bo
  * often back in a moment. So it is asked again before it is said to have failed; the second finds it gone, or does it.
  */
 export async function askedAgain<T>(ask: () => Promise<T>, pauses = [1000, 3000]): Promise<T> {
+  const from = Date.now();
   for (const ms of pauses) {
-    try { return await ask(); } catch (e) { if (classifyUnreachable(e)?.kind !== "computer") throw e; }
+    // A dead link that says nothing took its minutes already: not twice more.
+    try { return await ask(); } catch (e) { if (classifyUnreachable(e)?.kind !== "computer" || Date.now() - from > 10_000) throw e; }
     await new Promise((r) => setTimeout(r, ms));
   }
   return ask();
