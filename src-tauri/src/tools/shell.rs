@@ -196,7 +196,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
     let mut last_err = String::new();
 
     for cand in &candidates {
-        let mut cmd = Command::new(&cand.prog);
+        let mut cmd = Command::new(crate::util::program::shell(&cand.prog));
         crate::util::program::shell_args(cmd.as_std_mut(), &cand.prog, &cand.args);
         cmd.stdin(if cand.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())

@@ -652,16 +652,6 @@ struct Launch {
     label: String,
 }
 
-/// PowerShell's `-EncodedCommand` payload: UTF-16LE, base64.
-fn encode_command(command: &str) -> String {
-    use base64::Engine;
-    let utf16: Vec<u8> = command
-        .encode_utf16()
-        .flat_map(|u| u.to_le_bytes())
-        .collect();
-    base64::engine::general_purpose::STANDARD.encode(utf16)
-}
-
 /// Candidates in preference order — the first that spawns wins, so a machine with
 /// no `pwsh` falls back to Windows PowerShell without the caller knowing.
 fn launches(shell: &str, command: Option<&str>) -> Vec<Launch> {
@@ -670,39 +660,17 @@ fn launches(shell: &str, command: Option<&str>) -> Vec<Launch> {
         args: args.into_iter().map(String::from).collect(),
         label: label.into(),
     };
-    // With no command, PowerShell reads and executes piped stdin line by line, so
-    // `-Command -` gives a session that can be typed into later.
-    //
-    // With a command, it has to *be* the process on the other end of the pipe, or
-    // an answer typed later would go to the shell instead of the program waiting
-    // for it. `-EncodedCommand` rather than `-Command <cmd>` because the command
-    // is arbitrary user text: Windows argument escaping and PowerShell's own
-    // re-parsing between them mangle anything containing quotes, `$` or newlines
-    // (the same trap `shell.rs` sidesteps by piping the script in).
+    // With a command, it has to *be* the process on the other end of the pipe, or an answer typed later would go to the
+    // shell instead of the program waiting for it. As plain text: one argument reaches PowerShell as it was written, and
+    // `-EncodedCommand` is what virus scanners look for. With none, `-Command -` runs what is typed, line by line; it takes
+    // its letters from the console once, at the start, so on Windows `cmd` sets that to UTF-8 first (see `shell_args`).
     let ps = |prog: &str| match command {
-        Some(c) => Launch {
-            prog: prog.into(),
-            args: vec![
-                "-NoLogo".into(),
-                "-NoProfile".into(),
-                "-NonInteractive".into(),
-                // Else its errors come out as XML: with an encoded command it takes the reader for another PowerShell.
-                "-OutputFormat".into(),
-                "Text".into(),
-                "-EncodedCommand".into(),
-                encode_command(&format!("$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8; {c}")),
-            ],
-            label: "powershell".into(),
-        },
-        None => Launch {
-            prog: prog.into(),
-            args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"]
-                .into_iter()
-                .map(String::from)
-                .collect(),
-            label: "powershell".into(),
-        },
+        Some(c) => l(prog, vec!["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &format!("$OutputEncoding=[Console]::InputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8; {c}")], "powershell"),
+        None if cfg!(windows) => l("cmd", vec!["/C", &format!("{prog} -NoLogo -NoProfile -NonInteractive -Command -")], "powershell"),
+        None => l(prog, vec!["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"], "powershell"),
     };
+    // Through `cmd`, one that isn't there would start all the same.
+    let shells = || ["pwsh", "powershell"].into_iter().filter(|p| crate::util::program::there(p)).map(ps).collect();
     let sh = |prog: &str| match command {
         Some(c) => Launch {
             prog: prog.into(),
@@ -715,7 +683,7 @@ fn launches(shell: &str, command: Option<&str>) -> Vec<Launch> {
     match shell {
         "cmd" => vec![match command {
             Some(c) => Launch { prog: "cmd".into(), args: vec!["/C".into(), c.into()], label: "cmd".into() },
-            None => l("cmd", vec![], "cmd"),
+            None => l("cmd", vec!["/K", "chcp", "65001", ">nul"], "cmd"),
         }],
         "bash" => vec![sh("bash"), sh("sh")],
         "wsl" => vec![match command {
@@ -726,11 +694,11 @@ fn launches(shell: &str, command: Option<&str>) -> Vec<Launch> {
             },
             None => l("wsl.exe", vec!["-e", "bash"], "wsl"),
         }],
-        "powershell" => vec![ps("pwsh"), ps("powershell")],
+        "powershell" => shells(),
         _ => {
             #[cfg(windows)]
             {
-                vec![ps("pwsh"), ps("powershell")]
+                shells()
             }
             #[cfg(not(windows))]
             {
@@ -843,7 +811,7 @@ async fn spawn_terminal(
         if let Some(profile) = sandbox.as_deref().filter(|_| crate::sandbox::AVAILABLE) {
             (launch.prog, launch.args) = crate::sandbox::wrap(&launch.prog, &launch.args, profile);
         }
-        let mut cmd = Command::new(&launch.prog);
+        let mut cmd = Command::new(crate::util::program::shell(&launch.prog));
         crate::util::program::shell_args(cmd.as_std_mut(), &launch.prog, &launch.args);
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1543,6 +1511,22 @@ pub async fn ui_start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With `MZ_PWSH=<path of pwsh>` PowerShell itself runs it: the command as it was written, and what is typed reaches the program.
+    #[test]
+    fn powershell_gets_its_command_as_plain_text_and_the_typing_stays_the_programs() {
+        use std::io::Write;
+        let command = "\"a 'b' $(1+1) é\"\nif ($true) {\n\n  $x = [Console]::In.ReadLine(); \"$($x.Length) $x\"\n} # end";
+        let l = &launches("powershell", Some(command))[0];
+        assert!(l.args[3] == "-Command" && l.args[4].ends_with(command) && l.args.len() == 5);
+        let Ok(shell) = std::env::var("MZ_PWSH") else { return };
+        let mut c = std::process::Command::new(shell);
+        // The old letters, as a Windows console has them.
+        crate::util::program::no_window(&mut c).args(&l.args).env("LC_ALL", "en_US.ISO8859-1").stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = c.spawn().unwrap();
+        child.stdin.take().unwrap().write_all("é→\n".as_bytes()).unwrap();
+        assert_eq!(String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap().replace('\r', ""), "a 'b' 2 é\n2 é→\n");
+    }
 
     /// Security review 8 and 9: the panel's own terminal, and one open since before the secret was saved.
     #[tokio::test]

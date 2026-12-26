@@ -100,6 +100,10 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
     let mut used_program: Option<&str> = None;
     let mut last_error: Option<String> = None;
     for candidate in candidates {
+        if language == "python" && crate::util::program::store_stand_in(candidate).await {
+            last_error = Some("only the Microsoft Store's stand-in for Python is there".into());
+            continue;
+        }
         // Via util::program so .bat/.cmd shims (pyenv-win, nvm4w and similar
         // version managers) resolve the way they would in a shell.
         let mut cmd = match &profile {
