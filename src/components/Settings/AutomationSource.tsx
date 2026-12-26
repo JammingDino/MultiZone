@@ -6,6 +6,7 @@ import { reportError } from "@/lib/reportError";
 import { onComputer } from "@/lib/remote/transport";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { rawError } from "@/lib/errors";
+import { keyInTheOpen } from "@/lib/calendarLink";
 import { IS_MAC } from "@/lib/shortcuts";
 import { ToggleRow } from "@/components/common/Toggle";
 import { DAYS, inAnHour } from "@/lib/automationRows";
@@ -206,6 +207,9 @@ export function SourceFields({ draft, set, setConfig, repeats }: { repeats?: boo
             <input className={INPUT} value={draft.config.icsUrl ?? ""} onChange={(e) => setConfig({ icsUrl: e.target.value })} placeholder="https://… .ics, or leave empty to use Google" />
           </Field>
           <p className="-mt-1 mb-2 text-xs text-[var(--color-text-muted)]">{draft.config.icsUrl ? "Read straight from the link, no sign-in." : "Paste a calendar's private .ics address (Google, Outlook and Apple all give one) to skip signing in."}</p>
+          {keyInTheOpen(draft.config.icsUrl) && (
+            <p className="mb-2 text-xs text-amber-600 dark:text-amber-400">This link has a password or key in it. MultiZone tries a secure connection first; if the calendar has none, others on the network could read the link and the calendar.</p>
+          )}
           {!draft.config.icsUrl && <Field label="Start">
             <SettingSelect value={draft.config.mode} onChange={(v) => setConfig({ mode: v })}>
               <option value="soon">Before an event starts</option>

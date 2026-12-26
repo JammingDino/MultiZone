@@ -4898,7 +4898,10 @@ async fn run_participant_turn_inner(
             let refused = match refused {
                 None => {
                     let args: Value = serde_json::from_str(&tc.function.arguments).unwrap_or(Value::Null);
-                    crate::key_guard::elsewhere(&tc.function.name, &args, &zone_config, project_dir.as_deref(), &ctx.db).await
+                    match crate::key_guard::elsewhere(&tc.function.name, &args, &zone_config, project_dir.as_deref(), &ctx.db).await {
+                        None => tools::filesystem::never(&tc.function.name, &args, &zone_config, project_dir.as_deref()).await,
+                        refused => refused,
+                    }
                 }
                 refused => refused,
             };
@@ -4989,6 +4992,9 @@ async fn run_participant_turn_inner(
                 _ if policy.autonomous || crate::key_guard::alone(&zone_config) => crate::approvals::Decision::Deny { reason: crate::key_guard::refusal(&needs, &zone_config), rule: "savedKeys" },
                 _ => crate::approvals::Decision::Ask,
             };
+            // One of the user's providers going to another address is asked about at every level, by a goal and an automation too.
+            let moved = if tc.function.name == "app_control" { tools::app_control::moves_provider(&call_args, &ctx.db).await? } else { None };
+            let decision = if moved.is_some() && decision == crate::approvals::Decision::Auto { crate::approvals::Decision::Ask } else { decision };
             // Work, or this chat, going to a zone that is freer than this one.
             let asker = crate::api::FromAgent { chat: chat_id.into(), zone: Some(zone.id.clone()) };
             let helper = tools::subchat::freer_helper(&ctx.db, &asker, &tc.function.name, &call_args).await?;
@@ -5006,6 +5012,7 @@ async fn run_participant_turn_inner(
                     // Its reason is the agent's own words, among the call's other fields.
                     Some("Opens its browser window on your computer".into())
                 }
+                None if moved.is_some() => moved.iter().cloned().chain((!needs.is_empty()).then(|| crate::key_guard::question(&tc.function.name, &needs))).reduce(|a, b| format!("{a}. {b}")),
                 None if !needs.is_empty() => Some(crate::key_guard::question(&tc.function.name, &needs)),
                 None if helper.is_some() => helper.as_ref().map(|(_, freer)| format!("{} {}", if tc.function.name == tools::zone::CHANGE { "Switches this chat to" } else { "Hands work to" }, freer.why)),
                 None => None,
@@ -5115,7 +5122,7 @@ async fn run_participant_turn_inner(
                 // client reads can never be missing a call the stream has
                 // already told it about.
                 // A scheduled run or a goal that wants its window waits however long the user is away.
-                let timeout_secs = if asks_first || pops_up && (sandbox.unattended || policy.autonomous) { None } else { approval_timeout(&tc.function.name, unattended || agent_driven) };
+                let timeout_secs = if asks_first || moved.is_some() || pops_up && (sandbox.unattended || policy.autonomous) { None } else { approval_timeout(&tc.function.name, unattended || agent_driven) };
                 crate::browser::hold(chat_id, true).await;
                 let requested_at = now_ts();
                 ctx.tool_approvals.lock().await.insert(
@@ -5167,6 +5174,9 @@ async fn run_participant_turn_inner(
             }
             if let Some((zone, _)) = helper.as_ref().filter(|_| approved) {
                 tools::approve_call(chat_id, &tc.function.name, &serde_json::json!(zone).to_string());
+            }
+            if let Some(moved) = moved.as_ref().filter(|_| approved) {
+                tools::approve_call(chat_id, tools::app_control::MOVED, &serde_json::json!(moved).to_string());
             }
             // Their yes is to these paths in this call, no longer.
             let allowed_once = (approved && !needs.is_empty()).then(|| crate::key_guard::approve(&zone_config, &needs));

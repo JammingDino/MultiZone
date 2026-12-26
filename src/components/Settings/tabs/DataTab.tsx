@@ -15,7 +15,7 @@ import { DEFAULT_EXPORT_SELECTION, type ExportSelection, buildSettingsBundle, bu
 import { ImportChatsSection } from "../ImportChatsSection";
 import { PacksSection } from "../PacksSection";
 import { pickBundleFile } from "@/lib/importSettings";
-import type { CheckpointUsage, DbStats, LifetimeUsage, Provider } from "@/lib/types";
+import type { CheckpointUsage, DbStats, LifetimeUsage, OldResults, Provider } from "@/lib/types";
 import { formatBytes, formatCount, formatTokens } from "@/lib/format";
 import { errorText } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
@@ -342,6 +342,7 @@ export function DataTab() {
       </section>
 
       <CheckpointStorageSection />
+      {onComputer() && <OldResultsSection />}
 
       <SettingsTransferSection />
       <PacksSection />
@@ -498,6 +499,79 @@ function CheckpointStorageSection() {
         </button>
         {msg && <span className="text-xs text-[var(--color-text-muted)]">{msg}</span>}
       </div>
+    </section>
+  );
+}
+
+/** Counted when asked, deleted only on the second button: what a chat still points to stays. */
+function OldResultsSection() {
+  const [found, setFound] = useState<OldResults | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [one] = useState(oneAtATime);
+  const named = (n: number) => `${formatCount(n)} old result${n === 1 ? "" : "s"}`;
+  const stay = (n: number) => (n > 0 ? ` ${formatCount(n)} more stay${n === 1 ? "s" : ""}: a chat points to ${n === 1 ? "it" : "them"}, or a locked chat may.` : "");
+
+  const count = () => one(async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const old = await api.countOldResults();
+      setFound(old.files > 0 ? old : null);
+      if (old.files === 0) setMsg(`Nothing to delete.${stay(old.kept)}`);
+    } catch (e) {
+      setMsg(`Couldn't count them. ${errorText(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  const remove = (old: OldResults) => one(async () => {
+    setBusy(true);
+    try {
+      const gone = await api.deleteOldResults(old.files);
+      setMsg(gone === old.files ? `Deleted ${named(gone)}, freeing ${formatBytes(old.bytes)}.` : `Deleted ${gone} of ${named(old.files)}. The others could not be deleted.`);
+    } catch (e) {
+      setMsg(`Couldn't delete them. ${errorText(e)}`);
+    } finally {
+      setFound(null);
+      setBusy(false);
+    }
+  });
+
+  return (
+    <section data-search="long command results|temporary folder|clean up|disk space">
+      <h3 className="mb-1 text-sm font-medium">Old command results</h3>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Older versions left long command results in this computer's temporary folder. New ones are kept with their chat.</p>
+      {found ? (
+        <div data-old-results className="flex flex-wrap items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-2 text-xs">
+          <span className="min-w-0 flex-1 basis-60">Delete {named(found.files)} ({formatBytes(found.bytes)})?{stay(found.kept)}</span>
+          <div className="flex gap-2">
+            <button
+              onClick={() => void remove(found)}
+              disabled={busy}
+              className="rounded border border-[var(--color-danger)]/50 px-2 py-1 coarse:min-h-10.5 text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)]/10 disabled:opacity-50"
+            >
+              Delete
+            </button>
+            <button onClick={() => setFound(null)} disabled={busy} className="rounded px-2 py-1 coarse:min-h-10.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+              Keep
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => void count()}
+            disabled={busy}
+            className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {busy ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+            Count them…
+          </button>
+        </div>
+      )}
+      <p role="status" className="mt-2 text-xs text-[var(--color-text-muted)] empty:hidden">{msg}</p>
     </section>
   );
 }

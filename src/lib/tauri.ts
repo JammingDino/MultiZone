@@ -79,6 +79,7 @@ import type {
   McpPrompt,
   DbStats,
   VacuumResult,
+  OldResults,
   IndexSummary,
   InputPart,
   GlobalKbView,
@@ -1290,6 +1291,9 @@ export const syncNow = () => invoke<SyncStatus>("sync_now");
 export const getDbStats = () => invoke<DbStats>("get_db_stats");
 /** VACUUM + PRAGMA optimize; refused while any chat is running. */
 export const vacuumDatabase = () => invoke<VacuumResult>("vacuum_database");
+export const countOldResults = () => invoke<OldResults>("count_old_results");
+/** `files`: the number that was counted; another number now deletes nothing. */
+export const deleteOldResults = (files: number) => invoke<number>("delete_old_results", { files });
 // Settings export / import, built in Rust so the window and the API share it.
 export const exportSettings = (selection: import("./settingsBundle").ExportSelection) =>
   invoke<import("./settingsBundle").SettingsBundle>("export_settings", { selection });

@@ -882,6 +882,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/zone-snapshot/refresh", post(h::refresh_zone_snapshot))
         .route("/api/stats", get(h::db_stats))
         .route("/api/data/vacuum", post(h::vacuum_database))
+        .route("/api/old-results", get(h::count_old_results).delete(h::delete_old_results))
         .route("/api/settings/export", get(h::export_settings).post(h::export_settings_selected))
         .route("/api/settings/import", post(h::import_settings))
         .route("/api/settings/import/plan", post(h::plan_settings_import))

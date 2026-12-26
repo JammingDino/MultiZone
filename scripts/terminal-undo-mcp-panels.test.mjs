@@ -29,7 +29,7 @@ test("notes that close on a press are real buttons", () => {
 });
 
 test("undoing a file you edited: a double click does not skip the warning, and a phone shows the file's name", () => {
-  assert.match(changes, /<span className="narrow:sr-only @max-\[26rem\]:sr-only">edited since<\/span>/);
+  assert.match(changes, /<span className="narrow:sr-only @max-\[26rem\]:sr-only">changed since<\/span>/);
   assert.match(changes, /\(!forced \|\| e\.detail < 2\) && onRevert\(forced\)/);
 });
 

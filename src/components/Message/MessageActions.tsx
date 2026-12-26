@@ -479,7 +479,7 @@ function TurnHistory({
       const conflicts = report?.files.filter((f) => f.outcome === "conflict").length ?? 0;
       setForwardConflicts(conflicts);
       if (!report) return "Nothing left to put forward again.";
-      return conflicts > 0 ? `${restoreSummary([report])} — edited since, so left as found` : restoreSummary([report]);
+      return conflicts > 0 ? `${restoreSummary([report])} — changed since, so left as found` : restoreSummary([report]);
     });
 
   return (
@@ -546,7 +546,7 @@ function TurnHistory({
               {diverged > 0 && (
                 <p className="mt-1 flex items-start gap-1 text-amber-500">
                   <TriangleAlert size={12} className="mt-0.5 shrink-0" />
-                  {diverged} {diverged === 1 ? "has" : "have"} been edited outside the app and will
+                  {diverged} {diverged === 1 ? "has" : "have"} changed since, by you or a command, and will
                   be left as found.
                 </p>
               )}
@@ -637,7 +637,7 @@ function leftAsFound(reports: RestoreReport[]): string | null {
   const files = (count: number) => `${count} file${count === 1 ? " was" : "s were"}`;
   const [edited, lost] = [n("conflict"), n("skipped")];
   return [
-    edited > 0 && `${files(edited)} edited outside the app and left as found.`,
+    edited > 0 && `${files(edited)} changed since, by you or a command, and left as found.`,
     lost > 0 && `${files(lost)} not put back: no copy could be used.`,
   ].filter(Boolean).join(" ") || null;
 }
@@ -692,7 +692,7 @@ function RewindPrompt({
       {diverged > 0 && (
         <p className="mt-1 flex items-start gap-1 text-amber-500">
           <TriangleAlert size={12} className="mt-0.5 shrink-0" />
-          {diverged} {diverged === 1 ? "has" : "have"} been edited outside the app and will be left as found.
+          {diverged} {diverged === 1 ? "has" : "have"} changed since, by you or a command, and will be left as found.
         </p>
       )}
       <div className="mt-2 flex flex-wrap gap-1.5">

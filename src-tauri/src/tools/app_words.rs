@@ -210,7 +210,6 @@ const WORDS: &[Row] = &[
     ("DELETE /api/boards/:id", "", "Delete the board {board :id}", &[]),
     ("DELETE /api/notebooks/:id", "", "Delete the notebook {notebook :id} and its audio", &["Its board and notes stay."]),
     ("DELETE /api/notebooks/:id/audio", "", "Delete the audio of the notebook {notebook :id}", &["Its notes stay."]),
-    ("POST /api/notebooks/:id/record", "", "Record with this computer's microphone into the notebook {notebook :id}", &["Sets {fields}."]),
     ("POST /api/reminders", "", "Remind you: {title}", REMINDER),
     ("PATCH /api/reminders/:id", "+done=true", "Tick off the reminder {reminder :id}", REMINDER),
     ("PATCH /api/reminders/:id", "", "Change the reminder {reminder :id}", REMINDER),

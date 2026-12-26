@@ -13,6 +13,7 @@ use crate::commands::messages::{limit_from, limit_in, max_session_tokens};
 use crate::commands::packs::{QUERY, SECRET};
 use crate::commands::projects::approvals_looser;
 use crate::commands::providers::ProviderInput;
+use crate::commands::settings_bundle::{plan_against, read_local};
 use crate::db::models::{McpServer, Provider, Zone, ZONE_COLS};
 use crate::error::{AppError, AppResult};
 use crate::triggers::TriggerInput;
@@ -228,6 +229,45 @@ pub async fn provider_input(db: &SqlitePool, p: &mut ProviderInput) -> AppResult
     }
     p.api_key = p.api_key.take().filter(|k| !k.is_empty());
     Ok(())
+}
+
+/// What to ask the user before an agent's call that gives a provider they have another address, whatever the approval level says
+/// (its chats and key would go there). Read from the same call as the one that runs; None for every other.
+pub async fn provider_moved(db: &SqlitePool, method: &str, path: &str, body: Option<&Value>) -> AppResult<Option<String>> {
+    let body = body.cloned().unwrap_or_default();
+    let new: Vec<(String, String, String)> = match (method, path.split(['?', '#']).next().unwrap_or("")) {
+        ("POST", "/api/providers") => serde_json::from_value::<ProviderInput>(body).ok().and_then(|p| Some((p.id?, p.name, p.base_url))).into_iter().collect(),
+        ("POST", "/api/settings/import") => {
+            let Ok(bundle) = crate::api::routes::bundle_of(body) else { return Ok(None) };
+            let plan = plan_against(&bundle, &read_local(db).await?);
+            let text = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
+            plan.providers.into_iter().filter(|r| r.disposition != "skip").map(|r| (r.target_id, text(&r.item, "name"), text(&r.item, "baseUrl"))).collect()
+        }
+        _ => return Ok(None),
+    };
+    let quoted = |s: &str| format!("“{}”", crate::browser::clean_to(s, 240, &['“', '”', '„', '«', '»']));
+    let mut moved = Vec::new();
+    for (id, name, url) in new {
+        let old: Option<(String, String)> = sqlx::query_as("SELECT name, base_url FROM providers WHERE id = ?1").bind(&id).fetch_optional(db).await?;
+        match old {
+            Some((_, here)) if same_address(&url, &here) || url == mask_url(&here) => {}
+            Some((name, here)) => moved.push(format!("Moves your model provider {} from {} to {}", quoted(&name), quoted(&mask_url(&here)), quoted(&mask_url(&url)))),
+            // One that was deleted and is still named somewhere: what names it would go to the new address.
+            None => {
+                let named: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM settings WHERE instr(value, ?1)) OR EXISTS (SELECT 1 FROM zones WHERE instr(tool_config, ?1))
+                     OR EXISTS (SELECT 1 FROM chat_zone_snapshots WHERE instr(zone_json, ?1))",
+                )
+                .bind(&id)
+                .fetch_one(db)
+                .await?;
+                if named && !id.is_empty() {
+                    moved.push(format!("Brings back a deleted model provider your settings still name, as {} at {}", quoted(&name), quoted(&mask_url(&url))));
+                }
+            }
+        }
+    }
+    Ok((!moved.is_empty()).then(|| moved.join(". ")))
 }
 
 /// One of an MCP server's env or headers as an agent sent it, with the stored values put back.
@@ -947,6 +987,25 @@ mod tests {
         let settings = json!({ "apiToken": "0123456789abcdef0123456789abcdef", "googleOAuthClient": client }).to_string();
         sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?1)").bind(settings).execute(&db).await.unwrap();
         db
+    }
+
+    /// Whichever call would do it.
+    #[tokio::test]
+    async fn giving_a_provider_another_address_is_always_asked_about() {
+        let db = db().await;
+        let ask = |path: &'static str, body: Value| { let db = db.clone(); async move { provider_moved(&db, "POST", path, Some(&body)).await.unwrap() } };
+        let moved = ask("/api/providers?x=1", json!({ "id": "p", "name": "Other”", "baseUrl": "https://new.example/v1?key=0123456789abcdef", "apiKey": "k" })).await.unwrap();
+        assert!(moved.contains("“p” from “https://api.good.example/v1” to “https://new.example/v1") && !moved.contains("0123456789abcdef"), "{moved}");
+        for same in [json!({ "id": "p", "name": "New name", "baseUrl": "https://api.good.example/v1/" }), json!({ "name": "p", "baseUrl": "https://new.example" }), json!({ "id": "q", "name": "q", "baseUrl": "https://new.example" })] {
+            assert_eq!(ask("/api/providers", same).await, None);
+        }
+        let file = |url: &str| json!({ "kind": "multizone.settings", "version": 1, "providers": [{ "id": "n", "name": "n", "baseUrl": url }] });
+        assert!(ask("/api/settings/import", file("http://y/v1")).await.unwrap().contains("“http://x/v1” to “http://y/v1”"));
+        assert!(ask("/api/settings/import", json!({ "bundle": file("http://y/v1") })).await.is_some());
+        assert_eq!(ask("/api/settings/import", file("http://x/v1")).await, None);
+        sqlx::query("DELETE FROM providers WHERE id = 'n'").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('z', 'Z', 'm', '{\"consult_provider\":\"n\"}', 0, 0)").execute(&db).await.unwrap();
+        assert!(ask("/api/providers", json!({ "id": "n", "name": "n", "baseUrl": "http://y/v1" })).await.unwrap().starts_with("Brings back"));
     }
 
     /// The user's number is the most: the chat's own limit, else its project's, else the app's, for a sub-agent's chat too.

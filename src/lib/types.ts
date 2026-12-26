@@ -2536,6 +2536,14 @@ export interface DbStats {
 }
 
 /** What `vacuum_database` freed: the database file plus its WAL, in bytes. */
+/** Long command results older versions left in the temporary folder. */
+export interface OldResults {
+  files: number;
+  bytes: number;
+  /** Not to be deleted: a chat points to them, or a locked one may. */
+  kept: number;
+}
+
 export interface VacuumResult {
   bytesBefore: number;
   bytesAfter: number;
@@ -2622,8 +2630,8 @@ export interface CheckpointFile {
   change: "created" | "changed" | "deleted";
   /** Set when the prior contents could not be captured, and why. */
   unstorable: string | null;
-  /** The file has been edited since the assistant left it — restoring would
-   *  discard that edit, so the UI says so before offering the button. */
+  /** The file has changed since the assistant wrote it — restoring would
+   *  discard that change, so the UI says so before offering the button. */
   diverged: boolean;
   /** Going back past this turn would leave the file as found: someone else edited it. */
   leftByRewind: boolean;

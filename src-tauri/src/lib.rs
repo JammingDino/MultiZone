@@ -1133,6 +1133,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::packs::install_pack,
         commands::settings::get_db_stats,
         commands::settings::vacuum_database,
+        commands::settings::count_old_results,
+        commands::settings::delete_old_results,
         commands::settings::reset_database,
         commands::mirror::mirror_all_chats,
         commands::mirror::old_mirror_copies,

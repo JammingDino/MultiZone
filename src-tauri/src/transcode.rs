@@ -83,6 +83,10 @@ fn ffmpeg_program() -> String {
 /// recording that might still transcribe is worth more than an error, and the
 /// caller is in a position to say something useful if it does not.
 pub async fn prepare_for_transcription(bytes: Vec<u8>, file_name: &str) -> Prepared {
+    prepare_with(&ffmpeg_program(), bytes, file_name).await
+}
+
+async fn prepare_with(program: &str, bytes: Vec<u8>, file_name: &str) -> Prepared {
     let extension = extension_of(file_name);
     // A phone has no ffmpeg: its recording (webm/opus) goes as it is, which the
     // hosted transcription APIs take; a local whisper server is the computer's.
@@ -90,37 +94,14 @@ pub async fn prepare_for_transcription(bytes: Vec<u8>, file_name: &str) -> Prepa
         return Prepared { bytes, file_name: file_name.to_string(), note: None };
     }
 
-    let program = ffmpeg_program();
-    // `pipe:0` in, `pipe:1` out — nothing touches the disk. A dictation is a
-    // recording of somebody's voice, and writing it to a temporary file leaves
-    // a copy behind for the operating system to decide the lifetime of.
-    let spawned = crate::util::program::quiet(&program)
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            "pipe:0",
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            TARGET_RATE,
-            "-c:a",
-            "pcm_s16le",
-            "-f",
-            "wav",
-            "pipe:1",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn();
-
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(e) => {
+    let mut tried = convert(program, &bytes, false).await;
+    // An m4a often has its table of contents at the end, so ffmpeg has to go back in it, which a pipe can't do.
+    if extension == "m4a" && tried.as_ref().is_ok_and(unread) {
+        tried = convert(program, &bytes, true).await;
+    }
+    let output = match tried {
+        Ok(output) => output,
+        Err(Failed::Start(e)) => {
             tracing::warn!(
                 "ffmpeg ({program}) could not be run, sending {file_name} to the transcription \
                  endpoint as it arrived: {e}"
@@ -136,23 +117,7 @@ pub async fn prepare_for_transcription(bytes: Vec<u8>, file_name: &str) -> Prepa
                 )),
             };
         }
-    };
-
-    // Written from its own task: ffmpeg starts producing output before it has
-    // consumed all of its input, and a WAV of any length will fill the pipe
-    // buffer. Writing and reading in sequence on one task deadlocks — both
-    // sides blocked on a full pipe, waiting for the other to drain it.
-    if let Some(mut stdin) = child.stdin.take() {
-        let input = bytes.clone();
-        tokio::spawn(async move {
-            let _ = stdin.write_all(&input).await;
-            let _ = stdin.shutdown().await;
-        });
-    }
-
-    let output = match child.wait_with_output().await {
-        Ok(output) => output,
-        Err(e) => {
+        Err(Failed::Read(e)) => {
             tracing::warn!("ffmpeg failed while converting {file_name}: {e}");
             return Prepared {
                 bytes,
@@ -162,7 +127,7 @@ pub async fn prepare_for_transcription(bytes: Vec<u8>, file_name: &str) -> Prepa
         }
     };
 
-    if !output.status.success() || output.stdout.is_empty() {
+    if unread(&output) {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let detail = stderr.trim().lines().last().unwrap_or("no output").to_string();
         tracing::warn!("ffmpeg rejected {file_name}: {detail}");
@@ -183,6 +148,61 @@ pub async fn prepare_for_transcription(bytes: Vec<u8>, file_name: &str) -> Prepa
         file_name: converted_name(file_name),
         note: None,
     }
+}
+
+fn unread(output: &std::process::Output) -> bool {
+    !output.status.success() || output.stdout.is_empty()
+}
+
+enum Failed {
+    /// ffmpeg itself could not be run.
+    Start(std::io::Error),
+    Read(std::io::Error),
+}
+
+/// Run ffmpeg over the recording: `pipe:0` in, `pipe:1` out, so nothing touches the disk. A dictation is a recording of
+/// somebody's voice, and a temporary file leaves a copy behind for the operating system to decide the lifetime of.
+/// `from_file` is for what a pipe can't carry, and leaves none: see [`nameless`].
+async fn convert(program: &str, bytes: &[u8], from_file: bool) -> Result<std::process::Output, Failed> {
+    let (input, stdin) = if from_file {
+        let bytes = bytes.to_vec();
+        let file = tokio::task::spawn_blocking(move || nameless(&bytes)).await.map_err(|e| Failed::Read(e.into()))?.map_err(Failed::Read)?;
+        // `fd:` (its standard input, as a file) needs ffmpeg 6; elsewhere the system has a path for the same.
+        (if cfg!(windows) { "fd:" } else { "/dev/stdin" }, Stdio::from(file))
+    } else {
+        ("pipe:0", Stdio::piped())
+    };
+    let mut child = crate::util::program::quiet(program)
+        .args(["-hide_banner", "-loglevel", "error", "-i", input, "-vn", "-ac", "1", "-ar", TARGET_RATE, "-c:a", "pcm_s16le", "-f", "wav", "pipe:1"])
+        .stdin(stdin)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(Failed::Start)?;
+
+    // Written from its own task: ffmpeg starts producing output before it has
+    // consumed all of its input, and a WAV of any length will fill the pipe
+    // buffer. Writing and reading in sequence on one task deadlocks — both
+    // sides blocked on a full pipe, waiting for the other to drain it.
+    if let Some(mut stdin) = child.stdin.take() {
+        let input = bytes.to_vec();
+        tokio::spawn(async move {
+            let _ = stdin.write_all(&input).await;
+            let _ = stdin.shutdown().await;
+        });
+    }
+    child.wait_with_output().await.map_err(Failed::Read)
+}
+
+/// A temporary file only this account can open and the system deletes with its last handle: when ffmpeg is done, when it fails,
+/// and when the app is closed or killed in the middle.
+fn nameless(bytes: &[u8]) -> std::io::Result<std::fs::File> {
+    use std::io::{Seek, Write};
+    let mut file = tempfile::tempfile()?;
+    file.write_all(bytes)?;
+    file.rewind()?;
+    Ok(file)
 }
 
 /// `dictation.webm` → `dictation.wav`. The extension is how the endpoint picks
@@ -287,6 +307,27 @@ mod tests {
         let rate = u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]);
         assert_eq!(channels, 1, "mono");
         assert_eq!(rate, 16_000, "16 kHz");
+    }
+
+    /// An m4a often has its table of contents at the end, which can't be read from a pipe. The stand-in for ffmpeg says so of a
+    /// pipe, and where it can go back in what it is given, answers with it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_m4a_a_pipe_cant_carry_is_read_from_a_file_with_no_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("ffmpeg");
+        std::fs::write(&program, "#!/usr/bin/python3\nimport os, stat, sys\nsrc = sys.argv[sys.argv.index('-i') + 1]\nif src == 'pipe:0':\n    sys.stdin.buffer.read(); sys.exit('moov atom not found')\nf = open(src, 'rb'); s = os.fstat(f.fileno())\nf.read(); f.seek(0); body = f.read()\nif body == b'broken': sys.exit('no audio in it')\nsys.stdout.write('%o %d ' % (stat.S_IMODE(s.st_mode), s.st_nlink)); sys.stdout.flush(); sys.stdout.buffer.write(body)\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let program = program.to_str().unwrap();
+        let p = prepare_with(program, b"words".to_vec(), "Notes.M4A").await;
+        // Only this account may open it, and no name on the disk leads to it: closing the app at any moment leaves nothing.
+        assert_eq!((String::from_utf8_lossy(&p.bytes).as_ref(), p.file_name.as_str(), p.note.is_none()), ("600 0 words", "Notes.wav", true));
+        let p = prepare_with(program, b"broken".to_vec(), "Notes.m4a").await;
+        assert!(p.bytes == b"broken" && p.note.unwrap().contains("no audio in it"));
+        // Every other kind stays off the disk.
+        let p = prepare_with(program, b"words".to_vec(), "Notes.webm").await;
+        assert!(p.bytes == b"words" && p.note.unwrap().contains("moov atom not found"));
     }
 
     /// The no-ffmpeg path returns the originals and explains itself, rather

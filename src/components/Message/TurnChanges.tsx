@@ -26,7 +26,7 @@ import { reportError } from "@/lib/reportError";
  * change and can only ever be answered on what the model said it would do; this
  * is the same decision offered after the fact, on what it actually did.
  *
- * A path the user has edited since the assistant wrote it is marked, and
+ * A path changed since the assistant wrote it (by the user, or by a command) is marked, and
  * reverting it is refused until they say so explicitly — an undo that silently
  * discards the user's own work would be worse than no undo at all.
  *
@@ -314,10 +314,10 @@ function FileRow({
         {checkpoint?.diverged && (
           <span
             className="flex shrink-0 items-center gap-1 text-amber-500"
-            title="Edited since the assistant wrote it. Undoing would lose that edit."
+            title="Changed since the assistant wrote it, by you or by a command it ran. Undoing would lose that change."
           >
             <TriangleAlert size={12} />
-            <span className="narrow:sr-only @max-[26rem]:sr-only">edited since</span>
+            <span className="narrow:sr-only @max-[26rem]:sr-only">changed since</span>
           </span>
         )}
 
