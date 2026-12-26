@@ -26,7 +26,7 @@ import { openPath } from "@/lib/tauri";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { usePersistentBool } from "@/lib/uiState";
 import { reportError } from "@/lib/reportError";
-import { approveLabel, previousVersion, stepChanges } from "@/lib/planReview";
+import { approveLabel, mergeSteps, previousVersion, stepChanges } from "@/lib/planReview";
 import { useApp } from "@/store/app";
 import { CodeSpans } from "@/components/common/CodeSpans";
 
@@ -109,9 +109,15 @@ export function PlanReview({
     // decided; Context stays a click away in the rail.
     setOnContext(false);
   }, [plan.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  // An edit made just before is still being saved when the next step is opened: its answer leaves the open fields alone.
+  // An open step keeps what is typed in it; what was changed elsewhere (the strip, another screen) comes in around it.
+  const agreed = useRef({ id: plan.id, steps: original });
   useEffect(() => {
-    if (!editingId) setSteps(original);
+    const was = agreed.current;
+    agreed.current = { id: plan.id, steps: original };
+    if (was.id !== plan.id) return;
+    const next = mergeSteps(was.steps, steps, original);
+    setSteps(next);
+    if (!next.some((s) => s.id === editingId)) setEditingId(null);
   }, [original]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Edits are saved to the plan as they are made, as the strip's are, so every

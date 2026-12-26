@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { approveLabel, planCardStatus, previousVersion, stepChanges } from "../src/lib/planReview.ts";
+import { approveLabel, mergeSteps, planCardStatus, previousVersion, stepChanges } from "../src/lib/planReview.ts";
 
 test("one approve label: Approve, or Approve my version once the user has edited the plan", () => {
   assert.equal(approveLabel(false), "Approve");
@@ -78,4 +78,17 @@ test("a one-step revision and a twenty-step one", () => {
   const twenty = Array.from({ length: 20 }, (_, i) => st(`p${i}`, `Step ${i}`));
   const next = twenty.map((s, i) => (i === 7 ? st("n7", "Step 7b") : st(`n${i}`, s.step)));
   assert.deepEqual(stepChanges(twenty, next), { marks: { n7: "new" }, removed: ["Step 7"] });
+});
+
+test("a step open here keeps what is typed, and a change made on another screen stays (T381)", () => {
+  const was = [st("a", "One"), st("b", "Two"), st("c", "Three")];
+  const there = [st("c", "Three"), st("a", "One"), st("b", "Two, changed there"), st("d", "Added there")];
+  assert.deepEqual(mergeSteps(was, was, there), there, "only opened here");
+  assert.deepEqual(mergeSteps(was, [st("a", "One, typed"), was[1], was[2]], there), [there[0], st("a", "One, typed"), there[2], there[3]]);
+  // One step, two fields; a step taken out here; one added here, one taken out there unless it was changed here.
+  assert.deepEqual(mergeSteps(was, [st("a", "One", "typed")], [st("a", "One there"), was[1], was[2]]), [st("a", "One there", "typed")]);
+  assert.deepEqual(mergeSteps(was, [was[0], st("n", "New"), was[1], was[2]], [was[0], was[2]]).map((s) => s.id), ["a", "n", "c"]);
+  assert.deepEqual(mergeSteps(was, [st("a", "One, typed"), was[1], was[2]], [was[1], was[2]]).map((s) => s.id), ["a", "b", "c"]);
+  // Moved here: this order, with what was added there in its place.
+  assert.deepEqual(mergeSteps(was, [was[1], was[0], was[2]], [was[0], st("d", "Added"), was[1], was[2]]).map((s) => s.id), ["b", "a", "d", "c"]);
 });

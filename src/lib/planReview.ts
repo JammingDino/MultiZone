@@ -1,6 +1,27 @@
 // Plan review wording and comparisons shared by the strip above the composer,
 // the Plan panel and the transcript card (4 Dec evening review, BU).
 
+import { rebase } from "./rebase.ts";
+
+/** A plan's steps opened on `was` and held as `mine`, when `now` is what is stored: what was changed here stays, and the
+ *  rest is as stored. A save is the whole list, so a step changed on another screen would go back to what it was. */
+export function mergeSteps<S extends { id: string }>(was: S[], mine: S[], now: S[]): S[] {
+  const [w, m, n] = [was, mine, now].map((l) => new Map(l.map((s) => [s.id, s])));
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const stays = (id: string) => !w.has(id) || (m.has(id) && (n.has(id) || !same(m.get(id), w.get(id))));
+  const moved = !same(was.filter((s) => m.has(s.id)).map((s) => s.id), mine.filter((s) => w.has(s.id)).map((s) => s.id));
+  const [lead, other] = moved ? [mine, now] : [now, mine];
+  const ids = lead.map((s) => s.id).filter(stays);
+  // A step only the other list has goes after the one before it there.
+  other.forEach((s, i) => {
+    if (stays(s.id) && !ids.includes(s.id)) ids.splice(i ? ids.indexOf(other[i - 1].id) + 1 || ids.length : 0, 0, s.id);
+  });
+  return ids.map((id) => {
+    const [a, b, c] = [w.get(id), m.get(id), n.get(id)];
+    return a && b && c ? rebase(a, b, c) : (b ?? c)!;
+  });
+}
+
 /** The one approve label (BU 2): the strip and the panel used to say three
  *  different things for the same action. */
 export function approveLabel(edited: boolean): string {
