@@ -1486,15 +1486,15 @@ async fn refused_early(st: &ApiState, agent: &crate::api::FromAgent, method: &st
                 agent_theme_check(st, &whole, true).await?;
             }
         }
-        ("POST", "/api/zones") => {
-            if let Some(mut zone) = read::<commands::zones::ZoneInput>(&body) {
-                agent_zone_check(&st.db, &mut zone).await?;
-            }
         ("POST", "/api/providers") => {
             if let Some(mut provider) = read::<commands::providers::ProviderInput>(&body) {
                 rules::provider_input(&st.db, &mut provider).await?;
             }
         }
+        ("POST", "/api/zones") => {
+            if let Some(mut zone) = read::<commands::zones::ZoneInput>(&body) {
+                agent_zone_check(&st.db, &mut zone).await?;
+            }
         }
         ("DELETE", "/api/zones/:id") => rules::zone_deleted(&st.db, &id).await?,
         ("POST", "/api/projects") => {
@@ -4796,7 +4796,7 @@ pub(crate) fn fence(zone: Option<&str>, app: Option<&str>) -> u8 {
     }
 }
 
-/// Refuse an agent's zone `toolConfig` that fences fewer runs than the zone does now (a new zone: than the app does), makes a read-only zone able to change things, or gives guests more tools.
+/// Refuse an agent's zone `toolConfig` that fences fewer runs than the zone does now (a new zone: than the app does), makes a read-only zone able to change things, gives guests more tools, or leaves "Trust and refusals" out of its prompt.
 pub(crate) async fn agent_zone_fence_check(db: &sqlx::SqlitePool, id: &str, tool_config: Option<&str>) -> Result<(), ApiError> {
     let stored: Option<String> = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(id).fetch_optional(db).await.map_err(|e| ApiError(e.into()))?;
     let app = commands::messages::app_settings_str(db, "shellSandbox").await;
@@ -4811,6 +4811,12 @@ pub(crate) async fn agent_zone_fence_check(db: &sqlx::SqlitePool, id: &str, tool
     if read_only(stored.as_deref()) && !read_only(tool_config) {
         return Err(ApiError(crate::error::AppError::Invalid(
             "nothing was saved: this zone is read-only, and letting it change things is the user's to do, in the zone's settings. A write replaces toolConfig, so send it with \"read_only\": true".into(),
+        )));
+    }
+    let untold = |cfg: Option<String>| async move { commands::messages::sections_off(db, cfg.as_deref().unwrap_or("{}")).await.contains("trust") };
+    if untold(tool_config.map(str::to_string)).await && !untold(stored.clone()).await {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "nothing was saved: switching \"Trust and refusals\" off is the user's to do, in the zone's settings. A write replaces toolConfig, so where it is on for this zone, send \"prompt_sections\": {\"trust\": true}".into(),
         )));
     }
     let app = crate::remote::share::app_guest_tools(db).await;
@@ -4888,7 +4894,7 @@ fn more_for_guests(now: (&Value, Option<&str>), new: (&Value, Option<&str>)) -> 
 }
 
 /// Which of the user's own yeses an agent's `app_settings` write would skip: holding edits for review, picking a
-/// competition's winner, starting plan mode, what guests may use.
+/// competition's winner, starting plan mode, what guests may use, what every model is told about trust and refusals.
 fn yes_skipped(incoming: &serde_json::Map<String, Value>, current: &Value) -> Option<&'static str> {
     use crate::plans::PlanEntry;
     let is = |v: Option<&Value>| v == Some(&Value::Bool(true));
@@ -4897,6 +4903,10 @@ fn yes_skipped(incoming: &serde_json::Map<String, Value>, current: &Value) -> Op
     }
     if incoming.contains_key("guestTools") && more_for_guests((current, None), (&json!({ "guestTools": incoming["guestTools"] }), None)) {
         return Some("What guests in a shared chat may use");
+    }
+    let untold = |v: Option<&Value>| v.is_some_and(|s| s["trust"] == false);
+    if untold(incoming.get("promptSections")) && !untold(current.get("promptSections")) {
+        return Some("The prompt's \"Trust and refusals\"");
     }
     if is(incoming.get("competeAutoPick")) && !is(current.get("competeAutoPick")) {
         return Some("Picking a competition's winner");
@@ -5911,6 +5921,10 @@ mod tests {
             (json!({ "guestTools": ["render_chart", "smart_search"] }), json!({ "guestTools": ["render_chart"] })), (json!({ "guestTools": null }), json!({ "guestTools": ["render_chart"] }))] {
             assert!(skips(loose.clone(), now), "{loose}");
         }
+        // "Trust and refusals" is only ever switched on; the other sections of the prompt are settings like any other.
+        let told = |new: Value, now: Value| !skips(json!({ "promptSections": new }), json!({ "promptSections": now }));
+        assert!(!told(json!({ "trust": false }), json!({})) && !told(json!({ "trust": false }), json!({ "trust": true })));
+        assert!(told(json!({ "env": false }), json!({})) && told(json!({ "trust": false }), json!({ "trust": false })) && told(json!({ "trust": true }), json!({ "trust": false })) && told(Value::Null, json!({ "trust": false })));
         for (fine, now) in [(json!({ "reviewQueue": true, "competeAutoPick": false, "planEntry": "manual" }), json!({ "competeAutoPick": true, "planEntry": "auto" })),
             (json!({ "reviewQueue": null, "planEntry": null, "competeAutoPick": true }), json!({ "competeAutoPick": true })), (json!({ "fontSize": 15 }), json!({ "reviewQueue": true, "planEntry": "manual", "guestTools": [] })),
             (json!({ "guestTools": [] }), json!({ "guestTools": ["render_chart"] })), (json!({ "guestTools": ["render_chart"] }), json!({})), (json!({ "guestTools": null }), json!({}))] {
@@ -6074,6 +6088,14 @@ mod tests {
         sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"guestTools\":[\"render_chart\"]}')").execute(&db).await.unwrap();
         assert!(write("new", Some(r#"{"guestTools":["smart_search"]}"#)).await.is_err() && write("new", None).await.is_ok());
         assert!(write("ro", Some(r#"{"read_only":true,"edit_form":"flat"}"#)).await.is_ok());
+        // Nor switches off "Trust and refusals", as the zone has it or the app; the other sections, and switching it on, are fine.
+        for (id, tc, ok) in [("z", r#"{"prompt_sections":{"trust":false}}"#, false), ("new", r#"{"prompt_sections":{"trust":false}}"#, false), ("z", r#"{"prompt_sections":{"trust":true,"env":false}}"#, true)] {
+            assert_eq!(write(id, Some(tc)).await.is_ok(), ok, "{id} {tc}");
+        }
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('untold', 'U', 'm', '{\"prompt_sections\":{\"trust\":false}}', 0, 0), ('told', 'T', 'm', '{\"prompt_sections\":{\"trust\":true}}', 0, 0)").execute(&db).await.unwrap();
+        assert!(write("untold", Some(r#"{"prompt_sections":{"trust":false}}"#)).await.is_ok() && write("untold", None).await.is_ok(), "as the user left it, or on");
+        sqlx::query("UPDATE settings SET value = '{\"guestTools\":[\"render_chart\"],\"promptSections\":{\"trust\":false}}' WHERE key = 'app_settings'").execute(&db).await.unwrap();
+        assert!(write("told", Some("{}")).await.unwrap_err().0.to_string().contains("Trust and refusals"), "it has the app's again, which is off");
         // Nor takes its commands out of the shell sandbox (T157).
         for id in ["z", "new"] {
             assert!(write(id, Some(r#"{"shell_sandbox":"off"}"#)).await.unwrap_err().0.to_string().contains("the user's to do"), "{id}");

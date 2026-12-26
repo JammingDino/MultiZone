@@ -139,6 +139,12 @@ pub(super) fn refusal(method: &str, path: &str) -> Option<&'static str> {
     if p.starts_with("/api/boards/") && p.trim_end_matches('/').ends_with("/host-ask") && !method.eq_ignore_ascii_case("GET") {
         return Some("this starts a turn on the host's computer, at their cost and in the user's name, so it is the user's to send: give them the question, and they press Ask the host's agent on that board. GET it to read what was said");
     }
+    if p.starts_with("/api/notebooks/") && p.trim_end_matches('/').ends_with("/record") {
+        return Some("switching the microphone on is the user's: tell them the notebook is ready, and they press Record in it");
+    }
+    if p == "/api/old-results" && !method.eq_ignore_ascii_case("GET") {
+        return Some("deleting old command results is the user's: tell them the button is in Settings → Data");
+    }
     // An agent's arrow stays a line until the owner's Connect (The Grid, step 4).
     if p.starts_with("/api/boards/") && p.contains("/arrows/") && p.ends_with("/connect") {
         return Some("connecting an arrow into a chat is the user's yes: ask them to right-click it and pick Connect");
@@ -251,6 +257,15 @@ pub async fn read(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppResult
     call(ctx, sink, &FromAgent { chat: String::new(), zone: None }, "GET", &normalize(path), None).await
 }
 
+/// What the user's yes to a provider's new address is kept under.
+pub const MOVED: &str = "provider address";
+
+/// The question for the user when an `app_control` call would give one of their providers another address.
+pub async fn moves_provider(args: &Value, db: &sqlx::SqlitePool) -> AppResult<Option<String>> {
+    let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+    provider_moved(db, &text("method").trim().to_uppercase(), &normalize(text("path")), args.get("body")).await
+}
+
 pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, agent: &FromAgent, alone: bool) -> AppResult<String> {
     match prepare(args, ctx, agent, alone).await {
         Ok((method, path, body)) => {
@@ -265,15 +280,6 @@ pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, agent: &F
         Err(refused) => Ok(refused),
     }
 }
-/// What the user's yes to a provider's new address is kept under.
-pub const MOVED: &str = "provider address";
-
-/// The question for the user when an `app_control` call would give one of their providers another address.
-pub async fn moves_provider(args: &Value, db: &sqlx::SqlitePool) -> AppResult<Option<String>> {
-    let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
-    provider_moved(db, &text("method").trim().to_uppercase(), &normalize(text("path")), args.get("body")).await
-}
-
 
 /// The result of an `app_control` call that can only be refused, whatever the user presses: asked before its approval
 /// card, by the same code that would refuse it after. None: it may go through, so ask.
@@ -546,6 +552,12 @@ mod tests {
         assert!(refusal("GET", "/api/chats/abc/staged-edits").is_none() && refusal("GET", "/api/boards/b1/reviews").is_none(), "reading what waits is fine");
         // A message the user is holding back is not the model's to send (12).
         assert!(refusal("POST", "/api/chats/abc/pending/p1/send").is_some());
+        // A microphone goes on when the user presses Record; stopping one is fine. Old results are deleted by their button.
+        for p in ["/api/notebooks/n1/record", "/api/notebooks/n1/record?x=1#y"] {
+            assert!(refusal("POST", p).unwrap().contains("press Record"), "{p}");
+        }
+        assert!(refusal("POST", "/api/notebooks/n1/record/stop").is_none() && refusal("GET", "/api/notebooks/n1/record/level").is_none());
+        assert!(refusal("DELETE", "/api/old-results?files=3").unwrap().contains("Settings → Data") && refusal("GET", "/api/old-results").is_none());
         // Locking itself is allowed.
         assert!(refusal("POST", "/api/chats/abc/lock").is_none());
         // The host's agent answers on the host's computer, at their cost, to the user's name; what it said may be read.
