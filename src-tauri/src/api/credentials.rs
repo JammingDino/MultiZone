@@ -989,7 +989,7 @@ mod tests {
         db
     }
 
-    /// By the provider's own route, a settings file, or deleting it and making it again under the same id.
+    /// Whichever call would do it.
     #[tokio::test]
     async fn giving_a_provider_another_address_is_always_asked_about() {
         let db = db().await;
