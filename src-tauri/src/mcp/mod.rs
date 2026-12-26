@@ -298,6 +298,18 @@ impl StdioConn {
         }
     }
 
+    /// Writing to it failed, so it is gone: "Broken pipe" says that to nobody. What it printed as it quit may still be on its
+    /// way here: the task reading it holds the other end of the log until there is no more.
+    async fn quit(&self) -> AppError {
+        for _ in 0..20 {
+            if Arc::strong_count(&self.stderr) == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        AppError::Other(self.with_stderr("the MCP server quit").await)
+    }
+
     fn next_line<S: Serialize>(value: &S) -> AppResult<String> {
         Ok(format!("{}\n", serde_json::to_string(value)?))
     }
@@ -333,7 +345,8 @@ impl StdioConn {
         };
         let resp = match answered {
             Err(_) => return Err(AppError::Other(self.with_stderr("MCP request timed out").await)),
-            Ok(sent) => match sent? {
+            Ok(Err(_)) => return Err(self.quit().await),
+            Ok(Ok(got)) => match got {
                 Ok(v) => v,
                 // The reader task cleared the pending map: the child's stdout is
                 // closed, which means it exited. Its stderr is the answer.
@@ -353,7 +366,8 @@ impl StdioConn {
         }))?;
         let sending = async { self.stdin.lock().await.send(&line).await };
         match tokio::time::timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS), sending).await {
-            Ok(sent) => Ok(sent?),
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_)) => Err(self.quit().await),
             Err(_) => Err(AppError::Other(self.with_stderr("the MCP server is not reading what it is sent").await)),
         }
     }
@@ -1916,6 +1930,17 @@ mod bad_server_tests {
         assert!(e.contains("timed out"), "{e}");
         let again = within(8, m.ensure_connected(&server)).await.unwrap();
         assert!(!Arc::ptr_eq(&first, &again), "half a request was left in the pipe");
+    }
+
+    /// It quit before the message reached it: that is said, with its own words, not "Broken pipe".
+    #[tokio::test]
+    async fn a_server_that_quit_is_said_to_have_quit() {
+        let (m, server, _t) = with(&format!("{INIT}{LIST}echo 'the licence ran out' >&2\nexec 0<&-\nsleep 3\n")).await;
+        within(8, m.connect(&server)).await.unwrap();
+        let conn = m.conns.lock().await.get(&server.id).cloned().unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let e = within(8, conn.request("tools/call", json!({ "name": "a" }))).await.unwrap_err().to_string();
+        assert_eq!(e, "the MCP server quit. Its output:\nthe licence ran out");
     }
 
     /// The server's own request, with the number ours has, is not the answer to ours; a ping gets its reply.
