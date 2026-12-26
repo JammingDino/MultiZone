@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check } from "lucide-react";
 import { useApp } from "@/store/app";
-import * as api from "@/lib/tauri";
+import { changeZone } from "@/lib/changeZone";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { reportError } from "@/lib/reportError";
 import { toolsOn, withTools } from "@/lib/zoneTools";
@@ -24,9 +24,9 @@ export function ZonePick({ toolIds, provider }: { toolIds?: string[]; provider?:
     setBusy(true);
     try {
       for (const z of to) {
-        await api.upsertZone(provider
-          ? { ...z, providerId: yes ? provider.id : null, model: yes ? provider.model : "" }
-          : { ...z, toolsEnabled: withTools(z.toolsEnabled, toolIds ?? [], yes) });
+        await changeZone(z, (now) => (provider
+          ? { providerId: yes ? provider.id : null, model: yes ? provider.model : "" }
+          : { toolsEnabled: withTools(now.toolsEnabled, toolIds ?? [], yes) }));
       }
     } catch (e) {
       reportError("Couldn't change the zone")(e);

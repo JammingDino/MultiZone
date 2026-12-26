@@ -1757,7 +1757,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       try {
         const tc = JSON.parse(z.toolConfig) as Record<string, unknown>;
         delete tc.web_search;
-        await api.upsertZone({ ...z, toolConfig: JSON.stringify(tc) });
+        await api.upsertZone({ ...z, toolConfig: JSON.stringify(tc) }, z.updatedAt); // changed since: the next start does it
       } catch { /* skip */ }
     }
 

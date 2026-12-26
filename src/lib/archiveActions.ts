@@ -35,7 +35,7 @@ export function archiveChat(chatId: string) {
 }
 
 export async function setProjectArchived(project: Project, archived: boolean) {
-  await api.upsertProject({ id: project.id, name: project.name, archived });
+  await api.upsertProject({ id: project.id, archived });
   await useApp.getState().refreshProjects();
 }
 
