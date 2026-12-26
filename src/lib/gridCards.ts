@@ -15,8 +15,8 @@ export const levelOf = (screenW: number, screenH = Infinity): 0 | 1 | 2 => (scre
 export const FAR_CARD = 116;
 export const isFar = (cardW: number, z: number) => Math.max(cardW, 150) * z < FAR_CARD;
 /** What a summary has to say, for how much of it fits. `big`: how many figures wide its number is, `of`: how many letters say what it is of; `short`: how many figures wide the two are as "1/5"; `first`: its number before its name (a widget); `word`: how many letters say how it is. */
-export interface FarHas { title: string; big?: number; of?: number; short?: number; first?: boolean; word?: number; need?: boolean; bar?: boolean; /** How many letters its line has, and whether that is a question for you: that is never cut to a few words. */ now?: number; asks?: boolean; sub?: boolean; rows?: number }
-export interface FarPlan { pad: number; gap: number; /** Sizes in px: its name, its number, the rest. */ t: number; b: number; s: number; lines: number; /** How it is: under its name, beside it, or only its mark (in its name, or `below` it). */ word: "" | "under" | "beside" | "mark" | "below"; big: boolean; of: boolean; need: boolean; bar: boolean; /** How many lines of what it is at. */ now: number; sub: boolean; rows: number; cols: number; /** Its steps, each only by how it went: beside how it is, or on a line of their own. */ marks: "" | "beside" | "under" }
+export interface FarHas { title: string; big?: number; of?: number; short?: number; first?: boolean; word?: number; need?: boolean; bar?: boolean; /** How many letters its line has, and whether that is a question for you: that is never cut to a few words. */ now?: number; asks?: boolean; sub?: boolean; rows?: number; /** How many letters the longest name of its steps has. */ long?: number }
+export interface FarPlan { pad: number; gap: number; /** Sizes in px: its name, its number, the rest. */ t: number; b: number; s: number; lines: number; /** How it is: under its name, beside it, or only its mark (in its name, or `below` it). */ word: "" | "under" | "beside" | "mark" | "below"; big: boolean; of: boolean; need: boolean; bar: boolean; /** How many lines of what it is at. */ now: number; sub: boolean; rows: number; cols: number; /** Its steps' names take a second line before they are cut. */ two: boolean; /** Its steps, each only by how it went: beside how it is, or on a line of their own. */ marks: "" | "beside" | "under" }
 /**
  * What a goal, automation, widget or window says from far out, and how big, in `w` by `h` px on screen: a page of its own, laid out
  * for that room, never a shrunken copy. Its name first (a widget's number), then how it is and what needs you, then the rest as far
@@ -33,8 +33,8 @@ export function farPlan(w: number, h: number, has: FarHas): FarPlan {
   if (has.first && ih - line - gap >= 13) b = Math.min(b, (ih - two * line - gap) / 1.05); // the number never pushes its own name out, nor a long one's second line
   let left = ih + gap; // each line brings the gap before it, the first has none
   const take = (want: unknown, tall: number) => { const ok = !!want && left >= tall + gap; if (ok) left -= tall + gap; return ok; };
-  const plan: FarPlan = { pad, gap, t, b, s, lines: 1, word: "", big: false, of, need: false, bar: false, now: 0, sub: false, rows: 0, cols: 1, marks: "" };
-  if (w < 56 || h < 26) return { ...plan, lines: has.first && has.big ? 0 : has.word ? 0 : 1, word: has.first ? "" : has.word ? "mark" : "", big: !!has.first && !!has.big }; // a speck: one thing
+  const plan: FarPlan = { pad, gap, t, b, s, lines: 1, word: "", big: false, of, need: false, bar: false, now: 0, sub: false, rows: 0, cols: 1, two: false, marks: "" };
+  if (w < 56 || h < 22) return { ...plan, lines: has.first && has.big ? 0 : has.word ? 0 : 1, word: has.first ? "" : has.word ? "mark" : "", big: !!has.first && !!has.big }; // a speck: one thing
   if (has.first) plan.big = take(has.big, b * 1.05);
   if (!take(true, line) && plan.big) plan.lines = 0;
   // A long name is cut to a few letters on a small card: its second line comes before a line for how it is (that goes in the
@@ -48,10 +48,13 @@ export function farPlan(w: number, h: number, has: FarHas): FarPlan {
   if (!has.first) plan.big ||= take(has.big, b * 1.05);
   for (const need = letters * t + (iw < 72 ? 0 : 20); plan.lines && plan.lines < (has.first || has.asks ? 2 : 3) && need > plan.lines * iw * 0.92 && left >= line && !(has.first && !plan.big); ) { plan.lines++; left -= line; }
   plan.bar = take(has.bar && (plan.big || !has.big), 7);
-  if (has.rows) { // its steps, each with its name: as many side by side as it takes to show them all, while a name still reads
-    const tall = Math.floor((left - gap) / (s * 1.7)), across = clamp(1, Math.floor(iw / (has.now ? 140 : 88)), 6);
+  if (has.rows) { // its steps, each with its name: side by side where their names fit whole, or as many as it takes to show them all while a name still reads
+    const step = s * ((has.long ?? 0) * 0.54 + 3.05); // a mark, the longest name and the gap after it
+    const tall = Math.floor((left - gap) / (s * 1.7)), across = clamp(1, Math.floor(iw / (has.now ? 140 : left - gap >= s * 2.95 ? 88 : s * 10)), 6); // on one line a narrow one is three letters and "…"
     if (tall > 0 && (!has.now || tall * across >= has.rows)) { // where they would be cut, what it is at now says more
-      plan.cols = clamp(1, Math.max(Math.ceil(has.rows / tall), Math.min(3, Math.floor(iw / 180))), across); plan.rows = Math.min(tall, Math.ceil(has.rows / plan.cols)); left -= plan.rows * s * 1.7 + gap;
+      plan.cols = clamp(1, Math.max(Math.ceil(has.rows / tall), Math.min(3, Math.floor((iw + s * 1.2) / Math.max(180, step)))), across); plan.rows = Math.min(tall, Math.ceil(has.rows / plan.cols));
+      plan.two = plan.cols * step > iw + s * 1.2 && plan.rows * s * 2.95 + gap <= left;
+      left -= plan.rows * s * (plan.two ? 2.95 : 1.7) + gap;
     }
   }
   if (steps && !plan.rows) { const run = has.rows! * s * 1.6; plan.marks = plan.word === "under" && chip + 8 + run <= iw ? "beside" : run <= iw && take(true, s * 1.4) ? "under" : ""; }

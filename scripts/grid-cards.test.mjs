@@ -313,6 +313,12 @@ test("far out each thing says as much as fits its room, in whole lines of 12 px 
   const ask = { title: "Tidy the logs", word: 9, now: 90, asks: true, sub: true };
   assert.deepEqual([farPlan(130, 90, ask).now, farPlan(190, 190, ask).now, farPlan(190, 190, { ...ask, asks: false }).now], [0, 5, 2], "a question is there in lines enough to read, or not at all");
   assert.deepEqual([isFar(260, 0.44), isFar(260, 0.5), isFar(60, 1)], [true, false, false]);
+  const steps = (w, h, long) => { const p = farPlan(w, h, { title: "Sort the photos", big: 1, of: 9, word: 7, bar: true, rows: 4, long }); return [p.cols, p.rows, p.two]; };
+  assert.deepEqual(steps(540, 340, 10), [2, 2, false], "steps with short names stand side by side");
+  assert.deepEqual(steps(540, 340, 40), [1, 4, false], "long ones under each other, whole, where there is room");
+  assert.deepEqual(steps(330, 185, 40), [2, 1, false], "on one line, fewer of them, not three letters of each");
+  assert.equal(farPlan(130, 25, { title: "Search the national library", word: 6 }).lines, 1, "a finished step one line high says its name");
+  assert.deepEqual(steps(300, 420, 50), [1, 4, true], "or on two lines");
 });
 
 test("however much of the board the bars and panels cover, the view it goes to is one you can see", () => {

@@ -6,10 +6,11 @@ import { READ_ZOOM } from "./gridCards.ts";
 export interface Place { item: BoardItem; kind: "chat" | "goal" | "widget" | "window" | "auto" | "notebook"; box: { x: number; y: number; w: number; h: number } }
 
 const KINDS = new Set(["chat", "goal", "widget", "window", "auto", "notebook"]);
+export const isPlace = (it: BoardItem) => KINDS.has(it.t);
 
 /** The board's places in reading order: rows from the top, each left to right. Drawings, notes and frames are not places. */
 export function placesOf(items: BoardItem[]): Place[] {
-  const all = items.flatMap((item): Place[] => (KINDS.has(item.t) ? [{ item, kind: item.t as Place["kind"], box: { x: (item as { x: number }).x, y: (item as { y: number }).y, w: (item as { w: number }).w, h: (item as { h: number }).h } }] : []));
+  const all = items.flatMap((item): Place[] => (isPlace(item) ? [{ item, kind: item.t as Place["kind"], box: { x: (item as { x: number }).x, y: (item as { y: number }).y, w: (item as { w: number }).w, h: (item as { h: number }).h } }] : []));
   all.sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
   const out: Place[] = [];
   while (all.length) { // a row: whatever starts within half a card's height of the first one left
@@ -41,3 +42,49 @@ export const leftFar = (v: View, items: BoardItem[], w: number, h: number, clear
 
 /** The view that shows the whole of place `p` as large as the bars over a w × h screen allow (never past 120%, `ui` times that where the app is so much bigger). */
 export const placeView = (p: Place, w: number, h: number, clear: Clear, ui = 1): View => fitClear([p.item], w, h, clear, 12, 1.2 * ui);
+
+type Card = Place["box"];
+const GAP = 12, OUT = 4; // px between a card and the bars or edge it stands clear of; and between one left out and the window's edge
+/**
+ * View `v`, one the app is about to go to by itself, moved so the window's edges cut as few `cards` as they can: each whole, or clearly
+ * out of sight. What it goes to (`keep`) stays whole and clear of the bars, and it may come further out for the cards
+ * round it, to 60% of the zoom asked for but not under `least`.
+ * Never for a view someone moves by hand or with the zoom buttons: that stays about its middle.
+ */
+export function wholeCards(v: View, cards: Card[], w: number, h: number, clear: Clear, keep: Card, least = v.z): View {
+  const c = w - clear.l - clear.r <= 84 || h - clear.t - clear.b <= 84 ? { l: 0, t: 0, r: 0, b: 0 } : clear;
+  // One axis at a time: where the view is, how long the window is, and what of it the bars leave free.
+  const axes = [{ at: "x", len: "w", full: w, lo: c.l, hi: w - c.r }, { at: "y", len: "h", full: h, lo: c.t, hi: h - c.b }] as const;
+  const end = Math.min(v.z, Math.max(least, v.z * 0.6)), mid = [keep.x + keep.w / 2, keep.y + keep.h / 2] as const;
+  let best = v, bestCost = Infinity;
+  for (let z = v.z, k = 1; ; z = Math.max(end, z - v.z * 0.05), k = z / v.z) {
+    const far = (1 - k) * 2.5; // further out is worth it for a cut card, not for nothing
+    if (far >= bestCost) break;
+    const from = { x: v.x + mid[0] * (v.z - z), y: v.y + mid[1] * (v.z - z) };
+    const range = axes.map((a) => {
+      const lo = a.lo + GAP - keep[a.at] * z, hi = a.hi - GAP - (keep[a.at] + keep[a.len]) * z;
+      return lo <= hi ? [Math.min(lo, from[a.at]), Math.max(hi, from[a.at])] : [from[a.at], from[a.at]]; // no room to spare: it stays where it was put
+    }) as [number, number][];
+    // Inside a frame bigger than the window, what counts is the cards in it.
+    const round = (b: Card) => (b.w * z > w || b.h * z > h) && mid[0] >= b.x && mid[0] <= b.x + b.w && mid[1] >= b.y && mid[1] <= b.y + b.h;
+    const near = cards.filter((b) => !round(b) && axes.every((a, i) => range[i]![1] + (b[a.at] + b[a.len]) * z > 0 && range[i]![0] + b[a.at] * z < a.full));
+    const cost = (at: { x: number; y: number }) => {
+      let n = far + (Math.abs(at.x - from.x) + Math.abs(at.y - from.y)) / (2 * (w + h));
+      for (const b of near) {
+        const x = at.x + b.x * z, y = at.y + b.y * z, X = x + b.w * z, Y = y + b.h * z;
+        if (X <= 0 || Y <= 0 || x >= w || y >= h) continue;
+        if (x < 0 || y < 0 || X > w || Y > h) n += 1;
+        else if (x < c.l || y < c.t || X > w - c.r || Y > h - c.b) n += 0.5; // whole, but under a bar
+      }
+      return n;
+    };
+    let at = from, now = cost(from);
+    for (const i of [0, 1, 0]) {
+      const a = axes[i]!, stops = new Set(near.flatMap((b) => [a.lo + GAP - b[a.at] * z, a.hi - GAP - (b[a.at] + b[a.len]) * z, -OUT - (b[a.at] + b[a.len]) * z, a.full + OUT - b[a.at] * z]).filter((s) => s >= range[i]![0] && s <= range[i]![1]).map(Math.round));
+      for (const s of stops) { const to = { ...at, [a.at]: s }, n = cost(to); if (n < now - 1e-6) { at = to; now = n; } }
+    }
+    if (now < bestCost) { best = k === 1 && at === from ? v : { ...at, z }; bestCost = now; }
+    if (!(z > end)) break;
+  }
+  return best;
+}
