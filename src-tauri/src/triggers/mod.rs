@@ -1876,7 +1876,7 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
         }
         // A goal's check-in clock: the goal engine reads the board to its lead (docs/GOALS.md).
         if let Some(goal) = crate::goals::for_schedule(&state.db, &t.id).await {
-            let (chat, failed) = crate::goals::check_in(app, &goal).await?;
+            let (chat, failed) = crate::goals::check_in(app, &goal, run.by_hand()).await?;
             return Ok((chat, String::new(), failed));
         }
     }

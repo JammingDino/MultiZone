@@ -1345,12 +1345,18 @@ async fn with_outcome(db: &SqlitePool, subchat_id: &str, mut out: Value) -> Valu
 
 /// Last assistant turn's text for a chat (the subagent's response).
 pub(crate) async fn last_response(db: &SqlitePool, chat_id: &str) -> AppResult<String> {
+    response_since(db, chat_id, 0).await
+}
+
+/// The latest answer given at or after `since`: empty when that turn said nothing, not what an earlier one did.
+pub(crate) async fn response_since(db: &SqlitePool, chat_id: &str, since: i64) -> AppResult<String> {
     let content: Option<String> = sqlx::query_scalar(
         "SELECT content FROM messages
-         WHERE chat_id = ?1 AND zone_id IS NULL AND role = 'assistant'
+         WHERE chat_id = ?1 AND zone_id IS NULL AND role = 'assistant' AND created_at >= ?2
          ORDER BY created_at DESC LIMIT 1",
     )
     .bind(chat_id)
+    .bind(since)
     .fetch_optional(db)
     .await?;
     Ok(content.map(|c| extract_text(&c)).unwrap_or_default())

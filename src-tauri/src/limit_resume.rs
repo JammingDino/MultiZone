@@ -222,7 +222,7 @@ pub async fn record(
 
 /// A primary turn failed: if on a usage limit, wait for the reset (setting
 /// `autoResumeOnLimit`, on by default). `attempt` is the continue this turn
-/// was (0 for any other turn).
+/// was (0 for any other turn). `goal_turn`: one a goal runs, which waits and goes on by itself (`goal_wait`).
 pub async fn on_turn_error(
     ctx: &EngineCtx,
     sink: &StreamSink,
@@ -231,6 +231,7 @@ pub async fn on_turn_error(
     base_url: &str,
     error: &str,
     attempt: i64,
+    goal_turn: bool,
 ) {
     let info =
         crate::llm::cli::Cli::from_base_url(base_url).and_then(crate::llm::cli::plan_usage_of);
@@ -266,7 +267,7 @@ pub async fn on_turn_error(
             Some(json!({ "from": zone.name, "to": fz.name, "error": error, "limit": true })),
         )
         .await;
-        if candidate {
+        if candidate || goal_turn {
             return;
         }
         let (app, chat_id) = (sink.app().clone(), chat_id.to_string());
@@ -288,7 +289,7 @@ pub async fn on_turn_error(
         }));
         return;
     }
-    if candidate || app_setting(&ctx.db, "autoResumeOnLimit").await.as_bool() == Some(false) {
+    if candidate || goal_turn || app_setting(&ctx.db, "autoResumeOnLimit").await.as_bool() == Some(false) {
         return;
     }
     let zone = (!zone_id.is_empty()).then_some(zone_id);

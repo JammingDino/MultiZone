@@ -2734,7 +2734,8 @@ async fn run_agentic_loop(
         // A guest's turn isn't continued: that turn would be the host's own.
         if !cancel.load(Ordering::Relaxed) && ov.guest.is_none() {
             let e = e.to_string();
-            crate::limit_resume::on_turn_error(ctx, sink, chat_id, &zone_id, &base_url, &e, ov.limit_attempt).await;
+            let goal_turn = ov.autonomous && crate::goals::is_goal_chat(&ctx.db, chat_id).await;
+            crate::limit_resume::on_turn_error(ctx, sink, chat_id, &zone_id, &base_url, &e, ov.limit_attempt, goal_turn).await;
         }
     }
     result
@@ -3837,6 +3838,15 @@ async fn run_participant_turn_inner(
             return Ok(());
         }
 
+        // So does a goal's own turn at the goal's limit: a long one could spend several times what is left.
+        if sandbox.unattended {
+            if let Some(why) = crate::goals::over_cap(&ctx.db, chat_id).await {
+                crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "spend_limit", "Stopped: the goal's spending limit was reached", Some(serde_json::json!({ "error": why }))).await;
+                sink.emit_for(chat_id, persp, StreamPayload::Error { message: why });
+                return Ok(());
+            }
+        }
+
         // Budget signalling. The wrap-up warning lands one step before the end so
         // the model can choose what to spend its last call on; the final step
         // both warns and withholds the tools, which is what actually guarantees
@@ -4781,7 +4791,8 @@ async fn run_participant_turn_inner(
             // rather than an unexplained failure.
             // A read-only zone's lock (0.20.0), the same shape: withheld from
             // the request in `build_tools_for_zone`, refused here if named anyway.
-            let refused = if invalid.is_some() {
+            let was_invalid = invalid.is_some();
+            let refused = if was_invalid {
                 invalid
             } else if planning && !crate::plans::allowed_in_plan_mode(&tc.function.name) {
                 Some(crate::plans::refusal(&tc.function.name))
@@ -4826,6 +4837,10 @@ async fn run_participant_turn_inner(
                 refused => refused,
             };
             if let Some(refusal) = refused {
+                // A tool that isn't there, asked for again and again, is a loop like any other.
+                if !was_invalid && runaway == crate::llm::runaway::Runaway::None {
+                    runaway = loop_guard.observe(&tc.function.name, &tc.function.arguments, &refusal, crate::commands::tool_usage::result_is_error(&refusal));
+                }
                 sink.emit_for(
                     chat_id,
                     persp,
