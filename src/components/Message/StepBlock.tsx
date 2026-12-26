@@ -16,7 +16,7 @@ import {
   Square,
 } from "lucide-react";
 import type { Step, ToolStep, ThinkingStep } from "@/lib/grouping";
-import { analyzeToolStep, setupIssueWords } from "@/lib/stepSummary";
+import { analyzeToolStep, setupIssueWords, runningWords } from "@/lib/stepSummary";
 import { useToolName } from "@/lib/useToolName";
 import { useAppWords } from "@/lib/useAppWords";
 import { useThrottledStreaming } from "@/lib/useThrottledStreaming";
@@ -283,7 +283,7 @@ function ToolStepView({
         <div className="border-t border-[var(--color-border)] px-3 py-2.5 text-xs">
           <div className="flex items-center gap-2 text-[var(--color-text-muted)]">
             <Loader2 size={12} className="animate-spin text-[var(--color-accent)]" />
-            <span>Running <span className="text-[var(--color-text)]">{shown.label}</span>{shown.server ? ` on ${shown.server}` : ""}…</span>
+            {shown.server ? <span>Running <span className="text-[var(--color-text)]">{shown.label}</span> on {shown.server}…</span> : <span>{runningWords(toolCall.function.name)}</span>}
           </div>
         </div>
       )}

@@ -139,19 +139,13 @@ export function familyOf(name: string): Family | null {
  */
 export function canonicalToolName(name: string): string {
   switch (name) {
-    case "read_file":
-    case "list_directory":
-      return "read";
-    case "create_file":
-      return "write";
-    case "edit_file":
-      return "edit";
-    case "find_files":
-      return "glob";
-    case "search_file_text":
-      return "grep";
-    case "run_command":
-      return "bash";
+    case "read_file": case "list_directory": case "list_files": case "ls": return "read";
+    case "create_file": case "write_file": case "write_to_file": return "write";
+    case "edit_file": case "replace": case "replace_in_file": case "multi_edit": case "multiedit": case "str_replace": return "edit";
+    case "find_files": return "glob";
+    case "search_file_text": case "search_file_content": case "search_files": return "grep";
+    case "run_command": case "run_shell_command": case "execute_command": case "shell": return "bash";
+    case "create_directory": case "make_directory": case "mkdir": return "create_folder";
     default:
       return name;
   }
