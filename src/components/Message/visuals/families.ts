@@ -336,7 +336,7 @@ function askWords(tool: string, raw: string, servers: ReadonlyArray<{ id: string
   if (!words) return `use the tool ${quoted(tool)}`;
   if (typeof words === "string") return words;
   const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string).trim() : "");
-  const files = pathsOf(args);
+  const files = pathsOf(name === "edit" ? args : { path: args.path }); // no other tool takes `edits`
   // A tool that takes a list of addresses reads only the list where there is one (Rust `smart_fetch::run`).
   const urls = words[2] && Array.isArray(args.urls) ? args.urls.filter((u): u is string => typeof u === "string") : [];
   if (urls.length > 1) return words[2]!.replace("{n}", `${Math.min(urls.length, 10)}`);

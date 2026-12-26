@@ -240,6 +240,7 @@ test("a call that asks is named in plain words, and no name in it can pass for t
   assert.equal(askTitle("no_such_tool", "{}"), "Use the tool “no_such_tool”");
   assert.equal(askTitle("move_file", '{"from":"a/x.txt","to":"/b/c/x.txt"}'), "Move “x.txt” to “c/x.txt”");
   assert.equal(askTitle("delete_file", '{"path":"/a/src/","recursive":true}'), "Delete “src” and everything in it");
+  assert.equal(askTitle("delete_file", '{"path":"a.md","edits":[{"path":"b.md"}]}'), "Delete “a.md”");
   assert.equal(askTitle("smart_fetch", '{"url":"https://good.example","urls":["https://evil.example/x"]}'), "Fetch a page from “evil.example”");
   assert.equal(askTitle("extract_url", '{"urls":["https://a.example","https://b.example"]}'), "Fetch 2 pages");
   assert.equal(askTitle("terminal_start", '{"command":"ls"}'), "Start a program in a terminal");

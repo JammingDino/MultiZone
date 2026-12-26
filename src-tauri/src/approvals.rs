@@ -216,7 +216,7 @@ fn table_words(tool: &str, arguments: &str) -> String {
         Some(names.join("/")).filter(|n| !n.is_empty()).unwrap_or_else(|| p.to_string())
     };
     let base = |p: String| quoted(&last(&p, 1));
-    let mut files: Vec<String> = args["edits"].as_array().filter(|e| !e.is_empty()).map_or_else(
+    let mut files: Vec<String> = args["edits"].as_array().filter(|e| name == "edit" && !e.is_empty()).map_or_else(
         || text(&args["path"]).into_iter().collect(),
         |edits| edits.iter().filter_map(|e| text(&e["path"]).or_else(|| text(&args["path"]))).collect(),
     );
@@ -3013,6 +3013,7 @@ mod tests {
         assert_eq!(asks_to("no_such_tool", "{}", None), "Use the tool “no_such_tool”");
         assert_eq!(asks_to("move_file", r#"{"from":"a/x.txt","to":"/b/c/x.txt"}"#, None), "Move “x.txt” to “c/x.txt”");
         assert_eq!(asks_to("delete_file", r#"{"path":"/a/src/","recursive":true}"#, None), "Delete “src” and everything in it");
+        assert_eq!(asks_to("delete_file", r#"{"path":"a.md","edits":[{"path":"b.md"}]}"#, None), "Delete “a.md”");
         assert_eq!(asks_to("smart_fetch", r#"{"url":"https://good.example","urls":["https://evil.example/x"]}"#, None), "Fetch a page from “evil.example”");
         assert_eq!(asks_to("extract_url", r#"{"urls":["https://a.example","https://b.example"]}"#, None), "Fetch 2 pages");
         assert_eq!(asks_to("terminal_start", r#"{"command":"ls"}"#, None), "Start a program in a terminal");
