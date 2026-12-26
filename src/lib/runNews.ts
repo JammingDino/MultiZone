@@ -32,7 +32,9 @@ export function runNews(runs: TriggerRun[]): RunNews[] {
     } else if (r.status === "failed" && newest) {
       const chat = r.steps.map((s) => s.chatId).filter(Boolean).pop() ?? r.chatId;
       const raw = r.error ?? "", said = providerSaid(raw);
-      news.push({ ...base, chatId: chat, what: "failed", text: r.locked ? "Failed in its locked chat" : `Failed: ${friendlyError(raw, said ? { headline: `“${said}”`, hint: "", action: null } : undefined).headline}` });
+      const why = friendlyError(raw, said ? { headline: `“${said}”`, hint: "", action: null } : undefined).headline;
+      // Some errors say "Failed …" themselves: once is enough.
+      news.push({ ...base, chatId: chat, what: "failed", text: r.locked ? "Failed in its locked chat" : /^failed\b/i.test(why) ? why : `Failed: ${why}` });
     }
   }
   return news;
