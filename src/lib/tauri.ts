@@ -7,7 +7,7 @@ import { convertFileSrc, invoke as shellInvoke, isTauri } from "@tauri-apps/api/
 import { noteLocalSend } from "@/lib/stickToBottom";
 import { plainGoal } from "@/lib/goals";
 import { goneIsDone, settledIsDone } from "@/lib/goneIsDone";
-import { gradeArrived, unlessArrived } from "@/lib/unreachable";
+import { askedAgain, gradeArrived, unlessArrived } from "@/lib/unreachable";
 import { ownWrites } from "@/lib/ownWrites";
 import type { ProcessUse } from "@/lib/idleUse";
 import type { PdfReadPage } from "@/lib/pdf";
@@ -124,6 +124,9 @@ import type {
   Zone,
 } from "./types";
 
+/** A delete: of what is gone already it is done, also by an earlier ask whose answer was lost. */
+const gone = (command: string, args: Record<string, unknown>) => goneIsDone(askedAgain(() => invoke<void>(command, args)));
+
 // Providers
 export const listProviders = () => invoke<Provider[]>("list_providers");
 /** `readAt` as for `upsertZone`. */
@@ -131,7 +134,7 @@ export const upsertProvider = (provider: Partial<Provider> & { name: string; bas
   provider = { ...provider, updatedAt: readAt };
   return invoke<Provider>("upsert_provider", { provider });
 };
-export const deleteProvider = (id: string) => goneIsDone(invoke<void>("delete_provider", { id }));
+export const deleteProvider = (id: string) => gone("delete_provider", { id });
 export const fetchModels = (providerId: string) =>
   invoke<string[]>("fetch_models", { providerId });
 
@@ -148,7 +151,7 @@ export const upsertZone = (zone: Partial<Zone> & { name: string; model: string }
   zone = { ...zone, updatedAt: readAt };
   return invoke<Zone>("upsert_zone", { zone });
 };
-export const deleteZone = (id: string) => goneIsDone(invoke<void>("delete_zone", { id }));
+export const deleteZone = (id: string) => gone("delete_zone", { id });
 /** Zones standing down behind their fallback, and their probes (0.22). */
 export const listZoneFallbacks = () => invoke<ZoneFallback[]>("list_zone_fallbacks");
 export const probeZone = (zoneId: string) => invoke<boolean>("probe_zone", { zoneId });
@@ -179,14 +182,14 @@ export const listScheduledRuns = () =>
   invoke<import("./types").ScheduledRun[]>("list_scheduled_runs");
 export const upsertScheduledRun = (run: import("./types").ScheduleInput) =>
   invoke<import("./types").ScheduledRun>("upsert_scheduled_run", { run });
-export const deleteScheduledRun = (id: string) => goneIsDone(invoke<void>("delete_scheduled_run", { id }));
+export const deleteScheduledRun = (id: string) => gone("delete_scheduled_run", { id });
 
 // Triggers and Google (docs/TRIGGERS.md)
 /** `all`: the schedules too (kind "schedule", `asSchedule`). */
 export const listTriggers = (all = false) => invoke<import("./types").Trigger[]>("list_triggers", { all });
 export const upsertTrigger = (trigger: import("./types").TriggerInput) =>
   invoke<import("./types").Trigger>("upsert_trigger", { trigger });
-export const deleteTrigger = (id: string) => goneIsDone(invoke<void>("delete_trigger", { id }));
+export const deleteTrigger = (id: string) => gone("delete_trigger", { id });
 export const setTriggerEnabled = (id: string, enabled: boolean) =>
   invoke<import("./types").Trigger>("set_trigger_enabled", { id, enabled });
 /** `ask`: Run once, which asks before anything that sends, writes or runs a command. */
@@ -229,7 +232,7 @@ export const upsertSavedRun = (run: {
   params?: RunParam[];
   zoneId?: string | null;
 }) => invoke<SavedRun>("upsert_saved_run", { run });
-export const deleteSavedRun = (id: string) => goneIsDone(invoke<void>("delete_saved_run", { id }));
+export const deleteSavedRun = (id: string) => gone("delete_saved_run", { id });
 export const renderSavedRun = (id: string, values: Record<string, string> = {}) =>
   invoke<RenderedRun>("render_saved_run", { id, values });
 
@@ -237,6 +240,7 @@ export const listChats = () => invoke<Chat[]>("list_chats");
 /** The home screen's latest chats with words in them, each with its last line (null where it may not show). */
 export const homeChats = (limit?: number) => invoke<{ id: string; line: string | null; at: number }[]>("home_chats", { limit });
 /** Cross-chat message search (0.15.0). Safe to call on every keystroke. */
+/** The start of a very long paste says which message it is; all of it would be too long an address to ask at. */
 export const searchMessages = (query: string) =>
   invoke<SearchHit[]>("search_messages", { query: query.slice(0, 10_000) });
 /** Everything, the second brain (docs/SECOND_BRAIN.md). */
@@ -246,7 +250,7 @@ export const brainAsk = (question: string, entities?: string[]) => invoke<BrainA
 export const brainStatus = () => invoke<BrainStatus>("brain_status");
 export const brainRefresh = (full?: boolean) => invoke<{ changed: number; extracted: number; seq: number; errors: string[] }>("brain_refresh", { full: full ?? null });
 export const brainFacts = (kind?: "decision" | "todo", q?: string) => invoke<BrainFact[]>("brain_facts", { kind: kind ?? null, q: q ?? null });
-export const brainDeleteFact = (id: string) => goneIsDone(invoke<void>("brain_delete_fact", { id }));
+export const brainDeleteFact = (id: string) => gone("brain_delete_fact", { id });
 export const brainMailSources = () => invoke<BrainMailSource[]>("brain_mail_sources");
 export const brainMailSetSource = (s: { id: string; enabled: boolean; folder?: string | null; fromDate?: number | null; facts?: boolean }) =>
   invoke<void>("brain_mail_set_source", { id: s.id, enabled: s.enabled, folder: s.folder ?? null, fromDate: s.fromDate ?? null, facts: s.facts ?? false });
@@ -280,7 +284,7 @@ export const setChatRollingContext = (chatId: string, tokens: number | null) =>
 export const listContextPins = (chatId: string) =>
   invoke<import("./types").ContextPin[]>("list_context_pins", { chatId });
 export const deleteContextPin = (chatId: string, pinId: string) =>
-  goneIsDone(invoke<void>("delete_context_pin", { chatId, pinId }));
+  gone("delete_context_pin", { chatId, pinId });
 // Plan mode & plans (0.12.0)
 export const setChatPlanMode = (chatId: string, on: boolean) =>
   invoke<void>("set_chat_plan_mode", { chatId, on });
@@ -320,7 +324,7 @@ export const getAllChatTags = () =>
 export const addChatTag = (chatId: string, tagId: string) =>
   invoke<void>("add_chat_tag", { chatId, tagId });
 export const removeChatTag = (chatId: string, tagId: string) =>
-  goneIsDone(invoke<void>("remove_chat_tag", { chatId, tagId }));
+  gone("remove_chat_tag", { chatId, tagId });
 export const setChatTagContext = (chatId: string, tagId: string, enabled: boolean) =>
   invoke<void>("set_chat_tag_context", { chatId, tagId, enabled });
 export const getChatZones = (chatId: string) =>
@@ -345,7 +349,7 @@ export const setChatSubagents = (chatId: string, zoneIds: string[]) =>
 export const getSubchatTree = (chatId: string) =>
   invoke<SubchatNode[]>("get_subchat_tree", { chatId });
 /** A chat under a closed lock needs its password (or the app password) to be deleted, and `studySets` when study sets came from it (an error that starts with how many asks for it). With `undoSeconds` it can be brought back (`restoreChat`) for that long. */
-export const deleteChat = (id: string, password?: string, undoSeconds?: number, studySets?: "delete" | "keep") => goneIsDone(invoke<void>("delete_chat", { id, password, undoSeconds, studySets }));
+export const deleteChat = (id: string, password?: string, undoSeconds?: number, studySets?: "delete" | "keep") => gone("delete_chat", { id, password, undoSeconds, studySets });
 export const restoreChat = (id: string) => invoke<void>("restore_chat", { id });
 /**
  * Fork a chat at `messageId` into a new chat copying history up to that point.
@@ -374,7 +378,7 @@ export const upsertProject = (project: Partial<Project> & ({ id: string } | { na
 };
 /** Delete a project. `deleteChats` false (default) moves its chats out of it; true deletes them too, with Undo (`restoreProject`) for `undoSeconds`. */
 export const deleteProject = (id: string, deleteChats = false, undoSeconds?: number) =>
-  goneIsDone(invoke<void>("delete_project", { id, deleteChats, undoSeconds }));
+  gone("delete_project", { id, deleteChats, undoSeconds });
 export const restoreProject = (id: string) => invoke<void>("restore_project", { id });
 
 // Projects set up by the model (name, icon, colour, folder) from a first message.
@@ -390,7 +394,7 @@ export const setupNewProject = (
 export const drawProjectIcon = (projectId: string, chatId?: string | null) =>
   invoke<Project>("draw_project_icon", { projectId, chatId: chatId ?? null });
 export const listGeneratedIcons = () => invoke<GeneratedIcon[]>("list_generated_icons");
-export const deleteGeneratedIcon = (iconId: string) => goneIsDone(invoke<void>("delete_generated_icon", { iconId }));
+export const deleteGeneratedIcon = (iconId: string) => gone("delete_generated_icon", { iconId });
 /** Copy files into a project's directory and index them. */
 export const addProjectSources = (projectId: string, paths: string[]) =>
   invoke<number>("add_project_sources", { projectId, paths });
@@ -413,7 +417,7 @@ export const reviewStudyCard = (cardId: string, grade: StudyGrade, setId: string
   gradeArrived(cardId, invoke<StudyCard>("review_study_card", { cardId, grade }), async () => (await getStudySet(setId)).cards.find((c) => c.id === cardId));
 export const answerStudyQuestion = (questionId: string, chosenIndex: number) =>
   invoke<StudyAnswerResult>("answer_study_question", { questionId, chosenIndex });
-export const deleteStudySet = (setId: string) => goneIsDone(invoke<void>("delete_study_set", { setId }));
+export const deleteStudySet = (setId: string) => gone("delete_study_set", { setId });
 /** `base`: the body the edit started from; what was added since is kept, any other change refuses the save. */
 export const updateStudyCheatsheet = (setId: string, body: string, title?: string, base?: string) =>
   invoke<StudySetDetail>("update_study_cheatsheet", { setId, body, title, base });
@@ -477,7 +481,7 @@ export const pauseGoal = (id: string) => invoke<import("./goals").Goal>("pause_g
 export const resumeGoal = (id: string, capUsd?: number) => invoke<import("./goals").Goal>("resume_goal", { id, capUsd });
 export const cancelGoal = (id: string) => invoke<import("./goals").Goal>("cancel_goal", { id });
 /** `deleteBoard` also deletes a general goal's results board (default: kept). */
-export const deleteGoal = (id: string, deleteBoard = false) => goneIsDone(invoke<void>("delete_goal", { id, deleteBoard }));
+export const deleteGoal = (id: string, deleteBoard = false) => gone("delete_goal", { id, deleteBoard });
 export const checkInGoal = (id: string) => invoke<void>("check_in_goal", { id });
 export const setGoalItems = (id: string, items: { title: string; detail?: string; model?: string }[]) => invoke<import("./goals").GoalItem[]>("set_goal_items", { id, items });
 export const answerGoalCard = (id: string, answer: { rating?: number; ticked?: boolean; comment?: string; waiting?: boolean }) =>
@@ -544,7 +548,7 @@ export const updateBoard = (boardId: string, patch: { title?: string; items?: Bo
 /** The same save with its `itemsDelta` written out already, as JSON text (lib/boardPages.ts packBlob): many changed items, sent without being written out again. */
 export const updateBoardWritten = (boardId: string, itemsDelta: Blob, rest: { itemsOf: number; pages: { id: string; name: string }[]; baseRev: number }, source?: string) =>
   invokeJson<Board>("update_board", "update_board_json", { boardId }, new Blob([`{"boardId":${JSON.stringify(boardId)},"source":${JSON.stringify(source ?? null)},"itemsDelta":`, itemsDelta, `,${JSON.stringify(rest).slice(1)}`]));
-export const deleteBoard = (boardId: string) => goneIsDone(invoke<void>("delete_board", { boardId }));
+export const deleteBoard = (boardId: string) => gone("delete_board", { boardId });
 export const layoutTree = (boardId: string, root: string) => invoke<{ board: Board; moved: number }>("layout_board_tree", { boardId, root });
 export const addFlowchart = (boardId: string, mermaid: string, page?: number) => invoke<{ board: Board; added: number; notCarriedOver: string[] }>("add_flowchart", { boardId, mermaid, page });
 export const addPdfPages = (boardId: string, path: string, pages?: string, page?: number) =>
@@ -636,7 +640,7 @@ export const getKnowledgeStatus = (projectId: string) =>
 export const listKnowledgeDocuments = (projectId: string) =>
   invoke<KbDocument[]>("list_knowledge_documents", { projectId });
 export const removeKnowledgeDocument = (documentId: string) =>
-  goneIsDone(invoke<void>("remove_knowledge_document", { documentId }));
+  gone("remove_knowledge_document", { documentId });
 export const clearProjectKnowledge = (projectId: string) =>
   goneIsDone(invoke<void>("clear_project_knowledge", { projectId }));
 export const setChatKnowledge = (chatId: string, enabled: boolean) =>
@@ -663,7 +667,7 @@ export const upsertTag = (tag: Partial<Tag> & { name: string }, readAt?: number)
   tag = { ...tag, updatedAt: readAt };
   return invoke<Tag>("upsert_tag", { tag });
 };
-export const deleteTag = (id: string) => goneIsDone(invoke<void>("delete_tag", { id }));
+export const deleteTag = (id: string) => gone("delete_tag", { id });
 
 /**
  * Every callable tool function, flattened out of the tool groups (0.9.3). A group
@@ -786,7 +790,7 @@ export const upsertSkill = (skill: Partial<Skill> & { name: string }, readAt?: n
 };
 export const setSkillEnabled = (id: string, enabled: boolean) =>
   invoke<void>("set_skill_enabled", { id, enabled });
-export const deleteSkill = (id: string) => goneIsDone(invoke<void>("delete_skill", { id }));
+export const deleteSkill = (id: string) => gone("delete_skill", { id });
 
 // Folder-backed skills installed on disk. Read-only here — an installer owns
 // the tree; the app only discovers it and remembers which ones are switched on.
@@ -816,7 +820,7 @@ export const upsertMcpServer = (server: {
   server = { ...server, updatedAt: readAt };
   return invoke<McpServer>("upsert_mcp_server", { server });
 };
-export const deleteMcpServer = (id: string) => goneIsDone(invoke<void>("delete_mcp_server", { id }));
+export const deleteMcpServer = (id: string) => gone("delete_mcp_server", { id });
 /** Agree to what a server's tools say now; `fingerprint` pins it to what was on screen. */
 /** With `tool` (its own name), only that one is agreed to. */
 export const keepMcpTools = (id: string, fingerprint?: string, tool?: string) => invoke<McpServerView>("keep_mcp_tools", { id, fingerprint, tool });
@@ -858,7 +862,7 @@ export const installConnector = (input: {
 export const importConnectors = (input: { url?: string; json?: string }) =>
   invoke<ConnectorEntry[]>("import_connectors", { input });
 export const deleteConnector = (entryId: string) =>
-  goneIsDone(invoke<void>("delete_connector", { entryId }));
+  gone("delete_connector", { entryId });
 export const diagnoseMcpServer = (id: string) =>
   invoke<McpDiagnosis>("diagnose_mcp_server", { id });
 
@@ -868,7 +872,7 @@ export const countMemories = (scope?: Memory["scope"]) => invoke<number>("count_
 export const upsertMemory = (
   memory: Partial<Memory> & { scope: Memory["scope"]; content: string },
 ) => invoke<Memory>("upsert_memory", { memory });
-export const deleteMemory = (id: string) => goneIsDone(invoke<void>("delete_memory", { id }));
+export const deleteMemory = (id: string) => gone("delete_memory", { id });
 export const pinMemory = (id: string, pinned: boolean) =>
   invoke<Memory>("pin_memory", { id, pinned });
 /** `parentId`: a topic in the target scope, or null/omitted for its top level. */
@@ -882,7 +886,7 @@ export const listLibraryEntries = () => invoke<LibraryEntry[]>("list_library_ent
 export const upsertLibraryEntry = (entry: LibraryEntry) =>
   invoke<LibraryEntry>("upsert_library_entry", { entry });
 export const deleteLibraryEntry = (id: string) =>
-  goneIsDone(invoke<void>("delete_library_entry", { id }));
+  gone("delete_library_entry", { id });
 
 // File presentation (0.5.2)
 /** Read a saved output file as text for the inline HTML report preview. */
@@ -1647,7 +1651,7 @@ export const setClonedVoiceText = (name: string, refText: string) =>
   invoke<void>("set_cloned_voice_text", { name, refText });
 /** Delete a cloned voice and its stored reference clip. */
 export const deleteClonedVoice = (name: string) =>
-  goneIsDone(invoke<void>("delete_cloned_voice", { name }));
+  gone("delete_cloned_voice", { name });
 /** Transcribe an audio file via the STT provider (auto-fill a clone's transcript). */
 export const transcribeAudioFile = (audioPath: string) =>
   invoke<string>("transcribe_audio_file", { audioPath });
