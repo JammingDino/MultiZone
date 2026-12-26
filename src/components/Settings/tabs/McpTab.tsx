@@ -372,7 +372,7 @@ export function ApproveAllWaiting({ servers, className = "" }: { servers: McpSer
       <ul className="mt-2.5 flex flex-col gap-2">
         {waiting.map((s) => (
           <li key={s.id} className="min-w-0 text-[var(--color-text-muted)]">
-            <span className="font-medium text-[var(--color-text)]">{s.name}</span>
+            <span className="break-words font-medium text-[var(--color-text)]">{s.name}</span>
             <span className="mt-0.5 block break-words rounded-md bg-black/15 px-2 py-1 font-mono text-[var(--color-text)]/85">{[s.trust.program, ...s.trust.args].join(" ")}{s.trust.envKeys.length > 0 && <> (uses {s.trust.envKeys.join(", ")})</>}</span>
             {s.trust.reason && <div className="text-2xs">{whyWaiting(s.trust.reason)}</div>}
           </li>

@@ -8,6 +8,7 @@ import "./styles.css";
 import "katex/dist/katex.min.css";
 import { mark } from "./lib/perf";
 import { holdBrowserKeys, imeEnter } from "./lib/keyboard";
+import { showFullNames } from "./lib/fullNames";
 import { IS_MAC } from "./lib/shortcuts";
 import { keepFocus } from "./lib/focusKeep";
 import { installLinkClicks } from "./lib/linkClicks";
@@ -26,6 +27,7 @@ addEventListener("focusout", (e) => { (e.target as HTMLElement).removeAttribute(
 addEventListener("pointerdown", () => { delete document.documentElement.dataset.keys; document.activeElement?.removeAttribute("data-kbring"); }, true);
 
 keepFocus();
+showFullNames();
 installLinkClicks((url) => void openPath(url).catch(reportError("Couldn't open it")));
 
 // Kept from every handler in the app (composer, palette, menus), so ending a composition never sends or picks.

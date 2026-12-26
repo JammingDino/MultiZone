@@ -1,4 +1,5 @@
 import { goneChats, liveProjects } from "@/lib/archive";
+import { fold } from "@/lib/foldText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { Search, X, Loader2, Library, PenLine, Folder } from "lucide-react";
@@ -139,21 +140,21 @@ export function ChatSearch({
 
   // The chats of that name, which their words alone may not find: a rename is only in the title.
   const named = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = fold(query).split(/\s+/).filter(Boolean);
     const said = new Set(hits.map((h) => h.chatId));
-    return words.length ? chats.filter((c) => !said.has(c.id) && words.every((w) => c.title.toLowerCase().includes(w))).slice(0, 20) : [];
+    return words.length ? chats.filter((c) => !said.has(c.id) && words.every((w) => fold(c.title).includes(w))).slice(0, 20) : [];
   }, [query, chats, hits]);
 
   const boards = useApp((s) => s.boards);
   const projects = useApp((s) => s.projects);
   const marks = useMarks();
   const drawn = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return words.length ? boards.filter((b) => words.every((w) => b.title.toLowerCase().includes(w))).slice(0, 10) : [];
+    const words = fold(query).split(/\s+/).filter(Boolean);
+    return words.length ? boards.filter((b) => words.every((w) => fold(b.title).includes(w))).slice(0, 10) : [];
   }, [query, boards]);
   const folders = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return words.length ? liveProjects(projects).filter((p) => words.every((w) => p.name.toLowerCase().includes(w))).slice(0, 10) : [];
+    const words = fold(query).split(/\s+/).filter(Boolean);
+    return words.length ? liveProjects(projects).filter((p) => words.every((w) => fold(p.name).includes(w))).slice(0, 10) : [];
   }, [query, projects]);
   const found = hits.length + named.length + drawn.length + folders.length;
 

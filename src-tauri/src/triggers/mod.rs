@@ -486,7 +486,7 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     if old.as_ref().is_some_and(|o| (o.config() != config && polls(&kind)) || (enabled && !o.enabled && looks_afresh(&kind, &config))) {
         state = json!({});
     }
-    let name = match input.name.trim() {
+    let name = match crate::util::names::shown(&input.name).as_str() {
         "" if prompt.is_empty() => "New automation".to_string(),
         // A name of whole words, never half a one.
         "" if prompt.chars().count() > 40 => {

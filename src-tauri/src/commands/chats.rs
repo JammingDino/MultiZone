@@ -121,7 +121,7 @@ pub async fn rename_chat(
     if_untitled: Option<bool>,
 ) -> AppResult<()> {
     // The sidebar trims and ignores a blank name; the API does the same, out loud.
-    let title = title.trim();
+    let title = &crate::util::names::shown(&title);
     if title.is_empty() {
         return Err(AppError::Invalid("a chat's title can't be blank".into()));
     }
@@ -139,6 +139,10 @@ pub const UNTITLED: &str = "New Chat";
 /// Store a chat's title; with `only_if_untitled`, only over [`UNTITLED`].
 /// Whether it was written.
 async fn set_title(db: &sqlx::SqlitePool, id: &str, title: &str, only_if_untitled: bool) -> AppResult<bool> {
+    let title = crate::util::names::shown(title);
+    if title.is_empty() {
+        return Ok(false);
+    }
     let done = sqlx::query(&format!("UPDATE chats SET title = ?1, edited_at = ?2 WHERE id = ?3 AND (?4 = 0 OR title = '{UNTITLED}')"))
         .bind(title)
         .bind(now_ts())

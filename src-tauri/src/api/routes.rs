@@ -1200,6 +1200,7 @@ pub async fn upsert_provider(
     if agent.is_some() {
         crate::api::credentials::provider_input(&st.db, &mut body).await?;
     }
+    body.name = named(&body.name, "a provider")?;
     Ok(Json(commands::providers::upsert_provider(app_state(&st), body).await?).into_response())
 }
 
@@ -1289,7 +1290,7 @@ async fn agent_window_check(db: &sqlx::SqlitePool, id: &str, tool_config: Option
 /// here, like `unknown_tools_check`: imports keep what they carry.
 async fn zone_fields_check(db: &sqlx::SqlitePool, z: &mut commands::zones::ZoneInput) -> Result<(), ApiError> {
     let bad = |m: String| ApiError(crate::error::AppError::Invalid(m));
-    z.name = z.name.trim().to_string();
+    z.name = crate::util::names::shown(&z.name);
     if z.name.is_empty() {
         return Err(bad("a zone needs a name".into()));
     }
@@ -1635,8 +1636,9 @@ pub async fn delete_project(
 
 pub async fn upsert_tag(
     State(st): State<ApiState>,
-    Json(body): Json<commands::projects::TagInput>,
+    Json(mut body): Json<commands::projects::TagInput>,
 ) -> ApiResult<Response> {
+    body.name = named(&body.name, "a tag")?;
     Ok(Json(commands::projects::upsert_tag(app_state(&st), body).await?).into_response())
 }
 
@@ -1653,6 +1655,11 @@ pub async fn all_chat_tags(State(st): State<ApiState>) -> ApiResult<Response> {
 }
 
 // ── Chats ────────────────────────────────────────────────────────────────────
+
+/// A name as it is kept: on one line, and with something in it to read.
+fn named(name: &str, what: &str) -> Result<String, ApiError> {
+    Some(crate::util::names::shown(name)).filter(|n| !n.is_empty()).ok_or_else(|| ApiError(crate::error::AppError::Invalid(format!("{what} needs a name"))))
+}
 
 /// Refuse an agent a new chat where the rules are looser, or more may be spent, than in the one it is in.
 async fn agent_makes_chat(st: &ApiState, agent: &Option<axum::Extension<crate::api::FromAgent>>, project: Option<&str>, zone: Option<&str>) -> Result<(), ApiError> {
@@ -3364,6 +3371,7 @@ pub async fn upsert_mcp_server(
     if agent.is_some() {
         crate::api::credentials::mcp_input(&st.db, &mut body).await?;
     }
+    body.name = named(&body.name, "an MCP server")?;
     Ok(Json(commands::mcp::upsert_mcp_server(st.app.clone(), app_state(&st), body).await?).into_response())
 }
 
