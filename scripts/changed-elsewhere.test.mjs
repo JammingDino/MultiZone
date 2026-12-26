@@ -8,7 +8,7 @@ const read = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8"
 test("after a reconnect the settings, theme, goals, study and automation pages are read again", () => {
   const store = read("store/app.ts"), at = store.indexOf("async resyncAfterReconnect()");
   const body = store.slice(at, store.indexOf("\n  },", at));
-  for (const what of ["loadThemeFromBackend()", "loadAppSettings()", "loadDefaultZone()", "tellMissed()"]) assert.ok(body.includes(what), what);
+  for (const what of ["s.loadThemeFromBackend)", "s.loadAppSettings)", "s.loadDefaultZone)", "tellMissed()"]) assert.ok(body.includes(what), what);
   assert.match(read("lib/remote/transport.ts"), /deliver\("goals-changed", \{ id: "" \}\);\s*deliver\("study-changed", null\);\s*deliver\("triggers-changed", \{\}\)/);
   // An empty id is whichever goal: each listener for one goal must take it.
   for (const f of ["components/Goals/GoalTab.tsx", "components/Board/PhoneSheets.tsx"]) assert.match(read(f), /!e\.id \|\| e\.id === /, f);
