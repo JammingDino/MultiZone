@@ -79,7 +79,7 @@ Whatever stops a goal, its page (and its row in the list and on the home screen)
 
 ## A goal whose chat is locked
 
-A goal belongs to the lock of its lead's chat. While that is locked and not open for you, the goal shows as "Locked goal" with its state, counts and spend; its words, plan, cards, model instructions and changes don't show anywhere, and are encrypted on disk like the chat (`chat_lock/results.rs`). `GET /api/goals` and `GET /api/goals/:id` say `locked: true`; everything that would show or change more is refused. A running goal waits, and goes on when the chat is unlocked. Notices say only that there is news. Its results board stays as it is, with no new notes while the lead's chat has a lock. Branch names and commits in your folder keep their words. A locked chat that leads a goal can be deleted only after the goal.
+A goal belongs to the lock of its lead's chat. While that is locked and not open for you, the goal shows as "Locked goal" with its state, counts and spend; its words, plan, cards, model instructions and changes don't show anywhere, and are encrypted on disk like the chat (`chat_lock/results.rs`). `GET /api/goals` and `GET /api/goals/:id` say `locked: true`; everything that would show or change more is refused. A running goal waits, and goes on when the chat is unlocked in the app's own window or its lock is removed; unlocking on a phone or in a browser tab opens it there only, and the goal goes on waiting. Notices say only that there is news. Its results board stays as it is, with no new notes while the lead's chat has a lock. Branch names and commits in your folder keep their words. A locked chat that leads a goal can be deleted only after the goal.
 
 ## The API
 

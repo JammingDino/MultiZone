@@ -1581,7 +1581,7 @@ pub async fn run_tool(args: &Value, db: &SqlitePool, http: &reqwest::Client) -> 
 pub async fn status(db: &SqlitePool) -> AppResult<Value> {
     let s = setting(db).await;
     let counts: Vec<(String, i64, i64)> = sqlx::query_as(
-        "SELECT COALESCE(kind, 'file'), COUNT(*), COALESCE(SUM(chunk_count), 0) FROM kb_documents GROUP BY COALESCE(kind, 'file')",
+        "SELECT COALESCE(kind, 'file'), COUNT(*), COALESCE(SUM(chunk_count), 0) FROM kb_documents WHERE status <> 'removed' GROUP BY COALESCE(kind, 'file')",
     )
     .fetch_all(db)
     .await?;
@@ -2418,5 +2418,7 @@ mod tests {
         assert_eq!(hits[0].source_id, hits[1].source_id, "as one file");
         set_optout(&db, "project", "p", true).await.unwrap();
         assert!(find(&db, "zeolite").await.is_empty(), "left out where the folder of the whole app reads it too");
+        sqlx::query("UPDATE kb_documents SET status = 'removed' WHERE id = 'g'").execute(&db).await.unwrap();
+        assert_eq!(status(&db).await.unwrap()["sources"]["file"]["documents"], 1, "one taken out of the index isn't counted");
     }
 }

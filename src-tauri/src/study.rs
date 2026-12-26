@@ -1586,7 +1586,8 @@ pub async fn sets_to_delete(db: &SqlitePool, chat_id: &str, answer: Option<&str>
     if crate::chat_lock::lock_root(db, chat_id).await?.is_none() {
         return Ok(vec![]);
     }
-    let sets: Vec<String> = sqlx::query_scalar("SELECT id FROM study_sets WHERE chat_id = ?1 AND kind != 'scratchpad' AND project_id IS NOT ?2").bind(chat_id).bind(but).fetch_all(db).await?;
+    // A competition's candidates go with it (`undelete::mark`).
+    let sets: Vec<String> = sqlx::query_scalar("SELECT id FROM study_sets WHERE chat_id IN (SELECT ?1 UNION SELECT id FROM chats WHERE parent_chat_id = ?1 AND work_dir IS NOT NULL AND initiated_by_zone_id IS NOT NULL) AND kind != 'scratchpad' AND project_id IS NOT ?2").bind(chat_id).bind(but).fetch_all(db).await?;
     match (sets.len(), answer) {
         (0, _) | (_, Some("keep")) => Ok(vec![]),
         (_, Some("delete")) => Ok(sets),
@@ -1843,6 +1844,11 @@ mod tests {
         for (chat, answer, but) in [("shut", Some("keep"), None), ("shut", None, Some("p")), ("open", None, None), ("open", Some("delete"), None), ("bare", None, None)] {
             assert!(sets_to_delete(&db, chat, answer, but).await.unwrap().is_empty(), "{chat} {answer:?} {but:?}");
         }
+        sqlx::raw_sql("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0);
+             INSERT INTO chats (id, title, parent_chat_id, work_dir, initiated_by_zone_id, created_at, updated_at) VALUES ('candidate', 'x', 'bare', '/w', 'z', 0, 0)").execute(&db).await.unwrap();
+        let set = create_cheatsheet(&db, "p", Some("candidate"), "C", "words").await.unwrap().set.id;
+        assert!(sets_to_delete(&db, "bare", None, None).await.is_err());
+        assert_eq!(sets_to_delete(&db, "bare", Some("delete"), None).await.unwrap(), [set]);
     }
 
     #[tokio::test]

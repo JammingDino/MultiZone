@@ -1171,7 +1171,8 @@ pub(crate) async fn delete_rows(db: &sqlx::SqlitePool, column: &str, value: &str
         .bind(value)
         .execute(&mut *tx)
         .await?;
-    let gone: Vec<String> = sqlx::query_scalar(&format!("DELETE FROM chats WHERE {column} = ?1 RETURNING id")).bind(value).fetch_all(&mut *tx).await?;
+    // One of the project's deleted by itself a moment ago (`undelete`) ends by its own time, as it was asked.
+    let gone: Vec<String> = sqlx::query_scalar(&format!("DELETE FROM chats WHERE {column} = ?1 AND ('{column}' = 'id' OR deleting_at IS NULL) RETURNING id")).bind(value).fetch_all(&mut *tx).await?;
     crate::db::wipe_search_words(&mut tx, false).await?;
     tx.commit().await?;
     crate::commands::attachments::remove_unused(db, files, &gone).await;

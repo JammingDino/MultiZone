@@ -180,6 +180,16 @@ mod tests {
         v
     }
 
+    /// Its own deletion ends it, with what the user said becomes of its study sets, and it can still come back.
+    #[tokio::test]
+    async fn a_project_deleted_at_once_leaves_a_chat_deleted_before_it_to_its_own_undo() {
+        let db = db().await;
+        mark(&db, "chats", "b", true).await.unwrap();
+        assert_eq!(crate::commands::chats::delete_rows(&db, "project_id", "p").await.unwrap(), ["c"]);
+        crate::commands::projects::remove_row(&db, "p").await.unwrap();
+        assert_eq!(unmark(&db, "chats", "b").await.unwrap(), ["b"]);
+    }
+
     async fn sent(db: &SqlitePool, since: i64) -> Vec<String> {
         crate::sync::changes(db, since, None, i64::MAX).await.unwrap().changes.into_iter().filter(|c| c.tbl == "messages").map(|c| c.id).collect()
     }

@@ -1149,14 +1149,27 @@ async fn free(app: &AppHandle, chat: &str) {
 }
 
 async fn chat_exists(db: &SqlitePool, chat: &str) -> bool {
-    sqlx::query_scalar::<_, i64>("SELECT 1 FROM chats WHERE id = ?1").bind(chat).fetch_optional(db).await.map_or(true, |r| r.is_some())
+    sqlx::query_scalar::<_, i64>("SELECT 1 FROM chats WHERE id = ?1 AND deleting_at IS NULL").bind(chat).fetch_optional(db).await.map_or(true, |r| r.is_some())
+}
+
+/// The chats of goal `id` that were deleted a moment ago and can still come back (`undelete`): no turn runs in them.
+async fn going(db: &SqlitePool, id: &str) -> HashSet<String> {
+    sqlx::query_scalar("SELECT id FROM chats WHERE deleting_at IS NOT NULL AND id IN (SELECT chat_id FROM goal_items WHERE goal_id = ?1 UNION SELECT lead_chat_id FROM goals WHERE id = ?1)")
+        .bind(id).fetch_all(db).await.unwrap_or_default().into_iter().collect()
 }
 
 /// The user may delete the lead's chat. It is made again under the same id, which its cost and check-ins go by; every
 /// check-in tells the lead all it needs.
 async fn have_lead(app: &AppHandle, goal: &Goal, lead: &str) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
-    if chat_exists(&db, lead).await {
+    // Undo may still bring it back; longer than any Undo, its delete failed.
+    for _ in 0..700 {
+        if !going(&db, &goal.id).await.contains(lead) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    if chat_exists(&db, lead).await || !matches!(get(&db, &goal.id).await?.status.as_str(), "planning" | "running") {
         return Ok(());
     }
     let project = project_of(&db, None, Path::new(&goal.folder)).await?;
@@ -1736,7 +1749,11 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
             return Ok(());
         }
     }
-    for it in all.iter().filter(|i| i.status == "pending").take(free) {
+    let going = going(&db, id).await;
+    if all.iter().any(|i| i.status == "pending" && i.chat_id.as_ref().is_some_and(|c| going.contains(c))) {
+        goal_wait::wake(id, now_ts() + 5_000); // once it is back, or gone and made again
+    }
+    for it in all.iter().filter(|i| i.status == "pending" && !i.chat_id.as_ref().is_some_and(|c| going.contains(c))).take(free) {
         if let Err(e) = start_worker(app, &goal, it).await {
             if goal_wait::cannot_write(&e.to_string()) {
                 let (why, ask) = disk_refused(&goal, &e);
@@ -3058,9 +3075,10 @@ pub fn start(app: AppHandle) {
         crate::goal_week::ensure_schedule(&db).await;
         let mut left: HashSet<String> = list(&db).await.unwrap_or_default().into_iter().map(|g| g.id).collect();
         loop {
+            let freed = std::mem::take(&mut *results::freed());
             for g in list(&db).await.unwrap_or_default() {
                 let id = g.id.clone();
-                if left.contains(&id) || results::under_lock(&db, g.lead_chat_id.as_deref()).await {
+                if left.contains(&id) || freed.contains(&id) || results::under_lock(&db, g.lead_chat_id.as_deref()).await {
                     if wake(&app, &db, g).await { left.remove(&id); } else { left.insert(id); }
                 }
             }
@@ -3959,6 +3977,18 @@ mod tests {
         sqlx::query("UPDATE goals SET lead_chat_id = 'lead', cap_usd = 5").execute(&db).await.unwrap();
         sqlx::query("UPDATE goal_items SET chat_id = 'w', status = 'working', attempts = 1").execute(&db).await.unwrap();
         (db, id)
+    }
+
+    /// Deleted with Undo still on offer: no turn may run there, and it can't be made again under its id yet.
+    #[tokio::test]
+    async fn a_chat_that_may_come_back_is_neither_there_nor_gone() {
+        let (db, _) = at_work(0).await;
+        assert!(chat_exists(&db, "w").await && chat_exists(&db, "lead").await && going(&db, "g").await.is_empty());
+        sqlx::query("UPDATE chats SET deleting_at = 5").execute(&db).await.unwrap();
+        assert!(!chat_exists(&db, "w").await && !chat_exists(&db, "lead").await);
+        assert_eq!(going(&db, "g").await, HashSet::from(["w".to_string(), "lead".into()]));
+        sqlx::query("DELETE FROM chats").execute(&db).await.unwrap();
+        assert!(!chat_exists(&db, "lead").await && going(&db, "g").await.is_empty());
     }
 
     /// A goal that was done and then deleted left its check-ins among the automations, for a goal that is no more.

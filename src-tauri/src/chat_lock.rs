@@ -1297,7 +1297,9 @@ async fn remove_lock(db: &SqlitePool, chat_id: &str, password: &str) -> AppResul
     .await?;
     // Together, or a phone's old copy of a message could come in before the log says this one is newer.
     crate::sync::unlocked(&mut tx, chat_id).await?;
+    let goals: Vec<String> = sqlx::query_scalar(&format!("{} SELECT id FROM goals WHERE lead_chat_id IN t", seal::MEMBERS)).bind(chat_id).fetch_all(&mut *tx).await?;
     tx.commit().await?;
+    results::freed().extend(goals);
     close_everywhere(chat_id);
     results::OPENED.notify_one();
     Ok(Some(left.unreadable))
