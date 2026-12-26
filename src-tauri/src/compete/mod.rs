@@ -761,7 +761,7 @@ collected 12 items";
         let run = |code: Option<i32>, failing: &[&str]| TestRun {
             exit_code: code,
             failing: failing.iter().map(|s| s.to_string()).collect(),
-            tail: String::new(),
+            ..Default::default()
         };
         let base = run(Some(1), &["t::issue", "t::flaky"]);
         let v = verdict(&base, &run(Some(1), &["t::flaky", "t::other"]));
