@@ -1493,12 +1493,13 @@ async fn project_of(db: &SqlitePool, named: Option<&str>, folder: &Path) -> AppR
 }
 
 /// Who leads a goal that names no zone: the project's own zone, else the first one that can do the work
-/// (a goal with a folder needs the file tools: a zone without them can only fail every item).
+/// (a goal with a folder needs the file tools: a zone without them can only fail every item; any other, a zone made for
+/// several steps: the oldest one on a new install only gives its opinion).
 async fn default_lead(db: &SqlitePool, project: Option<&str>, files: bool) -> AppResult<Option<String>> {
     Ok(sqlx::query_scalar(
         "SELECT id FROM zones WHERE chat_id IS NULL
           ORDER BY id = COALESCE((SELECT default_zone_id FROM projects WHERE id = ?1), '') DESC,
-                   (?2 AND COALESCE(tools_enabled, '') LIKE '%\"file\\_system\"%' ESCAPE '\\') DESC, created_at
+                   COALESCE(tools_enabled, '') LIKE CASE WHEN ?2 THEN '%\"file\\_system\"%' ELSE '%\"plan\"%' END ESCAPE '\\' DESC, created_at
           LIMIT 1",
     )
     .bind(project)
@@ -3331,6 +3332,9 @@ mod tests {
         assert_eq!(lead(None, false).await, "talk");
         assert_eq!(lead(Some("p"), true).await, "code");
         assert_eq!(lead(Some("q"), true).await, "own", "the project's own zone wins");
+        sqlx::query("INSERT INTO zones (id, name, model, tools_enabled, created_at, updated_at) VALUES ('plans', 'Plans', 'm', '[\"plan\"]', 3, 3)").execute(&db).await.unwrap();
+        assert_eq!(lead(None, false).await, "plans", "no folder: one that works in steps");
+        assert_eq!(lead(None, true).await, "code");
         let at = Path::new("/work/tides");
         assert_eq!(project_of(&db, None, at).await.unwrap().as_deref(), Some("p"));
         assert_eq!(project_of(&db, Some("q"), at).await.unwrap().as_deref(), Some("q"));

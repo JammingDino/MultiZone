@@ -17,7 +17,7 @@ import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
 import { useGoalDraft } from "./goalDraft";
 import { SaveAsTemplate, TemplateList, plainName, TemplateToggle, useTemplatesAsked } from "./GoalTemplates";
-import { capWarning, cardOpen, readyWord, stuckLine, waitWord, finishedItems, fillBlanks, cardsByDay, estimateText, totalNote, goalStatus, ownModel, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
+import { capWarning, cardOpen, readyWord, stuckLine, waitWord, finishedItems, fillBlanks, startNeeds, cardsByDay, estimateText, totalNote, goalStatus, ownModel, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
 import { isStale } from "@/lib/boardLive";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { OptionCards } from "@/components/Settings/controls";
@@ -169,6 +169,7 @@ function NewGoal() {
   };
   const capBad = cap.trim() !== "" && !(Number(cap) > 0);
   const code = kind === "code";
+  const needs = startNeeds({ kind, description, folder, blanksLeft, capBad });
   // The plan isn't written yet, so the words are asked as one task: what a task like it has cost before.
   const [guess, setGuess] = useState<PlanEstimate | null>(null);
   useEffect(() => {
@@ -279,12 +280,12 @@ function NewGoal() {
       )}
       {error && <p ref={intoView} role="alert" className="text-xs text-[var(--color-danger-ink,#c33)]">{error}</p>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <button type="button" data-start className={`${BTN} border-transparent bg-[var(--color-accent-fill)] text-[var(--color-on-accent)] hover:text-[var(--color-on-accent)] hover:brightness-110 disabled:opacity-40`} disabled={busy || !description.trim() || (code && !folder.trim()) || capBad || blanksLeft.length > 0} onClick={() => void start()}>
+        <button type="button" data-start className={`${BTN} border-transparent bg-[var(--color-accent-fill)] text-[var(--color-on-accent)] hover:text-[var(--color-on-accent)] hover:brightness-110 disabled:opacity-40`} disabled={busy || !description.trim() || !!needs} onClick={() => void start()}>
           <Play size={13} /> {busy ? "Starting…" : "Start goal"}
         </button>
-        <span className="text-2xs text-[var(--color-text-muted)]">{code
+        <span role="status" className="text-2xs text-[var(--color-text-muted)]">{needs ?? (code
           ? "Runs by itself, never pushes, and ends with a branch for you to merge."
-          : "Runs by itself with the worker zone's tools; results go on a board."}</span>
+          : "Runs by itself with the worker zone's tools; results go on a board.")}</span>
       </div>
     </section>
   );

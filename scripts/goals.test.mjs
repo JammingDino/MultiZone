@@ -1,7 +1,7 @@
 // Goals (docs/GOALS.md): the review page's day groups and the goal tab's ids.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory, cancelDetail, deleteDetail, plainFailure, goalStatus, readyWord, stuckLine, goalTone, ownModel } from "../src/lib/goals.ts";
+import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory, cancelDetail, deleteDetail, plainFailure, goalStatus, readyWord, stuckLine, goalTone, ownModel, startNeeds } from "../src/lib/goals.ts";
 import { GOALS_TAB, goalOf, goalTab, isFileTab, isTabId } from "../src/lib/tabLayout.ts";
 import { kindOf } from "../src/lib/trellisLayout.ts";
 
@@ -49,6 +49,16 @@ test("the cap warning only shows when the estimate passes the cap", () => {
 test("template blanks are filled where a value is given and left where not", () => {
   assert.equal(fillBlanks("Find {{ thing }} for {{who}}", { thing: " desks " }), "Find desks for {{who}}");
   assert.equal(fillBlanks("no blanks", {}), "no blanks");
+});
+
+test("a described goal that can't start yet says what is missing", () => {
+  const g = { kind: "code", description: "Ship it", folder: "", blanksLeft: [], capBad: false };
+  assert.match(startNeeds(g), /git folder/);
+  assert.equal(startNeeds({ ...g, description: " " }), null);
+  assert.equal(startNeeds({ ...g, folder: "/work/app" }), null);
+  assert.equal(startNeeds({ ...g, kind: "general" }), null);
+  assert.equal(startNeeds({ ...g, kind: "general", blanksLeft: ["city", "month"] }), "Fill in the city first.");
+  assert.match(startNeeds({ ...g, kind: "general", capBad: true }), /spending limit/);
 });
 
 test("a template's history reads as uses, cost and time, and is empty when unused", () => {
