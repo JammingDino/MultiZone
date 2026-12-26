@@ -294,7 +294,6 @@ function PairBrowser({ baseUrl, onPaired }: { baseUrl: string; onPaired: () => v
           onError={setError}
           onBack={() => setAsking(false)}
           onPaired={onPaired}
-          unarmed={<>Open <span className="text-[var(--color-text)]">Pair a device</span> on the computer first.</>}
         />
       ) : (
         <>
@@ -566,7 +565,6 @@ function EnterCode({
   onError,
   onBack,
   onPaired,
-  unarmed,
 }: {
   baseUrl: string;
   /** From a pairing link: the code is on the desktop already, so it is used rather than asked for. */
@@ -575,8 +573,6 @@ function EnterCode({
   onError: (e: string | null) => void;
   onBack: () => void;
   onPaired: () => void;
-  /** What to say when the desktop is not waiting, in place of the phone's directions. */
-  unarmed?: React.ReactNode;
 }) {
   const [code, setCode] = useState("");
   const [asking, setAsking] = useState(true);
@@ -637,8 +633,6 @@ function EnterCode({
             Your computer is now showing a six-digit code for{" "}
             <span className="text-[var(--color-text)]">{name}</span>. Type it here.
           </>
-        ) : unarmed ? (
-          unarmed
         ) : (
           <>
             Your computer is not waiting for a device yet. Open{" "}
