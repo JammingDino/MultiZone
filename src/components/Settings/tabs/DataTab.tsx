@@ -510,7 +510,7 @@ function OldResultsSection() {
   const [msg, setMsg] = useState<string | null>(null);
   const [one] = useState(oneAtATime);
   const named = (n: number) => `${formatCount(n)} old result${n === 1 ? "" : "s"}`;
-  const stay = (n: number) => (n > 0 ? ` ${formatCount(n)} more stay${n === 1 ? "s" : ""}: a chat points to ${n === 1 ? "it" : "them"}, or a locked chat may.` : "");
+  const stay = (n: number) => (n > 0 ? ` ${formatCount(n)} more stay${n === 1 ? "s" : ""}: a chat uses ${n === 1 ? "it" : "them"}, or a locked chat might.` : "");
 
   const count = () => one(async () => {
     setBusy(true);

@@ -250,10 +250,13 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
         <div className="flex flex-col gap-3 px-5 py-4">
           {atComputer ? (
             <p className="text-sm" data-testid="lock-at-computer">
-              There is no app password for locked chats yet. It has to be set at the computer: Settings → Data, in the app's own window.
+              Set an app password first: Settings → Data, in the app's window on your computer.
             </p>
           ) : remote ? (
-            <p className="text-sm">It opens with the app password. A password of its own can only be set at the computer, in the app's own window.</p>
+            <>
+              <p className="text-sm">It opens with the app password.</p>
+              <p className="text-xs text-[var(--color-text-muted)]">For a password of its own, lock it in the app's window on your computer.</p>
+            </>
           ) : (
             <>
               {choice("app", appPasswordSet ? "Use the app password" : "Create an app password for all locked chats")}
