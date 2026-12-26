@@ -1,7 +1,7 @@
 // A form left open never writes old values over a newer change, nor drops what was typed (T164).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { keepInStep, keepKeys, landed, meetStored, openEdit, rebase, toSave, setupWrite, maker } from "../src/lib/rebase.ts";
+import { keepInStep, keepKeys, landed, meetStored, openEdit, rebase, toSave, setupWrite, maker, madeAfterAll } from "../src/lib/rebase.ts";
 
 const was = { id: "a", name: "Scans", prompt: "File it", enabled: true, config: { path: "/in", globs: ["*.pdf"] }, steps: [] };
 
@@ -233,4 +233,17 @@ test("a form with a Save button whose save landed unheard: put back stays, nobod
   // It is in the list after all, and opened from there: the form left aside never writes over it.
   const item = { id, name: "A" }, next = openEdit({ ...form, draft: { name: "A" } }, [], item, item);
   assert.notEqual(toSave(next.aside[0]).id, id);
+});
+
+test("a new item made though no answer came: nothing is left to create, or the form goes on as its own (T343)", async () => {
+  const sent = { name: "A", note: "one" }, now = { id: "m", name: "A", note: "one", on: true };
+  const form = { draft: sent, was: { name: "", note: "" }, makes: "m", tried: [sent] };
+  assert.equal(madeAfterAll(form, now), null);
+  const typedOn = madeAfterAll({ ...form, draft: { ...sent, note: "one two" } }, { ...now, name: "Renamed since" });
+  assert.deepEqual(typedOn.draft, { id: "m", name: "Renamed since", note: "one two", on: true });
+  assert.equal(toSave(typedOn).id, "m", "saved onto the one that was made");
+  // The id of a try that failed before the form was closed.
+  const ids = [];
+  await maker("kept")(() => sent, async (_, id) => { ids.push(id); return { id }; });
+  assert.deepEqual(ids, ["kept"]);
 });

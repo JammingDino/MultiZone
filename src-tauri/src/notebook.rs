@@ -1278,9 +1278,10 @@ async fn changed(app: &AppHandle, id: &str) -> AppResult<Notebook> {
     Ok(nb)
 }
 
-/// `{text?: "pH 7.2", photo?: a data URL, label?, value?, unit?, ms?, takenAt?, read?}`: a reading, a photo, or both,
+/// `{id?, text?: "pH 7.2", photo?: a data URL, label?, value?, unit?, ms?, takenAt?, read?}`: a reading, a photo, or both,
 /// stamped now (and with its moment while recording, or at `ms`). A photo without a number is read by the
-/// vision model (unless `read: false`), and the number waits for the user to confirm it.
+/// vision model (unless `read: false`), and the number waits for the user to confirm it. `id?`: the id it is kept under;
+/// sent again with the same one, because the answer was lost, it is the same entry, with the words as they are now.
 pub async fn add_entry(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebook> {
     let db = &app.state::<AppState>().db;
     let nb = get(db, id).await?;
@@ -1295,7 +1296,12 @@ pub async fn add_entry(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebo
     }
     let now = now_ts();
     let taken = v["takenAt"].as_i64().filter(|t| *t > 0 && *t <= now);
-    let mut e = Entry { id: new_id(), at: taken.unwrap_or(now), ms: stamp(now, nb.rec_started_at, nb.status == "recording", v["ms"].as_i64().or_else(|| taken.and_then(|t| moment_taken(t, nb.rec_started_at, (nb.status != "recording").then_some(nb.audio_ms).filter(|a| *a > 0))))), photo: photo.is_some(), label: String::new(), value: None, unit: String::new(), text: text.clone(), state: "ok".into(), note: None, said: None };
+    let eid = match v["id"].as_str() {
+        None => new_id(),
+        Some(i) if (8..=64).contains(&i.len()) && !i.starts_with("say-") && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') => i.to_string(),
+        Some(_) => return Err(AppError::Invalid("id must be 8 to 64 letters, digits or dashes, and not start with say-".into())),
+    };
+    let mut e = Entry { id: eid.clone(), at: taken.unwrap_or(now), ms: stamp(now, nb.rec_started_at, nb.status == "recording", v["ms"].as_i64().or_else(|| taken.and_then(|t| moment_taken(t, nb.rec_started_at, (nb.status != "recording").then_some(nb.audio_ms).filter(|a| *a > 0))))), photo: photo.is_some(), label: String::new(), value: None, unit: String::new(), text: text.clone(), state: "ok".into(), note: None, said: None };
     if !text.is_empty() {
         match parse_reading(&text) {
             Some((l, n, u)) => { e.label = l; e.value = Some(n); e.unit = u; }
@@ -1306,12 +1312,21 @@ pub async fn add_entry(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebo
     let read = photo.is_some() && e.value.is_none() && v["read"].as_bool() != Some(false);
     if read { e.state = "reading".into(); }
     if let Some(p) = photo {
-        sqlx::query("INSERT INTO notebook_photos (id, notebook_id, src) VALUES (?, ?, ?)").bind(&e.id).bind(id).bind(p).execute(db).await?;
+        sqlx::query("INSERT INTO notebook_photos (id, notebook_id, src) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING").bind(&e.id).bind(id).bind(p).execute(db).await?;
     }
-    let eid = e.id.clone();
-    edit_entries(db, id, |es| { es.push(e); Ok(()) }).await?;
-    if read { start_reading(app, id, &eid); }
+    let new = edit_entries(db, id, |es| Ok(put_entry(es, e))).await?;
+    if read && new { start_reading(app, id, &eid); }
     changed(app, id).await
+}
+
+/// Adds `e`; false when it is there already, which then takes only words that are not the same any more. (A photo's own words
+/// may be what was read off it since: those give way to a number typed here, nothing else.)
+fn put_entry(es: &mut Vec<Entry>, e: Entry) -> bool {
+    let Some(was) = es.iter_mut().find(|x| x.id == e.id) else { es.push(e); return true };
+    if was.text != e.text && (!was.photo || e.value.is_some()) {
+        (was.text, was.label, was.value, was.unit, was.state) = (e.text, e.label, e.value, e.unit, e.state);
+    }
+    false
 }
 
 /// `label`, `unit` and `value` (a number, or null) from the request, where given.
@@ -1826,8 +1841,8 @@ pub async fn start_notebook_recording(app: AppHandle, notebook_id: String, devic
 
 #[tauri::command(root = "crate")]
 #[allow(clippy::too_many_arguments)]
-pub async fn add_notebook_entry(app: AppHandle, notebook_id: String, text: Option<String>, photo: Option<String>, label: Option<String>, value: Option<f64>, unit: Option<String>, ms: Option<i64>, taken_at: Option<i64>, read: Option<bool>) -> AppResult<Notebook> {
-    add_entry(&app, &notebook_id, &obj(&[("text", json!(text)), ("photo", json!(photo)), ("label", json!(label)), ("value", json!(value)), ("unit", json!(unit)), ("ms", json!(ms)), ("takenAt", json!(taken_at)), ("read", json!(read))])).await
+pub async fn add_notebook_entry(app: AppHandle, notebook_id: String, id: Option<String>, text: Option<String>, photo: Option<String>, label: Option<String>, value: Option<f64>, unit: Option<String>, ms: Option<i64>, taken_at: Option<i64>, read: Option<bool>) -> AppResult<Notebook> {
+    add_entry(&app, &notebook_id, &obj(&[("id", json!(id)), ("text", json!(text)), ("photo", json!(photo)), ("label", json!(label)), ("value", json!(value)), ("unit", json!(unit)), ("ms", json!(ms)), ("takenAt", json!(taken_at)), ("read", json!(read))])).await
 }
 
 /// From the window a null `value` or `ms` reads as not given; `clearMs: true` takes the moment out. The HTTP route takes null.
@@ -2094,6 +2109,22 @@ mod tests {
         assert_eq!(parse_vision("{\"value\": null}"), None);
         assert_eq!(parse_vision("<think>hm</think>The display reads 4.98 V"), Some(("The display reads".into(), 4.98, "V".into())));
         assert_eq!(parse_vision("I can't read it."), None);
+    }
+
+    #[test]
+    fn an_entry_sent_again_is_the_same_one() {
+        let mut es = vec![entry("other", 1, None, "pH 7.0")];
+        assert!(put_entry(&mut es, entry("mine-1234", 2, Some(5), "pH 7.2")));
+        assert!(!put_entry(&mut es, entry("mine-1234", 9, Some(9), "pH 7.2")));
+        assert_eq!((es.len(), es[1].at, es[1].ms), (2, 2, Some(5)), "at the moment it was first typed");
+        assert!(!put_entry(&mut es, entry("mine-1234", 9, None, "pH 7.3 after stirring")), "put right before it was sent again");
+        assert_eq!((es.len(), es[1].at, es[1].text.as_str(), es[1].value), (2, 2, "pH 7.3 after stirring", Some(7.3)));
+        // A photo read meanwhile keeps what was read off it.
+        let photo = || Entry { state: "reading".into(), ..entry("photo-1234", 3, None, "") };
+        put_entry(&mut es, photo());
+        (es[2].text, es[2].value, es[2].state) = ("12.3 V".into(), Some(12.3), "check".into());
+        put_entry(&mut es, photo());
+        assert_eq!((es.len(), es[2].text.as_str(), es[2].state.as_str()), (3, "12.3 V", "check"));
     }
 
     #[test]

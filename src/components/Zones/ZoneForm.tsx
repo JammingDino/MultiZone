@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useKept } from "@/lib/kept";
-import { useMaker } from "@/lib/useMaker";
+import { useMaker, type Makes } from "@/lib/useMaker";
 import { keepInStep } from "@/lib/rebase";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 
@@ -429,6 +429,8 @@ const stored = async (id: string) => (await api.listZones(true)).filter((z) => z
 export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: Props) {
   const [name, setName] = useState("");
   const [unmade, setUnmade] = useKept<ReturnType<typeof buildPayload> | null>("zone.new", null);
+  const [makes, keepMakes] = useKept<Makes | null>("zone.new.makes", null);
+  const forget = () => { setUnmade(null); keepMakes(null); };
   const [providerId, setProviderId] = useState<string | null>(null);
   const [model, setModel] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
@@ -665,7 +667,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
     if (made.current) return;
     const now = !!(name.trim() || systemPrompt.trim());
     if (now) setUnmade(buildPayload());
-    else if (typed.current) setUnmade(null);
+    else if (typed.current) forget();
     typed.current = now;
   }, [
     zone, name, providerId, model, systemPrompt, temperature, maxTokens, topP,
@@ -674,15 +676,13 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
   ]);
 
   /** Create a new zone. Editing an existing one saves itself — see below. */
-  const make = useMaker(buildPayload, (p, id) => api.upsertZone({ ...p, id }));
+  const isMade = (z: Zone) => { made.current = true; forget(); onSaved(z); };
+  const make = useMaker(zone ? null : buildPayload, (p, id) => api.upsertZone({ ...p, id }), [makes, keepMakes], useApp((s) => s.zones), isMade);
   async function onCreate() {
     if (!name.trim()) return;
     setSaving(true);
     try {
-      const saved = await make();
-      made.current = true;
-      setUnmade(null);
-      onSaved(saved);
+      isMade(await make());
     } catch (e) {
       reportError("Couldn't make the zone")(e);
     } finally {

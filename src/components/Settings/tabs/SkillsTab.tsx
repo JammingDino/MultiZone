@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useKept } from "@/lib/kept";
-import { useMaker } from "@/lib/useMaker";
+import { useMaker, type Makes } from "@/lib/useMaker";
 import { keepInStep } from "@/lib/rebase";
 import { ClampText } from "@/components/common/ClampText";
 import { MiddlePath } from "@/components/common/MiddlePath";
@@ -26,7 +26,7 @@ export function SkillsTab() {
   const refreshSkills = useApp((s) => s.refreshSkills);
   const fileRef = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState<Skill | null>(null);
-  const [creating, setCreating] = useKept<SkillSeed | null>("skill.new", null);
+  const [creating, setCreating] = useKept<(SkillSeed & { makes?: Makes }) | null>("skill.new", null);
 
   useEffect(() => { refreshSkills().catch(reportError("Couldn't load skills")); }, [refreshSkills]);
 
@@ -64,7 +64,8 @@ export function SkillsTab() {
       <SkillEditor
         skill={editing && (skills.find((s) => s.id === editing.id) ?? editing)}
         seed={creating}
-        onTyped={setCreating}
+        onTyped={(typed) => setCreating((c) => ({ ...c, ...typed }))}
+        makes={[creating?.makes, (makes) => setCreating((c) => c && { ...c, makes })]}
         onDone={async () => { setEditing(null); setCreating(null); await refreshSkills(); }}
         onCancel={() => { setEditing(null); setCreating(null); }}
       />
@@ -388,12 +389,14 @@ function SkillEditor({
   skill,
   seed,
   onTyped,
+  makes,
   onDone,
   onCancel,
 }: {
   skill: Skill | null;
   seed: SkillSeed | null;
   onTyped: (seed: SkillSeed) => void;
+  makes: [Makes | undefined, (m: Makes) => void];
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -418,7 +421,8 @@ function SkillEditor({
     setEnabled(now.enabled);
   }, [skill?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const make = useMaker(form, (f, id) => api.upsertSkill({ ...f, id }));
+  const skills = useApp((s) => s.skills);
+  const make = useMaker(skill ? null : form, (f, id) => api.upsertSkill({ ...f, id }), makes, skills, onDone);
   async function onCreate() {
     if (!name.trim()) return;
     setSaving(true);

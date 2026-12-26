@@ -430,6 +430,9 @@ fn made_once<S: Clone + Send + Sync + 'static>(route: axum::routing::MethodRoute
     route.route_layer(middleware::from_fn(once))
 }
 
+/// Shorter in tests, so they can wait out how long an answer is kept.
+const SECOND: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 4 } else { 1000 });
+
 /// A change whose answer was lost is not made twice. A browser sends a request again by itself when a kept connection drops
 /// before the answer, and the page does once more: the second gets the first one's answer. An answer is kept two minutes, by who
 /// asked, and a small one longer: on a link gone silent a page hears of it only after minutes, and then the person presses again.
@@ -475,7 +478,7 @@ async fn once(req: axum::extract::Request, next: Next) -> Response {
         drop(answer);
         tokio::spawn(async move {
             if let Some(secs) = kept_for {
-                tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
+                tokio::time::sleep(SECOND * secs).await;
             }
             // Two hold what nobody else waits for: the list and this. One who waits makes the change, and comes by here after.
             KEPT.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, a)| !Arc::ptr_eq(a, &kept) || (kept_for.is_none() && Arc::strong_count(a) > 2));
@@ -2401,6 +2404,37 @@ mod open_route_tests {
             assert_eq!((a.status(), &a.headers()["content-type"]), (b.status(), &b.headers()["content-type"]));
         }
         assert_eq!(MADE.load(SeqCst), 2, "one copy, one turn");
+    }
+
+    /// Fifteen minutes for a small answer, two for a large one or one with nothing in it; after that the same key makes another.
+    #[tokio::test]
+    async fn an_answer_is_kept_for_as_long_as_someone_may_press_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let make = |n: usize| move || async move { MADE.fetch_add(1, SeqCst); "x".repeat(n) };
+        let app = Router::new()
+            .route("/small", post(make(16 * 1024)))
+            .route("/large", post(make(16 * 1024 + 1)))
+            .route("/empty", post(make(0)))
+            .layer(middleware::from_fn(once));
+        let begun = tokio::time::Instant::now();
+        let made = |after: u32| {
+            let app = app.clone();
+            async move {
+                tokio::time::sleep_until(begun + SECOND * after).await;
+                let mut new = vec![];
+                for path in ["/small", "/large", "/empty"] {
+                    let had = MADE.load(SeqCst);
+                    app.clone().oneshot(Request::post(path).header(ONCE_KEY, "held").body(Body::empty()).unwrap()).await.unwrap();
+                    if MADE.load(SeqCst) > had { new.push(path); }
+                }
+                new
+            }
+        };
+        assert_eq!(made(0).await, ["/small", "/large", "/empty"]);
+        assert!(made(1).await.is_empty(), "all three are kept at first");
+        assert_eq!(made(5 * 60).await, ["/large", "/empty"], "past two minutes");
+        assert_eq!(made(17 * 60).await, ["/small", "/large", "/empty"], "past fifteen");
     }
 
     #[tokio::test]

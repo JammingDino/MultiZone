@@ -1449,7 +1449,7 @@ pub async fn create_file(
         None => content.into(),
     };
     if let Some(before) = current.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
-        if let Some(why) = syntax_regression(&p, before, content) {
+        if let Some(why) = syntax_regression(&p, before.trim_start_matches('\u{feff}'), content.trim_start_matches('\u{feff}')) {
             return Ok(syntax_refusal(&p, &why));
         }
     }
@@ -1471,7 +1471,7 @@ pub async fn create_file(
             // An overwrite is drawn as the change it made, not as a new file.
             // Text only: a binary file's bytes are no diff a model can read.
             if let Some(before) = current.as_deref().filter(|b| std::str::from_utf8(b).is_ok()) {
-                out["diff"] = json!(crate::diffs::unified(&text_of(before), content));
+                out["diff"] = json!(crate::diffs::unified(&text_of(before), &text_of(content.as_bytes())));
             }
             Ok(out.to_string())
         }
@@ -2257,9 +2257,11 @@ fn is_crlf(s: &str) -> bool {
 }
 
 /// `content` with the line ends of the file it replaces, when all of that file's are CRLF: a model writes `\n`, and every line would
-/// show as changed. As `edit` does, and as other agents' own write does.
+/// show as changed. As `edit` does, and as other agents' own write does. And with that file's byte order mark, which a model never
+/// sees: without it Excel misreads a CSV's accents, and Windows PowerShell a script's.
 pub(crate) fn in_its_lines<'a>(before: &str, content: &'a str) -> std::borrow::Cow<'a, str> {
-    if is_crlf(before) { content.replace("\r\n", "\n").replace('\n', "\r\n").into() } else { content.into() }
+    let out: std::borrow::Cow<str> = if is_crlf(before) { content.replace("\r\n", "\n").replace('\n', "\r\n").into() } else { content.into() };
+    if before.starts_with('\u{feff}') && !out.starts_with('\u{feff}') { format!("\u{feff}{out}").into() } else { out }
 }
 
 /// 1-based line of a byte offset.
@@ -3825,11 +3827,15 @@ mod tests {
     #[tokio::test]
     async fn a_write_over_a_crlf_file_keeps_its_line_ends() {
         let sb = Sandbox::new("write_crlf");
-        for (before, content, after) in [("a\r\nb\r\n", "a\nc\n", "a\r\nc\r\n"), ("a\r\nb\r\n", "a\r\nc\n", "a\r\nc\r\n"), ("a\r\nb\n", "a\nc\n", "a\nc\n"), ("a\nb\n", "a\r\nc\r\n", "a\r\nc\r\n")] {
+        for (before, content, after) in [("a\r\nb\r\n", "a\nc\n", "a\r\nc\r\n"), ("a\r\nb\r\n", "a\r\nc\n", "a\r\nc\r\n"), ("a\r\nb\n", "a\nc\n", "a\nc\n"), ("a\nb\n", "a\r\nc\r\n", "a\r\nc\r\n"),
+            // The mark some Windows programs put first stays, once; a file without one is given none, unless the new text has it.
+            ("\u{feff}a\r\nb\r\n", "a\nc\n", "\u{feff}a\r\nc\r\n"), ("\u{feff}a\n", "\u{feff}c\n", "\u{feff}c\n"), ("a\n", "\u{feff}c\n", "\u{feff}c\n")] {
             sb.write("w.txt", before);
             note_seen(CHAT, &sb.root.join("w.txt"));
             let out = create_file(&json!({ "path": "w.txt", "content": content }), &sb.zone_config(), sb.dir(), CHAT).await.unwrap();
             assert_eq!(std::fs::read_to_string(sb.root.join("w.txt")).unwrap(), after, "{out}");
+            let diff = serde_json::from_str::<Value>(&out).unwrap()["diff"].as_str().unwrap().to_string();
+            assert!(!diff.contains('\u{feff}'), "the mark is no change of the text: {diff}");
         }
     }
 

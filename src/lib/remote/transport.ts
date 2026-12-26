@@ -243,10 +243,14 @@ if (localBrowser || browserRemote) {
   };
 }
 
+/** What the computer at this address says of itself, before any pairing. */
+export async function aboutComputer(baseUrl: string): Promise<{ version?: string; machine?: string; clientAddress?: string | null }> {
+  return ((await heard(`${baseUrl}/api/health`)).body ?? {}) as { version?: string; machine?: string; clientAddress?: string | null };
+}
+
 async function appVersion(): Promise<string> {
   if (localReady) await localReady;
-  const { body } = await heard(`${session?.baseUrl ?? location.origin}/api/health`);
-  return (body as { version?: string } | undefined)?.version ?? "";
+  return (await aboutComputer(session?.baseUrl ?? location.origin)).version ?? "";
 }
 
 setWordsOwner(() => (localBrowser ? undefined : session?.deviceId));
@@ -568,7 +572,7 @@ function tellOthers(command: string) {
 }
 
 /** What makes, adds or starts something each time it is asked for; so does saving an item that has no id yet. */
-const MAKES = /^(create_|copy_|branch_chat$|import_(chat|dpo)|add_(flowchart|notebook_entry|pdf_pages|project_)|schedule_reminder$|start_research$|fire_trigger$|run_(scheduled_now|reminder_automation)$)/;
+const MAKES = /^(create_|copy_|branch_chat$|import_(chat|dpo)|install_connector$|add_(flowchart|notebook_entry|pdf_pages|project_)|schedule_reminder$|start_research$|fire_trigger$|run_(scheduled_now|reminder_automation)$)/;
 const makes = (command: string, args: Record<string, any>) => MAKES.test(command) || (command.startsWith("upsert_") && !Object.values(args).some((v) => v?.id));
 /** Changes the page makes without anyone asking for one, or that make nothing. */
 const QUIET = /^(patch|set)_|cursor|presence|activity/;

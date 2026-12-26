@@ -64,8 +64,8 @@ export function AutomationsTab() {
   const [waiting, setWaiting] = useState<TriggerRun[]>([]);
   const [running, setRunning] = useState<Set<string>>(new Set());
   const { draft, changed, open: setDraft, edit, look, gone, save: send } = useEditForm<TriggerInput>("automation");
-  const stored = (l: Trigger[]) => { const t = l.find((x) => x.id === draft?.id); return t && asInput(t); };
-  const now = async () => stored(await api.listTriggers(true));
+  const stored = (l: Trigger[], id: string) => { const t = l.find((x) => x.id === id); return t && asInput(t); };
+  const now = async (id: string) => stored(await api.listTriggers(true), id);
   useEffect(() => { look(now).catch(() => {}); }, [triggers]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (startWith) setDraft(blank(startWith)); startWith = null; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [askDelete, setAskDelete] = useState<Trigger | null>(null);

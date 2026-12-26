@@ -17,6 +17,7 @@ import { reportError } from "@/lib/reportError";
 import { useNewDraft } from "@/lib/kept";
 import { goneIsDone } from "@/lib/goneIsDone";
 import { keepInStep, keepKeys } from "@/lib/rebase";
+import { keyOf } from "@/lib/boardLive";
 import { ProblemNote } from "../ProblemNote";
 import { withScheme } from "@/lib/connect";
 import { PRIMARY_ACTION } from "@/lib/chrome";
@@ -217,11 +218,15 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
 }) {
   const refreshProviders = useApp((s) => s.refreshProviders);
   const [id, setId] = useState<string | null>(value.id ?? null);
-  const [start, keepNew] = useNewDraft("provider", value);
+  const providers = useApp((s) => s.providers);
+  const [words, keepNew] = useNewDraft<Partial<Provider> & { makes?: string }>("provider", value);
+  // Its last press did add it, though no answer came: with nothing typed since, the form starts afresh.
+  const [start] = useState(() => (providers.some((p) => p.id === words.makes && keyOf(asSent(p)) === keyOf(asSent({ ...p, ...words }))) ? value : words));
+  const newId = useRef((start as typeof words).makes ?? crypto.randomUUID());
   const [name, setName] = useState(start.name ?? "");
   const [baseUrl, setBaseUrl] = useState(start.baseUrl ?? "");
   const [apiKey, setApiKey] = useState(start.apiKey ?? "");
-  useEffect(() => { if (onConnected) keepNew(id ? null : { name, baseUrl, apiKey }); }, [id, name, baseUrl, apiKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (onConnected) keepNew(id ? null : { name, baseUrl, apiKey, makes: newId.current }); }, [id, name, baseUrl, apiKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [defaultModel, setDefaultModel] = useState(value.defaultModel ?? "");
   const [maxParallel, setMaxParallel] = useState(value.maxParallel == null ? "" : String(value.maxParallel));
   const [models, setModels] = useState<string[]>([]);
@@ -268,7 +273,6 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
   // starting from the id the last one came back with, so the first write creates
   // the provider and a Test pressed mid-debounce can't create a second one.
   const saves = useRef<Promise<string | null>>(Promise.resolve(value.id ?? null));
-  const newId = useRef(crypto.randomUUID());
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const latest = useRef(form);
   latest.current = form;

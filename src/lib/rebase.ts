@@ -157,6 +157,15 @@ export function meetStored<T>(form: EditForm<T>, now: T | undefined): { form: Ed
   return { form: { draft, was: now, changed: true }, news: true };
 }
 
+/**
+ * A new item's form whose create no answer came to, when `now` is what is stored under its id: with nothing typed since there is
+ * nothing left to do (null), else it goes on as that item's form.
+ */
+export function madeAfterAll<T extends { id?: string }>(form: EditForm<T>, now: T): EditForm<T> | null {
+  const sent = form.tried!.at(-1)!;
+  return keyOf(sent) === keyOf(form.draft) ? null : { draft: rebase({ ...sent, id: now.id }, { ...form.draft, id: now.id }, now), was: now };
+}
+
 /** A new item's form that did make `id` after all, which is now opened from the list: saved again, it makes another. */
 const another = <T>(f: EditForm<T>, id?: string): EditForm<T> => (id && f.makes === id ? { ...f, makes: crypto.randomUUID() } : f);
 
@@ -178,9 +187,9 @@ export function openEdit<T extends { id?: string }>(form: EditForm<T> | null, as
 /**
  * Makes a new item from a form that can still be typed in: words typed while it was being made go to it too. Tried again
  * after those words were refused, or after an answer that was lost, it writes to the one already made, not to a second.
+ * `id`: what an earlier try went out under.
  */
-export function maker<F, T extends { id: string }>() {
-  let id: string | undefined;
+export function maker<F, T extends { id: string }>(id?: string) {
   return async (form: () => F, write: (form: F, id: string) => Promise<T>): Promise<T> => {
     for (;;) {
       const sent = form(), now = await write(sent, (id ??= crypto.randomUUID()));

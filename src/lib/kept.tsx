@@ -47,7 +47,7 @@ export function useKept<T>(slot: string, initial: T | (() => T)): [T, (next: T |
  * What a new thing's form starts from: what was typed when one was last begun the same way (Settings was closed on it),
  * else `begun`. The second is told each change, and null once it is made or cancelled. In memory only: it may hold a key.
  */
-export function useNewDraft<T>(slot: string, begun: T): [T, (now: T | null) => void] {
+export function useNewDraft<T>(slot: string, begun: T): [T, (now: T | null | ((was: T | null) => T | null)) => void] {
   const [key] = useState(() => `${slot}:${contentKey(JSON.stringify(begun))}`);
   const [kept, keep] = useKept<T | null>(key, null);
   const [start] = useState(kept ?? begun);

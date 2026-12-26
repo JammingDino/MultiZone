@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { useKept } from "./kept";
-import { meetStored, openEdit, toSave, type EditForm } from "./rebase";
+import { madeAfterAll, meetStored, openEdit, toSave, type EditForm } from "./rebase";
 
 /**
  * A form with a Save button, kept while Settings is closed. What it was opened on is kept with it: the stored item can
@@ -40,10 +40,16 @@ export function useEditForm<T extends { id?: string }>(slot: string) {
       try { await write(toSave(sent)); }
       catch (e) { setForm((o) => (o && o.draft.id === sent.draft.id && o.makes === sent.makes ? { ...o, tried: [...(o.tried ?? []), sent.draft] } : o)); throw e; }
     },
-    /** Reads the item afresh (`read`: undefined when there is none). True to hold a save back: the form has news to show. */
-    look: async (read: () => Promise<T | undefined>): Promise<boolean> => {
+    /**
+     * Reads the item afresh (`read`: undefined when there is none). True to hold a save back: the form has news to show, or it
+     * was a new one's whose create did land, though no answer came.
+     */
+    look: async (read: (id: string) => Promise<T | undefined>): Promise<boolean> => {
       const id = form?.draft.id;
-      return !!id && meet(id, await read());
+      if (id) return meet(id, await read(id));
+      const makes = form?.tried && form.makes, now = makes ? await read(makes) : undefined;
+      if (now) setForm((o) => (o?.tried && o.makes === makes ? madeAfterAll(o, now) : o));
+      return !!now;
     },
   };
 }

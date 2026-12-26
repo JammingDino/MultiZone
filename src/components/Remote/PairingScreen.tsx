@@ -36,6 +36,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  aboutComputer,
   browserRemoteOrigin,
   forgetConnection,
   listConnections,
@@ -265,9 +266,8 @@ function PairBrowser({ baseUrl, onPaired }: { baseUrl: string; onPaired: () => v
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    void fetch(`${baseUrl}/api/health`)
-      .then((r) => r.json())
-      .then((h: { machine?: string; clientAddress?: string | null }) => {
+    void aboutComputer(baseUrl)
+      .then((h) => {
         if (h.machine) setMachine(h.machine);
         // Only while the name is still the guess, never over what was typed.
         setName((n) => (n === browserDeviceName(ua) ? browserDeviceName(ua, h.clientAddress) : n));

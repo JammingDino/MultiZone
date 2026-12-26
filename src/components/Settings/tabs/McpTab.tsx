@@ -1,6 +1,6 @@
 import { useNewDraft } from "@/lib/kept";
 import { keepInStep, keepKeys } from "@/lib/rebase";
-import { useMaker } from "@/lib/useMaker";
+import { useMaker, type Makes } from "@/lib/useMaker";
 import { useEffect, useRef, useState } from "react";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
@@ -526,6 +526,11 @@ function McpToolList({
   );
 }
 
+/** What each check of `diagnose.rs` is called on the page. */
+const CHECK_NAMES: Record<string, string> = {
+  enabled: "Switched on", computer: "Needs a computer", command: "Command", program: "Program", url: "Address", transport: "Where it runs", credentials: "Keys", handshake: "Connection",
+};
+
 /**
  * The report a failed connection should have given in the first place: the
  * checks in the order they can fail, the first false one, and the thing to do
@@ -550,7 +555,7 @@ function DiagnosisPanel({ diagnosis, onDismiss }: { diagnosis: McpDiagnosis; onD
           <li key={c.name} className="flex items-start gap-1.5">
             <span className={c.ok ? "text-green-500" : "text-red-500"}>{c.ok ? "✓" : "✕"}</span>
             <span className="min-w-0">
-              <span className="font-mono text-2xs text-[var(--color-text-muted)]">{c.name}</span>{" "}
+              <span className="text-2xs text-[var(--color-text-muted)]">{CHECK_NAMES[c.name] ?? c.name}:</span>{" "}
               <span className="whitespace-pre-wrap break-words">{c.detail}</span>
             </span>
           </li>
@@ -1030,7 +1035,8 @@ export function McpServerEditor({
   onDone: (serverId?: string) => void;
   onCancel: () => void;
 }) {
-  const [start, keepNew] = useNewDraft(server ? `mcp.${server.id}` : "mcp", toForm(server, initial));
+  const [start, keepNew] = useNewDraft<ReturnType<typeof toForm> & { makes?: Makes }>(server ? `mcp.${server.id}` : "mcp", toForm(server, initial));
+  const [makes, setMakes] = useState(start.makes);
   const [name, setName] = useState(start.name);
   const [transport, setTransport] = useState(start.transport);
   const [command, setCommand] = useState(start.command);
@@ -1041,6 +1047,7 @@ export function McpServerEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const refreshMcpServers = useApp((s) => s.refreshMcpServers);
+  const servers = useApp((s) => s.mcpServers);
 
   /** What's wrong with the form as it stands, or null when it can be written. */
   function invalid(): string | null {
@@ -1057,7 +1064,7 @@ export function McpServerEditor({
   }
 
   const form = () => ({ name, transport, command, url, env, headers, enabled });
-  useEffect(() => { if (!server) keepNew(form()); }, [name, transport, command, url, env, headers, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!server) keepNew({ ...form(), makes }); }, [name, transport, command, url, env, headers, enabled, makes]); // eslint-disable-line react-hooks/exhaustive-deps
   function payload({ name, transport, command, url, env, headers, enabled } = form()) {
     return {
       id: server?.id,
@@ -1082,16 +1089,17 @@ export function McpServerEditor({
     setEnv(now.env); setHeaders(now.headers); setEnabled(now.enabled);
   }, [server?.id, server?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const make = useMaker(form, (f, id) => api.upsertMcpServer({ ...payload(f), id }));
+  const made = ({ id }: { id: string }) => { keepNew(null); onDone(id); };
+  // Told to the kept words too: the form may be closed by the time no answer comes.
+  const failed = (m: Makes) => { setMakes(m); keepNew((d) => d && { ...d, makes: m }); };
+  const make = useMaker<ReturnType<typeof form>, { id: string }>(server ? null : form, (f, id) => api.upsertMcpServer({ ...payload(f), id }), [makes, failed], servers, made);
   async function onCreate() {
     const problem = invalid();
     if (problem) { setError(problem); return; }
     setSaving(true);
     setError("");
     try {
-      const { id } = await make();
-      keepNew(null);
-      onDone(id);
+      made(await make());
     } catch (e) {
       setError(String(e));
     } finally {

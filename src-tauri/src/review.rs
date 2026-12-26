@@ -150,8 +150,10 @@ async fn one_proposal(
             // the tolerant match and the re-indentation. A refusal is surfaced
             // in the tool's own words, so the user isn't asked to approve
             // something that cannot work.
-            let r = crate::tools::filesystem::resolve_edit_args(&current, args)?;
-            Ok(Proposal { path, display, before: Some(current), after: r.updated })
+            let text = current.strip_prefix('\u{feff}').unwrap_or(&current); // the tool matches without the mark and puts it back
+            let r = crate::tools::filesystem::resolve_edit_args(text, args)?;
+            let after = if text.len() < current.len() { format!("\u{feff}{}", r.updated) } else { r.updated };
+            Ok(Proposal { path, display, before: Some(current), after })
         }
     }
 }
@@ -783,6 +785,13 @@ mod tests {
         std::fs::write(&file, "name = \"old\"\r\nport = 8080\r\n").unwrap();
         let d = preview(&db, "c", "write", &args.to_string(), &anywhere(), None).await.unwrap().unwrap();
         assert_eq!((d.added, d.removed), (1, 1), "a file with Windows line ends keeps them");
+        std::fs::write(&file, "\u{feff}name = \"old\"\nport = 8080\n").unwrap();
+        let args = json!({ "path": file.to_string_lossy(), "content": "name = \"old\"\nport = 80\n" }).to_string();
+        let d = preview(&db, "c", "write", &args, &anywhere(), None).await.unwrap().unwrap();
+        assert_eq!((d.added, d.removed), (1, 1), "and one with a byte order mark keeps that, so its first line is no change");
+        let args = json!({ "path": file.to_string_lossy(), "old_text": "  name = \"old\"\n", "new_text": "  name = \"new\"\n" }).to_string();
+        let d = preview(&db, "c", "edit", &args, &anywhere(), None).await.unwrap().unwrap();
+        assert_eq!((d.added, d.removed, d.note), (1, 1, None), "an edit of its first line is found past the mark, as the tool finds it");
 
         // A tool with no reviewable change has no preview rather than an empty one.
         assert!(preview(&db, "c", "bash", "{}", &anywhere(), None).await.unwrap().is_none());

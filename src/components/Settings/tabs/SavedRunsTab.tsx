@@ -30,8 +30,8 @@ export function SavedRunsTab() {
   const zones = useApp((s) => s.zones);
   const [ask, dialog] = useConfirmDelete();
   const { draft, changed, open: setDraft, edit: change, look, gone, save: send } = useEditForm<RunInput>("savedRun");
-  const stored = (l: SavedRun[]) => { const r = l.find((x) => x.id === draft?.id); return r && asInput(r); };
-  const now = async () => stored(await api.listSavedRuns());
+  const stored = (l: SavedRun[], id: string) => { const r = l.find((x) => x.id === id); return r && asInput(r); };
+  const now = async (id: string) => stored(await api.listSavedRuns(), id);
   useEffect(() => { look(now).catch(() => {}); }, [runs]); // eslint-disable-line react-hooks/exhaustive-deps
   const [note, setNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useEditForm } from "@/lib/useEditForm";
+import { useMaker, type Makes } from "@/lib/useMaker";
 import { useKept } from "@/lib/kept";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Brain, ChevronDown, ChevronRight, FolderPlus, Pin, Plus, PinOff, Trash2 } from "lucide-react";
@@ -31,12 +32,13 @@ export function MemoryTab() {
   const projects = useApp((s) => s.projects);
   const chats = useApp((s) => s.chats);
   const { draft, changed, open: setForm, edit, look, gone, save: send } = useEditForm<ReturnType<typeof asInput>>("memory");
-  const stored = (l: Memory[]) => { const m = l.find((x) => x.id === draft?.id); return m && asInput(m); };
-  const now = async () => stored(await api.listMemories());
+  const stored = (l: Memory[], id: string) => { const m = l.find((x) => x.id === id); return m && asInput(m); };
+  const now = async (id: string) => stored(await api.listMemories(), id);
   useEffect(() => { look(now).catch(() => {}); }, [memories]); // eslint-disable-line react-hooks/exhaustive-deps
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useKept<string | null>("memory.new", null);
+  const [makes, keepMakes] = useKept<Makes | null>("memory.new.makes", null);
   // Search runs server-side, with the same word matching recall uses, so what
   // it finds is what a message about those words would bring in.
   const [found, setFound] = useState<Memory[] | null>(null);
@@ -95,12 +97,17 @@ export function MemoryTab() {
 
   /** A memory typed in here: for every chat until it is moved. */
   const [one] = useState(oneAtATime);
-  async function add() {
-    if (!adding?.trim()) return;
-    await api.upsertMemory({ scope: "global", scopeId: null, content: adding.trim(), source: "user" });
+  const added = async () => {
     setAdding(null);
+    keepMakes(null);
     setQuery("");
     await refreshMemories();
+  };
+  const make = useMaker(adding === null ? null : () => adding.trim(), (content, id) => api.upsertMemory({ id, scope: "global", scopeId: null, content, source: "user" }), [makes, keepMakes], memories, () => void added().catch(() => {}));
+  async function add() {
+    if (!adding?.trim()) return;
+    await make();
+    await added();
   }
 
   async function togglePin(m: Memory) {
@@ -356,7 +363,7 @@ export function MemoryTab() {
             <div className="flex items-center justify-end gap-1">
               <span className="mr-auto text-2xs text-[var(--color-text-muted)]">Every chat sees it, until you move it.</span>
               <button onClick={() => one(add).catch(reportError("Couldn't save the memory"))} disabled={!adding.trim()} className={`${textBtn} coarse:min-h-11 text-[var(--color-accent)] disabled:opacity-50`}>Save</button>
-              <button onClick={() => setAdding(null)} className={`${textBtn} coarse:min-h-11 text-[var(--color-text-muted)]`}>Cancel</button>
+              <button onClick={() => { setAdding(null); keepMakes(null); }} className={`${textBtn} coarse:min-h-11 text-[var(--color-text-muted)]`}>Cancel</button>
             </div>
           </div>
         )}

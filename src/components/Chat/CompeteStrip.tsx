@@ -59,7 +59,7 @@ function Tests({ c }: { c: CompeteCandidate }) {
   if (r > 0) {
     return (
       <span className="text-[var(--color-danger-ink)]" title={`Newly failing: ${c.tests.regressions.join(", ")}`}>
-        {r} {r === 1 ? "regression" : "regressions"}
+        {r} {r === 1 ? "test" : "tests"} broken
       </span>
     );
   }
@@ -140,8 +140,8 @@ function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate
       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-4 text-2xs">
         <Tests c={c} />
         {c.tests && (
-          <span className="text-[var(--color-text-muted)]" title="Whether it passes its own test for the bug, and the other candidates' tests">
-            repro {c.ownRepro ? "✓" : "✗"} · others {c.crossPassed}
+          <span className="text-[var(--color-text-muted)]" title="Each candidate writes a test that shows the bug. Whether this one passes its own, and how many of the others' it passes">
+            own test {c.ownRepro ? "passes" : "fails"} · passes {c.crossPassed} of the others’
           </span>
         )}
         <span className="tabular-nums" title={c.diffStat.files.join("\n")}>
