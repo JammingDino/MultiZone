@@ -8,7 +8,7 @@ import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { GUEST_ICONS } from "@/lib/guestIcons";
 import { emptyAsk, onStream, refused, reread, sent, type HostAsk, HOST_LIMIT } from "@/lib/hostAsk";
 import { plainError } from "@/lib/errors";
-import { imeEnter } from "@/lib/keyboard";
+import { imeEnter, sendsMessage } from "@/lib/keyboard";
 import { paintTheme } from "@/lib/themeDom";
 import type { SharePerson } from "@/lib/types";
 import type { ThemePrefs } from "@/store/app";
@@ -365,10 +365,10 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
         {ended && <button type="button" onClick={onOut} className="mb-2 text-sm underline underline-offset-2">I have a new code</button>}
         {(ended ? text.trim() : me.canEdit) && (
           <form id="say" onSubmit={send} className="mz-composer flex items-end gap-2 border p-1.5">
-            <textarea id="text" ref={box} rows={1} value={text} readOnly={ended} placeholder="Message everyone and the agent" aria-label="Message" enterKeyHint="send"
+            <textarea id="text" ref={box} rows={1} value={text} readOnly={ended} placeholder="Message everyone and the agent" aria-label="Message"
               className="max-h-[38vh] min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-base leading-6 outline-none"
               onChange={(e) => { setText(e.target.value); if (e.target.value.trim()) typing(true); }} onBlur={() => typing(false)}
-              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !imeEnter(e.nativeEvent)) { e.preventDefault(); void send(); } }} />
+              onKeyDown={(e) => { if (sendsMessage(e, "enter") && !imeEnter(e.nativeEvent)) { e.preventDefault(); void send(); } }} />
             <button id="sendBtn" type="submit" aria-label="Send" title={ask.busy ? "The agent is answering" : "Send"} disabled={ended || ask.busy || !text.trim()} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${PRIMARY_ACTION}`}><ArrowUp size={18} /></button>
           </form>
         )}

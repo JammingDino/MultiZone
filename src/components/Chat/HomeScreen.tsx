@@ -3,6 +3,7 @@ import { liveProjects } from "@/lib/archive";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool } from "lucide-react";
 import { useApp } from "@/store/app";
+import { sendsMessage } from "@/lib/keyboard";
 import { reportError } from "@/lib/reportError";
 import { watchDraft } from "@/lib/drafts";
 import * as api from "@/lib/tauri";
@@ -740,11 +741,7 @@ export function HomeScreen() {
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     // The slash menu took this key (a pick), so it is not a send.
     if (e.defaultPrevented) return;
-    const trigger =
-      sendKey === "ctrl_enter"
-        ? e.key === "Enter" && (e.ctrlKey || e.metaKey)
-        : e.key === "Enter" && !e.shiftKey;
-    if (trigger) {
+    if (sendsMessage(e, sendKey)) {
       e.preventDefault();
       if (startKind === "goal") planRef.current();
       else if (startKind === "board" || startKind === "meeting") void make();

@@ -116,7 +116,7 @@ export function ChatTab() {
           value={appSettings.sendKey}
           onChange={(sendKey) => setAppSettings({ sendKey })}
           options={[
-            ["enter", "Enter", ""],
+            ["enter", "Enter", "On a phone's keyboard it starts a new line; the button sends"],
             ["ctrl_enter", "Ctrl+Enter", "⌘+Enter on Mac"],
           ]}
         />

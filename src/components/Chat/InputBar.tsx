@@ -8,6 +8,7 @@ import * as api from "@/lib/tauri";
 import { draftOf, holdDraft, keepDraft, returnDraft, watchDraft } from "@/lib/drafts";
 import { keepable } from "@/lib/chatLock";
 import { useApp } from "@/store/app";
+import { sendsMessage } from "@/lib/keyboard";
 import { byId } from "@/lib/byId";
 import { classifyUnreachable } from "@/lib/unreachable";
 import { reportError } from "@/lib/reportError";
@@ -820,10 +821,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
             onKeyDown={(e) => {
               // The slash menu took this key (a pick), so it is not a send.
               if (e.defaultPrevented) return;
-              const trigger = sendKey === "ctrl_enter"
-                ? e.key === "Enter" && (e.ctrlKey || e.metaKey)
-                : e.key === "Enter" && !e.shiftKey;
-              if (trigger) {
+              if (sendsMessage(e, sendKey)) {
                 e.preventDefault();
                 if (isStreaming) onQueue();
                 else onSend();

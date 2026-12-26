@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceleratorOf, rovingIndex, rovingTab, shortcutFires, typeaheadIndex, imeEnter, isModEnter } from "../src/lib/keyboard.ts";
+import { acceleratorOf, rovingIndex, rovingTab, shortcutFires, typeaheadIndex, imeEnter, isModEnter, sendsMessage } from "../src/lib/keyboard.ts";
 
 const none = { settings: false, zones: false, projects: false, palette: false, help: false };
 
@@ -104,4 +104,14 @@ test("a dismissed stop notice is remembered past a reload, in the synced ui row"
   assert.match(src("lib/uiState.ts"), /"putAwayNotes"/);
   assert.match(src("store/app.ts"), /!putAwayNotes\(\)\.includes\(noteKey\)/);
   assert.match(src("store/app.ts"), /setUi\("putAwayNotes"/);
+});
+
+test("Enter sends at a computer and makes a line on an on-screen keyboard; the Ctrl+Enter setting holds on both", () => {
+  const key = (o = {}) => ({ key: "Enter", shiftKey: false, ctrlKey: false, metaKey: false, ...o });
+  for (const [o, sendKey, onScreen, sends] of [
+    [{}, "enter", false, true], [{ shiftKey: true }, "enter", false, false], [{ ctrlKey: true }, "enter", false, true],
+    [{}, "enter", true, false], [{ ctrlKey: true }, "enter", true, true],
+    [{}, "ctrl_enter", false, false], [{ metaKey: true }, "ctrl_enter", false, true], [{}, "ctrl_enter", true, false], [{ ctrlKey: true }, "ctrl_enter", true, true],
+    [{ key: "a", ctrlKey: true }, "enter", true, false],
+  ]) assert.equal(sendsMessage(key(o), sendKey, onScreen), sends, JSON.stringify([o, sendKey, onScreen]));
 });

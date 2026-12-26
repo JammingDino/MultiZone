@@ -375,6 +375,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "",
     "keywords": [
       "Enter",
+      "On a phone's keyboard it starts a new line; the button sends",
       "Ctrl+Enter",
       "⌘+Enter on Mac"
     ]

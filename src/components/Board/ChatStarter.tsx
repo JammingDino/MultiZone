@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/store/app";
+import { onScreenKeyboard, sendsMessage } from "@/lib/keyboard";
 
 const ZONE_KEY = "multizone.grid.zone";
 
@@ -31,8 +32,7 @@ export function ChatStarter({ x, y, narrow, with: given, onStart, onClose }: { x
         e.stopPropagation(); // the board's one-letter tools stay out of the box
         if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
         if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-        const mod = e.ctrlKey || e.metaKey;
-        if (ctrlSends ? mod : !e.shiftKey) { e.preventDefault(); go(ctrlSends ? e.shiftKey : mod); }
+        if (sendsMessage(e, sendKey)) { e.preventDefault(); go(ctrlSends || onScreenKeyboard() ? e.shiftKey : e.ctrlKey || e.metaKey); }
       }}>
       <select aria-label="Zone" value={zone} onChange={(e) => setZone(e.target.value)} className="mz-gc-start-zone">
         {quick && <option value="">Quick chat</option>}

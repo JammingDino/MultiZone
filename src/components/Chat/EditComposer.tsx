@@ -33,7 +33,7 @@ import { useDictation, MicButton, DictationMeter } from "@/components/Chat/useDi
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
 import { dropStaged, edits, pastedPictures } from "@/lib/stagedFiles";
-import { backToComposer, focusBack } from "@/lib/keyboard";
+import { backToComposer, focusBack, sendsMessage } from "@/lib/keyboard";
 
 export function EditComposer({
   box,
@@ -180,8 +180,7 @@ export function EditComposer({
             onKeyDown={(e) => {
               // Ctrl/Cmd+Enter always saves. Plain Enter does too when that is
               // the user's send key, so editing commits the way sending does.
-              const plainEnter = sendKey !== "ctrl_enter" && e.key === "Enter" && !e.shiftKey;
-              if ((e.key === "Enter" && (e.ctrlKey || e.metaKey)) || plainEnter) {
+              if ((e.key === "Enter" && (e.ctrlKey || e.metaKey)) || sendsMessage(e, sendKey)) {
                 e.preventDefault();
                 commit();
               } else if (e.key === "Escape") {
