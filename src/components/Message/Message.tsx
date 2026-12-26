@@ -845,7 +845,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
           </div>
         </div>
         <div
-          className="flex-1 min-w-0 overflow-hidden border-l-2 pl-3"
+          className="flex-1 min-w-0 overflow-clip border-l-2 pl-3"
           style={{
             borderColor: zoneColor
               ? `${zoneColor}55`
@@ -1051,7 +1051,7 @@ function ParticipantCard({
             popup (rendered below) is free of the clip and won't be cut off. */}
         <div className="flex-1 min-w-0">
           <div
-            className="overflow-hidden border-l-2 pl-3"
+            className="overflow-clip border-l-2 pl-3"
             style={{
               borderColor: color
                 ? `${color}55`
