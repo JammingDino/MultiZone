@@ -1380,6 +1380,7 @@ html.shadows .mz-titlebar[data-overlay] {
   border-radius: 0.5rem;
   background: var(--color-panel);
 }
+@media (pointer: coarse) { .mz-chrome-cluster { height: 2.5rem; } }
 html.shadows .mz-chrome-cluster {
   box-shadow: var(--mz-menu-shadow);
 }
