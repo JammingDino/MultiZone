@@ -78,7 +78,7 @@ mod cover {
 
     pub static UP: AtomicBool = AtomicBool::new(false);
     // AppKit's, so the main thread's.
-    thread_local!(static COVER: RefCell<Option<objc2::rc::Retained<NSTextField>>> = const { RefCell::new(None) });
+    thread_local!(static COVER: RefCell<Vec<objc2::rc::Retained<NSTextField>>> = const { RefCell::new(Vec::new()) });
 
     /// Called by `setup`, on the main thread, which then goes back to waiting: drawn here and now, or it never is.
     pub fn up(app: &AppHandle, restore: bool, bg: [u8; 3], ink: [u8; 3]) {
@@ -101,9 +101,10 @@ mod cover {
         words.sizeToFit();
         let size = words.frame().size;
         words.setFrameOrigin(NSPoint::new(((all.size.width - size.width) / 2.).round(), ((all.size.height - size.height) / 2.).round()));
-        cover.addSubview(&words);
+        // Side by side: a text field doesn't draw what is put inside it.
         content.addSubview(&cover);
-        COVER.set(Some(cover));
+        content.addSubview(&words);
+        COVER.set(vec![cover, words]);
         UP.store(true, Relaxed);
         let _ = w.show();
         ns.displayIfNeeded();
@@ -113,9 +114,7 @@ mod cover {
     pub fn down<R: Runtime>(app: &AppHandle<R>) {
         if UP.swap(false, Relaxed) {
             let _ = app.run_on_main_thread(|| {
-                if let Some(c) = COVER.take() {
-                    c.removeFromSuperview();
-                }
+                COVER.take().iter().for_each(|v| v.removeFromSuperview());
             });
         }
     }
