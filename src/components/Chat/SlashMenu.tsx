@@ -1,3 +1,4 @@
+import { fold } from "@/lib/foldText";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from "react";
 import { Terminal, FileText, Loader2, Sparkles, ClipboardList, Play } from "lucide-react";
 import { useSkillCommands } from "./PromptHighlight";
@@ -153,11 +154,11 @@ export function SlashMenu({
       ...savedRuns.map((run): Entry => ({ kind: "run", run })),
       ...(entries ?? []),
     ];
-    const q = query.toLowerCase();
+    const q = fold(query);
     if (!q) return all.slice(0, 30);
     return all
       .filter((e) => {
-        const hay = `${entryLabel(e)} ${entryDetail(e) ?? ""}`.toLowerCase();
+        const hay = fold(`${entryLabel(e)} ${entryDetail(e) ?? ""}`);
         return hay.includes(q);
       })
       .sort((a, b) => nameRank(entryLabel(a), q) - nameRank(entryLabel(b), q))

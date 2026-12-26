@@ -19,6 +19,7 @@ import type { CheckpointUsage, DbStats, LifetimeUsage, OldResults, Provider } fr
 import { formatBytes, formatCount, formatTokens } from "@/lib/format";
 import { errorText } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
+import { dayKey } from "@/lib/usagePace";
 import { oneAtATime } from "@/lib/oneAtATime";
 import { CheckLine, NumberField, PickList } from "../controls";
 import { IDLE_CHOICES, idleMinutes, useChatLocks } from "@/lib/chatLock";
@@ -626,7 +627,7 @@ function SettingsTransferSection() {
     setMsg(null);
     try {
       const bundle = await buildSettingsBundle(sel);
-      const stamp = new Date().toISOString().slice(0, 10);
+      const stamp = dayKey(Date.now());
       const saved = await saveTextFile(
         `multizone-settings-${stamp}.json`,
         serializeSettingsBundle(bundle),

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { asInput, byGoals, describe, formNeeds, groupRows, needsNewTime, newMaxPerHour, when, withLast } from "../src/lib/automationRows.ts";
+import { asInput, atTime, byGoals, describe, formNeeds, groupRows, needsNewTime, newMaxPerHour, when, withLast } from "../src/lib/automationRows.ts";
 import { mayJoinChat, switchSource } from "../src/lib/triggerSwitch.ts";
 
 const row = (id, over = {}) => ({ id, name: id, kind: "schedule", config: { repeat: "daily", timeOfDay: "09:00" }, enabled: true, nextRunAt: null, lastFiredAt: null, lastError: null, steps: [], prompt: "p", ...over });
@@ -22,9 +22,9 @@ test("a row that is switched off or has run keeps its place while the list is sh
 
 test("a row says when it runs in plain words", () => {
   const says = (config, over) => describe(row("x", { config, ...over }));
-  assert.equal(says({ repeat: "daily", timeOfDay: "21:00" }), "Every day at 21:00");
-  assert.equal(says({ repeat: "weekly", timeOfDay: "08:30", weekdays: [5, 1, 2, 3, 4] }), "Weekdays at 08:30");
-  assert.equal(says({ repeat: "weekly", timeOfDay: "18:00", weekdays: [3, 0] }), "Sun, Wed at 18:00");
+  assert.equal(says({ repeat: "daily", timeOfDay: "21:00" }), `Every day at ${atTime("21:00")}`);
+  assert.equal(says({ repeat: "weekly", timeOfDay: "08:30", weekdays: [5, 1, 2, 3, 4] }), `Weekdays at ${atTime("08:30")}`);
+  assert.equal(says({ repeat: "weekly", timeOfDay: "18:00", weekdays: [3, 0] }), `Sun, Wed at ${atTime("18:00")}`);
   assert.deepEqual([1, 45, 60, 90, 120].map((intervalMinutes) => says({ repeat: "interval", intervalMinutes })), ["Every minute", "Every 45 min", "Every hour", "Every 90 min", "Every 2 hours"]);
   assert.equal(says({ repeat: "once", runAt: 5 }), "Once");
   assert.match(says({ repeat: "once", runAt: Date.now() + 9e5 }, { enabled: false }), /^Once, to/, "switched off, it still says for when");

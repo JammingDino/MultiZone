@@ -1,5 +1,6 @@
 // A meeting notebook's card on a board (docs/NOTEBOOK.md): what of it is worked out from the recording's lines. Pure, for the
 // card (components/Board/NotebookCard.tsx), the board (chatCards.ts) and the tests.
+import { fold, foundIn, splitAtFound } from "./foldText.ts";
 import type { BoardItem, BoardNotebook, Notebook, NotebookEntry, NotebookKeep, NotebookTab } from "./types.ts";
 
 export const TABS: [NotebookTab, string][] = [["transcript", "Transcript"], ["notes", "Notes"], ["todos", "To-dos"], ["readings", "Readings"]];
@@ -64,22 +65,20 @@ export function lineAt(lines: readonly { start: number }[], ms: number): number 
   return lines.length ? Math.max(0, a - 1) : -1;
 }
 
-const looks = (q: string) => new RegExp(`(${q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")})`, "gi");
 /** The lines with `q` in them, by number; none for no words. */
 export function findLines(lines: readonly { text: string }[], q: string): number[] {
   if (!q.trim()) return [];
-  const re = looks(q);
-  return lines.flatMap((l, i) => (l.text.search(re) >= 0 ? [i] : []));
+  return lines.flatMap((l, i) => (foundIn(l.text, [q.trim()]).length ? [i] : []));
 }
 /** Where a passage found elsewhere was said: the line with the most of `words`, the first of them from `ms` on (a passage is several lines, known by its first); `ms` where none has any. */
 export function saidAt(lines: readonly { start: number; text: string }[], words: readonly string[], ms?: number): number | undefined {
-  const w = words.map((x) => x.toLowerCase()), from = lines.findIndex((l) => l.start >= (ms ?? 0));
+  const w = words.map(fold), from = lines.findIndex((l) => l.start >= (ms ?? 0));
   let at = ms, most = 0;
-  for (const l of [...lines.slice(Math.max(0, from)), ...lines.slice(0, Math.max(0, from))]) { const t = l.text.toLowerCase(), k = w.filter((x) => t.includes(x)).length; if (k > most) { at = l.start; most = k; } }
+  for (const l of [...lines.slice(Math.max(0, from)), ...lines.slice(0, Math.max(0, from))]) { const t = fold(l.text), k = w.filter((x) => t.includes(x)).length; if (k > most) { at = l.start; most = k; } }
   return at;
 }
 /** `text` cut at each `q`: every second piece is one. */
-export const splitFound = (text: string, q: string): string[] => (q.trim() ? text.split(looks(q)) : [text]);
+export const splitFound = (text: string, q: string): string[] => (q.trim() ? splitAtFound(text, [q.trim()]) : [text]);
 
 /** Photos and readings along a strip `w` px wide, those too close together as one. */
 export function pinsOf(entries: readonly NotebookEntry[], ms: number, w: number): { x: number; ids: string[]; photo: boolean }[] {

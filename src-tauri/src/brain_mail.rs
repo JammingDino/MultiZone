@@ -41,7 +41,7 @@ pub fn extract(ext_id: String, raw: &[u8]) -> Mail {
 
 /// The text the index sees for one message.
 pub fn indexed_text(subject: &str, sender: &str, recipients: &str, at: i64, body: &str, attachments: &[(String, String)]) -> String {
-    let day = chrono::DateTime::from_timestamp_millis(at).map(|d| d.format("%a %d %b %Y").to_string()).unwrap_or_default();
+    let day = chrono::DateTime::from_timestamp_millis(at).map(|d| d.with_timezone(&chrono::Local).format("%a %d %b %Y").to_string()).unwrap_or_default();
     let mut t = format!("Email from {sender} to {recipients}, {day}. Subject: {subject}\n\n{body}");
     for (name, text) in attachments {
         t.push_str(&format!("\n\nAttachment {name}:\n{text}"));

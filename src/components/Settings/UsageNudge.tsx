@@ -5,6 +5,7 @@ import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import type { ScheduledRun, UsageNudge as Nudge } from "@/lib/types";
+import { atTime } from "@/lib/automationRows";
 import { SettingSelect } from "./controls";
 
 /** The run the nudge just set up, so Automations can point at it and offer Undo. */
@@ -65,7 +66,7 @@ export function UsageNudgeCard({ nudge, onChange }: { nudge: Nudge; onChange: ()
           {nudge.templates.map((t, i) => <option key={t.name} value={i}>{t.name}</option>)}
         </SettingSelect>
         <button onClick={setUp} disabled={busy} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">
-          Set up daily at {nudge.timeOfDay}
+          Set up daily at {atTime(nudge.timeOfDay)}
         </button>
       </div>
       <div className="mt-1.5 pl-6 text-2xs text-[var(--color-text-muted)]">“{nudge.templates[pick]?.prompt}”</div>
@@ -83,7 +84,7 @@ export function PlanNudge() {
     return (
       <div className="flex items-center gap-2 rounded border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/5 px-3 py-2 text-xs">
         <MoonStar size={13} className="shrink-0 text-[var(--color-accent)]" />
-        <span className="min-w-0 flex-1">Set up “{run.name}”, daily at {run.timeOfDay}. It's highlighted below.</span>
+        <span className="min-w-0 flex-1">Set up “{run.name}”, daily at {atTime(run.timeOfDay)}. It's highlighted below.</span>
         <button
           onClick={() =>
             api.deleteScheduledRun(run.id)
