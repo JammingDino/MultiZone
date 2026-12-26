@@ -307,11 +307,14 @@ fn workdir_in(dir: &str, sub: &str) -> std::path::PathBuf {
         return s.to_path_buf();
     }
     // Joining a path with a drive would put it in the project's place.
-    let sub = match sub.as_bytes() {
-        [drive, b':', ..] if drive.is_ascii_alphabetic() => &sub[2..],
-        _ => sub,
-    };
-    d.join(sub.trim_start_matches(['/', '\\']))
+    let mut sub = sub.trim_start_matches(['/', '\\']);
+    while let [drive, b':', ..] = sub.as_bytes() {
+        if !drive.is_ascii_alphabetic() {
+            break;
+        }
+        sub = sub[2..].trim_start_matches(['/', '\\']);
+    }
+    d.join(sub)
 }
 
 fn resolve_timeout(call: Option<u64>, zone: Option<u64>, cap: u64) -> u64 {
@@ -459,6 +462,8 @@ mod tests {
         assert_eq!(workdir_in("/p/work", "/p/work/../x"), PathBuf::from("/p/work/p/work/../x"));
         assert_eq!(workdir_in("/p/work", r"C:\out"), PathBuf::from("/p/work/out"));
         assert_eq!(workdir_in("/p/work", "C:out"), PathBuf::from("/p/work/out"));
+        assert_eq!(workdir_in("/p/work", "/C:/out"), PathBuf::from("/p/work/out"));
+        assert_eq!(workdir_in("/p/work", r"C:D:\out"), PathBuf::from("/p/work/out"));
     }
 
     use super::*;
