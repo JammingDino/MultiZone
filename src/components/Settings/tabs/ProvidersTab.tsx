@@ -77,8 +77,8 @@ export function ProvidersTab() {
 
   return (
     <>
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-[14rem] flex-1">
         <h3 className="text-sm font-medium">Providers <HelpLink topic="local-models" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
       <p className="mt-0.5 text-2xs text-[var(--color-text-muted)]">The services and programs your models come from. Open one to change its key or model.</p>
         </div>
@@ -147,9 +147,9 @@ export function ProvidersTab() {
                   size={12}
                   className={`shrink-0 text-[var(--color-text-muted)] transition-transform ${open ? "rotate-90" : ""}`}
                 />
-                <span className="shrink-0 font-medium">{p.name}</span>
+                <span className="min-w-0 truncate font-medium">{p.name}</span>
                 <span className="truncate text-xs text-[var(--color-text-muted)]">{p.baseUrl}</span>
-                <span className="ml-auto shrink-0 font-mono text-2xs text-[var(--color-text-muted)]">
+                <span className="ml-auto min-w-0 max-w-[40%] shrink-0 truncate font-mono text-2xs text-[var(--color-text-muted)]">
                   {p.defaultModel || ""}
                 </span>
               </button>

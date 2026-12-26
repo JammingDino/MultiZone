@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fold } from "../src/lib/foldText.ts";
 import { nameWhole } from "../src/lib/fullNames.ts";
+import { cardsByDay } from "../src/lib/goals.ts";
+import { formatTokens } from "../src/lib/format.ts";
 
 const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
 
@@ -33,4 +35,16 @@ test("a long word wraps instead of running out of its box, and a list item sits 
   const css = read("src/styles.css");
   assert.match(css, /\nbody \{[^}]*overflow-wrap: break-word;/);
   assert.match(css, /:is\(ul, ol\):dir\(rtl\) > li \{ text-align: right; \}/);
+});
+
+test("yesterday is the day before, also on the 25-hour day the clocks go back", () => {
+  process.env.TZ = "Pacific/Auckland";
+  const card = { id: "c", createdAt: new Date(2026, 3, 4, 12).getTime() };
+  assert.equal(cardsByDay([card], new Date(2026, 3, 5, 23, 30).getTime())[0].label, "Yesterday");
+  const older = { id: "o", createdAt: new Date(2026, 8, 26, 12).getTime() }; // two days before, over the 23-hour day
+  assert.notEqual(cardsByDay([older], new Date(2026, 8, 28, 0, 30).getTime())[0].label, "Yesterday");
+});
+
+test("a count just under a million or a billion is written with its next unit", () => {
+  assert.deepEqual([999, 1000, 999_940, 999_999, 999_999_999, 1_000_000].map(formatTokens), ["999", "1k", "999.9k", "1m", "1b", "1m"]);
 });

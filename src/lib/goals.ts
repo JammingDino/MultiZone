@@ -135,7 +135,7 @@ export function templateHistory(t: GoalTemplate): string | null {
 export function cardsByDay(cards: GoalCard[], now = Date.now()): { label: string; cards: GoalCard[] }[] {
   const day = (t: number) => new Date(t).toDateString();
   const today = day(now);
-  const yesterday = day(now - 86_400_000);
+  const yesterday = day(new Date(now).setDate(new Date(now).getDate() - 1)); // by the calendar: a day may be 23 or 25 hours
   const groups: { label: string; cards: GoalCard[] }[] = [];
   for (const c of [...cards].sort((a, b) => b.createdAt - a.createdAt)) {
     const d = day(c.createdAt);
