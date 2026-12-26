@@ -14,6 +14,7 @@ import {
   Send,
   Redo2,
   Square,
+  ShieldQuestion,
 } from "lucide-react";
 import type { Step, ToolStep, ThinkingStep } from "@/lib/grouping";
 import { analyzeToolStep, setupIssueWords, runningWords } from "@/lib/stepSummary";
@@ -45,6 +46,7 @@ export function StepBlock({
   chatId,
   hideVisual = false,
   redone = false,
+  held,
 }: {
   step: Step;
   index: number;
@@ -57,12 +59,14 @@ export function StepBlock({
   hideVisual?: boolean;
   /** A refused edit a later step redid (`redoneKeys`): shown as redone, not failed. */
   redone?: boolean;
+  /** It hasn't begun: it "asks" for approval first, or comes "later" than one that does (`heldSteps`). */
+  held?: "asks" | "later";
 }) {
   if (step.kind === "thinking") {
     return <ThinkingStepView step={step} index={index} />;
   }
   return (
-    <ToolStepView step={step} index={index} chatId={chatId} hideVisual={hideVisual} redone={redone} />
+    <ToolStepView step={step} index={index} chatId={chatId} hideVisual={hideVisual} redone={redone} held={held} />
   );
 }
 
@@ -145,12 +149,14 @@ function ToolStepView({
   chatId,
   hideVisual = false,
   redone = false,
+  held,
 }: {
   step: ToolStep;
   index: number;
   chatId: string;
   hideVisual?: boolean;
   redone?: boolean;
+  held?: "asks" | "later";
 }) {
   // Auto-expand while tool args are streaming so the user can see them build up.
   // Kept by its call (lib/kept.tsx): opened, it stays open when the turn scrolls out and back.
@@ -200,7 +206,9 @@ function ToolStepView({
   const StepIcon = familyIcon(name);
 
   const statusIcon =
-    status === "running" || status === "pending" ? (
+    held ? (
+      held === "asks" && <ShieldQuestion size={12} className="text-[var(--color-accent)]" />
+    ) : status === "running" || status === "pending" ? (
       <Loader2 size={12} className="animate-spin text-[var(--color-accent)]" />
     ) : status === "error" && redone ? (
       <span className="flex items-center gap-1 text-2xs text-amber-500" title="Refused, then done again in a later step">
@@ -279,7 +287,12 @@ function ToolStepView({
       )}
 
       {/* Executing indicator — shown while the tool is running (args done, no result yet) */}
-      {status === "running" && (
+      {status === "running" && held && (
+        <div className="border-t border-[var(--color-border)] px-3 py-2.5 text-xs text-[var(--color-text-muted)]">
+          {held === "asks" ? "Waiting for your approval" : "Not started yet"}
+        </div>
+      )}
+      {status === "running" && !held && (
         <div className="border-t border-[var(--color-border)] px-3 py-2.5 text-xs">
           <div className="flex items-center gap-2 text-[var(--color-text-muted)]">
             <Loader2 size={12} className="animate-spin text-[var(--color-accent)]" />

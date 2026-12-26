@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { refreshChatsSoon, useApp } from "@/store/app";
+import { readList, refreshChatsSoon, useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { openPacks } from "@/lib/packs";
 import { loadUiRow } from "@/lib/uiState";
@@ -18,13 +18,13 @@ import { readAskedBefore } from "@/lib/askedBefore";
 import { whenSeen } from "@/lib/appActivity";
 
 let primed = false;
-const tagsSoon = whenSeen(() => useApp.getState().refreshTags());
+const tagsSoon = whenSeen(() => readList("tags", useApp.getState().refreshTags));
 /** A settings row to what reads it again; a burst of writes (a slider) is read once or twice. */
 const ROWS = new Map(Object.entries({
-  theme: coalesce(() => useApp.getState().loadThemeFromBackend()),
-  app_settings: coalesce(() => useApp.getState().loadAppSettings()),
-  default_zone_id: coalesce(() => useApp.getState().loadDefaultZone()),
-  ui: coalesce(() => loadUiRow(api)),
+  theme: coalesce(() => readList("theme", () => useApp.getState().loadThemeFromBackend())),
+  app_settings: coalesce(() => readList("app_settings", () => useApp.getState().loadAppSettings())),
+  default_zone_id: coalesce(() => readList("default_zone_id", () => useApp.getState().loadDefaultZone())),
+  ui: coalesce(() => readList("ui", () => loadUiRow(api))),
 }));
 
 /** `main.tsx` asks before the app is mounted, so the first mount doesn't. Every later one does: pairing with another computer mounts it again. */
@@ -37,16 +37,16 @@ export function primeAppData(): Promise<unknown> {
 function loadAppData(): Promise<unknown> {
   const s = useApp.getState();
   // Runs a crash or an outage interrupted, marked in the list (0.22.0).
-  void s.loadInterruptedRuns();
+  void readList("interrupted", s.loadInterruptedRuns);
   // A chat that waits for an answer is marked in the lists, though it asked before this window was there.
-  void readAskedBefore();
-  void s.refreshSkills();
+  void readList("questions", readAskedBefore);
+  void readList("skills", s.refreshSkills);
   // Tool calls and the context panel name MCP servers, so the list is needed
   // from the start rather than only once Settings → MCP has been opened.
-  s.refreshMcpServers().catch(() => {});
+  void readList("mcp", s.refreshMcpServers);
   return Promise.allSettled([
-    s.refreshProviders(), s.refreshZones(), s.refreshChats(), s.refreshProjects(), s.refreshTags(),
-    s.loadThemeFromBackend(), s.loadDefaultZone(), s.loadAppSettings(), loadUiRow(api),
+    readList("providers", s.refreshProviders), readList("zones", s.refreshZones), readList("chats", s.refreshChats), readList("projects", s.refreshProjects), readList("tags", s.refreshTags),
+    readList("theme", s.loadThemeFromBackend), readList("default_zone_id", s.loadDefaultZone), readList("app_settings", s.loadAppSettings), readList("ui", () => loadUiRow(api)),
     s.activeChatId ? s.loadMessages(s.activeChatId) : null,
   ]);
 }
@@ -166,12 +166,12 @@ export function useChangesElsewhere() {
   useEffect(() => {
     const unlisten = api.onAppDataChanged(({ path }) => {
       const s = useApp.getState();
-      if (path.startsWith("/api/zones") || path.startsWith("/api/zone-library")) s.refreshZones();
-      else if (path.startsWith("/api/providers")) s.refreshProviders();
-      else if (path.startsWith("/api/projects")) s.refreshProjects();
-      else if (path.startsWith("/api/tags")) s.refreshTags();
-      else if (path.startsWith("/api/skills")) s.refreshSkills();
-      else if (path.startsWith("/api/mcp")) s.refreshMcpServers().catch(() => {});
+      if (path.startsWith("/api/zones") || path.startsWith("/api/zone-library")) void readList("zones", s.refreshZones);
+      else if (path.startsWith("/api/providers")) void readList("providers", s.refreshProviders);
+      else if (path.startsWith("/api/projects")) void readList("projects", s.refreshProjects);
+      else if (path.startsWith("/api/tags")) void readList("tags", s.refreshTags);
+      else if (path.startsWith("/api/skills")) void readList("skills", s.refreshSkills);
+      else if (path.startsWith("/api/mcp")) void readList("mcp", s.refreshMcpServers);
       else if (path.startsWith("/api/runs") && !path.endsWith("/render")) s.refreshSavedRuns().catch(() => {});
       // A chat route can move a chat between projects or retag it, so the chat
       // list and its tag links both have to come back.

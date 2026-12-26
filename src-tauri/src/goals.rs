@@ -571,7 +571,30 @@ pub async fn view(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
     let cards = cards(db, &goal.id).await?;
     v["waiting"] = waiting_of(goal, cards.iter().filter(|c| c.kind == "question" && c.answered_at.is_none()).count() as i64, spent);
     v["cards"] = serde_json::to_value(cards)?;
+    if let Some(note) = cannot_merge(goal).await {
+        v["note"] = json!(note);
+    }
     Ok(v)
+}
+
+/// How the note of a finished code goal asks for the merge, in every version that had the button.
+const PRESS: &str = "When you're happy, press";
+
+/// The page shows Merge while git can do it. When it can't, a note that asks for it says why, and what to do, instead.
+async fn cannot_merge(goal: &Goal) -> Option<String> {
+    let (did, _) = goal.note.as_deref().filter(|_| goal.status == "done" && !goal.general())?.split_once(PRESS)?;
+    let (dir, folder, base, branch) = (Path::new(&goal.folder), &goal.folder, &goal.base_branch, &goal.goal_branch);
+    let has = |b: String| async move { git(dir, &["rev-parse", "--verify", "-q", &format!("refs/heads/{b}")]).await.is_ok() };
+    let why = match merge_files(dir, base, branch).await {
+        Ok((false, _)) => return None,
+        Ok((true, _)) => format!("It is all in {base} already, so there is nothing left to merge."),
+        Err(_) if !dir.is_dir() => format!("It can't be merged now, because the folder `{folder}` isn't there. Put the folder back, or connect the drive it is on, and **Merge into {base}** shows here."),
+        Err(_) if !dir.ancestors().any(|d| d.join(".git").exists()) => format!("It can't be merged now, because `{folder}` isn't a git folder any more: its `.git` folder is gone, and the goal's work was in it. Put that back from a backup, and **Merge into {base}** shows here."),
+        Err(_) if !has(branch.clone()).await => format!("The branch {branch} isn't in `{folder}` any more, so there is nothing to merge."),
+        Err(_) if !has(base.clone()).await => format!("The branch {base} isn't in `{folder}` any more. Switch to the branch you want the work in, and run `git merge {branch}` there."),
+        Err(e) => format!("It can't be merged now, because git can't read `{folder}`: {e}"),
+    };
+    Some(format!("{did}{why}"))
 }
 
 /// What one chat has cost so far (USD).
@@ -2512,7 +2535,7 @@ async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> App
         format!("{merged} of {} items done. The results and their sources are on {}.", total, if locked { "their cards" } else { "the goal's board" })
     } else {
         format!(
-            "{merged} of {} items merged into {}. When you're happy, press **Merge into {}** on the goal's page.",
+            "{merged} of {} items merged into {}. {PRESS} **Merge into {}** on the goal's page.",
             total, goal.goal_branch, goal.base_branch
         )
     };
@@ -3850,6 +3873,33 @@ mod tests {
         assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "goal\n");
         assert_eq!(std::fs::read_to_string(d.join("b")).unwrap(), "keep\n");
         assert!(merge_into(d, "main", "goal/x").await.unwrap_err().to_string().contains("already"));
+    }
+
+    /// The page has no Merge button in any of these: the note must not ask for it.
+    #[tokio::test]
+    async fn a_note_asks_for_the_merge_only_while_it_can_be_done() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join("shop");
+        std::fs::create_dir(&d).unwrap();
+        sh(&d, "git init -q -b main && git config user.email t@t && git config user.name t && git commit -q --allow-empty -m i && git checkout -q -b goal/x && echo new > c && git add -A && git commit -qm g && git checkout -q main");
+        let asks = "2 of 2 items merged into goal/x. When you're happy, press **Merge into main** on the goal's page.";
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, note, created_at, updated_at) VALUES ('g', 't', 'd', ?1, 'main', 'goal/x', 'done', ?2, 0, 0)")
+            .bind(d.to_str().unwrap()).bind(asks).execute(&db).await.unwrap();
+        let note = || async { view(&db, &get(&db, "g").await.unwrap()).await.unwrap()["note"].as_str().unwrap().to_string() };
+        assert_eq!(note().await, asks);
+        for (spoil, says) in [
+            ("git branch -qm main trunk", "The branch main isn't in"),
+            ("git branch -qm trunk main && git merge -q goal/x", "in main already"),
+            ("git branch -qD goal/x", "The branch goal/x isn't in"),
+            ("rm -rf .git", "isn't a git folder any more"),
+            ("rm -rf ../shop", "isn't there"),
+        ] {
+            sh(&d, spoil);
+            let n = note().await;
+            assert!(n.starts_with("2 of 2 items merged into goal/x. ") && n.contains(says) && !n.contains(PRESS), "{spoil}: {n}");
+        }
     }
 
     #[tokio::test]

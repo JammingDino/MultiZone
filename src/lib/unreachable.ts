@@ -89,6 +89,20 @@ export async function unlessArrived<T>(sent: Promise<T>, waits: () => Promise<bo
   }
 }
 
+/**
+ * For a delete, which does no harm twice: the first `ask` may have been done, only its answer lost, and a link that dropped is
+ * often back in a moment. So it is asked again before it is said to have failed; the second finds it gone, or does it.
+ */
+export async function askedAgain<T>(ask: () => Promise<T>, pauses = [1000, 3000]): Promise<T> {
+  const from = Date.now();
+  for (const ms of pauses) {
+    // A dead link that says nothing took its minutes already: not twice more.
+    try { return await ask(); } catch (e) { if (classifyUnreachable(e)?.kind !== "computer" || Date.now() - from > 10_000) throw e; }
+    await new Promise((r) => setTimeout(r, ms));
+  }
+  return ask();
+}
+
 /** When a study card was last graded, as told by the grades this page gave. */
 const heard = new Map<string, number>();
 

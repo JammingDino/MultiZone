@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyUnreachable, gradeArrived, isTailscaleHost, unlessArrived, unreachableText } from "../src/lib/unreachable.ts";
+import { askedAgain, classifyUnreachable, gradeArrived, isTailscaleHost, unlessArrived, unreachableText } from "../src/lib/unreachable.ts";
+import { goneIsDone } from "../src/lib/goneIsDone.ts";
 
 test("Tailscale range is 100.64.0.0/10", () => {
   for (const h of ["100.64.0.1", "100.67.198.76", "100.127.255.254", "mac.tail1234.ts.net"]) assert.ok(isTailscaleHost(h), h);
@@ -96,4 +97,18 @@ test("a study grade whose replies were all lost counts when the card says so, an
   assert.equal((await gradeArrived("c", lost(), async () => card(now))).lastReviewedAt, now);
   await assert.rejects(gradeArrived("c", lost(), async () => card(now)), /Failed to fetch/, "that is the grade before this one");
   assert.equal((await gradeArrived("c", Promise.resolve(card(now + 5)), lost)).lastReviewedAt, now + 5);
+});
+
+test("a delete whose answer was lost is asked again: gone already is done, a refusal is not", async () => {
+  const lost = new TypeError("Failed to fetch"), gone = new Error("not found: chat c"), asks = (...answers) => { let n = 0; return { ask: async () => { const a = answers[n++]; if (a instanceof Error) throw a; return a; }, n: () => n }; };
+  const back = asks(lost, gone, "never");
+  assert.equal(await goneIsDone(askedAgain(back.ask, [0, 0])), undefined);
+  assert.equal(back.n(), 2);
+  await assert.rejects(goneIsDone(askedAgain(asks(lost, lost, lost, "never").ask, [0, 0])), /Failed to fetch/, "still out of reach");
+  const no = asks(new Error("this chat is locked"), "never");
+  await assert.rejects(goneIsDone(askedAgain(no.ask, [0, 0])), /locked/);
+  assert.equal(no.n(), 1);
+  const now = Date.now, slow = asks(lost, "never");
+  try { let t = 0; Date.now = () => (t += 20_000); await assert.rejects(askedAgain(slow.ask, [0, 0]), /Failed to fetch/); } finally { Date.now = now; }
+  assert.equal(slow.n(), 1, "a link that took its time to fail is not waited for again");
 });

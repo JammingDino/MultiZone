@@ -62,7 +62,7 @@ test("editing a reading sends only what was typed over, so another window's chan
 
 test("after a gap the page's own row is read again before a switch writes it", () => {
   const app = readFileSync(new URL("../src/store/app.ts", import.meta.url), "utf8");
-  assert.match(app.slice(app.indexOf("async resyncAfterReconnect()")).slice(0, 900), /loadUiRow\(api\)/);
+  assert.match(app.slice(app.indexOf("async resyncAfterReconnect()")).slice(0, 1400), /loadUiRow\(api\)/);
 });
 
 test("find reads a Greek word in capitals and a Korean one typed as its parts, beside an accent of two characters", async () => {

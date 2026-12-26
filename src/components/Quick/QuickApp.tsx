@@ -4,7 +4,7 @@ import { MessageThread } from "@/components/Chat/MessageThread";
 import { InputBar } from "@/components/Chat/InputBar";
 import { ErrorToasts } from "@/components/common/ErrorToasts";
 import { PaneChat } from "@/lib/paneChat";
-import { useApp } from "@/store/app";
+import { readList, useApp } from "@/store/app";
 import { useRemote } from "@/lib/remote/useRemote";
 import { isLocalBrowser } from "@/lib/remote/transport";
 import { layerOpen } from "@/lib/useDismissOnEscape";
@@ -55,8 +55,8 @@ export function QuickApp() {
   useEffect(() => {
     if (!ready) return;
     const s = useApp.getState();
-    void s.loadThemeFromBackend();
-    void s.loadAppSettings();
+    void readList("theme", s.loadThemeFromBackend);
+    void readList("app_settings", s.loadAppSettings);
     void s.refreshProviders();
     void s.refreshZones();
     void s.refreshTags();

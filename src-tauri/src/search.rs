@@ -12,6 +12,10 @@ use sqlx::SqlitePool;
 /// work — the user opens the chat and reads it there.
 const LIMIT: i64 = 50;
 
+/// How many different words are asked. Each costs a read of all the places it is in, so a pasted page took seconds.
+// shortcut: a longer paste also finds a message that lacks only some of its shorter words; ask them all if that is ever noticed.
+const WORDS: usize = 40;
+
 /// One matching message, with enough of its chat to be worth showing.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -40,6 +44,8 @@ pub struct SearchHit {
 /// strips the operators of their meaning, and the last token gets `*` so
 /// results narrow as the user types rather than appearing only on the space.
 ///
+/// A word said twice is asked once, and of more than [`WORDS`] only the longest are asked.
+///
 /// A word with a Russian е or ё is looked for in both spellings: people write one for the other, and the index keeps them
 /// apart. Other marked Cyrillic letters (й, ї) are letters of their own, here as in Find in a chat (`foldText.ts`).
 pub fn to_match_query(input: &str) -> Option<String> {
@@ -48,13 +54,18 @@ pub fn to_match_query(input: &str) -> Option<String> {
         return None;
     }
     let last = tokens.len() - 1;
+    let mut seen = std::collections::HashSet::new();
+    // A token of only punctuation tokenizes to nothing, and `""` is itself
+    // a syntax error, so drop it rather than emit an empty phrase.
+    let mut asked: Vec<(usize, &str)> = tokens.iter().copied().enumerate()
+        .filter(|(_, tok)| tok.chars().any(|c| c.is_alphanumeric()) && seen.insert(tok.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()))
+        .collect();
+    if asked.len() > WORDS {
+        asked.sort_by_key(|(_, tok)| std::cmp::Reverse(tok.chars().count()));
+        asked.truncate(WORDS);
+    }
     let mut out = String::new();
-    for (i, tok) in tokens.iter().enumerate() {
-        // A token of only punctuation tokenizes to nothing, and `""` is itself
-        // a syntax error, so drop it rather than emit an empty phrase.
-        if !tok.chars().any(|c| c.is_alphanumeric()) {
-            continue;
-        }
+    for (i, tok) in asked {
         if !out.is_empty() {
             out.push_str(" AND ");
         }
@@ -375,6 +386,17 @@ mod tests {
         add(&pool, "m2", "c2", "user", &text("gutter replacement")).await;
         assert_eq!(search_messages(&pool, "gutter").await.unwrap().len(), 2);
         assert_eq!(search_messages(&pool, "gutter cleaning").await.unwrap().len(), 1);
+    }
+
+    /// A whole page pasted in: each different word once, and only the longest when there are very many.
+    #[test]
+    fn a_long_paste_asks_a_few_words() {
+        assert_eq!(to_match_query("the cat, the Cat the").unwrap(), "\"the\" AND \"cat,\"");
+        assert_eq!(to_match_query("the cat th").unwrap(), "\"the\" AND \"cat\" AND \"th\"*");
+        let page: String = (0..500).map(|i| format!("word{i} a{i} ")).collect();
+        let asked = to_match_query(&page).unwrap();
+        assert_eq!(asked.matches(" AND ").count() + 1, WORDS);
+        assert!(!asked.contains("\"a"), "the short ones are left out");
     }
 
     #[test]

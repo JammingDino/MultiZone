@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarizeRun, redoneKeys, resultStatus, setupIssueWords, runningWords, stepLabel } from "../src/lib/stepSummary.ts";
+import { askLabel, heldSteps, summarizeRun, redoneKeys, resultStatus, setupIssueWords, runningWords, stepLabel } from "../src/lib/stepSummary.ts";
 
 let n = 0;
 const step = (name, args, result) => ({
@@ -105,4 +105,17 @@ test("a question still open isn't repeated cut off above itself", () => {
   const ask = step("ask_user", { question: "Which finish should the shed paint have?" }, "Matt");
   assert.match(stepLabel(ask), / · Which finish/);
   assert.equal(stepLabel({ ...ask, toolResult: undefined }), "Asking a question");
+});
+
+test("a call that waits for approval is not said to run, nor are those after it", () => {
+  const open = (name, args) => ({ ...step(name, args), toolResult: null });
+  const steps = [ok("read", { path: "a.md" }), open("bash", { command: "echo hello" }), open("write", { path: "b.md" })];
+  const held = heldSteps(steps, { name: "bash" });
+  assert.equal(held.waits, steps[1].key);
+  assert.deepEqual([...held.later], [steps[2].key]);
+  assert.deepEqual(heldSteps(steps, undefined), { waits: null, later: new Set() });
+  assert.equal(heldSteps(steps, { name: "write" }).waits, null, "another's call");
+  assert.equal(askLabel("Wants", "bash", JSON.stringify({ command: "echo hello" }), []), "Wants to run this command · echo hello");
+  assert.equal(askLabel("Wanted", "write", JSON.stringify({ path: "docs/notes.md" }), []), "Wanted to write “notes.md”");
+  assert.equal(summarizeRun(steps).current, steps[1], "calls run in order: the first without an answer is the one on now");
 });

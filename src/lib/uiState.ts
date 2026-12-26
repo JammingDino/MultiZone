@@ -125,7 +125,7 @@ export async function loadUiRow(api: SettingsApi) {
     api.patchSetting("ui", patch).then(() => settle(false), () => settle(true));
   };
   let raw: string | null;
-  try { raw = await api.getSetting("ui"); } catch { return; } // unreachable: keep the cache
+  try { raw = await api.getSetting("ui"); } catch { return false; } // unreachable: keep the cache
   let stored: Row | null = null;
   try {
     const p = raw ? JSON.parse(raw) : null;
@@ -139,6 +139,7 @@ export async function loadUiRow(api: SettingsApi) {
   if (up) { save(up); emit(); } else if (Object.keys(again).length) save(again);
   moved = true;
   cache("rowMoved", true);
+  return true;
 }
 
 function useUi(key: string): unknown {

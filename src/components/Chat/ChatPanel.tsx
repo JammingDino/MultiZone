@@ -13,7 +13,7 @@ import { streamDrain } from "@/lib/streamDrain";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { APPROVAL_ATTR, chatsInBar, onChatsInBar } from "@/lib/approvalHere";
 import { useDeadline, useJustShown, waitText } from "@/lib/approvalClock";
-import { isRead, openMessages, refreshChatsSoon, useApp } from "@/store/app";
+import { isRead, openMessages, readList, refreshChatsSoon, useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
 import type { PendingApproval } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -240,7 +240,7 @@ export function ChatPanel() {
     });
     api.onBoardsChanged(({ id, deleted }) => {
       dropAhead(id);
-      void useApp.getState().loadBoards();
+      void readList("boards", useApp.getState().loadBoards);
       if (!deleted) return;
       forgetUnsaved(id);
       useApp.getState().updateTabLayout((l) => closeTab(l, `board:${id}`));

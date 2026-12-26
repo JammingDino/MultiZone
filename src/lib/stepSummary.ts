@@ -1,4 +1,4 @@
-import { canonicalToolName } from "../components/Message/visuals/families.ts";
+import { canonicalToolName, wantsTo } from "../components/Message/visuals/families.ts";
 import { readJson } from "./exactJson.ts";
 import type { Step, ToolStep } from "@/lib/grouping";
 import type { ContentPart } from "@/lib/types";
@@ -300,6 +300,24 @@ export function stepLabel(step: Step): string {
   return target ? `${label} · ${target}` : label;
 }
 
+/**
+ * A call that has not run, or never did, because it asked first: "Wants to write “notes.md”", "Wanted to run this command · echo hello".
+ * `raw`: what the approval shows of its arguments.
+ */
+export function askLabel(wants: "Wants" | "Wanted", tool: string, raw: string, servers: Parameters<typeof wantsTo>[2]): string {
+  const said = `${wants} to ${wantsTo(tool, raw, servers)}`;
+  const target = said.includes("“") || tool === "app_control" ? null : toolTarget(parseJson(raw));
+  return target ? `${said} · ${target}` : said;
+}
+
+/** Of a turn's steps, the one `asked` waits for, and those after it: calls run one at a time, in order, so they haven't begun. */
+export function heldSteps(steps: Step[], asked: { name: string } | undefined): { waits: string | null; later: Set<string> } {
+  const open = asked ? steps.filter((s) => s.kind === "tool" && !s.pending && !s.toolResult) as ToolStep[] : [];
+  return open[0]?.toolCall.function.name === asked?.name && open.length
+    ? { waits: open[0].key, later: new Set(open.slice(1).map((s) => s.key)) }
+    : { waits: null, later: new Set() };
+}
+
 export interface RunSummary {
   /** The step the rail names — the live one while working, else the last. */
   current: Step;
@@ -364,6 +382,7 @@ export function summarizeRun(steps: Step[]): RunSummary {
   const unanswered: string[] = [];
   let toolCount = 0;
   let active = false;
+  let running = false;
   let current: Step = steps[steps.length - 1];
   const visualSteps: ToolStep[] = [];
   const analyses = steps.filter((s): s is ToolStep => s.kind !== "thinking").map(analyzeToolStep);
@@ -384,8 +403,10 @@ export function summarizeRun(steps: Step[]): RunSummary {
     if (a.errorKind === "denied") declined++;
     if (a.errorKind === "unanswered") unanswered.push(a.name);
     if (a.status === "pending" || a.status === "running") {
+      // Calls run one at a time, in order: the first with no answer is the one on now.
+      if (a.status === "pending" || !running) current = step;
       active = true;
-      current = step;
+      running ||= a.status === "running";
     }
     if (a.hasVisual) visualSteps.push(step);
   }

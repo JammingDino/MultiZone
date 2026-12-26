@@ -57,6 +57,7 @@ import { phoneNow } from "@/lib/mobileLayout";
 import { rereadAutomationRuns } from "@/lib/automationRuns";
 import { rereadNotes } from "@/lib/notebooks";
 import { readAskedBefore } from "@/lib/askedBefore";
+import { createReads } from "@/lib/readAgain";
 import { startupAnimation } from "@/lib/splash";
 import { SIDE_DEFAULT } from "@/lib/sideWidths";
 import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
@@ -657,7 +658,7 @@ interface AppStore {
   interruptedByChat: Record<string, import("@/lib/types").InterruptedRun>;
   loadInterruptedRuns: () => Promise<void>;
   /** Every wait for a plan's limit, those of chats not opened yet (a helper's) too: its lead and its row say them. */
-  loadLimitResumes: () => Promise<void>;
+  loadLimitResumes: () => Promise<boolean>;
   /** Re-read one chat's interrupted run and seed its loop-guard notices. */
   refreshTurnState: (chatId: string) => Promise<void>;
   /** A remote's event stream is back: end the turns that ended while it was down, and re-read the chats. */
@@ -740,14 +741,14 @@ interface AppStore {
    *  are whole-object, so one before the read lands is an erase. */
   themeLoaded: boolean;
   setTheme: (change: Partial<ThemePrefs> | ((now: ThemePrefs) => Partial<ThemePrefs>)) => Promise<void>;
-  loadThemeFromBackend: () => Promise<void>;
+  loadThemeFromBackend: () => Promise<boolean>;
 
   appSettings: AppSettings;
   /** True once app settings have been read from the backend (gates seeding). */
   appSettingsLoaded: boolean;
   /** The interface size on screen now (the root font size), whoever chose it. */
   uiPx: number;
-  loadAppSettings: () => Promise<void>;
+  loadAppSettings: () => Promise<boolean>;
   /** A function is given the settings as the saves before it left them: for a change inside a group (`brain`,
    *  `approvals`), which is stored whole, so two quick changes don't undo each other. */
   setAppSettings: (change: Partial<AppSettings> | ((now: AppSettings) => Partial<AppSettings>)) => Promise<void>;
@@ -928,7 +929,7 @@ interface AppStore {
   openZoneLibrary: () => void;
   setSettingsTab: (tab: string) => void;
   setDefaultZone: (id: string | null) => Promise<void>;
-  loadDefaultZone: () => Promise<void>;
+  loadDefaultZone: () => Promise<boolean>;
   openShortcutsHelp: () => void;
   /** The in-app help, at a topic id when given. */
   openHelp: (topic?: string) => void;
@@ -1552,13 +1553,8 @@ function putReview(set: (fn: (s: AppStore) => Partial<AppStore>) => void, r: Rev
   });
 }
 
-/** A first read can lose to a backend still starting (the phone's own, on its first run) and nothing else would ask again, which left the
- *  "settings could not be read" banner up for good. Ask again a few times, a little later each time. */
-const loadTries: Record<string, number> = {};
-function retryLoad(key: string, again: () => void) {
-  const n = (loadTries[key] = (loadTries[key] ?? 0) + 1);
-  if (n <= 5) setTimeout(again, 700 * n);
-}
+/** Reads one of the lists below, again until it comes: also a first read that lost to a backend still starting (the phone's own, on its first run). */
+export const readList = createReads(() => connection() === "offline");
 
 const resuming = new Set<string>();
 
@@ -1609,7 +1605,7 @@ export const cardScale = () => Math.max(1, useApp.getState().uiPx / UI_PX);
 const planUseSoon = whenSeen(() => useApp.getState().refreshPlanUsage());
 
 /** For events, of which several come at once when an answer ends: one read between them. What the user does reads at once. */
-export const refreshChatsSoon = coalesce(() => useApp.getState().refreshChats());
+export const refreshChatsSoon = coalesce(() => readList("chats", () => useApp.getState().refreshChats()));
 
 export const useApp = create<AppStore>()(batchable((set, get) => ({
   providers: [],
@@ -2736,37 +2732,47 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     }
   },
   async loadInterruptedRuns() {
-    const runs = await api.listInterruptedRuns().catch(() => []);
+    const runs = await api.listInterruptedRuns();
     set({ interruptedByChat: Object.fromEntries(runs.map((r) => [r.chatId, r])) });
   },
   async loadLimitResumes() {
     const was = get().limitResumeByChat, all = await api.listLimitResumes().catch(() => null);
-    if (!all) return;
+    if (!all) return false;
     set((s) => {
       const next = Object.fromEntries(all.map((r) => [r.chatId, r])), now = s.limitResumeByChat;
       // What was heard of one since asking is newer than this answer.
       for (const id of new Set([...Object.keys(was), ...Object.keys(now)])) if (now[id] !== was[id]) { if (now[id]) next[id] = now[id]; else delete next[id]; }
       return { limitResumeByChat: next };
     });
+    return true;
   },
   async resyncAfterReconnect() {
-    void get().refreshChats().catch(() => {});
-    void readAskedBefore();
-    void get().loadBoards();
+    void readList("chats", get().refreshChats);
+    void readList("questions", readAskedBefore);
+    void readList("boards", get().loadBoards);
     rereadAutomationRuns();
     rereadNotes();
-    void get().loadLimitResumes();
+    void readList("limits", get().loadLimitResumes);
     // What has an editor that saves itself: one still open on the copy from before the gap would write it all back.
     const s = get();
-    void Promise.allSettled([s.refreshZones(), s.refreshProjects(), s.refreshTags(), s.refreshSkills(), s.refreshProviders(), s.refreshMcpServers()]);
-    void Promise.allSettled([s.loadThemeFromBackend(), s.loadAppSettings(), s.loadDefaultZone(), loadUiRow(api)]);
+    void readList("zones", s.refreshZones);
+    void readList("projects", s.refreshProjects);
+    void readList("tags", s.refreshTags);
+    void readList("skills", s.refreshSkills);
+    void readList("providers", s.refreshProviders);
+    void readList("mcp", s.refreshMcpServers);
+    void readList("theme", s.loadThemeFromBackend);
+    void readList("app_settings", s.loadAppSettings);
+    void readList("default_zone_id", s.loadDefaultZone);
+    void readList("ui", () => loadUiRow(api));
     tellMissed();
     // The chat on screen is read again too: an answer that finished while the screen was off (or the stream was down)
     // is in the database even if no event said so. Not while a turn here is streaming into it.
     const open = get().activeChatId;
     // A read still on its way is let in first: the next one is then answered "the same", where a page opened straight into a
     // long chat fetched it twice. Not waited for long, as one asked over the link that was lost may never end.
-    if (open && !get().streamingByChat[open]) void Promise.race([reading.get(open), new Promise((r) => setTimeout(r, 5000))]).catch(() => {}).then(() => get().loadMessages(open)).catch(() => {});
+    if (open && !get().streamingByChat[open]) void Promise.race([reading.get(open), new Promise((r) => setTimeout(r, 5000))]).catch(() => {})
+      .then(() => readList("messages", async () => { if (get().activeChatId === open && !get().streamingByChat[open]) await get().loadMessages(open); }));
     // Events missed in the gap are gone (the stream has no replay), so a turn
     // whose "done" fell in it was drawn as running for good.
     const lanes = get().perspectiveStreamsByChat;
@@ -3009,7 +3015,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         const merged = withSystemMode({ ...DEFAULT_THEME, ...parsed });
         set({ theme: merged, themeLoaded: true });
         applyThemeToDom(merged);
-        return;
+        return true;
       }
       // No row yet — the defaults on screen are the truth, and writing them is
       // safe from here on. A row deleted over the API reads as this too.
@@ -3018,9 +3024,11 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       // Left *unloaded* on purpose: a read that failed says nothing about what
       // is stored, and `setTheme` refuses rather than overwriting it blind.
       console.warn("failed to load theme", e);
-      retryLoad("theme", () => void get().loadThemeFromBackend());
+      applyThemeToDom(get().theme); // the default until one was read; a later read that failed leaves what is shown
+      return false;
     }
-    applyThemeToDom(get().theme); // the default until one was read; a later read that failed leaves what is shown
+    applyThemeToDom(get().theme);
+    return true;
   },
   async loadAppSettings() {
     try {
@@ -3050,6 +3058,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         applyAppSettingsToDom(DEFAULT_APP_SETTINGS);
       }
       set({ appSettingsLoaded: true });
+      return true;
     } catch (e) {
       // Left unloaded on purpose (0.17.5). `appSettingsLoaded` is read as "it
       // is safe to write" — by the seeding passes in App as well as by
@@ -3057,7 +3066,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       // stored. Marking it loaded after a failure is how defaults get written
       // over a real settings row.
       console.warn("failed to load app settings", e);
-      retryLoad("app_settings", () => void get().loadAppSettings());
+      return false;
     }
   },
   setAppSettings: inOrder<AppSettings>(async (change) => {
@@ -3323,8 +3332,10 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     try {
       const raw = await api.getSetting("default_zone_id");
       set({ defaultZoneId: raw || null }); // cleared elsewhere is cleared here
+      return true;
     } catch (e) {
       console.warn("failed to load default zone", e);
+      return false;
     }
   },
 
@@ -3356,7 +3367,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   async refreshTags() {
     const tags = await api.listTags();
     set({ tags });
-    get().refreshChatTagLinks().catch(console.error);
+    void readList("tagLinks", get().refreshChatTagLinks);
   },
   async refreshSkills() {
     const skills = await api.listSkills();
