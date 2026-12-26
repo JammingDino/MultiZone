@@ -15,7 +15,7 @@ Record a meeting (or bring in an audio file). You get the transcript with who sa
 - **Leaving never stops a recording.** With its card out of sight, or another tab in front, a small **Recording**, the time and **Stop** shows at the corner; pressed, it goes to the card. A recording the app could not take in is kept in the window with **Try again** (`src/lib/notebookRec.ts`).
 - **On a phone** a tap on the card opens it over the whole screen.
 - **The write-up as pages**: a new recording no longer adds Summary and Transcript pages by itself. **Put on the board** in the card's menu lays them out, and they are then kept up to date, as existing ones are. Settings > Dictation > Notebook transcription > **Also lay the write-up out on its own pages** (`notebookPages`, off) does it for every recording. The one place that decides is `wants_pages` in `notebook.rs`.
-- **Record** (asks you once to get everyone's agreement; a red dot with the time shows while recording) or **Audio file…**. On the computer's window the computer's microphone records (as dictation does); on a phone or in a browser the page records WAV and sends it.
+- **Record** (asks you once to get everyone's agreement; a red dot with the time shows while recording) or **Audio file…**. Only you can press Record; an agent can't start one. On the computer's window the computer's microphone records (as dictation does); on a phone or in a browser the page records WAV and sends it.
 - **Then**: the card shows "Transcribing: part 2 of 5", "Writing it up", "Ready". Lines appear part by part.
 - **Speakers**: chips "Speaker 1", "Speaker 2". Tap one, type a name: it changes every line, the board, the write-up and the reminders.
 - **Tap a line** to hear that moment.
