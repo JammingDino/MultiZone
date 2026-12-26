@@ -316,41 +316,52 @@ fn too_big() -> AppError {
     AppError::Other("That isn't a calendar (ICS) feed, or it is too big.".into())
 }
 
-/// The feed's text from a link or a file path.
+/// The feed's text from a link or a file path. A link is asked over https first; one that says https is never asked in the open.
 pub async fn fetch(http: &reqwest::Client, src: &str) -> AppResult<String> {
     let src = src.trim();
-    let text = if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("webcal") {
-        let ask = |url: String| http.get(url).timeout(std::time::Duration::from_secs(30)).send();
+    let ask = |scheme: &str, rest: &str, seconds: u64| http.get(format!("{scheme}{rest}")).timeout(std::time::Duration::from_secs(seconds)).send();
+    let (scheme, rest) = src.split_at(src.find(':').unwrap_or(0));
+    match scheme.to_ascii_lowercase().as_str() {
+        "https" => answer(ask("https", rest, 30).await).await,
+        // Many of these have no secure address, or another site there: only a calendar is taken from it.
+        "http" => match answer(ask("https", rest, 10).await).await {
+            Ok(text) => Ok(text),
+            Err(_) => answer(ask("http", rest, 30).await).await,
+        },
         // `webcal` names no scheme: https, and the open one only where a server has no other.
-        let r = match src.strip_prefix("webcal").map(|rest| rest.strip_prefix('s').unwrap_or(rest)) {
-            Some(rest) => match ask(format!("https{rest}")).await {
-                Err(e) if e.is_connect() => ask(format!("http{rest}")).await,
-                r => r,
-            },
-            None => ask(src.to_string()).await,
-        };
-        // Without the address: a private calendar's is all it takes to read it.
-        let r = r.map_err(|e| AppError::Other(format!("The calendar link didn't answer: {}", e.without_url())))?;
-        if !r.status().is_success() {
-            return Err(AppError::Other(format!("The calendar link said {}.", r.status())));
+        "webcal" | "webcals" => match ask("https", rest, 30).await {
+            Err(e) if e.is_connect() => answer(ask("http", rest, 30).await).await,
+            r => answer(r).await,
+        },
+        _ => {
+            use tokio::io::AsyncReadExt;
+            let f = tokio::fs::File::open(src.trim_start_matches("file://")).await.map_err(|e| AppError::Other(format!("Can't read the calendar file: {e}")))?;
+            let mut buf = Vec::new();
+            f.take(MAX_BYTES as u64 + 1).read_to_end(&mut buf).await.map_err(|e| AppError::Other(format!("Can't read the calendar file: {e}")))?;
+            calendar(buf)
         }
-        if r.content_length().is_some_and(|n| n > MAX_BYTES as u64) {
-            return Err(too_big());
-        }
-        let mut r = r;
-        let mut buf = Vec::new();
-        while let Some(c) = r.chunk().await.map_err(|e| AppError::Other(format!("The calendar link broke off: {}", e.without_url())))? {
-            buf.extend_from_slice(&c);
-            if buf.len() > MAX_BYTES { return Err(too_big()) }
-        }
-        String::from_utf8_lossy(&buf).into_owned()
-    } else {
-        use tokio::io::AsyncReadExt;
-        let f = tokio::fs::File::open(src.trim_start_matches("file://")).await.map_err(|e| AppError::Other(format!("Can't read the calendar file: {e}")))?;
-        let mut buf = Vec::new();
-        f.take(MAX_BYTES as u64 + 1).read_to_end(&mut buf).await.map_err(|e| AppError::Other(format!("Can't read the calendar file: {e}")))?;
-        String::from_utf8_lossy(&buf).into_owned()
-    };
+    }
+}
+
+/// What a link answered. No error says the address: a private calendar's is all it takes to read it.
+async fn answer(r: reqwest::Result<reqwest::Response>) -> AppResult<String> {
+    let mut r = r.map_err(|e| AppError::Other(format!("The calendar link didn't answer: {}", e.without_url())))?;
+    if !r.status().is_success() {
+        return Err(AppError::Other(format!("The calendar link said {}.", r.status())));
+    }
+    if r.content_length().is_some_and(|n| n > MAX_BYTES as u64) {
+        return Err(too_big());
+    }
+    let mut buf = Vec::new();
+    while let Some(c) = r.chunk().await.map_err(|e| AppError::Other(format!("The calendar link broke off: {}", e.without_url())))? {
+        buf.extend_from_slice(&c);
+        if buf.len() > MAX_BYTES { return Err(too_big()) }
+    }
+    calendar(buf)
+}
+
+fn calendar(bytes: Vec<u8>) -> AppResult<String> {
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     if text.len() > MAX_BYTES || !text.contains("BEGIN:VCALENDAR") {
         return Err(too_big());
     }
@@ -359,9 +370,10 @@ pub async fn fetch(http: &reqwest::Client, src: &str) -> AppResult<String> {
 
 /// Check and fill an ICS calendar trigger's settings.
 pub fn check(o: &mut serde_json::Map<String, Value>, src: &str) -> Result<(), String> {
-    let ok = src.starts_with("http://") || src.starts_with("https://") || src.starts_with("webcal://") || std::path::Path::new(src.trim_start_matches("file://")).is_absolute();
+    let link = src.to_ascii_lowercase();
+    let ok = ["http://", "https://", "webcal://"].iter().any(|s| link.starts_with(s)) || std::path::Path::new(src.trim_start_matches("file://")).is_absolute();
     if !ok {
-        return Err("The calendar link (config.icsUrl) is an https link or the full path of an .ics file.".into());
+        return Err("The calendar link (config.icsUrl) is a web link (https, http or webcal) or the full path of an .ics file.".into());
     }
     o.insert("icsUrl".into(), json!(src));
     o.insert("mode".into(), json!("soon"));
@@ -662,11 +674,43 @@ mod tests {
         }
     }
 
+    /// An http link is asked securely first too, and goes on working where the secure address is no calendar's, or not there.
+    #[tokio::test]
+    async fn a_calendar_with_no_secure_connection_keeps_working() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let firsts = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let mut b = [0u8; 4096];
+                let n = s.read(&mut b).await.unwrap_or(0);
+                let tls = n > 0 && b[0] == 0x16;
+                firsts.lock().unwrap().push(if tls { "tls" } else { "plain" });
+                if !tls {
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\nBEGIN:VCALENDAR").await;
+                }
+            }
+        });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        for scheme in ["http", "HTTP", "webcal"] {
+            seen.lock().unwrap().clear();
+            assert!(fetch(&http, &format!("{scheme}://127.0.0.1:{port}/cal.ics")).await.is_ok(), "{scheme}");
+            assert_eq!(*seen.lock().unwrap(), ["tls", "plain"], "{scheme}");
+        }
+        // A link that says https is never asked in the open.
+        seen.lock().unwrap().clear();
+        assert!(fetch(&http, &format!("https://127.0.0.1:{port}/cal.ics")).await.is_err());
+        assert_eq!(*seen.lock().unwrap(), ["tls"]);
+    }
+
     #[test]
     fn settings_are_checked() {
         let mut o = json!({ "minutesBefore": 10, "pollMinutes": 30, "mode": "new" }).as_object().unwrap().clone();
         check(&mut o, "https://example.com/a.ics").unwrap();
         assert_eq!((o["mode"].clone(), o["pollMinutes"].clone()), (json!("soon"), json!(10)));
+        assert!(check(&mut o, "HTTP://example.com/a.ics").is_ok());
         assert!(check(&mut o, "ftp://x").is_err());
         assert!(check(&mut o, "relative/a.ics").is_err());
     }

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { newCatchUp, switchSource, whileClosed } from "../src/lib/triggerSwitch.ts";
+import { keyInTheOpen } from "../src/lib/calendarLink.ts";
 
 const fresh = { name: "", prompt: "NEW EXAMPLE", config: { q: 1 }, steps: [], enabled: true, maxPerHour: 20 };
 test("a prompt and zone the user filled in survive a click on another source", () => {
@@ -29,4 +30,9 @@ test("only sources that can look back offer to catch up", () => {
 test("a new automation catches up where the source can look back, and nowhere else", () => {
   for (const k of ["folder", "imap", "gmail", "github"]) assert.equal(newCatchUp(k), 5, k);
   for (const k of ["webhook", "schedule", "calendar"]) assert.equal(newCatchUp(k), 0, k);
+});
+
+test("a calendar link that carries a password and may be asked in the open is pointed out", () => {
+  for (const l of ["http://me:pw@cal.example/a.ics", "webcal://cal.example/a.ics?token=abc", " HTTP://cal.example/private-abc/basic.ics"]) assert.ok(keyInTheOpen(l), l);
+  for (const l of ["https://me:pw@cal.example/a.ics", "http://cal.example/a.ics?team=garden", "webcal://cal.example/a@b.ics", "/Users/me/a.ics", "", undefined]) assert.ok(!keyInTheOpen(l), String(l));
 });
