@@ -58,7 +58,7 @@ export function wholeCards(v: View, cards: Card[], w: number, h: number, clear: 
   const end = keep ? Math.min(v.z, Math.max(least, v.z * 0.6)) : v.z;
   let best = v, bestCost = Infinity;
   for (let z = v.z, k = 1; ; z = Math.max(end, z - v.z * 0.05), k = z / v.z) {
-    const far = (1 - k) * 1.5; // further out is worth it for a cut card, not for nothing
+    const far = (1 - k) * 2.5; // further out is worth it for a cut card, not for nothing
     if (far >= bestCost) break;
     const mid = keep ? [keep.x + keep.w / 2, keep.y + keep.h / 2] : [0, 0], from = { x: v.x + mid[0]! * (v.z - z), y: v.y + mid[1]! * (v.z - z) };
     const range = axes.map((a) => {
@@ -85,7 +85,7 @@ export function wholeCards(v: View, cards: Card[], w: number, h: number, clear: 
       for (const s of stops) { const to = { ...at, [a.at]: s }, n = cost(to); if (n < now - 1e-6) { at = to; now = n; } }
     }
     if (now < bestCost) { best = k === 1 && at === from ? v : { ...at, z }; bestCost = now; }
-    if (z <= end) break;
+    if (!(z > end)) break;
   }
   return best;
 }

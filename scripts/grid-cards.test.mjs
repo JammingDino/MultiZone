@@ -316,6 +316,7 @@ test("far out each thing says as much as fits its room, in whole lines of 12 px 
   const steps = (w, h, long) => { const p = farPlan(w, h, { title: "Sort the photos", big: 1, of: 9, word: 7, bar: true, rows: 4, long }); return [p.cols, p.rows, p.two]; };
   assert.deepEqual(steps(540, 340, 10), [2, 2, false], "steps with short names stand side by side");
   assert.deepEqual(steps(540, 340, 40), [1, 4, false], "long ones under each other, whole, where there is room");
+  assert.equal(farPlan(130, 25, { title: "Search the national library", word: 6 }).lines, 1, "a finished step one line high says its name");
   assert.deepEqual(steps(300, 420, 50), [1, 4, true], "or on two lines");
 });
 

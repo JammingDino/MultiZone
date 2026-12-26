@@ -34,7 +34,7 @@ export function farPlan(w: number, h: number, has: FarHas): FarPlan {
   let left = ih + gap; // each line brings the gap before it, the first has none
   const take = (want: unknown, tall: number) => { const ok = !!want && left >= tall + gap; if (ok) left -= tall + gap; return ok; };
   const plan: FarPlan = { pad, gap, t, b, s, lines: 1, word: "", big: false, of, need: false, bar: false, now: 0, sub: false, rows: 0, cols: 1, two: false, marks: "" };
-  if (w < 56 || h < 26) return { ...plan, lines: has.first && has.big ? 0 : has.word ? 0 : 1, word: has.first ? "" : has.word ? "mark" : "", big: !!has.first && !!has.big }; // a speck: one thing
+  if (w < 56 || h < 22) return { ...plan, lines: has.first && has.big ? 0 : has.word ? 0 : 1, word: has.first ? "" : has.word ? "mark" : "", big: !!has.first && !!has.big }; // a speck: one thing
   if (has.first) plan.big = take(has.big, b * 1.05);
   if (!take(true, line) && plan.big) plan.lines = 0;
   // A long name is cut to a few letters on a small card: its second line comes before a line for how it is (that goes in the
