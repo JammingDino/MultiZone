@@ -153,19 +153,24 @@ function drawPlot(target: HTMLElement, data: MathPlotData, theme: ChartTheme, wi
     if (f !== undefined && !isFormula(f)) throw new Error(`not a formula: ${f}`);
   // function-plot's margins are ~30px left/right and ~20px top/bottom.
   const { x, y } = resolveDomains(data, Math.max(1, width - 60) / (PLOT_HEIGHT - 40));
-  fp!.default({
-    target,
-    width,
-    height: PLOT_HEIGHT,
-    grid: true,
-    // The wheel scrolls the chat. A plot that zoomed under it stopped the
-    // transcript dead whenever the pointer crossed one.
-    disableZoom: true,
-    title: data.title,
-    xAxis: { domain: x, label: data.xLabel },
-    yAxis: { domain: y, label: data.yLabel },
-    data: data.functions.map((c, i) => toDatum(c, seriesColor(theme, i, c.color))),
-  });
+  try {
+    fp!.default({
+      target,
+      width,
+      height: PLOT_HEIGHT,
+      grid: true,
+      // The wheel scrolls the chat. A plot that zoomed under it stopped the
+      // transcript dead whenever the pointer crossed one.
+      disableZoom: true,
+      title: data.title,
+      xAxis: { domain: x, label: data.xLabel },
+      yAxis: { domain: y, label: data.yLabel },
+      data: data.functions.map((c, i) => toDatum(c, seriesColor(theme, i, c.color))),
+    });
+  } finally {
+    // It keeps every plot it ever drew, page elements and all, for a redraw by id: here each is drawn anew.
+    fp!.Chart.cache = {};
+  }
 }
 
 export function MathPlotBlock(props: SpecProps | DataProps) {
