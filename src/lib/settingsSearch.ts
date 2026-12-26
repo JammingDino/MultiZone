@@ -130,10 +130,12 @@ function matchEntry(entry: SettingsEntry, q: string): Omit<SettingsHit, "entry">
   let detail = "";
   let detailMarks: number[] = [];
   for (const word of q.split(/\s+/)) {
-    const f = fields.find((f) => wordPrefixAt(word, f.text) !== -1);
+    // A label that begins with the word is a name for it; one that has it further on only mentions it.
+    const named = (f: (typeof fields)[number]) => f.cost === 6 && wordPrefixAt(word, f.text) === 0;
+    const f = fields.find((f) => f.cost < 6 && wordPrefixAt(word, f.text) !== -1) ?? fields.find(named) ?? fields.find((f) => wordPrefixAt(word, f.text) !== -1);
     if (!f) return null;
     const at = wordPrefixAt(word, f.text);
-    score += f.cost;
+    score += f.cost - (named(f) ? 1 : 0);
     if (f.text === entry.heading) headingMarks.push(...range(at, word.length));
     else if (f.cost >= 4 && (!detail || detail === f.text)) {
       detail = f.text;

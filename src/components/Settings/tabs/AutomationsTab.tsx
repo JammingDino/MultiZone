@@ -226,7 +226,7 @@ export function AutomationsTab() {
         </section>
       )}
 
-      <section data-search="schedule|scheduled runs|daily|every day|weekly|reminder|once|webhook|folder|mail|pull request|catch up|carry on|calendar">
+      <section data-search="schedules|scheduled runs|daily|every day|weekly|reminder|once|webhook|folder|mail|pull request|catch up|carry on|calendar">
         <h3 className="mb-1 text-sm font-medium">Automations <HelpLink topic="automations" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
         <p className="text-xs text-[var(--color-text-muted)]">Things MultiZone does by itself while it is open{settings.closeToTray ? " (the tray counts)" : ""}: at a set time, or when something happens.</p>
         {!draft && (

@@ -253,7 +253,7 @@ export function ChatTab() {
           ]}
         />
       </section>
-      <section>
+      <section data-search="tray">
         <h3 className="mb-1 text-sm font-medium">The window</h3>
 
         <ToggleRow

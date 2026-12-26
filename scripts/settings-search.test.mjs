@@ -28,6 +28,11 @@ test("the words people search for reach their section (audit 0.23.2)", () => {
   assert.equal(top("idle"), "Chat locks");
   // replyGuard (0.23.3) had no switch in Settings until bug sweep 5.
   assert.equal(top("looping reply"), "When a step goes wrong");
+  // A page's own word for a thing comes before a page that only mentions it.
+  for (const q of ["schedule", "schedules", "scheduled"]) assert.equal(top(q), "Automations", q);
+  assert.equal(top("compete"), "Sub-agents");
+  assert.equal(top("tray"), "The window");
+  assert.equal(top("drawing"), "Pen");
 });
 
 test("fuzzyMatch is a subsequence match that prefers word starts", () => {
