@@ -38,7 +38,7 @@ Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit 
 | `GET /api/chats`, 10,000 chats, not compressed | 190-202 | 206-209 |
 | The same list as a phone gets it | 5.4 MB | **204 KB** |
 | The page's files, not compressed (a browser on this computer), first and again | 4.62 MB, 4.62 MB | 4.73 MB, **1.5 KB** |
-| App's memory, 30 to 180 s after start | 121-124 MB | 77-96 MB (but about 180 MB in the first seconds, against 121) |
+| App's memory, 30 to 180 s after start | 121-124 MB | 77-96 MB (it first took about 180 MB in the first seconds, against 121; on 27 December that went: 5 s after a start 147 MB became 96, 0.23.13 has 99) |
 | After 60 rounds of 7 pages: app, page's own memory | 105 MB, 60 MB | 105 MB, 61 MB; neither still growing |
 
 **Open and idle** (2 rounds of 30 s: home, a long chat, a Grid, Settings, hidden, a goal waiting, a helper waiting for a limit, Undo pending): 0 frames (home about 2 a second), page 0 to 1% of a core, app 0.1 to 0.9%, and 4 to 10 timers a minute, the same in both. Both versions sometimes wake about 90 times a second in any state; which state it lands in changes from run to run. Not traced. 0.23.13 has no waiting goal (its item just fails) and no Undo, so those two have nothing to compare with.
