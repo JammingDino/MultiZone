@@ -90,11 +90,11 @@ import { blankConfig } from "@/components/Settings/AutomationSource";
 import { byGoals } from "@/lib/automationRows";
 import { anchor as flowAnchor, fromTrigger, needs as flowSize, places as flowPlaces } from "./flow/model";
 import type { FlowApi, FlowBoard } from "./flow/store";
-import { firstView, leftFar, placesOf, placeView } from "@/lib/boardPlaces";
+import { firstView, leftFar, placesOf, placeView, wholeCards } from "@/lib/boardPlaces";
 import { reachable } from "@/lib/approvalHere";
 import { ChatCards, autoFor, goalFor, type FlowHost, dressCard, markSeen, restage, type CardRow, type LiveCard, type NoteHost, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
-import { CARD_RADIUS, USE_MIN, usedBox, WIDGET_SIZE, WINDOW_SIZE, chatsByState, freeSpot, goalSize, landingView, needsOrder, onCards, overCards, readingView, widgetTitle, windowOf } from "@/lib/gridCards";
+import { CARD_RADIUS, USE_MIN, usedBox, WIDGET_SIZE, WINDOW_SIZE, chatsByState, freeSpot, goalSize, landingView, READ_MIN, needsOrder, onCards, overCards, readingView, widgetTitle, windowOf } from "@/lib/gridCards";
 import { openGoals } from "@/components/Goals/openGoals";
 import type { GoalSummary } from "@/lib/goals";
 import { GRID_LOOKS, lookOf as cardLook, worn, wornLook } from "@/lib/gridTheme";
@@ -854,8 +854,21 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (Math.hypot(to.x / to.z - a.x / a.z, to.y / to.z - a.y / a.z) * z > 4 * (cv?.clientWidth ?? 0)) view.current = to; else view.glide(to, tau);
     redraw();
   };
+  /** `to`, with the cards round `keep` (what it goes to) whole or out of sight: for a jump the app makes, never for a view moved by hand. It comes no further out than `keep` reads at, or `least`. */
+  const land = (to: View, keep?: { x: number; y: number; w: number; h: number }, least = 0): View => {
+    const cv = canvasRef.current, c = cards.current, k = openZoom();
+    return cv && c && !presenting.current ? wholeCards(to, c.boxes(to.z), cv.clientWidth, cv.clientHeight, clear.current(), keep, keep && Math.min(to.z, Math.max(least, (READ_MIN[0] * k) / keep.w, (READ_MIN[1] * k) / keep.h))) : to;
+  };
+  /** The last zoom by button or key: where it landed, and the board point it was about, so the next goes on from that point and there and back is the same place. */
+  const zoomed = useRef<{ v: View; at: [number, number] } | null>(null);
   /** Zoom by `f` about the middle, on from where the last press will have got to. */
-  const zoomMid = (f: number) => { const cv = canvasRef.current; if (cv) go(zoomAt(view.end, cv.clientWidth / 2, cv.clientHeight / 2, f)); };
+  const zoomMid = (f: number) => {
+    const cv = canvasRef.current; if (!cv) return;
+    const v = view.end, x = cv.clientWidth / 2, y = cv.clientHeight / 2, at = zoomed.current?.v === v ? zoomed.current.at : toBoard(v, x, y);
+    const to = land(zoomAt({ z: v.z, x: x - at[0] * v.z, y: y - at[1] * v.z }, x, y, f));
+    go(to);
+    zoomed.current = { v: view.end, at };
+  };
 
   // KaTeX's fonts come in when first used, one by one, so a first size can be of the fallback font: measure again as each is in.
   useEffect(() => {
@@ -1655,7 +1668,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       wheel: (e) => canvasRef.current?.dispatchEvent(new WheelEvent("wheel", { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, clientX: e.clientX, clientY: e.clientY, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, bubbles: true, cancelable: true })),
       redraw: () => redraw(),
       reviews: (l) => { setReviewCards(l); reopen.current(); },
-      look: (b) => { const cv = canvasRef.current, to = cv && readAt(b, cv, view.current, clear.current()); if (to) go(to, 110); },
+      look: (b) => { const cv = canvasRef.current, to = cv && readAt(b, cv, view.current, clear.current()); if (to) go(land(to, b), 110); },
       widget: (it, filter) => { const i = strokes.current.indexOf(it); if (i >= 0) commit(strokes.current.map((x, k) => (k === i ? { ...it, filter } : x))); },
       flows: setFlowHosts, notes: setNoteHosts,
       openTab: (tab, chat) => openWindowTab(tab, chat),
@@ -1711,7 +1724,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const p = places[i], cv = canvasRef.current;
     if (!p || !cv) return;
     setHop(i);
-    go(placeView(p, cv.clientWidth, cv.clientHeight, clear.current(), openZoom()), 110);
+    go(land(placeView(p, cv.clientWidth, cv.clientHeight, clear.current(), openZoom()), p.box), 110);
   };
   const placeName = (p: (typeof places)[number]) => {
     const it = p.item;
@@ -1732,7 +1745,10 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     s.updateTabLayout((l) => (phone ? openTab(l, tab) : showBeside(l, tab, boardTab(boardId))));
   };
   /** The view card or window `it` is used in, all of it in sight; null when it is already. A window is a whole page: near its own size; a chat has room for its words and its message box. */
-  const toUse = (it: { t: "chat" | "window"; x: number; y: number; w: number; h: number }, cv: HTMLCanvasElement) => readAt(it.t === "window" ? it : usedBox(it), cv, view.current, clear.current(), it.t === "window" ? [it.w * 0.8, it.h * 0.8] : USE_MIN);
+  const toUse = (it: { t: "chat" | "window"; x: number; y: number; w: number; h: number }, cv: HTMLCanvasElement) => {
+    const b = it.t === "window" ? it : usedBox(it), min: [number, number] = it.t === "window" ? [it.w * 0.8, it.h * 0.8] : USE_MIN, to = readAt(b, cv, view.current, clear.current(), min);
+    return to && land(to, b, 1.001 * openZoom() * Math.max(min[0] / b.w, min[1] / b.h));
+  };
   /**
    * Into a card: its real chat, in place, taking the keys. A small card first glides up to reading size (Esc glides back).
    * On a phone the chat opens full screen instead, and Back comes back to the same spot.
@@ -1909,7 +1925,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (!it || !cv || boardPhone()) { setNoteSheet(id); if (!it) return; }
     if (page >= 0 && page !== cur.current) goPage(page);
     const to = cv && readAt(it, cv, view.end, clear.current(), [Math.min(260, it.w), Math.min(120, it.h)]);
-    if (to) go(to, 110);
+    if (to) go(land(to, it), 110);
     const i = strokes.current.findIndex((s) => s.t === "notebook" && s.id === it.id && s.x === it.x && s.y === it.y);
     if (i >= 0) { sel.current = [i]; setSelN(1); redraw(); }
   };
@@ -2064,7 +2080,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (!cv || !needs.length) return;
     const v = view.current, mid = toBoard(v, cv.clientWidth / 2, cv.clientHeight / 2), order = needsOrder(needs, mid), n = order[needAt.current++ % order.length]!;
     const b = cards.current?.reach(n.key) ?? n; // the card and its review cards beside it, or just the review card where both leave it too small
-    go(fitClear([{ t: "chat", chat: n.chat, x: b.x, y: b.y, w: b.w, h: b.h }], cv.clientWidth, cv.clientHeight, clear.current(), 20, Math.max(openZoom(), v.z)));
+    go(land(fitClear([{ t: "chat", chat: n.chat, x: b.x, y: b.y, w: b.w, h: b.h }], cv.clientWidth, cv.clientHeight, clear.current(), 20, Math.max(openZoom(), v.z)), b, 0.7 * openZoom())); // a review card reads down to 70%
     window.setTimeout(() => cards.current?.focus(n.key), 450);
   };
 
@@ -2436,7 +2452,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const fitTo = (picked: boolean) => { // as the original's Shift+1: the selection if there is one, else everything, clear of the bars, at most 200%; an empty page goes to 100% where it is
     const w = canvasRef.current?.clientWidth ?? 0, h = canvasRef.current?.clientHeight ?? 0, these = picked ? chosen() : strokes.current;
     const margin = Math.min(48, w / 16);
-    go(picked ? fitClear(these, w, h, clear.current(), margin, 2) : these.length ? fitAll(margin, 2) : zoomAt(view.end, w / 2, h / 2, 1 / view.end.z));
+    const b = picked && unionBox(these);
+    go(b ? land(fitClear(these, w, h, clear.current(), margin, 2), { x: b[0], y: b[1], w: b[2] - b[0], h: b[3] - b[1] }) : these.length ? fitAll(margin, 2) : zoomAt(view.end, w / 2, h / 2, 1 / view.end.z));
   };
   /** A colour for the next note, and for the notes selected now. */
   const pickNoteColour = (bg: string) => {
@@ -2679,13 +2696,17 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
 
 
   // ---------------------------------------------------------------- search, links, copy as a picture
-  /** Take the view to hit `h` (page and place) and choose it. */
+  /** Where the last hit landed and the zoom it was looked for at: one too big for that is shown from further out, and the next is not. */
+  const stepped = useRef<{ v: View; z: number } | null>(null);
+  /** Take the view to hit `h` (page and place), all of it in sight, and choose it. */
   const goHit = (h: Hit) => {
     if (h.page !== cur.current) goPage(h.page);
     const it = strokes.current[h.i], cv = canvasRef.current;
     if (!it || !cv) return;
-    const r = h.rects?.[0], b = r ? ([r[0], r[1], r[0] + r[2], r[1] + r[3]] as Box) : bounds(it), z = view.current.z;
-    go({ z, x: cv.clientWidth / 2 - ((b[0] + b[2]) / 2) * z, y: cv.clientHeight / 2 - ((b[1] + b[3]) / 2) * z });
+    const r = h.rects?.[0], b = r ? ([r[0], r[1], r[0] + r[2], r[1] + r[3]] as Box) : bounds(it), z = stepped.current?.v === view.end ? stepped.current.z : view.end.z;
+    if (r) go({ z, x: cv.clientWidth / 2 - ((b[0] + b[2]) / 2) * z, y: cv.clientHeight / 2 - ((b[1] + b[3]) / 2) * z });
+    else go(land(fitClear([it], cv.clientWidth, cv.clientHeight, clear.current(), 20, z), { x: b[0], y: b[1], w: b[2] - b[0], h: b[3] - b[1] }));
+    stepped.current = { v: view.end, z };
     if (h.rects) { sel.current = []; setSelN(0); } // words in a picture are shown by their highlight, not by choosing the picture
     else { sel.current = [h.i]; setSelN(1); }
     redraw();
@@ -3032,7 +3053,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const t = tool === "highlighter" ? "highlighter" : "pen", sz = Math.max(0, SIZES.indexOf(size));
     const tl = (label: string, to: Tool, Icon: MenuItem["Icon"]): MenuItem => A(label, Icon, () => setTool(to), { on: tool === to });
     const fr = framesOf(strokes.current).slice(0, 16);
-    const toFrame = (f: (typeof fr)[number]) => { const cv = canvasRef.current; if (cv) go(fitView([f], cv.clientWidth, cv.clientHeight, 24, 4)); };
+    const toFrame = (f: (typeof fr)[number]) => { const cv = canvasRef.current; if (cv) go(land(fitClear([f], cv.clientWidth, cv.clientHeight, clear.current(), 24, 4), f)); };
     const tools: MenuSection[] = [
       { k: "tiles", items: [tl("Pen", "pen", Pen), tl("Highlight", "highlighter", Highlighter), tl("Eraser", "eraser", Eraser), tl("Select", "select", MousePointer2)] },
       { k: "tiles", items: [tl("Laser", "laser", Crosshair), tl("Lasso", "lasso", Lasso), tl("Text", "text", Type), tl("Note", "note", StickyNote)] },
@@ -3868,7 +3889,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const note = !writes && !card && [...strokes.current].reverse().find((it) => it.t === "notebook" && within(it, x, y, 0) && !cards.current?.summed(it)), nk = note && noteHosts.find((h) => h.it === note)?.key;
     if (nk) { dblAt.current = performance.now(); if (tool === "pen" || tool === "highlighter") dropDots(strokes.current.indexOf(note)); noteBoard(nk).open(); return; }
     const far = !writes && !card && [...strokes.current].reverse().find((it): it is BoardGoal | BoardAuto | BoardWidget | BoardNotebook => (it.t === "goal" || it.t === "auto" || it.t === "widget" || it.t === "notebook") && (within(it, x, y, 0) || it === low) && !!cards.current?.summed(it)), cv = canvasRef.current;
-    if (far && cv) { dblAt.current = performance.now(); if (tool === "pen" || tool === "highlighter") dropDots(strokes.current.indexOf(far)); sel.current = []; setSelN(0); go(fitClear([far], cv.clientWidth, cv.clientHeight, clear.current(), 20, openZoom()), 110); return; } // a summary: up to the thing itself, all of it
+    if (far && cv) { dblAt.current = performance.now(); if (tool === "pen" || tool === "highlighter") dropDots(strokes.current.indexOf(far)); sel.current = []; setSelN(0); go(land(fitClear([far], cv.clientWidth, cv.clientHeight, clear.current(), 20, openZoom()), far), 110); return; } // a summary: up to the thing itself, all of it
     const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" || it.t === "frame" || it.t === "symbol" ? hits(it, x, y, r) : it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, r)))).lastIndexOf(true);
     if (i < 0 && tool !== "select") return; // nothing to do: a pen's two dots stay (that was a colon)
     dblAt.current = performance.now();
@@ -4010,7 +4031,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       if (k === "r" && sel.current.length) { e.preventDefault(); applyAll((all, ks) => (e.shiftKey ? turnItems(turnItems(turnItems(all, ks), ks), ks) : turnItems(all, ks))); return; }
       if (k === "h" && e.shiftKey) { e.preventDefault(); setPanel((p) => (p ? null : "history")); return; }
       if (k === "k" && e.shiftKey) { e.preventDefault(); toggleCalc(); return; } // the original's Ctrl+K, with Shift: the app's Ctrl+K is its command palette
-      if (k === "0") { e.preventDefault(); zoomMid(1 / view.current.z); return; }
+      if (k === "0") { e.preventDefault(); zoomMid(1 / view.end.z); return; }
       if (k === "=" || k === "+") { e.preventDefault(); zoomMid(1.25); return; }
       if (k === "-") { e.preventDefault(); zoomMid(0.8); return; }
       if (k === "'") { e.preventDefault(); setBoard({ paper: PAPERS[(PAPERS.indexOf(metaRef.current.paper) + 1) % PAPERS.length] }); return; }

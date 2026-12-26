@@ -26,6 +26,7 @@ import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, rowsOf, type View } from "@/lib/board";
+import { isPlace } from "@/lib/boardPlaces";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardNotebook, BoardWidget, BoardWindow, Chat, Message, StagedEdit, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
 import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, plannedCount, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, sameWidgets, widgetTitle, windowChat, windowOf, winPicturesToDrop, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
 import { askedOf, onePress, wantsTo } from "@/components/Message/visuals/families";
@@ -653,10 +654,19 @@ export class ChatCards {
     if (this.under?.of !== this.items) this.under = { of: this.items, room: roomUnder(this.items) }; // found once for each change of the board, and only when it is far out
     return Math.min(want, h + this.under.room * z);
   }
+  /** How tall `it` is drawn at zoom `z`, in board units: its own height, or further down where `tall` says. */
+  private drawnH(it: BoardItem, z: number): number {
+    const b = it as Box, far = it.t === "auto" ? isFar(NODE.w, z) : ((it.t === "chat" && !it.sub) || it.t === "widget" || it.t === "window" || it.t === "notebook") && b.w * z < TILE_W;
+    return far ? this.tall(b.w * z, b.h * z, z) / z : b.h;
+  }
   /** The item drawn at board point (x, y) below its own place there. */
   grownAt(x: number, y: number): BoardItem | undefined {
     const z = this.V?.z ?? 1;
-    return this.items?.find((it) => (it.t === "auto" ? isFar(NODE.w, z) : ((it.t === "chat" && !it.sub) || it.t === "widget" || it.t === "window" || it.t === "notebook") && it.w * z < TILE_W) && x >= (it as Box).x && x <= (it as Box).x + (it as Box).w && y > (it as Box).y + (it as Box).h && y <= (it as Box).y + this.tall((it as Box).w * z, (it as Box).h * z, z) / z);
+    return this.items?.find((it) => { const b = it as Box, h = b.w && x >= b.x && x <= b.x + b.w && y > b.y + b.h ? this.drawnH(it, z) : 0; return h > b.h && y <= b.y + h; });
+  }
+  /** Every card, a goal's own and the review cards too, as drawn at zoom `z` (board units): what a jump should not leave cut. */
+  boxes(z: number): Box[] {
+    return [...(this.items ?? []).filter(isPlace).map((it) => { const b = it as Box; return { x: b.x, y: b.y, w: b.w, h: this.drawnH(it, z) }; }), ...(this.reviewItems(z) as Box[])];
   }
   /** The waiting card drawn at screen point (x, y), where it is bigger than its place on the board. */
   waitingAt(px: number, py: number): BoardChat | undefined {
