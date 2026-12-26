@@ -3,7 +3,8 @@
 /** A file name made from a title in any script: "Déjà vu" is `déjà-vu`, "東京" stays; nothing left gives `fallback`. */
 export function fileSlug(title: string, fallback: string): string {
   // NFC: however an accent was typed, one title makes one name.
-  const slug = title.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "-");
+  // A mark goes with what it is on: "❤️ list" is "list", without the heart's unseen half.
+  const slug = title.normalize("NFC").toLowerCase().replace(/(?:[^\p{L}\p{M}\p{N}]\p{M}*)+/gu, "-");
   return device([...slug.replace(/^-/, "")].slice(0, 60).join("").replace(/-$/, "") || fallback);
 }
 

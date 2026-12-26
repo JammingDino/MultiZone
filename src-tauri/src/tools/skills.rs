@@ -271,10 +271,8 @@ const PACK_NOTE: &str = "This skill is a folder of files. Its instructions refer
 /// `/Release-notes`. A name that is already one word is unchanged.
 /// `commandName` in `src/lib/promptTokens.ts` must agree.
 pub fn command_name(name: &str) -> String {
-    name.split(|c: char| !(c.is_ascii_alphanumeric() || "_.:-".contains(c)))
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
+    static NOT_NAME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?:[^\p{L}\p{M}\p{N}_.:-]\p{M}*)+").unwrap());
+    NOT_NAME.split(name).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-")
 }
 
 /// `project`: the chat's project folder, whose own skills it may load too.
@@ -539,6 +537,9 @@ mod tests {
         assert_eq!(command_name("  tidy   up  "), "tidy-up");
         assert_eq!(command_name("commit-conventions"), "commit-conventions");
         assert_eq!(command_name("a/b (draft)"), "a-b-draft");
+        assert_eq!(command_name("見積もり レビュー"), "見積もり-レビュー"); // T381
+        assert_eq!(command_name("مراجعة العقود!"), "مراجعة-العقود");
+        assert_eq!(command_name("❤\u{fe0f} notes"), "notes");
     }
 
     #[tokio::test]

@@ -77,6 +77,7 @@ pub async fn list_skill_commands(
     out.extend(off.into_iter().map(
         |(name, _)| serde_json::json!({ "name": command_name(&name), "description": "", "off": true }),
     ));
+    out.retain(|c| c["name"] != ""); // a name of only signs or emoji has no word to type
     Ok(out)
 }
 

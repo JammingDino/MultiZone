@@ -146,9 +146,10 @@ pub fn unique_name(name: &str, taken: &mut HashSet<String>, dash: bool) -> Strin
     out
 }
 
-/// A folder name for a skill: letters, digits, `-` and `_` only.
+/// A folder name for a skill: letters and digits of any script, `-` and `_` only.
 fn slug(name: &str) -> String {
-    let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
+    static NOT_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\p{L}\p{M}\p{N}_-]\p{M}*").unwrap());
+    let s = NOT_NAME.replace_all(name, "-");
     let s = s.trim_matches('-').to_string();
     if s.is_empty() { "skill".into() } else { plain(&s).into_owned() }
 }
@@ -1082,6 +1083,7 @@ mod tests {
         }
         assert!(is_script("Scripts/go") && is_script("Run.BAT") && is_script("x.vbs") && !is_script("docs/scripts.md"));
         assert_eq!((slug("Deploy it"), slug("CON")), ("Deploy-it".to_string(), "_CON".to_string()));
+        assert_eq!((slug("見積もり レビュー"), slug("❤\u{fe0f}👩🏽\u{200d}🚀")), ("見積もり-レビュー".to_string(), "skill".to_string()));
         assert_eq!(safe_rel("scripts/go.sh"), Some("scripts/go.sh"));
     }
 

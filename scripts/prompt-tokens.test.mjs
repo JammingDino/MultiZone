@@ -83,6 +83,11 @@ test("a skill name with spaces is one command word, the same way the backend mak
   assert.equal(commandName("commit-conventions"), "commit-conventions");
   assert.equal(commandName("a/b (draft)"), "a-b-draft");
   assert.deepEqual(commandsIn("/release-notes for 0.21", new Set(["release-notes"])), ["release-notes"]);
+  assert.equal(commandName("見積もり レビュー"), "見積もり-レビュー"); // T381
+  assert.equal(commandName("مراجعة العقود!"), "مراجعة-العقود");
+  assert.equal(commandName("❤\ufe0f notes"), "notes");
+  assert.deepEqual(commandsIn("これを /見積もり-レビュー で", new Set(["見積もり-レビュー"])), ["見積もり-レビュー"]);
+  assert.deepEqual(slashAt("/หน้า", 3), { start: 0, end: 5, query: "หน" });
 });
 
 test("spell-check goes off for a /word or a path, and stays on for prose", () => {
