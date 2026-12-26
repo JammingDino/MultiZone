@@ -4,13 +4,13 @@ Claude keeps this list. You don't need to work through it: say what you think in
 
 **The rule:** something is okayed only when you have said so. Released, tested or not mentioned doesn't count.
 
-## Welcome back (23 Dec)
+## Welcome back (26 Dec)
 
-**0.23.11 is out, for Windows, Mac and Android.** Try it before you read any further.
+**0.23.13 is out, for Windows, Mac and Android** (0.23.12 was skipped; its work is in 0.23.13). Try it before you read any further.
 
-- **Answer first:** section 2. "Everything as suggested" is a fine answer.
-- **Then look at:** the Grid's steps and four card looks, boards from far away, the "More" menu on the laptop, and the size of everything on your 4K screen.
-- **Nothing is okayed yet:** all of section 3 waits for your word.
+- **On the laptop first:** update, and see whether the window comes up straight away.
+- **Nothing is waiting on you.** Section 2 has older questions; "everything as suggested" is a fine answer.
+- **Section 3 waits for your word:** what is built but not yet okayed.
 
 ## 1. You said it isn't right yet
 
@@ -437,6 +437,9 @@ T113 to T186 are in 0.23.11, released 23 Dec, but for T163 and T181: those two a
 
 | When | What | Your words |
 |---|---|---|
+| 26 Dec | One Automations page, as in the pictures (T242; one change since: an automation you already made shows only its own kind) | "Build it" |
+| 26 Dec | Built (T342): Approve and Deny in the same order everywhere, no amber strip while the top bar says it, an agent's questions come straight through, Enter on a phone starts a new line, Research switches off when you leave the home screen, and Lock chat says when the password has to be set at the computer | "Yes" to each |
+| 26 Dec | 39 more small choices about files and Undo, locked chats, sync, backups and imports, agents, the phone, panes and lists, study and mail. Being built as T347, T348 and T349 | "Yes" to each |
 | 22 Dec | Flow editor: Wires on a computer, Steps on a phone; splitting and joining again comes first; "Run once" acts for real and asks before a step that sends or writes; it wears the card look you choose in Appearance | "Go with your pics for the flow editor, I like them too" |
 | 20 Dec | Board Add menu: all three ways together (right-click "Add here…" with grouped sub-menus; an Add button on the toolbar with a card grid and a search; a button to dock it at the side to drag from). Design page "Board Add menu", code in src/prototypes/board-add | "Do all of them together" |
 | 20 Dec | Grid chats and widgets coloured by the app theme and alive (src/lib/gridTheme.ts); a chat close up looks exactly like the real chat (drawn by its own message components). Design page "Grid cards" | "chats and other widgets… should be dynamic and coloured by your app themes"; "the chats should use the same styling as the actual chats" |
