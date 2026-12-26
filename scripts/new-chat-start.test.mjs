@@ -32,3 +32,8 @@ test("New chat alone keeps what was picked, and a picture alone keeps the words 
   assert.equal(after("side", undefined, { attachments: [] }), "side");
   assert.equal(useApp.getState().homeScreenDraft, "Sum this up");
 });
+test("leaving the home screen on a phone lets go of Research", async () => {
+  const { readFileSync } = await import("node:fs");
+  const box = readFileSync(new URL("../src/components/Home/StartBox.tsx", import.meta.url), "utf8");
+  assert.match(box, /useEffect\(\(\) => \(\) => \{ if \(phoneNow\(\)\) useApp\.getState\(\)\.setResearchArmed\(false\); \}, \[\]\);/);
+});
