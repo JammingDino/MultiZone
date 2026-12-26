@@ -164,7 +164,7 @@ pub fn named(text: &str, names: &Value) -> String {
     ids.iter().fold(text.to_string(), |t, &i| t.replace(&format!("Speaker {}", i + 1), &label(i, names)))
 }
 
-fn named_value(v: &Value, names: &Value) -> Value {
+pub(crate) fn named_value(v: &Value, names: &Value) -> Value {
     match v {
         Value::String(s) => Value::String(named(s, names)),
         Value::Array(a) => Value::Array(a.iter().map(|x| named_value(x, names)).collect()),

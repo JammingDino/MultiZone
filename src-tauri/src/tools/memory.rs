@@ -736,7 +736,7 @@ fn stem(w: &str) -> String {
     s
 }
 
-fn word_set(text: &str) -> HashSet<String> {
+pub(crate) fn word_set(text: &str) -> HashSet<String> {
     words(text).into_iter().collect()
 }
 

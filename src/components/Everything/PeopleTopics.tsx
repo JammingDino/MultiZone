@@ -111,7 +111,7 @@ function EntityPage({ id, all, onBack, onOpen, onAsk, onChanged }: { id: string;
 function FactRow({ f, onOpen }: { f: BrainEntityPage["facts"][number]; onOpen: Open }) {
   return (
     <li>
-      <button onClick={() => f.mailId ? openMail(f.mailId) : onOpen("chat", f.chatId, f.messageId)} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
+      <button onClick={() => f.mailId ? openMail(f.mailId) : f.boardId ? onOpen("board", f.boardId, f.messageId) : onOpen("chat", f.chatId, f.messageId)} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
         <div className="text-sm">{f.text}</div>
         <div className="text-2xs text-[var(--color-text-muted)]">{f.chatTitle} · {day(f.at)}</div>
       </button>

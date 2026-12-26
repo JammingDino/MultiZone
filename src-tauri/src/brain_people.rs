@@ -411,7 +411,7 @@ impl EntityFilter {
 
     /// A decision or to-do passes when each is named in it (or its chat's title), or was found at its message.
     pub fn passes_fact(&self, f: &Fact) -> bool {
-        let src = f.mail_id.clone().unwrap_or_else(|| f.chat_id.clone());
+        let src = f.source_id().to_string();
         self.0.iter().all(|g| g.refs.contains(&(src.clone(), f.message_id.clone().unwrap_or_default())) || Self::words_in(g, &format!("{} {}", f.text, f.chat_title)))
     }
 }
@@ -692,7 +692,7 @@ mod tests {
         let both = EntityFilter::load(&db, &["Sam".into(), "Sheds".into()]).await.unwrap();
         assert!(both.passes_source("chat", "c1", "we built the shed") && !both.passes_source("chat", "c1", "we built a fence"), "each one must hold");
         assert!(EntityFilter::load(&db, &["nobody".into()]).await.is_err());
-        let fact = |text: &str, msg: &str| Fact { id: "f".into(), kind: "decision".into(), text: text.into(), chat_id: "c1".into(), chat_title: "Garden".into(), message_id: Some(msg.into()), at: 1, mail_id: None };
+        let fact = |text: &str, msg: &str| Fact { id: "f".into(), kind: "decision".into(), text: text.into(), chat_id: "c1".into(), chat_title: "Garden".into(), message_id: Some(msg.into()), at: 1, mail_id: None, board_id: None };
         assert!(f.passes_fact(&fact("Build it in May", "m1")), "found at that message");
         assert!(!f.passes_fact(&fact("Build it in May", "m9")));
         assert!(f.passes_fact(&fact("Sam builds it", "m9")));

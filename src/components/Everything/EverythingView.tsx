@@ -461,13 +461,13 @@ function EverythingBody() {
           )
         ) : facts.length === 0 ? (
           <EmptyState icon={tab === "todo" ? <ListTodo size={16} /> : <CheckCircle2 size={16} />} title={query.trim() ? `Nothing matches “${query.trim()}”` : tab === "todo" ? "No to-dos yet" : "No decisions yet"}>
-            {status?.extract === false ? "Finding decisions and to-dos is off. Turn it on in Sources & settings." : "They are picked out of chats that have been quiet a while."}
+            {status?.extract === false ? "Finding decisions and to-dos in chats is off. Turn it on in Sources & settings." : "They are picked out of chats that have been quiet a while, and out of meeting notebooks."}
           </EmptyState>
         ) : (
           <ul data-testid="everything-facts">
             {facts.map((f) => (
               <li key={f.id} className="mz-ev-fact">
-                <button data-row onClick={() => f.mailId ? openMail(f.mailId) : openSource("chat", f.chatId, f.messageId)} className="mz-ev-row">
+                <button data-row onClick={() => f.mailId ? openMail(f.mailId) : f.boardId ? openSource("board", f.boardId, f.messageId) : openSource("chat", f.chatId, f.messageId)} className="mz-ev-row">
                   <KindIcon kind={f.kind} />
                   <span className="mz-ev-title">{f.text}</span>
                   <span className="mz-ev-meta" title={fullTime(f.at)}><time>{relTime(f.at, now)}</time></span>

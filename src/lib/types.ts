@@ -2704,7 +2704,7 @@ export interface BrainHit {
   path: string | null;
 }
 
-/** A decision or to-do taken from a chat. */
+/** A decision or to-do taken from a chat, an email or a meeting notebook. */
 export interface BrainFact {
   id: string;
   kind: "decision" | "todo";
@@ -2715,6 +2715,8 @@ export interface BrainFact {
   at: number;
   /** Set when the fact was read out of an email (then chatId is empty and chatTitle the subject). */
   mailId?: string | null;
+  /** Set when it is in a meeting notebook's write-up: its board (then chatId is empty, chatTitle the notebook's name). */
+  boardId?: string | null;
 }
 
 export interface BrainSource {
