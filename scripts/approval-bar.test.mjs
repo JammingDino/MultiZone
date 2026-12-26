@@ -123,6 +123,12 @@ test("the bar, its list and the card show the reason and the real call together"
   assert.match(src("Chat/ChatPanel.tsx"), /\{asked\.said\}/);
 });
 
+test("Approve comes before Deny in the bar as in the chat", () => {
+  const src = (f) => readFileSync(new URL(`../src/components/${f}`, import.meta.url), "utf8");
+  for (const f of ["Remote/ApprovalQueue.tsx", "Chat/ChatPanel.tsx"]) assert.match(src(f), /Approve(?:"\})?\s*<\/button>[\s\S]*?Deny\s*<\/button>/, f);
+  for (const f of ["Remote/ApprovalQueue.tsx", "Chat/ChatPanel.tsx"]) assert.doesNotMatch(src(f), /Deny\s*<\/button>[\s\S]*Approve(?:"\})?\s*<\/button>/, f);
+});
+
 test("a rule is offered for the command, not for the variables set before it, and the card says which of those ask every time", () => {
   for (const [cmd, rest, ask, env] of [
     ["git fetch", "git fetch", []],

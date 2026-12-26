@@ -123,7 +123,7 @@ export function ApprovalQueue() {
     // Dropped from the list immediately: the answer is final and a row that
     // lingers invites a second tap on a decision already made.
     setQueue((q) => q.filter((i) => i.key !== item.key));
-    focusBack("[data-approval-queue] button, textarea[data-composer]"); // the pressed button goes with its row
+    focusBack('[data-approval-queue] button:not([aria-label^="Approve"]), textarea[data-composer]'); // the pressed button goes with its row; never onto the next one's Approve
     try {
       await goneIsDone(api.respondToolApproval(item.chatId, item.zoneId, approved, undefined, item.requestedAt));
     } catch (e) {
@@ -204,16 +204,7 @@ function Answer({
   const answer = (yes: boolean) => { if (!justShown()) onAnswer(item, yes); };
   return (
     <div className={`flex shrink-0 gap-2 ${className}`}>
-      <button
-        onClick={() => answer(false)}
-        disabled={busy}
-        // Deny is first and plain; approve is the coloured one but not the
-        // bigger one. The dangerous tap should not be the easy tap.
-        className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-[13px] font-medium disabled:opacity-50 coarse:min-h-11 coarse:px-4"
-        aria-label={`Deny ${callName(item)}`}
-      >
-        <X size={14} />Deny
-      </button>
+      {/* Approve, then Deny, as on the chat's own card: a hand that knows one place must not press the other answer here. */}
       {outward ? (
         <button
           onClick={() => void useApp.getState().setActiveChat(item.chatId)}
@@ -231,6 +222,14 @@ function Answer({
           <Check size={14} />Approve
         </button>
       )}
+      <button
+        onClick={() => answer(false)}
+        disabled={busy}
+        className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-[13px] font-medium disabled:opacity-50 coarse:min-h-11 coarse:px-4"
+        aria-label={`Deny ${callName(item)}`}
+      >
+        <X size={14} />Deny
+      </button>
     </div>
   );
 }
