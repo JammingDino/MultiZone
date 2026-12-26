@@ -1060,7 +1060,7 @@ export const readWorkspaceFile = (path: string) =>
   invoke<FileText>("read_workspace_file", { path });
 /** A picture or PDF as a data URL, for a page on another device (`previewUrl` has no link for it). */
 export const readFileData = (path: string) =>
-  invoke<{ data: string }>("read_workspace_file", { path, as: "data" }).then((r) => r.data);
+  invoke<string>("read_workspace_file", { path, as: "data" });
 /** `modifiedMs`: the file's time as it was read, so one changed since is refused rather than written over. */
 export const writeWorkspaceFile = (path: string, content: string, modifiedMs?: number | null) =>
   invoke<FileText>("write_workspace_file", { path, content, modifiedMs });

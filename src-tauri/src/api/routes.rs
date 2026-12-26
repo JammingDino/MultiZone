@@ -312,7 +312,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/fs/recent-folders", "Folders handed to chats lately, newest first, that still exist (`limit`?, default 6)"),
     r("GET", "/api/fs/list", "One directory's children (`path`), folders first"),
     r("POST", "/api/fs/watch", "Send `files-changed` events for a folder (`root`, under the caller's own `id`; `null` stops). Lasts 150 s unless asked again"),
-    r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer. `as=data`: a picture or PDF of up to 25 MB instead, as {data (a data URL)}. An agent gets it only inside a folder a chat was given or a project's, and a file in a place with saved keys only with the user's yes"),
+    r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer. `as=data`: a picture or PDF of up to 25 MB instead, as a data URL (a JSON string). An agent gets it only inside a folder a chat was given or a project's, and a file in a place with saved keys only with the user's yes"),
     r("GET", "/api/claude-code/scan", "What Claude Code has set up on this machine that could be brought over: its sub-agents (home folder and each project's `.claude/agents`) and MCP servers (`~/.claude.json`, each project's `.mcp.json`), as {agents, mcpServers}. Env and header values are blank; only their names show"),
     r("POST", "/api/claude-code/import", "Import from Claude Code as the window's Settings import does ({agents?, mcpServers?}: names from the scan; naming neither brings everything): agents become zones, MCP servers are added without their env and header values → {zones, mcpServers, skipped (a name already here), toFill (server → the env/header names to fill in), failed, notFound (a name asked for that the scan has not)}; a non-list agents or mcpServers is a 400"),
     r("POST", "/api/fs/reveal", "Show a path in the file manager (Finder, Explorer, …) ({path}): a file selected in its folder, a folder opened (through app_control: selected in its own folder); nothing is launched. Only inside a folder or file granted to a chat (a locked chat's once opened) or a project's directory: 403 otherwise, 400 for a path that doesn't exist"),
@@ -2919,7 +2919,7 @@ pub async fn read_workspace_file(
     let path = q.get("path").cloned().unwrap_or_default();
     agent_place_check(&st.db, &agent, &path).await?;
     if q.get("as").is_some_and(|a| a == "data") {
-        return Ok(Json(json!({ "data": commands::workspace::read_file_data(&path).await? })).into_response());
+        return Ok(Json(commands::workspace::read_file_data(&path).await?).into_response());
     }
     Ok(Json(commands::workspace::read_workspace_file(path).await?).into_response())
 }
