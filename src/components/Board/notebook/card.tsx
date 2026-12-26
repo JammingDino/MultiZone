@@ -81,7 +81,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
   }, 3000, !!sent && !!computer && sent.nb?.status !== "ready" && sent.nb?.status !== "failed");
 
   // ── The strip ──
-  const low = tier === 1 && !sheet && h < (has ? 104 : 112), /* no room for its second line */ wide = Math.max(40, Math.floor(w) - 24 - (low && sound ? 32 : 0)), lines = nb?.lines, kept = keep?.strip;
+  const low = tier === 1 && !sheet && h < (has ? 104 : 112), /* no room for its second line */ side = !!sheet && w >= 600 && h < 360, /* a phone on its side: play shares the strip's line */ wide = Math.max(40, Math.floor(side ? w * 0.6 : w) - 24 - (low && sound ? 32 : 0)), lines = nb?.lines, kept = keep?.strip;
   const bars = useMemo(() => (lines?.length ? stripOf(lines, ms, barsIn(wide)) : kept ? keptStrip(kept, barsIn(wide)) : Array.from({ length: barsIn(wide) }, () => ({ who: -1, much: 0 }))), [lines, kept, ms, wide]);
   const found = useMemo(() => (q?.trim() && lines ? findLines(lines, q) : null), [q, lines]);
   const rows = useMemo(() => (nb ? rowsOf(nb, q ?? "", found ?? []) : []), [nb, q, found]);
@@ -220,7 +220,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
   } else body = trouble ?? <>{strip}<p className="nb-one nb-quiet">{working ? step : "Nothing was said in it."}</p></>;
 
   return (
-    <div ref={root} className="nb-in" data-tier={open ? 2 : tier} data-sheet={sheet || undefined} data-rec={recording || undefined} data-low={low || undefined}
+    <div ref={root} className="nb-in" data-tier={open ? 2 : tier} data-sheet={sheet || undefined} data-rec={recording || undefined} data-low={low || undefined} data-side={side || undefined}
       onPointerDown={(e) => { e.stopPropagation(); if (!sheet && board.taken(e.nativeEvent)) { e.preventDefault(); board.pass(e.nativeEvent); } }}
       onKeyDown={(e) => { if (!e.currentTarget.contains(e.target as Node)) return; /* its "Replace?" is drawn elsewhere */ if (e.key === "Escape" && !sheet) { e.preventDefault(); if (q !== null) setQ(null); else if (asking) setAsking(""); else board.leave(); } if (!sheet || e.key !== "Escape") e.stopPropagation(); }}>
       <div className="nb-top">

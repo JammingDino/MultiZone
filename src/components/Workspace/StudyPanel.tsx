@@ -759,7 +759,7 @@ export function ReviewSession({
             style={{ width: `${pct}%` }}
           />
         </div>
-        <button type="button" onClick={onDone} className={`${large ? "text-xs" : "text-2xs"} hover:text-[var(--color-text)]`}>
+        <button type="button" onClick={onDone} className={`mz-hit px-2 -mr-2 ${large ? "text-xs" : "text-2xs"} hover:text-[var(--color-text)]`}>
           {card ? "Stop" : "Back"}
           {large && card && <span className="ml-1.5 text-2xs coarse:hidden">Esc</span>}
         </button>

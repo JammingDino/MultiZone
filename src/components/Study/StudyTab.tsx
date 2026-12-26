@@ -229,11 +229,16 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
   // The questions in this sitting, in order: all of them, shuffled, or only
   // the ones missed last time round.
   const [order, setOrder] = useState<string[]>(() => all.map((q) => q.id));
-  const [pos, setPos] = useState(0);
+  // Come back halfway, and it opens on the first one not answered.
+  const [pos, setPos] = useState(() => Math.max(0, detail.questions.findIndex((q) => q.lastChoice === null)));
   const [started, setStarted] = useState<number | null>(null);
   const [finishedAt, setFinishedAt] = useState<number | null>(null);
   // The record from before this tab opened, for "missed 2 of 3 times".
-  const history = useRef(new Map(detail.questions.map((q) => [q.id, { attempts: q.attempts, wrong: q.wrong }])));
+  const history = useRef(new Map(detail.questions.map((q) => {
+    // An answer still on screen is this sitting's, not one from before.
+    const now = q.lastChoice === null ? 0 : 1;
+    return [q.id, { attempts: q.attempts - now, wrong: q.wrong - (now && q.lastChoice !== q.answerIndex ? 1 : 0) }];
+  })));
 
   const byId = useMemo(() => new Map(all.map((q) => [q.id, q])), [all]);
   const questions = order.map((id) => byId.get(id)).filter((q): q is QuizQuestion => !!q);
@@ -264,10 +269,11 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
 
   const historyOf = (q: QuizQuestion) => {
     const h = history.current.get(q.id);
-    if (!h || h.attempts === 0) return null;
+    if (!h || h.attempts <= 0) return null;
+    if (h.attempts === 1) return h.wrong ? "Missed last time" : "Right last time";
     return h.wrong === 0
-      ? `Right all ${h.attempts} time${h.attempts === 1 ? "" : "s"} before`
-      : `Missed ${h.wrong} of ${h.attempts} time${h.attempts === 1 ? "" : "s"} before`;
+      ? `Right all ${h.attempts} times before`
+      : `Missed ${h.wrong} of ${h.attempts} times before`;
   };
   const askAbout = (q: QuizQuestion) => ask(askAboutQuestion(set.title, q, all.indexOf(q) + 1, choices[q.id]));
 
@@ -332,7 +338,7 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
                 if (mode === "list") document.getElementById(`q-${q.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
               }}
               title={`Question ${i + 1}`}
-              className={`h-2 flex-1 basis-3 rounded-full ${tone} ${mode === "focus" && i === pos ? "ring-2 ring-[var(--color-accent)] ring-offset-1 ring-offset-[var(--color-bg)]" : ""}`}
+              className={`mz-hit h-2 flex-1 basis-3 rounded-full ${tone} ${mode === "focus" && i === pos ? "ring-2 ring-[var(--color-accent)] ring-offset-1 ring-offset-[var(--color-bg)]" : ""}`}
             />
           );
         })}
@@ -433,7 +439,7 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
               type="button"
               onClick={() => setPos((p) => Math.min(questions.length - 1, p + 1))}
               disabled={pos >= questions.length - 1}
-              className={`flex items-center gap-0.5 rounded px-2 py-1 disabled:opacity-40 ${
+              className={`flex items-center gap-0.5 rounded px-2 py-1 coarse:min-h-11 disabled:opacity-40 ${
                 choices[current.id] !== undefined ? "text-[var(--color-accent)]" : "hover:text-[var(--color-text)]"
               }`}
             >
