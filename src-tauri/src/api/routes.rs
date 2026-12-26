@@ -285,7 +285,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/interrupted", "Runs interrupted by a crash, a forced quit or a provider outage in the last 7 days, newest first"),
     r("POST", "/api/chats/:id/cancel", "Cancel the in-flight turn"),
     r("POST", "/api/chats/:id/approval", "Answer a pending tool approval ({approved: bool (left out is a refusal), zoneId? for the request of a zone answering side by side, hunks? to accept only part of a file change, requestedAt? (from GET /api/approvals) to answer that request and no other}). 404 when nothing is waiting yet (or any more): wait for it and try again"),
-    r("POST", "/api/chats/:id/queue", "Queue a message while a turn runs ({text, mode?, id?, hidden?}): mode \"steer\" (the default) hands it to the model at the turn's next step boundary; \"next\" holds it until the turn ends and sends it as a new message"),
+    r("POST", "/api/chats/:id/queue", "Queue a message while a turn runs ({text, mode?, id?, hidden?, zoneId?, model?}): mode \"steer\" (the default) hands it to the model at the turn's next step boundary; \"next\" holds it until the turn ends and sends it as a new message. zoneId and model are for this message alone, as in a send; it then always waits for the turn to end"),
     r("DELETE", "/api/chats/:id/queue/:messageId", "Drop a queued message"),
     r("GET", "/api/chats/:id/pending", "The chat's queued and held messages, in order: [{id, text, hidden, mode, held}]. Held ones were cut off by a stop, a failure or a restart and are never sent on their own"),
     r("POST", "/api/chats/:id/pending/:pid/send", "Send now on a held message: sent as an ordinary message with the hidden parts it carried (a /skill); 404 if it is not held. Not for app_control: the user held it back"),
@@ -2685,6 +2685,8 @@ pub async fn queue_message(
         required(&body, "text")?,
         body.get("hidden").and_then(|v| serde_json::from_value(v.clone()).ok()),
         mode,
+        s(&body, "zoneId"),
+        s(&body, "model"),
     )
     .await?;
     Ok(Json(out).into_response())

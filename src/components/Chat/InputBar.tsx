@@ -336,12 +336,17 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
   }, [ovOpen, ovProviderId]);
 
   const overrideActive = ovZone !== undefined || ovModel.trim() !== "" || ovAgents;
+  /** The zone and model picked for the next message, as the backend takes them. */
+  const pick = {
+    zoneId: ovZone === undefined ? undefined : ovZone ?? SIMPLE_ZONE_ID, // includes SMART_ZONE_ID sentinel as-is
+    model: ovModel.trim() || undefined,
+  };
+  const picked = !!(pick.zoneId || pick.model);
+  const pickedZone = (id: string) => (id === SIMPLE_ZONE_ID ? "Quick chat" : id === SMART_ZONE_ID ? "Smart chat" : zoneOf(id)?.name ?? "zone");
   const overrideLabel = (() => {
     const parts: string[] = [];
-    if (ovZone === null) parts.push("Quick chat");
-    else if (ovZone === SMART_ZONE_ID) parts.push("Smart chat");
-    else if (typeof ovZone === "string") parts.push(zoneOf(ovZone)?.name ?? "zone");
-    if (ovModel.trim()) parts.push(ovModel.trim());
+    if (pick.zoneId) parts.push(pickedZone(pick.zoneId));
+    if (pick.model) parts.push(pick.model);
     if (ovAgents) parts.push(ovCompete ? "compete" : "sub-agents allowed");
     return parts.join(" · ");
   })();
@@ -514,12 +519,6 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
 
       parts.push(...given.parts);
 
-      const overrideZoneId =
-        ovZone === undefined ? null
-        : ovZone === null ? SIMPLE_ZONE_ID
-        : ovZone; // includes SMART_ZONE_ID sentinel as-is
-      const overrideModel = ovModel.trim() || null;
-
       setText("");
       setExpanded(false);
       tray.clear();
@@ -528,7 +527,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
       clearOverride();
 
       sentParts = parts;
-      sentOpts = { zoneId: overrideZoneId, model: overrideModel, clientId: crypto.randomUUID() };
+      sentOpts = { zoneId: pick.zoneId ?? null, model: pick.model ?? null, clientId: crypto.randomUUID() };
       // Remembered as it leaves (shortcut: a send that fails before reaching the chat doesn't hand them over again; the message keeps them if it is held to resend)
       if (given.sent.length) void api.markChatHandoverSent(chatId, given.sent).then(handover.reload, console.error);
       await api.sendMessage(chatId, parts, sentOpts);
@@ -596,22 +595,20 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
     try {
       // A `/skill` in a queued message loads like one sent directly.
       const skills = await skillParts(commandsIn(body, tokens.skillNames), chatId);
-      const accepted = await queuePendingMessage(chatId, body, research ? "next" : queueMode, skills.map((p) => p.text));
+      const accepted = await queuePendingMessage(chatId, body, research || picked ? "next" : queueMode, skills.map((p) => p.text), pick);
       // The turn finished between the keystroke and the call — there is nothing
       // left to queue behind, so send it as an ordinary message.
       if (!accepted) {
         setSending(false);
         return await send(done, words);
       }
-      setOvAgents(false); // it went with this one
-      setOvCompete(false);
+      clearOverride(); // it went with this one
     } catch (e) {
       // Away from the computer: kept here like any other, and it goes when the link is back and the answer is done.
       // Research stays in the box: only the computer's own queue arms it.
       if (cut && !research && classifyUnreachable(e)?.kind === "computer") {
-        useApp.getState().holdUnsent(chatId, { parts: [{ type: "text", text: body }], opts: { clientId: crypto.randomUUID() }, text: words, at: Date.now() });
-        setOvAgents(false); // it went with this one
-        setOvCompete(false);
+        useApp.getState().holdUnsent(chatId, { parts: [{ type: "text", text: body }], opts: { zoneId: pick.zoneId ?? null, model: pick.model ?? null, clientId: crypto.randomUUID() }, text: words, at: Date.now() });
+        clearOverride(); // it went with this one
         return;
       }
       reportError("Couldn't hold the message for later. Try again")(e);
@@ -697,6 +694,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
               >
                 {q.mode === "steer" ? <CornerDownRight size={11} /> : <Clock size={11} />}
                 <span className="max-w-[17.5rem] truncate">{q.text || "A note from the app"}</span>
+                {(q.zoneId || q.model) && <span className="max-w-[10rem] shrink-0 truncate opacity-75">to {[q.zoneId && pickedZone(q.zoneId), q.model].filter(Boolean).join(", ")}</span>}
                 {q.held && (
                   <button onClick={() => sendHeld(q.id)} className="shrink-0 font-medium underline hover:text-[var(--color-text)]">
                     Send now
@@ -738,14 +736,15 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
             <QueueModeChip
               label="now"
               icon={<CornerDownRight size={10} />}
-              active={queueMode === "steer"}
-              title="Give it to the model at its next step. Nothing done so far is lost."
+              active={queueMode === "steer" && !picked}
+              disabled={picked}
+              title={picked ? `It waits for this answer to finish, to go to ${overrideLabel}` : "Give it to the model at its next step. Nothing done so far is lost."}
               onClick={() => setQueueMode("steer")}
             />
             <QueueModeChip
               label="after"
               icon={<Clock size={10} />}
-              active={queueMode === "next"}
+              active={queueMode === "next" || picked}
               title="Keep it until this answer is finished, then send it."
               onClick={() => setQueueMode("next")}
             />
@@ -1037,15 +1036,15 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
 
 /** One option of the mid-turn send-mode toggle. */
 function QueueModeChip({
-  label, icon, active, title, onClick,
+  label, icon, active, title, onClick, disabled,
 }: {
-  label: string; icon: React.ReactNode; active: boolean; title: string; onClick: () => void;
+  label: string; icon: React.ReactNode; active: boolean; title: string; onClick: () => void; disabled?: boolean;
 }) {
   return (
     <button
-      aria-pressed={active} onClick={onClick}
+      aria-pressed={active} onClick={onClick} disabled={disabled}
       title={title}
-      className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 ${
+      className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 disabled:cursor-default disabled:opacity-50 ${
         active ? `${CHROME_ACTIVE} bg-[var(--color-accent)]/10` : CHROME_QUIET
       }`}
     >

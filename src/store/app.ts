@@ -690,7 +690,7 @@ interface AppStore {
   pendingByChat: Record<string, PendingMessage[]>;
   /** Queue a message for a chat that is mid-turn. Returns false when the turn
    *  had already finished, meaning the caller should just send it normally. */
-  queuePendingMessage: (chatId: string, text: string, mode: PendingMode, hidden?: string[]) => Promise<boolean>;
+  queuePendingMessage: (chatId: string, text: string, mode: PendingMode, hidden?: string[], pick?: import("@/lib/types").MessagePick) => Promise<boolean>;
   cancelPendingMessage: (chatId: string, id: string) => Promise<void>;
 
   /** A settings bundle waiting on the user's confirmation. Null = no import in flight. */
@@ -1892,7 +1892,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set((s) => {
       const next = { ...s.pendingByChat };
       if (list.length === 0) delete next[chatId];
-      else next[chatId] = list.map((p) => ({ id: p.id, text: p.text, mode: p.mode, held: p.held || undefined }));
+      else next[chatId] = list.map((p) => ({ id: p.id, text: p.text, mode: p.mode, held: p.held || undefined, zoneId: p.zoneId, model: p.model }));
       return { pendingByChat: next };
     });
   },
@@ -2428,7 +2428,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           const ids = event.items.map((i) => i.id);
           pendingByChat[chatId] = [
             ...(pendingByChat[chatId] ?? []).filter((p) => !ids.includes(p.id)),
-            ...event.items.map((i) => ({ id: i.id, text: i.text, mode: "next" as const, held: true })),
+            ...event.items.map((i) => ({ ...i, mode: "next" as const, held: true })),
           ];
           break;
         }
@@ -2436,7 +2436,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         case "pending_queued":
           // The window that queued it has its own chip already.
           if (!pendingByChat[chatId]?.some((p) => p.id === event.id))
-            pendingByChat[chatId] = [...(pendingByChat[chatId] ?? []), { id: event.id, text: event.text, mode: event.mode ?? "next" }];
+            pendingByChat[chatId] = [...(pendingByChat[chatId] ?? []), { id: event.id, text: event.text, mode: event.mode ?? "next", zoneId: event.zoneId, model: event.model }];
           break;
 
         case "error":
@@ -3060,7 +3060,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     applyAppSettingsToDom(next);
   }),
 
-  async queuePendingMessage(chatId, text, mode, hidden) {
+  async queuePendingMessage(chatId, text, mode, hidden, pick) {
     const id = crypto.randomUUID();
     // The id is minted here and passed down so the chip this adds and the
     // `steer_delivered` / `pending_cleared` event that removes it agree on which
@@ -3069,12 +3069,12 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set((s) => ({
       pendingByChat: {
         ...s.pendingByChat,
-        [chatId]: [...(s.pendingByChat[chatId] ?? []), { id, text, mode }],
+        [chatId]: [...(s.pendingByChat[chatId] ?? []), { id, text, mode, ...pick }],
       },
     }));
     let running = false;
     try {
-      ({ running } = await api.queueChatMessage(chatId, id, text, mode, hidden));
+      ({ running } = await api.queueChatMessage(chatId, id, text, mode, hidden, pick));
     } finally {
       if (!running) set((s) => withoutPending(s, chatId, id));
     }

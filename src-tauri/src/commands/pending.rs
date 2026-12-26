@@ -44,6 +44,28 @@ pub enum Mode {
     Next,
 }
 
+/// The zone and model picked for one message, as `POST .../messages` takes them; none of them = the chat's own.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pick {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zone_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+impl Pick {
+    pub fn new(zone_id: Option<String>, model: Option<String>) -> Self {
+        let set = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
+        Self { zone_id: set(zone_id), model: set(model) }
+    }
+
+    /// When a message with this pick can go out: a running turn keeps its own zone and model, so one picked for another waits.
+    pub fn mode(&self, asked: Mode) -> Mode {
+        if *self == Self::default() { asked } else { Mode::Next }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Pending {
     pub id: String,
@@ -52,6 +74,8 @@ pub struct Pending {
     /// instructions, so the word still loads it when the message was queued.
     pub hidden: Vec<String>,
     pub mode: Mode,
+    #[serde(flatten)]
+    pub pick: Pick,
     /// Left behind by a turn that failed or was stopped: shown as a chip with
     /// Send now / Discard, and never delivered by a later turn on its own.
     pub held: bool,
@@ -81,16 +105,16 @@ fn queues() -> &'static Mutex<HashMap<String, Vec<Pending>>> {
 /// Add your own message to a chat's queue. Returns its id.
 #[cfg(test)]
 pub fn push(chat_id: &str, id: Option<String>, text: String, hidden: Vec<String>, mode: Mode) -> String {
-    push_as(chat_id, id, text, hidden, mode, false, false, None)
+    push_as(chat_id, id, text, hidden, mode, Pick::default(), false, false, None)
 }
 
 /// [`push`], saying whether it is Run once's work and whether an agent sent it.
-pub fn push_as(chat_id: &str, id: Option<String>, text: String, hidden: Vec<String>, mode: Mode, asks_first: bool, from_agent: bool, stops_before: Option<u64>) -> String {
+pub fn push_as(chat_id: &str, id: Option<String>, text: String, hidden: Vec<String>, mode: Mode, pick: Pick, asks_first: bool, from_agent: bool, stops_before: Option<u64>) -> String {
     let id = crate::commands::id_or_new(id);
     let mut map = queues().lock().unwrap();
     map.entry(chat_id.to_string())
         .or_default()
-        .push(Pending { id: id.clone(), text, hidden, mode, held: false, asks_first, from_agent, stops_before });
+        .push(Pending { id: id.clone(), text, hidden, mode, pick, held: false, asks_first, from_agent, stops_before });
     id
 }
 
@@ -105,6 +129,7 @@ pub async fn push_if_running(
     text: String,
     hidden: Vec<String>,
     mode: Mode,
+    pick: Pick,
     asks_first: bool,
     from_agent: bool,
     stops_before: Option<u64>,
@@ -114,7 +139,7 @@ pub async fn push_if_running(
     running.contains_key(chat_id).then(|| {
         let id = crate::commands::id_or_new(id);
         tell(&id);
-        push_as(chat_id, Some(id), text, hidden, mode, asks_first, from_agent, stops_before)
+        push_as(chat_id, Some(id), text, hidden, mode, pick, asks_first, from_agent, stops_before)
     })
 }
 
@@ -145,7 +170,7 @@ pub async fn persist(db: &SqlitePool, chat_id: &str, id: &str) {
     let mode = if p.mode == Mode::Steer { "steer" } else { "next" };
     let hidden = serde_json::to_string(&p.hidden).unwrap_or_else(|_| "[]".into());
     let r = sqlx::query(
-        "INSERT OR REPLACE INTO pending_messages (id, chat_id, text, hidden, mode, state, asks_first) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT OR REPLACE INTO pending_messages (id, chat_id, text, hidden, mode, state, asks_first, zone_id, model) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )
     .bind(&p.id)
     .bind(chat_id)
@@ -154,6 +179,8 @@ pub async fn persist(db: &SqlitePool, chat_id: &str, id: &str) {
     .bind(mode)
     .bind(if p.held { "held" } else { "queued" })
     .bind(p.asks_first)
+    .bind(&p.pick.zone_id)
+    .bind(&p.pick.model)
     .execute(db)
     .await;
     if let Err(e) = r {
@@ -204,8 +231,8 @@ pub async fn restore(db: &SqlitePool) {
 /// Put rows of the table that the registry doesn't hold into it, held: all of them, or `only` these. One still
 /// encrypted waits for its chat to be opened, which brings it back.
 pub async fn bring_back(db: &SqlitePool, only: Option<&[String]>) {
-    let rows: Vec<(String, String, String, String, String, bool)> = sqlx::query_as(&format!(
-        "SELECT id, chat_id, text, hidden, mode, asks_first FROM pending_messages WHERE NOT {} AND NOT {} ORDER BY seq",
+    let rows: Vec<(String, String, String, String, String, bool, Option<String>, Option<String>)> = sqlx::query_as(&format!(
+        "SELECT id, chat_id, text, hidden, mode, asks_first, zone_id, model FROM pending_messages WHERE NOT {} AND NOT {} ORDER BY seq",
         sealed_sql("text"),
         sealed_sql("hidden"),
     ))
@@ -213,7 +240,7 @@ pub async fn bring_back(db: &SqlitePool, only: Option<&[String]>) {
     .await
     .unwrap_or_default();
     let mut map = queues().lock().unwrap();
-    for (id, chat, text, hidden, mode, asks_first) in rows {
+    for (id, chat, text, hidden, mode, asks_first, zone_id, model) in rows {
         if only.is_some_and(|only| !only.contains(&id)) {
             continue;
         }
@@ -222,7 +249,7 @@ pub async fn bring_back(db: &SqlitePool, only: Option<&[String]>) {
             continue;
         }
         let mode = if mode == "steer" { Mode::Steer } else { Mode::Next };
-        list.push(Pending { id, text, hidden: serde_json::from_str(&hidden).unwrap_or_default(), mode, held: true, asks_first, from_agent: false, stops_before: None });
+        list.push(Pending { id, text, hidden: serde_json::from_str(&hidden).unwrap_or_default(), mode, pick: Pick { zone_id, model }, held: true, asks_first, from_agent: false, stops_before: None });
     }
 }
 
@@ -263,6 +290,17 @@ pub fn take_all(chat_id: &str) -> Vec<Pending> {
     taken
 }
 
+/// Of what is about to go out as one message, those picked for the same zone and model as the first; from the first
+/// that isn't, they wait for the turn after.
+pub fn alike(chat_id: &str, mut queued: Vec<Pending>) -> Vec<Pending> {
+    let other = queued.iter().position(|p| p.pick != queued[0].pick).unwrap_or(queued.len());
+    let later = queued.split_off(other);
+    if !later.is_empty() {
+        put_back(chat_id, later);
+    }
+    queued
+}
+
 /// Back at the front of the queue: taken, and then not saved.
 pub fn put_back(chat_id: &str, queued: Vec<Pending>) {
     queues().lock().unwrap().entry(chat_id.to_string()).or_default().splice(0..0, queued);
@@ -295,6 +333,8 @@ pub fn remove(chat_id: &str, id: &str) -> bool {
 /// `running: false` means the turn ended between the user pressing send and this
 /// call — the message is *not* queued, and the caller should send it normally
 /// rather than leave it sitting in a queue with nothing to drain it.
+///
+/// `zone_id` and `model`: picked for this message alone, as in a send. It then waits for the turn's end, whatever `mode` says.
 #[tauri::command(root = "crate")]
 pub async fn queue_chat_message(
     app: AppHandle,
@@ -304,10 +344,14 @@ pub async fn queue_chat_message(
     text: String,
     hidden: Option<Vec<String>>,
     mode: Mode,
+    zone_id: Option<String>,
+    model: Option<String>,
 ) -> AppResult<serde_json::Value> {
+    let pick = Pick::new(zone_id, model);
+    let mode = pick.mode(mode);
     // Every window and the phone show the chip, not only the one that typed it.
-    let tell = |id: &str| StreamSink::tauri(app).emit(&chat_id, StreamPayload::PendingQueued { id: id.into(), text: text.clone(), mode });
-    let Some(id) = push_if_running(&state.active_streams, &chat_id, id, text.clone(), hidden.unwrap_or_default(), mode, false, false, None, tell).await else {
+    let tell = |id: &str| StreamSink::tauri(app).emit(&chat_id, StreamPayload::PendingQueued { id: id.into(), text: text.clone(), mode, pick: pick.clone() });
+    let Some(id) = push_if_running(&state.active_streams, &chat_id, id, text.clone(), hidden.unwrap_or_default(), mode, pick.clone(), false, false, None, tell).await else {
         return Ok(serde_json::json!({ "running": false, "id": serde_json::Value::Null }));
     };
     persist(&state.db, &chat_id, &id).await;
@@ -325,7 +369,10 @@ pub fn as_parts(queued: &[Pending]) -> Vec<InputPart> {
 
 /// How the turn that sends them runs: as your own message, unless one of them is Run once's work or agents sent them all.
 pub fn turn_of(queued: &[Pending]) -> crate::commands::messages::TurnOverride {
+    let pick = queued.first().map(|p| p.pick.clone()).unwrap_or_default();
     crate::commands::messages::TurnOverride {
+        zone_id: pick.zone_id,
+        model: pick.model,
         asks_first: queued.iter().any(|p| p.asks_first),
         agent_driven: !queued.is_empty() && queued.iter().all(|p| p.from_agent),
         from_queue: queued.to_vec(),
@@ -411,6 +458,32 @@ mod tests {
         assert!(remove(&chat, "a"), "Discard removes it");
     }
 
+    #[tokio::test]
+    async fn a_waiting_message_keeps_the_zone_and_model_picked_for_it() {
+        let db = db().await;
+        let chat = format!("chat-{}", new_id());
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 't', 0, 0)").bind(&chat).execute(&db).await.unwrap();
+        let pick = Pick::new(Some("z".into()), Some(" ".into()));
+        assert_eq!(pick.model, None, "nothing typed is no model");
+        assert_eq!((pick.mode(Mode::Steer), Pick::default().mode(Mode::Steer)), (Mode::Next, Mode::Steer), "a running turn keeps its zone");
+        for (id, p) in [("a", &pick), ("b", &pick), ("c", &Pick::default()), ("d", &pick)] {
+            push_as(&chat, Some(format!("{chat}{id}")), id.into(), vec![], Mode::Next, p.clone(), false, false, None);
+            persist(&db, &chat, &format!("{chat}{id}")).await;
+        }
+        let texts = |q: &[Pending]| q.iter().map(|p| p.text.clone()).collect::<Vec<_>>();
+        let first = alike(&chat, take_all(&chat));
+        assert_eq!((texts(&first), turn_of(&first).zone_id.as_deref()), (vec!["a".into(), "b".into()], Some("z")));
+        forget(&db, &first.iter().map(|p| p.id.clone()).collect::<Vec<_>>()).await;
+        let then = alike(&chat, take_all(&chat));
+        assert_eq!((texts(&then), turn_of(&then).zone_id), (vec!["c".to_string()], None), "the chat's own, in a turn of its own");
+        // A restart keeps it too.
+        take_all(&chat);
+        restore(&db).await;
+        assert_eq!(list(&chat).into_iter().find(|p| p.text == "d").unwrap().pick, pick);
+        remove(&chat, &format!("{chat}c"));
+        remove(&chat, &format!("{chat}d"));
+    }
+
     #[test]
     fn removing_the_last_entry_clears_the_chat_key() {
         let chat = format!("chat-{}", new_id());
@@ -423,8 +496,8 @@ mod tests {
     #[test]
     fn queued_messages_keep_their_hidden_skill_parts() {
         let q = vec![
-            Pending { id: "a".into(), text: "one /review".into(), hidden: vec!["skill: review".into()], mode: Mode::Next, held: false, asks_first: false, from_agent: false, stops_before: None },
-            Pending { id: "b".into(), text: "two".into(), hidden: vec![], mode: Mode::Next, held: false, asks_first: false, from_agent: false, stops_before: None },
+            Pending { id: "a".into(), text: "one /review".into(), hidden: vec!["skill: review".into()], mode: Mode::Next, pick: Pick::default(), held: false, asks_first: false, from_agent: false, stops_before: None },
+            Pending { id: "b".into(), text: "two".into(), hidden: vec![], mode: Mode::Next, pick: Pick::default(), held: false, asks_first: false, from_agent: false, stops_before: None },
         ];
         let parts = as_parts(&q);
         assert!(matches!(&parts[0], InputPart::Text { text } if text == "one /review\n\ntwo"));
@@ -438,7 +511,7 @@ mod tests {
     async fn a_turn_cannot_end_between_the_look_and_the_push() {
         let chat = format!("chat-{}", new_id());
         let streams = std::sync::Arc::new(tokio::sync::RwLock::new(HashMap::from([(chat.clone(), Default::default())])));
-        let send = |streams: std::sync::Arc<tokio::sync::RwLock<_>>, chat: String| tokio::spawn(async move { push_if_running(&streams, &chat, None, "hi".into(), vec![], Mode::Next, false, false, None, |_| ()).await });
+        let send = |streams: std::sync::Arc<tokio::sync::RwLock<_>>, chat: String| tokio::spawn(async move { push_if_running(&streams, &chat, None, "hi".into(), vec![], Mode::Next, Pick::default(), false, false, None, |_| ()).await });
         let queue = queues().lock().unwrap();
         let sent = send(streams.clone(), chat.clone());
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -458,19 +531,19 @@ mod tests {
         let chat = format!("chat-{}", new_id());
         let streams = tokio::sync::RwLock::new(HashMap::from([(chat.clone(), Default::default())]));
         let mut told = None;
-        let id = push_if_running(&streams, &chat, None, "hi".into(), vec![], Mode::Steer, false, false, None, |id| {
+        let id = push_if_running(&streams, &chat, None, "hi".into(), vec![], Mode::Steer, Pick::default(), false, false, None, |id| {
             assert!(list(&chat).is_empty(), "nothing could take it yet");
             told = Some(id.to_string());
         })
         .await;
         assert!(id.is_some() && id == told, "under the id it is queued with");
         assert_eq!(take_all(&chat).len(), 1);
-        push_if_running(&streams, "ended", None, "hi".into(), vec![], Mode::Next, false, false, None, |_| panic!("not queued, so no chip")).await;
+        push_if_running(&streams, "ended", None, "hi".into(), vec![], Mode::Next, Pick::default(), false, false, None, |_| panic!("not queued, so no chip")).await;
     }
 
     #[test]
     fn hidden_text_alone_is_queued_as_it_was_sent() {
-        let line = Pending { id: "a".into(), text: "".into(), hidden: vec!["The plan was approved".into()], mode: Mode::Next, held: false, asks_first: false, from_agent: false, stops_before: None };
+        let line = Pending { id: "a".into(), text: "".into(), hidden: vec!["The plan was approved".into()], mode: Mode::Next, pick: Pick::default(), held: false, asks_first: false, from_agent: false, stops_before: None };
         assert!(matches!(&as_parts(std::slice::from_ref(&line))[..], [InputPart::HiddenText { .. }]), "no empty message above it");
         let words = Pending { text: "go".into(), hidden: vec![], ..line.clone() };
         assert!(matches!(&as_parts(&[line, words])[0], InputPart::Text { text } if text == "go"));
@@ -479,7 +552,7 @@ mod tests {
     #[test]
     fn a_leads_late_message_starts_a_turn_nobody_sits_at() {
         let chat = format!("chat-{}", new_id());
-        push_as(&chat, None, "from the lead".into(), vec![], Mode::Steer, false, true, None);
+        push_as(&chat, None, "from the lead".into(), vec![], Mode::Steer, Pick::default(), false, true, None);
         let left = take_all(&chat);
         assert!(turn_of(&left).agent_driven);
         push(&chat, None, "mine".into(), vec![], Mode::Next);
@@ -521,7 +594,7 @@ mod tests {
         crate::commands::messages::stop_turns(&Default::default(), &mut vec![chat.clone()]).await;
         let after = crate::commands::messages::stops_so_far();
         for (id, stops) in [("late", Some(before)), ("yours", None), ("new", Some(after))] {
-            push_as(&chat, Some(id.into()), id.into(), vec![], Mode::Next, false, stops.is_some(), stops);
+            push_as(&chat, Some(id.into()), id.into(), vec![], Mode::Next, Pick::default(), false, stops.is_some(), stops);
         }
         let (late, sent): (Vec<_>, Vec<_>) = take_all(&chat).into_iter().partition(|p| p.stopped(&chat));
         let ids = |q: &[Pending]| q.iter().map(|p| p.id.clone()).collect::<Vec<_>>();

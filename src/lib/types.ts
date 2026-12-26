@@ -1197,8 +1197,8 @@ export type StreamEvent =
   | { type: "answer_removed"; ids: string[] }
   | { type: "steer_delivered"; id: string; message: Message }
   | { type: "pending_cleared"; ids: string[] }
-  | { type: "pending_queued"; id: string; text: string; mode?: "steer" | "next" }
-  | { type: "pending_held"; items: { id: string; text: string }[] }
+  | { type: "pending_queued"; id: string; text: string; mode?: "steer" | "next" } & MessagePick
+  | { type: "pending_held"; items: ({ id: string; text: string } & MessagePick)[] }
   | { type: "cancelled" }
   /**
    * The provider was busy and the request is being retried after a wait.
@@ -1346,7 +1346,13 @@ export interface SessionUsage {
 export type PendingMode = "steer" | "next";
 
 /** A message the user sent while a turn was still running, not yet delivered. */
-export interface PendingMessage {
+/** The zone and model picked for one message alone; the chat's own when absent. */
+export interface MessagePick {
+  zoneId?: string;
+  model?: string;
+}
+
+export interface PendingMessage extends MessagePick {
   id: string;
   text: string;
   mode: PendingMode;

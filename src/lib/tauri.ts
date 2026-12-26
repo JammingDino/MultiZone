@@ -98,6 +98,7 @@ import type {
   ZoneFallback,
   SessionEvent,
   Message,
+  MessagePick,
   PendingMode,
   Project,
   GeneratedIcon,
@@ -1043,13 +1044,14 @@ export const queueChatMessage = (
   text: string,
   mode: PendingMode,
   hidden: string[] = [],
-) => invoke<{ running: boolean; id: string | null }>("queue_chat_message", { chatId, id, text, hidden, mode });
+  pick: MessagePick = {},
+) => invoke<{ running: boolean; id: string | null }>("queue_chat_message", { chatId, id, text, hidden, mode, zoneId: pick.zoneId ?? null, model: pick.model ?? null });
 /** Drop a queued message that hasn't reached the model yet. */
 export const cancelPendingMessage = (chatId: string, id: string) =>
   invoke<boolean>("discard_pending_message", { chatId, pid: id });
 /** The chat's queued and held messages, as every window and the phone see them. */
 export const listPendingMessages = (chatId: string) =>
-  invoke<{ id: string; text: string; mode: PendingMode; held: boolean }[]>("list_pending_messages", { chatId });
+  invoke<({ id: string; text: string; mode: PendingMode; held: boolean } & MessagePick)[]>("list_pending_messages", { chatId });
 /** Send now on a held message: the backend sends it with the hidden parts it carried. */
 export const sendPendingMessage = (chatId: string, id: string) =>
   invoke<void>("send_pending_message", { chatId, pid: id });
