@@ -714,16 +714,23 @@ pub async fn summary(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
 }
 
 async fn set_status(db: &SqlitePool, id: &str, status: &str, note: Option<&str>) -> AppResult<()> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    status_in(&mut tx, id, status, note).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn status_in(tx: &mut sqlx::SqliteConnection, id: &str, status: &str, note: Option<&str>) -> AppResult<()> {
     sqlx::query("UPDATE goals SET status = ?2, note = ?3, updated_at = ?4, finished_at = CASE WHEN ?2 = 'done' THEN ?4 ELSE finished_at END WHERE id = ?1")
         .bind(id)
         .bind(status)
         .bind(note)
         .bind(now_ts())
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
     if status == "cancelled" {
         // Nobody would read an answer any more.
-        sqlx::query("UPDATE goal_cards SET answered_at = ?2, fed_back_at = ?2 WHERE goal_id = ?1 AND kind = 'question' AND answered_at IS NULL").bind(id).bind(now_ts()).execute(db).await?;
+        sqlx::query("UPDATE goal_cards SET answered_at = ?2, fed_back_at = ?2 WHERE goal_id = ?1 AND kind = 'question' AND answered_at IS NULL").bind(id).bind(now_ts()).execute(&mut *tx).await?;
     }
     Ok(())
 }
@@ -737,7 +744,7 @@ async fn set_note(db: &SqlitePool, id: &str, note: Option<&str>) {
         .await;
 }
 
-pub async fn add_card(db: &SqlitePool, goal_id: &str, item_id: Option<&str>, kind: &str, title: &str, body: &str, question: Option<&str>) -> AppResult<String> {
+pub async fn add_card(db: impl sqlx::SqliteExecutor<'_>, goal_id: &str, item_id: Option<&str>, kind: &str, title: &str, body: &str, question: Option<&str>) -> AppResult<String> {
     let id = new_id();
     sqlx::query("INSERT INTO goal_cards (id, goal_id, item_id, kind, title, body, question, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
         .bind(&id)
@@ -1792,13 +1799,7 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
                 return Ok(());
             }
             let why = format!("Couldn't start a worker: {e}");
-            sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, updated_at = ?3 WHERE id = ?1")
-                .bind(&it.id)
-                .bind(&why)
-                .bind(now_ts())
-                .execute(&db)
-                .await?;
-            add_card(&db, id, Some(&it.id), "question", &format!("Couldn't start: {}", it.title), &why, Some("Tell the lead what to do about it.")).await?;
+            settle(&db, it, "failed", &why, ("question", "Couldn't start", &why, Some("Tell the lead what to do about it."))).await?;
             announce(app, &db, &goal, Some((format!("{}: an item couldn't start", goal.title), why))).await;
         }
     }
@@ -2051,7 +2052,7 @@ async fn add_active(db: &SqlitePool, item_id: &str, ms: i64) {
 }
 
 /// An item ended: copy what its worker cost, so a deleted chat doesn't erase the history.
-async fn snapshot(db: &SqlitePool, item_id: &str) {
+async fn snapshot(db: impl sqlx::SqliteExecutor<'_>, item_id: &str) {
     let _ = sqlx::query(
         "UPDATE goal_items SET
            cost_micros = COALESCE((SELECT reported_cost_micros FROM chat_usage WHERE chat_id = goal_items.chat_id), 0),
@@ -2061,6 +2062,35 @@ async fn snapshot(db: &SqlitePool, item_id: &str) {
     .bind(item_id)
     .execute(db)
     .await;
+}
+
+/// How an item ended, with its card, in one write: an app closed between the two left the item without its card for good.
+/// Anything slow comes after it. False: the item has moved on since `it` was read.
+async fn settle(db: &SqlitePool, it: &GoalItem, status: &str, note: &str, card: Ending<'_>) -> AppResult<bool> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let done = sqlx::query("UPDATE goal_items SET status = ?2, note = ?3, finished_at = ?4, updated_at = ?4 WHERE id = ?1 AND status = ?5")
+        .bind(&it.id).bind(status).bind(note).bind(now_ts()).bind(&it.status).execute(&mut *tx).await?;
+    if done.rows_affected() == 0 {
+        return Ok(false);
+    }
+    snapshot(&mut *tx, &it.id).await;
+    let (kind, title, body, question) = card;
+    add_card(&mut *tx, &it.goal_id, Some(&it.id), kind, &format!("{title}: {}", it.title), body, question).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+/// The card's kind, what its title begins with, its body and its question.
+type Ending<'a> = (&'a str, &'a str, &'a str, Option<&'a str>);
+
+/// A settled item's worktree goes. One whose work couldn't be committed stays, and the item's card says where, once.
+async fn tidy_item(db: &SqlitePool, folder: &Path, it: &GoalItem) {
+    let (Some(dir), Some(branch)) = (&it.work_dir, &it.branch) else { return };
+    if !retire_worktree(folder, Path::new(dir), branch, &leftovers(it)).await {
+        let _ = sqlx::query(
+            "UPDATE goal_cards SET body = body || ?2 WHERE id = (SELECT id FROM goal_cards WHERE item_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1) AND instr(body, ?2) = 0",
+        )
+        .bind(&it.id).bind(format!("\n\nSome of its work couldn't be committed; it is left in {dir}.")).execute(db).await;
+    }
 }
 
 /// A worker's next turn: `text` sent to it, or None to carry on the turn a restart cut off.
@@ -2188,21 +2218,15 @@ async fn back_to_wait(db: &SqlitePool, item_id: &str) -> AppResult<()> {
 /// An item that isn't going to be finished by itself: failed, its work kept, with a card that asks what to do.
 async fn fail_item(app: &AppHandle, goal: &Goal, it: &GoalItem, why: &str, reply: &str, question: &str, notify: bool) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
-    sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(why, 300)).bind(now_ts()).execute(&db).await?;
-    snapshot(&db, &it.id).await;
     let mut body = why.to_string();
     if let Some(branch) = &it.branch {
         body.push_str(&format!("\n\nIts branch {branch} is kept."));
-        if let Some(dir) = it.work_dir.as_ref().map(PathBuf::from) {
-            if !retire_worktree(Path::new(&goal.folder), &dir, branch, &leftovers(it)).await {
-                body.push_str(&format!(" Some work there couldn't be committed; it is left in {}.", dir.display()));
-            }
-        }
     }
     if !reply.trim().is_empty() {
         body.push_str(&format!("\n\nThe worker said:\n{}", reply.trim()));
     }
-    add_card(&db, &goal.id, Some(&it.id), "question", &format!("Couldn't finish: {}", it.title), &body, Some(question)).await?;
+    settle(&db, it, "failed", &clip(why, 300), ("question", "Couldn't finish", &body, Some(question))).await?;
+    tidy_item(&db, Path::new(&goal.folder), it).await;
     let all = items(&db, &goal.id).await?;
     let n = failed_in_a_row(&all);
     // One after another: likely the same reason for all of them, so the rest isn't paid for until the user has looked.
@@ -2229,12 +2253,10 @@ const WHAT_NOW: &str = "Press Try again, or tell the lead what to do: another wa
 /// An item whose work couldn't be taken in: failed, with a card. What it made stays where it is, for Try again.
 async fn give_up(db: &SqlitePool, item_id: &str, why: &str) -> AppResult<Option<(Goal, String)>> {
     let it = item(db, item_id).await?;
-    let done = sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1 AND status = 'working'").bind(item_id).bind(clip(why, 300)).bind(now_ts()).execute(db).await?;
-    if done.rows_affected() == 0 {
+    let body = format!("Its work couldn't be taken in: {why}");
+    if it.status != "working" || !settle(db, &it, "failed", &clip(why, 300), ("question", "Couldn't finish", &body, Some("Try again once that is put right, or tell the lead what to do."))).await? {
         return Ok(None);
     }
-    snapshot(db, item_id).await;
-    add_card(db, &it.goal_id, Some(item_id), "question", &format!("Couldn't finish: {}", it.title), &format!("Its work couldn't be taken in: {why}"), Some("Try again once that is put right, or tell the lead what to do.")).await?;
     Ok(Some((get(db, &it.goal_id).await?, it.title)))
 }
 
@@ -2279,17 +2301,9 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
     let (back, why) = match outcome {
         Merge::Merged(stat) => {
             let stat = plain_stat(&stat);
-            let now = now_ts();
-            sqlx::query("UPDATE goal_items SET status = 'merged', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1")
-                .bind(&it.id)
-                .bind(&stat)
-                .bind(now)
-                .execute(&db)
-                .await?;
-            snapshot(&db, &it.id).await;
             let body = format!("{}{}\n\n{} · merged into {}", reply.trim(), files_note(&downloads(&db, &chat).await), stat, goal.goal_branch);
-            let body = if retire_worktree(Path::new(&goal.folder), &dir, &branch, &leftovers(&it)).await { body } else { format!("{body}\n\nSome work there couldn't be committed; it is left in {}.", dir.display()) };
-            add_card(&db, goal_id, Some(&it.id), "item", &format!("Done: {}", it.title), &body, None).await?;
+            settle(&db, &it, "merged", &stat, ("item", "Done", &body, None)).await?;
+            tidy_item(&db, Path::new(&goal.folder), &it).await;
             changed(app, goal_id);
             return Ok(());
         }
@@ -2360,15 +2374,14 @@ async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: 
         1 => "1 source".to_string(),
         n => format!("{n} sources"),
     };
-    let now = now_ts();
-    sqlx::query("UPDATE goal_items SET status = 'done', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(&note).bind(now).execute(&db).await?;
-    snapshot(&db, &it.id).await;
     // A locked chat's words stay off the board, which anyone who opens the app sees: the card has them.
     let board = goal.board_id.as_ref().filter(|_| !locked);
+    // On the board first, once: closed before the item is settled, all this is done again.
     if let Some(board) = board {
-        add_to_board(app, &db, board, &format!("{}. {}\n\n{}{}", it.position, it.title, reply, files), "#bfdbfe").await;
+        add_to_board(app, &db, board, &it.id, &format!("{}. {}\n\n{}{}", it.position, it.title, reply, files), "#bfdbfe").await;
     }
-    add_card(&db, &goal.id, Some(&it.id), "item", &format!("Done: {}", it.title), &format!("{reply}{files}\n\n{note}{}", if board.is_some() { " · on the goal's board" } else { "" }), None).await?;
+    let body = format!("{reply}{files}\n\n{note}{}", if board.is_some() { " · on the goal's board" } else { "" });
+    settle(&db, it, "done", &note, ("item", "Done", &body, None)).await?;
     changed(app, &goal.id);
     Ok(())
 }
@@ -2397,16 +2410,19 @@ pub fn files_note(files: &[(String, String)]) -> String {
     format!("\n\nFiles downloaded by the worker:\n{}", files.iter().map(|(n, p)| format!("- {n}: {p}")).collect::<Vec<_>>().join("\n"))
 }
 
-async fn add_to_board(app: &AppHandle, db: &SqlitePool, board_id: &str, text: &str, colour: &str) {
-    if put_note(db, board_id, text, colour).await.is_ok() {
+async fn add_to_board(app: &AppHandle, db: &SqlitePool, board_id: &str, id: &str, text: &str, colour: &str) {
+    if put_note(db, board_id, id, text, colour).await.is_ok() {
         crate::commands::boards::announce(app, board_id, false, None);
     }
 }
 
-/// Put a note on the goal's board: three columns, each new note under the last in its column.
-async fn put_note(db: &SqlitePool, board_id: &str, text: &str, colour: &str) -> AppResult<()> {
+/// Put note `id` on the goal's board, unless it is there: three columns, each new note under the last in its column.
+async fn put_note(db: &SqlitePool, board_id: &str, id: &str, text: &str, colour: &str) -> AppResult<()> {
     const W: f64 = 360.0;
     crate::commands::boards::edit(db, board_id, |_, items| {
+        if items.iter().any(|i| i["id"] == id) {
+            return Ok(false);
+        }
         let notes = items.iter().filter(|i| i["t"] == "note").count();
         let x = 40.0 + (notes % 3) as f64 * (W + 30.0);
         let num = |i: &Value, k: &str| i[k].as_f64().unwrap_or(0.0);
@@ -2416,7 +2432,7 @@ async fn put_note(db: &SqlitePool, board_id: &str, text: &str, colour: &str) -> 
             .map(|i| if matches!(i["t"].as_str(), Some("note" | "goal" | "frame" | "chat")) { num(i, "y") + num(i, "h") } else { num(i, "y") + 80.0 }) // a goal frame shown here: below it, never on it
             .fold(40.0f64, f64::max)
             + 30.0;
-        items.push(json!({ "t": "note", "id": new_id(), "x": x, "y": y, "w": W, "h": note_height(text, W), "s": text, "bg": colour }));
+        items.push(json!({ "t": "note", "id": id, "x": x, "y": y, "w": W, "h": note_height(text, W), "s": text, "bg": colour }));
         Ok(true)
     })
     .await?;
@@ -2500,9 +2516,20 @@ async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> App
         )
     };
     let why = if goal.has_copy() { format!("{why} {}", copy_summary(app, goal).await) } else { why };
-    set_status(&db, &goal.id, "done", Some(&why)).await?;
-    goal_wait::over(&goal.id);
     settle_own(&db, &goal.id).await;
+    let account = account(&all, spend(&db, goal).await.0, now_ts() - goal.created_at);
+    let body = summary.map_or_else(|| format!("{why}\n\n{account}"), |s| format!("{s}\n\n{why}\n\n{account}"));
+    let (title, short) = match total - merged {
+        0 => ("Goal finished".to_string(), "finished".to_string()),
+        _ if merged == 0 => ("Goal ended, nothing finished".into(), "ended, nothing finished".into()),
+        n => (format!("Goal ended, {} not done", count(n as i64, "item")), format!("ended, {} not done", count(n as i64, "item"))),
+    };
+    // In one write, as `settle`.
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    status_in(&mut tx, &goal.id, "done", Some(&why)).await?;
+    add_card(&mut *tx, &goal.id, None, "note", &title, &body, None).await?;
+    tx.commit().await?;
+    goal_wait::over(&goal.id);
     enable_schedule(app, goal, false).await;
     // So the user can check the goal branch out in their own folder.
     if !goal.general() {
@@ -2512,16 +2539,8 @@ async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> App
         clear_leftovers(app, goal, &all).await; // an item left out of the plan part-way
     }
     if let (Some(s), Some(board)) = (summary, goal.board_id.as_ref().filter(|_| !locked)) {
-        add_to_board(app, &db, board, &format!("Summary\n\n{s}"), "#fde68a").await;
+        add_to_board(app, &db, board, &new_id(), &format!("Summary\n\n{s}"), "#fde68a").await;
     }
-    let account = account(&all, spend(&db, goal).await.0, now_ts() - goal.created_at);
-    let body = summary.map_or_else(|| format!("{why}\n\n{account}"), |s| format!("{s}\n\n{why}\n\n{account}"));
-    let (title, short) = match total - merged {
-        0 => ("Goal finished".to_string(), "finished".to_string()),
-        _ if merged == 0 => ("Goal ended, nothing finished".into(), "ended, nothing finished".into()),
-        n => (format!("Goal ended, {} not done", count(n as i64, "item")), format!("ended, {} not done", count(n as i64, "item"))),
-    };
-    add_card(&db, &goal.id, None, "note", &title, &body, None).await?;
     announce(app, &db, goal, Some((format!("{}: {short}", goal.title), account.lines().next().unwrap_or_default().to_string()))).await;
     Ok(())
 }
@@ -3231,9 +3250,9 @@ async fn clear_leftovers(app: &AppHandle, g: &Goal, all: &[GoalItem]) {
         return;
     }
     for i in all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "failed" | "skipped")) {
-        if let (Some(d), Some(b)) = (i.work_dir.as_ref().map(Path::new).filter(|d| d.exists()), &i.branch) {
+        if let Some(d) = i.work_dir.as_ref().map(Path::new).filter(|d| d.exists()) {
             unlock(d).await;
-            retire_worktree(Path::new(&g.folder), d, b, &format!("goal: {} (left uncommitted by the worker)", i.title)).await;
+            tidy_item(&app.state::<AppState>().db, Path::new(&g.folder), i).await;
         }
     }
     if matches!(g.status.as_str(), "done" | "cancelled") {
@@ -3286,7 +3305,7 @@ mod tests {
         crate::db::MIGRATOR.run(&db).await.unwrap();
         let b = crate::commands::boards::create(&db, &json!({ "title": "G" })).await.unwrap();
         let (lines, ()) = crate::commands::boards::drawn_during(&db, &b.id, async {
-            for n in 0..8 { put_note(&db, &b.id, &format!("Result {n}"), "#bfdbfe").await.unwrap(); }
+            for n in 0..8 { put_note(&db, &b.id, &new_id(), &format!("Result {n}"), "#bfdbfe").await.unwrap(); }
         }).await;
         assert_eq!(lines.len(), 40);
         assert_eq!(crate::commands::boards::get(&db, &b.id).await.unwrap().items.unwrap().as_array().unwrap().len(), 48);
@@ -4148,6 +4167,40 @@ mod tests {
         assert!(card.kind == "question" && card.body.contains("the index is locked"), "{card:?}");
         assert!(give_up(&db, &id, "again").await.unwrap().is_none(), "said once");
         assert!(retry_check(&db, "g", &id, None).await.is_ok(), "Try again is offered");
+    }
+
+    /// The app closed after an item was settled and before its card was written: merged, and no card, for good.
+    #[tokio::test]
+    async fn an_item_is_settled_with_its_card_or_not_at_all() {
+        let (db, id) = at_work(2_000_000).await;
+        let it = item(&db, &id).await.unwrap();
+        sqlx::query("CREATE TRIGGER closed BEFORE INSERT ON goal_cards BEGIN SELECT RAISE(ABORT, 'closed'); END").execute(&db).await.unwrap();
+        assert!(settle(&db, &it, "merged", "1 file", ("item", "Done", "hi", None)).await.is_err() && give_up(&db, &id, "why").await.is_err());
+        assert_eq!(item(&db, &id).await.unwrap().status, "working", "so the next start takes it in again");
+        sqlx::query("DROP TRIGGER closed").execute(&db).await.unwrap();
+        assert!(settle(&db, &it, "merged", "1 file", ("item", "Done", "hi", None)).await.unwrap());
+        assert!(!settle(&db, &it, "merged", "1 file", ("item", "Done", "hi", None)).await.unwrap(), "once");
+        let (now, cards) = (item(&db, &id).await.unwrap(), cards(&db, "g").await.unwrap());
+        assert_eq!((now.status.as_str(), now.cost_micros, cards.len(), cards[0].title.as_str()), ("merged", Some(2_000_000), 1, "Done: A"));
+    }
+
+    /// Closed before the worktree was seen to: the next start does it, and work it can't commit is told on the card, once.
+    #[tokio::test]
+    async fn work_left_in_a_settled_items_folder_is_told_on_its_card() {
+        let (db, id) = at_work(0).await;
+        let (base, repo, root) = item_tree("told");
+        let dir = root.join("item-1");
+        sqlx::query("UPDATE goal_items SET branch = 'item', work_dir = ?1").bind(dir.to_string_lossy().as_ref()).execute(&db).await.unwrap();
+        let it = item(&db, &id).await.unwrap();
+        settle(&db, &it, "merged", "1 file", ("item", "Done", "hi", None)).await.unwrap();
+        std::fs::write(dir.join("new.txt"), "new").unwrap();
+        sh(&dir, "git checkout -q --detach");
+        for _ in 0..2 { tidy_item(&db, &repo, &it).await; }
+        assert_eq!(cards(&db, "g").await.unwrap()[0].body, format!("hi\n\nSome of its work couldn't be committed; it is left in {}.", dir.display()));
+        sh(&dir, "git checkout -q item");
+        tidy_item(&db, &repo, &it).await;
+        assert!(!dir.exists() && out(&repo, &["show", "item:new.txt"]) == "new");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[tokio::test]
