@@ -7,7 +7,7 @@ import { openBoard } from "@/components/Sidebar/BoardList";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { openGoals } from "@/components/Goals/openGoals";
 import { relTime } from "@/lib/homeFeed";
-import { goalStatus, nothingDone, type GoalSummary } from "@/lib/goals";
+import { goalStatus, nothingDone, type GoalSummary, waitWord } from "@/lib/goals";
 import { drawnAt } from "@/lib/sideList";
 import { chatsIn, runsIn } from "@/lib/archive";
 import { useAutomationRuns } from "@/lib/automationRuns";
@@ -68,7 +68,7 @@ export function ProjectWork({ project }: { project: Project }) {
   const boardRows = boards.filter((b) => b.projectId === project.id && !goalBoards.has(b.id)).sort((a, b) => drawnAt(b) - drawnAt(a))
     .map((b): Row => ({ key: b.id, icon: b.notebookId ? <AudioLines {...icon} /> : <PenLine {...icon} />, title: b.title, side: relTime(drawnAt(b), now), open: go(() => openBoard(b.id)), menu: (e) => openBoardMenu(e, b.id) }));
   const goalRows = needFirst(newest(mine)
-    .map((g): Row => ({ key: g.id, icon: <Flag {...icon} />, title: g.title, need: g.openCards > 0, side: g.openCards > 0 ? `${g.openCards} waiting for you` : nothingDone(g) || !g.itemsTotal ? goalStatus(g) : `${g.itemsMerged} of ${g.itemsTotal} done`, open: go(() => openGoals(g.id)) })));
+    .map((g): Row => ({ key: g.id, icon: <Flag {...icon} />, title: g.title, need: g.openCards > 0, side: g.openCards > 0 ? waitWord(g.openCards, g.openQuestions) : nothingDone(g) || !g.itemsTotal ? goalStatus(g) : `${g.itemsMerged} of ${g.itemsTotal} done`, open: go(() => openGoals(g.id)) })));
   const autoRows: Row[] = [
     ...auto.triggers.filter((t) => runsIn(t, project.id, inProject)).map((t) => {
       const said = news.find((n) => n.triggerId === t.id);

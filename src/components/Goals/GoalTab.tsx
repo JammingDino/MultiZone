@@ -17,7 +17,7 @@ import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
 import { useGoalDraft } from "./goalDraft";
 import { SaveAsTemplate, TemplateList, plainName, TemplateToggle, useTemplatesAsked } from "./GoalTemplates";
-import { capWarning, cardOpen, fillBlanks, cardsByDay, estimateText, totalNote, goalStatus, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
+import { capWarning, cardOpen, readyWord, stuckLine, waitWord, finishedItems, fillBlanks, cardsByDay, estimateText, totalNote, goalStatus, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
 import { isStale } from "@/lib/boardLive";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { OptionCards } from "@/components/Settings/controls";
@@ -82,8 +82,9 @@ function GoalsHome() {
                   <span className="block text-xs text-[var(--color-text-muted)]">
                     {goalStatus(g)} · {g.itemsMerged}/{g.itemsTotal} {g.kind === "general" ? "done" : "merged"} · {money(g.spentUsd)}{g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}
                   </span>
+                  {stuckLine(g) && <span className="mt-0.5 line-clamp-2 text-xs text-[var(--color-text)]">{stuckLine(g)}</span>}
                 </span>
-                {g.openCards > 0 && <span className="shrink-0 rounded-full bg-[var(--color-accent-fill)] px-2 py-0.5 text-xs text-[var(--color-on-accent)]">{g.openCards} waiting for you</span>}
+                {g.openCards > 0 && <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${g.openQuestions ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "border border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>{waitWord(g.openCards, g.openQuestions)}</span>}
               </button>
             </li>
           ))}
@@ -403,7 +404,8 @@ function GoalView({ id }: { id: string }) {
   const ended = goal.status === "done" || goal.status === "cancelled";
   const live = goal.status === "planning" || goal.status === "running", stopped = goal.status === "paused" || goal.status === "capped";
   const openChat = (chatId: string) => void useApp.getState().setActiveChat(chatId, "tab");
-  const open = goal.cards.filter(cardOpen).length;
+  const questions = goal.cards.filter((c) => c.kind === "question" && cardOpen(c));
+  const planned = goal.items.filter((i) => i.status !== "skipped").length;
   const results = goal.cards.filter((c) => c.kind === "item" && cardOpen(c));
   const answerAll = (ids: string[], a: { ticked?: boolean; waiting?: boolean }) => Promise.all(ids.map((c) => api.answerGoalCard(c, a))).then(reload, reportError("Couldn't save your answer"));
   const markAll = () => { const ids = results.map((c) => c.id); void answerAll(ids, { ticked: true }).then(() => setAllGood(ids)); };
@@ -420,6 +422,7 @@ function GoalView({ id }: { id: string }) {
         <h1 className="flex items-center gap-2 text-lg font-semibold"><Flag size={18} style={{ color: "var(--color-accent)" }} /> {goal.title}</h1>
         <p className="text-xs text-[var(--color-text-muted)]">
           <span className="font-medium text-[var(--color-text)]">{goalStatus(goal)}</span>
+          {planned > 0 && <>{" · "}{finishedItems(goal)} of {planned} {goal.kind === "general" ? "done" : "merged"}</>}
           {!review && <>{" · "}{money(goal.spentUsd)}{goal.capUsd != null ? ` of ${money(goal.capUsd)}` : " (no limit)"}</>}
           {goal.kind === "general" ? <>{" · "}done when: {goal.finishLine || goal.description}</> : <>{" · "}branch <code>{goal.goalBranch}</code></>}
           {goal.testCommand && <> · must pass <code>{goal.testCommand}</code></>}
@@ -492,6 +495,13 @@ function GoalView({ id }: { id: string }) {
 
       {!review && goal.folderCopy && <ChangesPanel goal={goal} stamp={`${goal.updatedAt}:${goal.cards.length}:${goal.items.map((i) => i.status[0]).join("")}`} onApplied={reload} />}
 
+      {questions.length > 0 && (
+        <section aria-labelledby="goal-questions" className="space-y-2">
+          <h2 id="goal-questions" className="text-sm font-semibold">{readyWord(questions)}</h2>
+          {questions.map((c) => <CardView key={c.id} card={c} ended={ended} onSaved={reload} />)}
+        </section>
+      )}
+
       <section aria-labelledby="goal-plan">
         <h2 id="goal-plan" className="mb-2 text-sm font-semibold">Plan</h2>
         {goal.items.length === 0 ? (
@@ -537,13 +547,13 @@ function GoalView({ id }: { id: string }) {
       </section>
 
       <section aria-labelledby="goal-review">
-        <h2 id="goal-review" className="mb-2 text-sm font-semibold">Review {open > 0 && <span className="font-normal text-[var(--color-text-muted)]">· {open} waiting for you</span>}</h2>
+        <h2 id="goal-review" className="mb-2 text-sm font-semibold">Review {results.length > 0 && <span className="font-normal text-[var(--color-text-muted)]">· {results.length} to look over</span>}</h2>
         {results.length >= 2 && <button type="button" className={`${BTN} mb-3`} onClick={markAll}><Check size={13} /> Looks good to all</button>}
         {allGood.length > 0 && results.length === 0 && (
           <p role="status" className="mb-3 flex items-center gap-2 text-xs text-[var(--color-text-muted)]">Marked {allGood.length} cards as looking good. <button type="button" className={BTN} onClick={undoAll}>Undo</button></p>
         )}
         {goal.cards.length === 0 && <p className="text-sm text-[var(--color-text-muted)]">Cards appear here as items finish and the lead checks in.</p>}
-        {cardsByDay(goal.cards).map((g) => (
+        {cardsByDay(goal.cards.filter((c) => !questions.includes(c))).map((g) => (
           <div key={g.label} className="mb-4">
             <h3 className="mb-1.5 text-xs font-medium text-[var(--color-text-muted)]">{g.label}</h3>
             <div className="space-y-2">{g.cards.map((c) => <CardView key={c.id} card={c} ended={ended} onSaved={reload} />)}</div>
@@ -593,7 +603,7 @@ export function CardView({ card, ended, onSaved }: { card: GoalCard; ended?: boo
               onKeyDown={(e) => { if (isModEnter(e)) { e.preventDefault(); if (comment !== (card.comment ?? "")) answer({ comment }); } }} />
             <button type="button" className={BTN} disabled={comment === (card.comment ?? "")} onClick={() => answer({ comment })}>Send</button>
           </div>
-          {card.answeredAt && <p className="text-2xs text-[var(--color-text-muted)]">{card.fedBackAt ? "The lead has read this." : ended ? "Kept here. The goal has ended, so the lead won't read it." : "The lead reads this at the next check-in."}</p>}
+          {card.answeredAt && (card.comment || card.rating || card.ticked) && <p className="text-2xs text-[var(--color-text-muted)]">{card.fedBackAt ? "The lead has read this." : ended ? "Kept here. The goal has ended, so the lead won't read it." : "The lead reads this at the next check-in."}</p>}
         </div>
       )}
     </article>

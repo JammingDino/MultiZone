@@ -246,6 +246,13 @@ pub fn pace(spent: f64, cap: Option<f64>, start: i64, deadline: Option<i64>, now
     Pace::Go
 }
 
+/// "Waiting: ...", with when the line reaches what is spent.
+fn pace_note(spent: f64, goal: &Goal) -> String {
+    let (cap, end) = (goal.cap_usd.unwrap_or_default(), goal.deadline_at.unwrap_or_default());
+    let at = goal.created_at + (spent / cap.max(0.01) * (end - goal.created_at) as f64) as i64;
+    format!("Waiting: it is spending the ${cap:.2} evenly up to the deadline, and is ahead (${spent:.2} so far). The next item starts by itself after {}.", goal_wait::clock(at))
+}
+
 /// How many workers a goal may run at once: what it asked for (default 1), within the app's ceiling
 /// (`goalMaxWorkers`, default 3). A code goal stays at two or fewer, as each worker is a worktree and a build.
 pub fn worker_limit(general: bool, asked: Option<i64>, ceiling: i64) -> i64 {
@@ -422,14 +429,17 @@ pub fn board_note(goal: &Goal, items: &[GoalItem], feedback: &[GoalCard], decide
         }
         s.push('\n');
     }
-    if !decided.is_empty() {
-        s.push_str("\nWhat the user told you before (it still holds):\n");
-        for c in decided {
-            s.push_str(&format!("- On \"{}\"{}: \"{}\"\n", c.title, c.question.as_deref().map(|q| format!(" ({})", clip(q, 200))).unwrap_or_default(), clip(c.comment.as_deref().unwrap_or_default(), 300)));
-        }
-    }
+    s.push_str(&decided_note(decided));
     s.push_str(&feedback_note(feedback));
     s
+}
+
+fn decided_note(decided: &[GoalCard]) -> String {
+    if decided.is_empty() {
+        return String::new();
+    }
+    let said = decided.iter().map(|c| format!("- On \"{}\"{}: \"{}\"\n", c.title, c.question.as_deref().map(|q| format!(" ({})", clip(q, 200))).unwrap_or_default(), clip(c.comment.as_deref().unwrap_or_default(), 300)));
+    format!("\nWhat the user told you before (it still holds):\n{}", said.collect::<String>())
 }
 
 /// The user's answers on cards, as the lead reads them.
@@ -642,8 +652,10 @@ pub async fn summary(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
         .bind(&goal.id)
         .fetch_one(db)
         .await?;
+    let questions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_cards WHERE goal_id = ?1 AND answered_at IS NULL AND kind = 'question'").bind(&goal.id).fetch_one(db).await?;
     let mut v = serde_json::to_value(goal)?;
     v["spentUsd"] = json!(spent);
+    v["openQuestions"] = json!(questions);
     v["itemsTotal"] = json!(all.iter().filter(|i| i.status != "skipped").count());
     v["itemsMerged"] = json!(all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "done")).count());
     v["openCards"] = json!(open_cards);
@@ -915,10 +927,10 @@ async fn announce(app: &AppHandle, db: &SqlitePool, goal: &Goal, notify: Option<
 }
 
 /// A question of the engine's own, not the lead's: resolved when the goal goes on, and not one to wait for at the end.
-async fn own_question(db: &SqlitePool, goal_id: &str, title: &str, body: &str, question: &str) -> AppResult<()> {
+async fn own_question(db: &SqlitePool, goal_id: &str, title: &str, body: &str, question: &str) -> AppResult<String> {
     let id = add_card(db, goal_id, None, "question", title, body, Some(question)).await?;
-    sqlx::query("UPDATE goal_cards SET id = 'own-' || id WHERE id = ?1").bind(id).execute(db).await?;
-    Ok(())
+    sqlx::query("UPDATE goal_cards SET id = 'own-' || id WHERE id = ?1").bind(&id).execute(db).await?;
+    Ok(format!("own-{id}"))
 }
 
 /// The goal goes on, so what the engine asked about is settled.
@@ -928,8 +940,9 @@ async fn settle_own(db: &SqlitePool, goal_id: &str) {
 
 // ── When something is in the way ─────────────────────────────────────────────
 
-/// The goal waits, and goes on by itself. Its page says why at once; a card and a notice only when it takes long, or needs the user.
-async fn wait_out(app: &AppHandle, goal: &Goal, why: &str, until: Option<i64>, needs_user: bool) {
+/// The goal waits, and goes on by itself. Its page says why at once; a card and a notice only when it takes long, or needs
+/// the user (`ask`: for what).
+async fn wait_out(app: &AppHandle, goal: &Goal, why: &str, until: Option<i64>, ask: Option<&str>) {
     let db = app.state::<AppState>().db.clone();
     let w = goal_wait::hold(&goal.id, why, until);
     if !get(&db, &goal.id).await.is_ok_and(|g| matches!(g.status.as_str(), "planning" | "running")) {
@@ -937,8 +950,13 @@ async fn wait_out(app: &AppHandle, goal: &Goal, why: &str, until: Option<i64>, n
     }
     set_note(&db, &goal.id, Some(&w.note())).await;
     let mut notice = None;
-    if w.card.is_none() && (needs_user || w.until - w.since >= goal_wait::WORTH_TELLING) {
-        if let Ok(card) = add_card(&db, &goal.id, None, "note", &format!("Waiting since {}", goal_wait::clock(w.since)), &format!("{}. Nothing is lost: it goes on by itself from where it stopped.", upper_first(why)), None).await {
+    if w.card.is_none() && (ask.is_some() || w.until - w.since >= goal_wait::WORTH_TELLING) {
+        let (title, body) = (format!("Waiting since {}", goal_wait::clock(w.since)), format!("{}. Nothing is lost: it goes on by itself from where it stopped.", upper_first(why)));
+        let card = match ask {
+            Some(q) => own_question(&db, &goal.id, &title, &body, q).await,
+            None => add_card(&db, &goal.id, None, "note", &title, &body, None).await,
+        };
+        if let Ok(card) = card {
             goal_wait::told(&goal.id, card);
         }
         notice = Some((format!("{}: waiting", goal.title), format!("{}. It goes on by itself; next try at {}.", upper_first(why), goal_wait::clock(w.until))));
@@ -950,7 +968,8 @@ async fn wait_out(app: &AppHandle, goal: &Goal, why: &str, until: Option<i64>, n
 async fn went_on(db: &SqlitePool, goal_id: &str) {
     lead_misses().lock().unwrap().remove(goal_id);
     if let Some(card) = goal_wait::over(goal_id).and_then(|w| w.card) {
-        let _ = sqlx::query("UPDATE goal_cards SET body = body || ?2 WHERE id = ?1").bind(card).bind(format!("\n\nIt went on at {}.", goal_wait::clock(now_ts()))).execute(db).await;
+        let _ = sqlx::query("UPDATE goal_cards SET body = body || ?2 WHERE id = ?1").bind(&card).bind(format!("\n\nIt went on at {}.", goal_wait::clock(now_ts()))).execute(db).await;
+        let _ = sqlx::query("UPDATE goal_cards SET answered_at = ?2, fed_back_at = ?2 WHERE id = ?1 AND kind = 'question' AND answered_at IS NULL").bind(&card).bind(now_ts()).execute(db).await;
     }
 }
 
@@ -1036,10 +1055,13 @@ enum Way {
     Held,
 }
 
+const NO_FOLDER: &str = "the project folder";
+const PUT_BACK: &str = "Put the folder back where it was. The goal then goes on by itself.";
+
 /// A code goal's folder isn't where it was: moved, renamed, or on a drive that isn't connected.
 fn folder_gone(goal: &Goal) -> Option<String> {
     (!goal.general() && !Path::new(&goal.folder).join(".git").exists())
-        .then(|| format!("the project folder {} isn't there (moved, renamed, or on a drive that isn't connected). Put it back", goal.folder))
+        .then(|| format!("{NO_FOLDER} {} isn't there (moved, renamed, or on a drive that isn't connected)", goal.folder))
 }
 
 /// The plan report of the CLI that answers in this chat, if one does.
@@ -1075,11 +1097,11 @@ async fn way_on(app: &AppHandle, goal: &Goal, chat: &str, since: i64, error: Opt
     Ok(Some(match goal_wait::read(&error, plan_of(&db, chat).await.as_ref(), now_ts()) {
         Trouble::Own => Way::Own(error),
         Trouble::Limit(until) => {
-            wait_out(app, goal, "the plan's usage limit is reached", Some(until), false).await;
+            wait_out(app, goal, "the plan's usage limit is reached", Some(until), None).await;
             Way::Held
         }
         Trouble::Outage(why) => {
-            wait_out(app, goal, why, None, false).await;
+            wait_out(app, goal, why, None, None).await;
             Way::Held
         }
         Trouble::Blocked => {
@@ -1607,8 +1629,11 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
         return Ok(());
     }
     if let Some(why) = folder_gone(&goal) {
-        wait_out(app, &goal, &why, Some(now_ts() + 60_000), true).await;
+        wait_out(app, &goal, &why, Some(now_ts() + 60_000), Some(PUT_BACK)).await;
         return Ok(());
+    }
+    if goal_wait::why(id).is_some_and(|w| w.starts_with(NO_FOLDER)) {
+        went_on(&db, id).await; // it is back
     }
     let all = items(&db, id).await?;
     if all.is_empty() {
@@ -1652,7 +1677,7 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
     match pace(spent, goal.cap_usd, goal.created_at, goal.deadline_at, now_ts()) {
         Pace::Stop => return stop_at_cap(app, &goal).await,
         Pace::Wait => {
-            set_note(&db, id, Some("Waiting: spend is ahead of the line to the deadline; work picks up as it catches up.")).await;
+            set_note(&db, id, Some(&pace_note(spent, &goal))).await;
             changed(app, id, None);
             return Ok(());
         }
@@ -1676,7 +1701,8 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
     for it in all.iter().filter(|i| i.status == "pending").take(free) {
         if let Err(e) = start_worker(app, &goal, it).await {
             if goal_wait::cannot_write(&e.to_string()) {
-                wait_out(app, &goal, &disk_refused(&e), None, true).await;
+                let (why, ask) = disk_refused(&goal, &e);
+                wait_out(app, &goal, &why, None, Some(&ask)).await;
                 return Ok(());
             }
             let why = format!("Couldn't start a worker: {e}");
@@ -1695,8 +1721,10 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
     Ok(())
 }
 
-fn disk_refused(e: &AppError) -> String {
-    format!("the disk took no more, or refused a write ({}). Free some space, or allow it", clip(&e.to_string(), 200))
+/// (why, what to do), with git's own words in the log.
+fn disk_refused(goal: &Goal, e: &AppError) -> (String, String) {
+    tracing::warn!("goal {}: the disk refused a write: {e}", goal.id);
+    ("the disk is full, or can't be written to".into(), format!("Free some space on the disk, or make {} writable again. The goal then goes on by itself.", if goal.folder.is_empty() { "it" } else { &goal.folder }))
 }
 
 async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
@@ -2001,10 +2029,10 @@ async fn take_in(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: Opti
         if goal.status == "cancelled" {
             return Ok(());
         }
-        let why = match folder_gone(&goal) {
-            Some(why) => why,
+        let (why, ask) = match folder_gone(&goal) {
+            Some(why) => (why, PUT_BACK.to_string()),
             None => match finish_item(app, goal_id, item_id, turn_error.clone()).await {
-                Err(e) if goal_wait::cannot_write(&e.to_string()) => disk_refused(&e),
+                Err(e) if goal_wait::cannot_write(&e.to_string()) => disk_refused(&goal, &e),
                 other => {
                     if waited {
                         went_on(&db, goal_id).await;
@@ -2014,7 +2042,7 @@ async fn take_in(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: Opti
             },
         };
         waited = true;
-        wait_out(app, &goal, &why, Some(now_ts() + 60_000), true).await;
+        wait_out(app, &goal, &why, Some(now_ts() + 60_000), Some(&ask)).await;
         tokio::time::sleep(LOOK_AGAIN).await;
     }
 }
@@ -2301,7 +2329,7 @@ async fn finish_check(app: &AppHandle, goal: &Goal) -> AppResult<()> {
     set_note(&db, &goal.id, Some("The lead is judging the results against the finish line.")).await;
     changed(app, &goal.id, None);
     let all = items(&db, &goal.id).await?;
-    let mut note = format!("This message was sent by the goal \"{}\", not typed by the user.\nThe finish line: {}\n\nThe results:\n", goal.title, goal.finish_text());
+    let mut note = format!("This message was sent by the goal \"{}\", not typed by the user.\nThe finish line: {}\nThe goal, in the user's words: {}\n{}\nThe results:\n", goal.title, goal.finish_text(), clip(&goal.description, 2000), decided_note(&decided(&db, &goal.id).await?));
     for it in &all {
         let result = match (&it.chat_id, it.status.as_str()) {
             (Some(c), "done") => match crate::tools::subchat::last_response(&db, c).await.unwrap_or_default() {
@@ -3474,6 +3502,14 @@ mod tests {
     }
 
     #[test]
+    fn a_goal_ahead_of_its_line_says_when_it_goes_on() {
+        let start = now_ts();
+        let g = Goal { cap_usd: Some(10.0), created_at: start, deadline_at: Some(start + 100 * 3_600_000), ..goal() };
+        let note = pace_note(2.0, &g);
+        assert!(note.contains("$10.00 evenly") && note.ends_with(&format!("after {}.", goal_wait::clock(start + 20 * 3_600_000))), "{note}");
+    }
+
+    #[test]
     fn goal_turns_are_autonomous_for_the_sandbox() {
         let on = goal_turn(&goal());
         assert!(on.autonomous && on.sandbox.is_none(), "the zone's or app's setting decides");
@@ -3672,6 +3708,12 @@ mod tests {
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'lead', 'assistant', '[{\"type\":\"text\",\"text\":\"Planned.\"}]', 10)").execute(&db).await.unwrap();
         assert_eq!(crate::tools::subchat::last_response(&db, "lead").await.unwrap(), "Planned.");
         assert_eq!(crate::tools::subchat::response_since(&db, "lead", 11).await.unwrap(), "");
+        // Nor is what the lead answered to a message the user wrote while it worked, run in the same go.
+        let text = |t: &str| json!([{ "type": "text", "text": t }]).to_string();
+        for (id, role, content, calls, at) in [("p", "user", text("Goal check-in."), None, 20), ("a", "assistant", text("Looking."), Some("[{}]"), 21), ("b", "assistant", text("Two are done."), None, 22), ("u", "user", text("how is it?"), None, 23), ("c", "assistant", text("Fine."), None, 24)] {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, created_at) VALUES (?1, 'lead', ?2, ?3, ?4, ?5)").bind(id).bind(role).bind(content).bind(calls).bind(at).execute(&db).await.unwrap();
+        }
+        assert_eq!(crate::tools::subchat::response_since(&db, "lead", 20).await.unwrap(), "Two are done.");
     }
 
     #[tokio::test]

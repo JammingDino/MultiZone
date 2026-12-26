@@ -96,7 +96,7 @@ export type GoalChanges = { folder: string; files: string[]; added: number; remo
 
 export type GoalKind = "code" | "general";
 
-export type GoalSummary = Goal & { itemsTotal: number; itemsMerged: number; openCards: number };
+export type GoalSummary = Goal & { itemsTotal: number; itemsMerged: number; openCards: number; openQuestions?: number };
 export type GoalDetail = Goal & { estimate?: GoalEstimate | null; folderCopy?: boolean; tokens: number; items: GoalItem[]; cards: GoalCard[]; leadSpentUsd?: number };
 
 export type GoalInput = {
@@ -147,11 +147,23 @@ export function cardsByDay(cards: GoalCard[], now = Date.now()): { label: string
 
 /** Whether a card still wants the user: a finished item or a question nobody has answered. */
 export const cardOpen = (c: GoalCard) => c.answeredAt == null && (c.kind === "item" || c.kind === "question");
-/** What a goal's open cards are, in words: work to look over, or only questions (it may have no plan yet, let alone work). `short`: for little room. */
+/** What waits for the user, in words. The questions come first: the goal may stand still for those, never for work to look over. `short`: for little room. */
+export function waitWord(open: number, questions = 0, short = false): string {
+  if (!open) return "";
+  if (!questions) return `${open} waiting${short ? "" : " for you"}`;
+  const q = `${questions} question${questions === 1 ? "" : "s"}`;
+  return short ? q : `${q} for you${open > questions ? `, ${open - questions} to look over` : ""}`;
+}
 export function readyWord(cards: GoalCard[], short = false): string {
-  const open = cards.filter(cardOpen), n = open.length;
-  if (!n) return "";
-  return open.every((c) => c.kind === "question") ? `${n} question${n === 1 ? "" : "s"}${short ? "" : " for you"}` : `${n} waiting${short ? "" : " for you"}`;
+  const open = cards.filter(cardOpen);
+  return waitWord(open.length, open.filter((c) => c.kind === "question").length, short);
+}
+
+/** Why a goal isn't getting on, in one line (its note's first sentence); null while it works, or once it is over. */
+export function stuckLine(g: { status: string; note?: string | null }): string | null {
+  if (!g.note || g.status === "done" || g.status === "cancelled") return null;
+  const t = plainFailure(g.note).replace(/\*\*/g, "");
+  return (/^[\s\S]*?[.?!](?= [A-Z])/.exec(t)?.[0] ?? t).replace(/\.$/, "");
 }
 
 export const STATUS_LABEL: Record<GoalStatus, string> = {

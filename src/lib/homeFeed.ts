@@ -4,7 +4,7 @@
  * the choosing and ordering are tested (scripts/home-feed.test.mjs).
  */
 
-import { goalStatus } from "./goals.ts";
+import { goalStatus, stuckLine, waitWord } from "./goals.ts";
 import type { RunNews } from "./runNews.ts";
 import { drawnAt } from "./sideList.ts";
 
@@ -33,7 +33,7 @@ export interface FeedChat {
 }
 export interface FeedBoard { id: string; title: string; projectId: string | null; createdAt: number; updatedAt: number; drawnAt?: number; notebookId?: string }
 export interface FeedGoal {
-  id: string; title: string; status: string; itemsTotal: number; itemsMerged: number; openCards: number;
+  id: string; title: string; status: string; itemsTotal: number; itemsMerged: number; openCards: number; openQuestions?: number; note?: string | null;
   updatedAt: number; leadChatId: string | null; boardId: string | null; kind: string;
 }
 
@@ -124,11 +124,12 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
     });
   }
   for (const g of f.goals) {
+    const stuck = stuckLine(g);
     const row: HomeRow = {
       key: `goal:${g.id}`, kind: "goal", id: g.id, title: g.title, at: g.updatedAt, progress: [g.itemsMerged, g.itemsTotal],
-      detail: `${goalStatus(g)}${g.itemsTotal ? ` · ${g.itemsMerged} of ${g.itemsTotal} ${g.kind === "general" ? "done" : "merged"}` : ""}`,
+      detail: `${stuck ?? goalStatus(g)}${g.itemsTotal ? ` · ${g.itemsMerged} of ${g.itemsTotal} ${g.kind === "general" ? "done" : "merged"}` : ""}`,
     };
-    if (g.openCards > 0) row.need = { what: "review", text: `${g.openCards} waiting for you`, action: "Review" };
+    if (g.openCards > 0) row.need = { what: "review", text: (g.openQuestions && stuck) || waitWord(g.openCards, g.openQuestions), action: g.openQuestions ? "Answer" : "Review" };
     else if (g.status === "capped") row.need = { what: "capped", text: "Stopped at its spending limit", action: "Open" };
     rows.push(row);
   }
@@ -201,10 +202,14 @@ export interface DayEvent {
 /** The day so far (picked Goal): what happened, newest first, grouped by day; three days at most. */
 export function dayLog(rows: HomeRow[], cards: NonNullable<DayEvent["card"] & { id: string; at: number }>[], now: number): { label: string; events: DayEvent[] }[] {
   const since = new Date(new Date(now).toDateString()).getTime() - 2 * 86_400_000;
+  // A goal's check-ins say the same thing over: its latest is enough. And what needs you is never pushed out by what doesn't.
+  const latest = new Map<string, number>();
+  for (const c of cards) if (c.kind === "checkin") latest.set(c.goalId, Math.max(latest.get(c.goalId) ?? 0, c.at));
+  const needs = (e: DayEvent) => (e.card?.kind === "question" && e.card.open) || !!e.row?.need;
   const events: DayEvent[] = [
     ...rows.filter((r) => r.at >= since || r.need).map((r) => ({ key: r.key, at: r.need ? Math.max(r.at, since) : r.at, row: r })),
-    ...cards.filter((c) => c.at >= since || c.open).map(({ id, at, ...card }) => ({ key: `card:${id}`, at, card })),
-  ].sort((a, b) => b.at - a.at).slice(0, 14);
+    ...cards.filter((c) => (c.at >= since || c.open) && (c.kind !== "checkin" || c.at === latest.get(c.goalId))).map(({ id, at, ...card }) => ({ key: `card:${id}`, at, card })),
+  ].sort((a, b) => Number(needs(b)) - Number(needs(a)) || b.at - a.at).slice(0, 14).sort((a, b) => b.at - a.at);
   const groups: { label: string; events: DayEvent[] }[] = [];
   for (const e of events) {
     const label = dayLabel(e.at, now);

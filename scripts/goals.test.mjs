@@ -1,7 +1,7 @@
 // Goals (docs/GOALS.md): the review page's day groups and the goal tab's ids.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory, cancelDetail, deleteDetail, plainFailure, goalStatus, readyWord } from "../src/lib/goals.ts";
+import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory, cancelDetail, deleteDetail, plainFailure, goalStatus, readyWord, stuckLine } from "../src/lib/goals.ts";
 import { GOALS_TAB, goalOf, goalTab, isFileTab, isTabId } from "../src/lib/tabLayout.ts";
 import { kindOf } from "../src/lib/trellisLayout.ts";
 
@@ -85,4 +85,15 @@ test("a goal that ended with nothing done does not say Done; waiting cards are s
   assert.equal(goalStatus({ status: "running", itemsMerged: 0 }), "Running");
   assert.equal(readyWord([card("a", 0), card("b", 0)]), "2 waiting for you");
   assert.equal(readyWord([card("a", 0)], true), "1 waiting");
+  // A question among finished work is said first: it may be what the goal stands still for.
+  assert.equal(readyWord([card("a", 0), card("q", 0, { kind: "question" })]), "1 question for you, 1 to look over");
+  assert.equal(readyWord([card("a", 0), card("q", 0, { kind: "question" })], true), "1 question");
+});
+
+test("why a goal stands still is one line, and nothing while it works or is over", () => {
+  assert.equal(stuckLine({ status: "running", note: "Waiting: the model's provider isn't answering. It tries again by itself at 16:21. **Check in now** tries at once." }), "Waiting: the model's provider isn't answering");
+  assert.equal(stuckLine({ status: "running", note: "Waiting for your answer: Blue or red? Everything else is done." }), "Waiting for your answer: Blue or red?");
+  assert.equal(stuckLine({ status: "capped", note: "Stopped at the spending limit: $0.92 spent of $1.00. Raise the limit" }), "Stopped at the spending limit: $0.92 spent of $1.00");
+  assert.equal(stuckLine({ status: "running", note: null }), null);
+  assert.equal(stuckLine({ status: "done", note: "3 of 3 items merged." }), null);
 });

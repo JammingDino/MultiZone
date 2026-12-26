@@ -125,3 +125,22 @@ test("a stopped chat with nothing back offers Try again, not Resume", () => {
   const { needs } = homeRows(base({ chats: [chat("a", 2), chat("b", 1)], stopped: { a: "closed", b: "outage" }, unanswered: new Set(["b"]) }));
   assert.deepEqual(needs.map((r) => r.need.action), ["Resume", "Try again"]);
 });
+
+test("a week's check-ins don't push a goal's question out of the day so far, and only the latest is told", () => {
+  const now = new Date(2026, 11, 26, 15).getTime(), h = 3_600_000;
+  const card = (id, at, kind, open = false) => ({ id, at, goalId: "g", goalTitle: "G", kind, title: id, question: null, open });
+  const cards = [card("asked", now - 60 * h, "question", true), ...Array.from({ length: 30 }, (_, i) => card(`c${i}`, now - i * h, "checkin")), ...Array.from({ length: 20 }, (_, i) => card(`d${i}`, now - i * h, "item", true))];
+  const seen = dayLog([], cards, now).flatMap((g) => g.events.map((e) => e.key));
+  assert.equal(seen.length, 14);
+  assert.ok(seen.includes("card:asked"));
+  assert.deepEqual(seen.filter((k) => k.startsWith("card:c")), ["card:c0"]);
+});
+
+test("a goal that stands still says why on its row, and a question of its own first", () => {
+  const goal = (o) => ({ id: "g", title: "G", status: "running", itemsTotal: 8, itemsMerged: 3, openCards: 0, updatedAt: 5, leadChatId: null, boardId: null, kind: "code", ...o });
+  const row = (o) => { const r = homeRows({ chats: [], homeChats: [], locked: () => false, approvals: {}, questions: {}, stopped: {}, goals: [goal(o)], boards: [], projectName: () => undefined }); return r.needs[0]?.need ?? r.rest[0].detail; };
+  assert.equal(row({ note: "Waiting: the plan's usage limit is reached. It tries again" }), "Waiting: the plan's usage limit is reached · 3 of 8 merged");
+  assert.deepEqual(row({ note: "Waiting for your answer: Blue or red? Everything", openCards: 4, openQuestions: 1 }), { what: "review", text: "Waiting for your answer: Blue or red?", action: "Answer" });
+  assert.equal(row({ openCards: 4, openQuestions: 1 }).text, "1 question for you, 3 to look over");
+  assert.equal(row({ openCards: 4, openQuestions: 0 }).text, "4 waiting for you");
+});

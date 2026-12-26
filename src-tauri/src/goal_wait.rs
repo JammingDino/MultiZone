@@ -107,6 +107,11 @@ pub fn holding(goal: &str) -> bool {
     waits().lock().unwrap().get(goal).is_some_and(|w| !w.fired)
 }
 
+/// What this goal waits for, or last did.
+pub fn why(goal: &str) -> Option<String> {
+    waits().lock().unwrap().get(goal).map(|w| w.why.clone())
+}
+
 /// Try at once: the user asked, or the next try is due.
 pub fn try_now(goal: &str) {
     if let Some(w) = waits().lock().unwrap().get_mut(goal) {
