@@ -192,12 +192,10 @@ pub fn take_held(chat_id: &str, id: &str) -> Option<Pending> {
 // can bring the queue back, held. Failures are logged, not fatal: the in-memory queue still works.
 
 /// Write a queued message (by id) to the table again.
+#[cfg(test)]
 pub async fn persist(db: &SqlitePool, chat_id: &str, id: &str) {
-    let Some(p) = list(chat_id).into_iter().find(|p| p.id == id) else { return };
-    write_row(db, chat_id, &p).await;
-    // Delivered while it was being written: its `forget` found no row yet, and this one would come back after a restart.
-    if !list(chat_id).iter().any(|p| p.id == id) {
-        forget(db, &[id.to_string()]).await;
+    if let Some(p) = list(chat_id).into_iter().find(|p| p.id == id) {
+        write_row(db, chat_id, &p).await;
     }
 }
 
