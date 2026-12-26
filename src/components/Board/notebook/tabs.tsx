@@ -184,7 +184,7 @@ export function Checks({ nb, did }: { nb: Notebook; did: Did }) {
   );
 }
 
-export function Readings({ nb, did, bench, stuck, sound, onPick }: { nb: Notebook; did: Did; bench: ReturnType<typeof useBench>; stuck: boolean; sound: boolean; onPick: (ms: number) => void }) {
+export function Readings({ nb, did, bench, photo, stuck, sound, onPick }: { nb: Notebook; did: Did; photo: boolean; bench: ReturnType<typeof useBench>; stuck: boolean; sound: boolean; onPick: (ms: number) => void }) {
   const [editing, setEditing] = useKept<(ReadingText & { id: string; was: ReadingText }) | null>(`reading ${nb.id}`, null);
   const all = nb.entries.filter((e) => e.state === "ok" && e.value !== null).sort((a, b) => (a.ms ?? Infinity) - (b.ms ?? Infinity) || a.at - b.at);
   // The table is in the order of the recording, so what was just typed lands out of sight: it is said under the box.
@@ -200,7 +200,7 @@ export function Readings({ nb, did, bench, stuck, sound, onPick }: { nb: Noteboo
   return (
     <div className="nb-scroll nb-page" data-live="" aria-label="Readings" tabIndex={0}>
       {bench.box()}
-      <div className="nb-acts"><button type="button" className="nb-btn" onClick={bench.pickPhoto} title="Take or choose a photo; you check the number read"><Camera size={13} />Photo</button>
+      <div className="nb-acts">{photo && <button type="button" className="nb-btn" onClick={bench.pickPhoto} title="Take or choose a photo; you check the number read"><Camera size={13} />Photo</button>}
         {all.length > 0 && <button type="button" className="nb-btn" disabled={stuck || busy(nb.status)} onClick={() => void api.processNotebook(nb.id, true).then(did.set).catch(did.fail)} title="Write it up with these readings"><FileText size={13} />{nb.summary ? "Write up again" : "Write up"}</button>}</div>
       <p role="status" className="nb-quiet empty:hidden">{added && (isNote(added) ? `Note: ${added.text}` : `${reading(added) || "Photo"}, added`)}</p>
       <Checks nb={nb} did={did} />
