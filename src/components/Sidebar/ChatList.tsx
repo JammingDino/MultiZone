@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Chat, ChatTagLink } from "@/lib/types";
-import { AlertCircle, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ShieldAlert, Pin, PinOff, CircleHelp, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard, Archive, Check, Flag } from "lucide-react";
+import { AlertCircle, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ShieldAlert, Pin, PinOff, CircleHelp, PauseCircle, Hourglass, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard, Archive, Check, Flag } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { liveProjects } from "@/lib/archive";
@@ -72,6 +72,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
   const pendingApprovalByChat = useApp((s) => s.pendingApprovalByChat);
   const interruptedByChat = useApp((s) => s.interruptedByChat);
   const questionsByChat = useApp((s) => s.questionsByChat);
+  const limitResumeByChat = useApp((s) => s.limitResumeByChat);
   // One string, not a row's own question: it says the same while an answer streams, so no row is asked again per word.
   const running = useApp((s) => [...new Set([...Object.keys(s.streamingByChat), ...Object.keys(s.perspectiveStreamsByChat).filter((id) => Object.keys(s.perspectiveStreamsByChat[id]).length > 0)])].sort().join("\n"));
   const runningIds = useMemo(() => new Set(running.split("\n")), [running]);
@@ -208,6 +209,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
         interrupted={interrupted && interrupted.reason !== "stopped" && !awaitingApproval ? (interrupted.reason === "outage" ? "outage" : "closed") : null}
         running={runningIds.has(chat.id)}
         asked={(questionsByChat[chat.id]?.length ?? 0) > 0}
+        limitWaits={!!limitResumeByChat[chat.id]}
         goalWaits={goalsWaiting.includes(chat.id)}
         when={shortTime(chat.updatedAt, now)}
         pinned={mark !== "project" && !!chat.pinnedAt}
@@ -513,7 +515,7 @@ interface RowActions {
 }
 
 /** One chat. Memoized on what it shows: a list of hundreds redraws only the rows that changed. */
-const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApproval, interrupted, running, asked, goalWaits, when, pinned, mark, project, tint, kids, branchesOpen, subchatZone, tagLinks, lock, on, dragged }: {
+const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApproval, interrupted, running, asked, limitWaits, goalWaits, when, pinned, mark, project, tint, kids, branchesOpen, subchatZone, tagLinks, lock, on, dragged }: {
   chat: Chat;
   editing: boolean;
   regenerating: boolean;
@@ -523,6 +525,8 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
   running: boolean;
   /** It asked something and waits for the answer. */
   asked: boolean;
+  /** It waits for a plan's usage limit to reset. */
+  limitWaits: boolean;
   /** It leads a goal with something for the user to answer or look over. */
   goalWaits: boolean;
   when: string;
@@ -635,6 +639,11 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
       {goalWaits && !awaitingApproval && !asked && (
         <span role="img" aria-label="This goal is waiting for you" title="This goal is waiting for you" className="shrink-0">
           <Flag size={13} className="text-amber-500" />
+        </span>
+      )}
+      {limitWaits && !running && !awaitingApproval && !asked && !goalWaits && (
+        <span role="img" aria-label="Waiting for the plan limit" title="Waiting for the plan limit" className="shrink-0">
+          <Hourglass size={13} className="text-amber-500" />
         </span>
       )}
       {running && !awaitingApproval && !asked && (

@@ -300,6 +300,8 @@ export function RemoveLockDialog({ chatId, onClose }: { chatId: string; onClose:
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [gone, setGone] = useState<string | null>(null);
+  // A lock comes off in the app's own window only (no route for it): said at once, not after the password.
+  const remote = isRemote();
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -324,13 +326,13 @@ export function RemoveLockDialog({ chatId, onClose }: { chatId: string; onClose:
     <Modal onClose={onClose} header={<ModalTitle>Remove lock</ModalTitle>} size="dialog" className="w-[23.75rem]">
       <form onSubmit={submit}>
         <div className="flex flex-col gap-3 px-5 py-4">
-          {gone ? <p role="status" className="text-sm">{gone}</p> : <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
+          {remote ? <p className="text-sm" data-testid="lock-at-computer">A lock can only be removed at the computer, in the app's own window.</p> : gone ? <p role="status" className="text-sm">{gone}</p> : <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
             placeholder="Its password, or the app password" aria-label="Password" className={INPUT} />}
           {error && <div className="text-xs text-[var(--color-danger-ink)]">{error}</div>}
         </div>
         <div className="flex justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
-          <button type="button" onClick={onClose} className={SECONDARY}>{gone ? "Close" : "Cancel"}</button>
-          {!gone && <button type="submit" disabled={!password || busy} className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}>
+          <button type="button" onClick={onClose} className={SECONDARY}>{gone || remote ? "Close" : "Cancel"}</button>
+          {!gone && !remote && <button type="submit" disabled={!password || busy} className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}>
             Remove lock
           </button>}
         </div>

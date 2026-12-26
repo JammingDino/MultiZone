@@ -487,7 +487,10 @@ fn clip(s: &str, max: usize) -> String {
 // ── Storage ──────────────────────────────────────────────────────────────────
 
 const GOAL_COLS: &str = "id, title, description, folder, base_branch, goal_branch, lead_zone_id, worker_zone_id, \
-    worker_model, lead_chat_id, test_command, cap_usd, deadline_at, checkin_minutes, schedule_id, max_workers, \
+    worker_model, lead_chat_id, test_command, cap_usd, deadline_at, \
+    COALESCE((SELECT CASE repeat WHEN 'interval' THEN interval_minutes WHEN 'daily' THEN 1440 \
+        WHEN 'weekly' THEN 10080 / MAX(1, json_array_length(weekdays)) END FROM scheduled_runs WHERE id = goals.schedule_id), checkin_minutes) AS checkin_minutes, \
+    schedule_id, max_workers, \
     sandboxed, status, note, last_checkin_at, created_at, updated_at, kind, finish_line, board_id, finish_checks";
 const ITEM_COLS: &str = "id, goal_id, position, title, detail, status, branch, work_dir, chat_id, attempts, note, \
     created_at, updated_at, finished_at, model, started_at, active_ms, cost_micros, tokens, model_used, est_low_ms, \
@@ -3337,6 +3340,23 @@ mod tests {
 
     fn out(dir: &Path, args: &[&str]) -> String {
         String::from_utf8(std::process::Command::new("git").args(args).current_dir(dir).output().unwrap().stdout).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_goals_check_in_time_is_its_schedules() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let clock = |repeat: &str, minutes: Option<i64>, time: Option<&str>| crate::schedule::ScheduleInput {
+            id: Some("s".into()), name: "n".into(), prompt: "p".into(), repeat: Some(repeat.into()),
+            interval_minutes: minutes, time_of_day: time.map(Into::into), ..Default::default()
+        };
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, schedule_id, checkin_minutes, status, created_at, updated_at) VALUES ('g', 'T', 'd', '/f', 'main', 'goal/t', 's', 60, 'running', 0, 0)")
+            .execute(&db).await.unwrap();
+        assert_eq!(get(&db, "g").await.unwrap().checkin_minutes, 60, "no schedule: what the goal was given");
+        crate::schedule::upsert(&db, clock("interval", Some(90), None)).await.unwrap();
+        assert_eq!(get(&db, "g").await.unwrap().checkin_minutes, 90);
+        crate::schedule::upsert(&db, clock("daily", None, Some("09:00"))).await.unwrap();
+        assert_eq!(get(&db, "g").await.unwrap().checkin_minutes, 1440);
     }
 
     #[tokio::test]

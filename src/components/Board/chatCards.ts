@@ -44,7 +44,7 @@ import { HEAD as FLOW_HEAD, NODE, anchor, fromTrigger, nameOf, places } from "./
 import { didOf } from "./flow/run";
 import { APPROVAL_ATTR } from "@/lib/approvalHere";
 import { leftOf } from "@/lib/approvalClock";
-import { cardOpen, goalStatus, noPlan, nothingDone, readyWord, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
+import { cardOpen, doneWord, goalStatus, noPlan, nothingDone, readyWord, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
 import { zoneById } from "@/lib/zoneById";
@@ -1195,7 +1195,7 @@ export class ChatCards {
       const wants = ask.length ? { text: `${ask.length} need${ask.length > 1 ? "" : "s"} you`, run: () => { const c = this.askingIn(ge)[0]; if (c) this.opts.look?.(c.it); } /* as it is when pressed: the button stays while its words do */ } : ready ? { text: readyWord(g.cards), run: () => this.lookAtGoal(f.goal) } : undefined;
       if (wants) e.dataset.tone = "needs";
       const tone: CardState = working ? "working" : g.status === "capped" || g.status === "paused" ? "needs" : g.status === "done" && inn ? "finished" : "idle";
-      drawFar(e, { icon: WINDOW_ICON.goal!, title: g.title, tone, word: state, big: n ? String(inn) : undefined, of: `of ${n} done`, steps: { done: inn, working, of: n }, need: wants,
+      drawFar(e, { icon: WINDOW_ICON.goal!, title: g.title, tone, word: state, big: n ? String(inn) : undefined, of: `of ${n} ${doneWord(g)}`, steps: { done: inn, working, of: n }, need: wants,
         now: working ? `Now: ${g.items.filter((i) => i.status === "working").map((i) => i.title).join(", ")}` : n ? undefined : noPlan(g), sub: `${spent} spent`,
         rows: g.items.map((i) => ({ title: i.title, ...stepState(i.status) })) }, ...size);
       return;
@@ -1204,10 +1204,10 @@ export class ChatCards {
     const chip = el("span", "mz-gc-chip mz-goal-chip"), tone: CardState = working ? "working" : g.status === "capped" || g.status === "paused" ? "needs" : g.status === "done" && inn ? "finished" : "idle";
     chip.dataset.tone = tone; drawChip(chip, tone, state);
     const meta = (t: string) => el("span", "mz-goal-meta", t), far = el("b", "mz-goal-far", n ? `${inn} ` : ""); if (n) far.append(el("small", "", `of ${n}`));
-    if (look === "chat") head.append(chip, meta(`${n ? `${inn} of ${n} done` : g.locked ? noPlan(g) : "No plan yet"}, ${spent}`));
+    if (look === "chat") head.append(chip, meta(`${n ? `${inn} of ${n} ${doneWord(g)}` : g.locked ? noPlan(g) : "No plan yet"}, ${spent}`));
     else if (look === "ledger") {
       const facts = el("dl", "mz-goal-facts");
-      for (const [k, v] of [...(n ? [["Done", `${inn} / ${n}`]] : []), ...(working ? [["Working", String(working)]] : [["", state]]), ["Spent", spent.replace(" of ", " / ")]] as [string, string][]) { const d = el("div", ""); if (k) d.append(el("dt", "", k)); d.append(el("dd", "", v)); facts.append(d); }
+      for (const [k, v] of [...(n ? [[g.kind === "general" ? "Done" : "Merged", `${inn} / ${n}`]] : []), ...(working ? [["Working", String(working)]] : [["", state]]), ["Spent", spent.replace(" of ", " / ")]] as [string, string][]) { const d = el("div", ""); if (k) d.append(el("dt", "", k)); d.append(el("dd", "", v)); facts.append(d); }
       head.append(facts);
     } else head.append(meta(`${n || g.locked ? "" : "No plan yet, "}${state}, ${spent}`), far);
     const open = el("button", "mz-gc-open mz-goal-open"); open.type = "button"; open.title = "Open goal"; open.setAttribute("aria-label", "Open goal"); open.innerHTML = OPEN_ICON;
@@ -1252,7 +1252,7 @@ export class ChatCards {
       box.append(el("span", "mz-goal-n", String(t.i + 1)), el("span", "mz-goal-wt", t.title), el("span", "mz-goal-ww", t.status === "pending" && (g.status === "running" || g.status === "paused" || g.status === "planning") ? "Waiting to start" : this.away ? "On your computer" : t.status === "skipped" ? "Skipped" : "Not started"));
       e.append(box);
     }
-    const endN = el("div", "mz-goal-endw", nothingDone(g) ? goalStatus(g) : g.status === "done" ? "Done" : n ? `${inn} of ${n}` : "");
+    const endN = el("div", "mz-goal-endw", nothingDone(g) ? goalStatus(g) : g.status === "done" ? (g.kind === "general" ? "Done" : "Merged") : n ? `${inn} of ${n}` : "");
     Object.assign(endN.style, { left: `${(s.end[0] - f.x) * z}px`, top: `${(s.trunkY - f.y) * z + Math.max(8, 14 * k)}px`, fontSize: `${Math.max(smallest(), Math.min(15, 15 * z * 1.2)).toFixed(1)}px` });
     if (z * 30 >= 8) e.append(endN);
     if (!n && f.w * z >= 120) { // no plan yet: say so, at a size that reads at any zoom (screen px, like the line's width)
@@ -1537,7 +1537,7 @@ export class ChatCards {
         face.chip = busy.length ? { state: "working", word: `${busy.length} working` } : ready ? { state: "needs", word: readyWord(g.cards, true) } : { state: g.status === "done" && inn ? "finished" : "idle", word: goalStatus(g) };
         const spent = `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""} spent`, look2 = readyWord(g.cards);
         if (n) {
-          face.big = String(inn); face.of = `of ${n} done`; face.steps = { done: inn, working: busy.length, of: n };
+          face.big = String(inn); face.of = `of ${n} ${doneWord(g)}`; face.steps = { done: inn, working: busy.length, of: n };
           face.sub = busy.length ? `Now: ${busy.map((i) => i.title).join(", ")}` : look2 || goalStatus(g);
           if (look === "ledger") { // the steps themselves, from the last one finished on
             count = `${inn} / ${n}`;
@@ -1704,7 +1704,7 @@ export class ChatCards {
     const own = !block && !goal && chat ? s.chats.find((c) => c.id === chat) : undefined, at = own && this.howIs(own), steps = goal?.items ?? [], inn = steps.filter((i) => i.status === "merged" || i.status === "done").length, busy = goal?.status === "running" && steps.some((i) => i.status === "working");
     const all = !w.lv && !block ? this.inside(kind?.kind) : null;
     const far: FarWords | null = w.lv ? null : { icon: WINDOW_ICON[icon]!, title, ...(all ?? { tone: block === "Locked chat" ? "locked" : block ? "gone" : goal ? (busy ? "working" : goal.cards.some(cardOpen) ? "needs" : goal.status === "done" && inn ? "finished" : "idle") : at?.state ?? "idle", word: block || (goal ? goalStatus(goal) : at ? chipWord(at.state, at.word) : undefined) }), sub: sub || undefined,
-      ...(goal && steps.length ? { big: String(inn), of: `of ${plannedCount(steps)} done`, steps: { done: inn, working: busy ? steps.filter((i) => i.status === "working").length : 0, of: plannedCount(steps) } } : {}) };
+      ...(goal && steps.length ? { big: String(inn), of: `of ${plannedCount(steps)} ${doneWord(goal!)}`, steps: { done: inn, working: busy ? steps.filter((i) => i.status === "working").length : 0, of: plannedCount(steps) } } : {}) };
     const sig = JSON.stringify([w.lv, title, sub, icon, block, pic?.at ?? 0, far, far && [w.sw, w.sh]]);
     if (sig !== w.drawn) {
       w.drawn = sig;
