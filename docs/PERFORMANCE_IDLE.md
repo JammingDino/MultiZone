@@ -216,3 +216,21 @@ This is where the new version had got dearer: each run made a hidden window read
 - The idle Rust process still wakes a few times a minute more than in 0.23.11 (46 to 52 against 41 to 44; probably the note of when the app was last up, every 20 s).
 - While hidden, a run still reads the chat list: a notice needs the chat's name.
 - While an answer streams, `/session_context_usage` is read every few seconds: it is the meter in view.
+
+# Idle again, against 0.23.13 (26 December 2026)
+
+Two minutes of settling, then one minute measured, both versions side by side: the page in Chromium as above, plus the engine's own processor time and that of the programs it started (`ps`). Test builds on both sides, so the engine's column is higher than a release's. % of one core, 0.23.13 → next.
+
+| State | Engine | Its programs | Page + drawing | Reads a minute |
+|---|---|---|---|---|
+| Home | 0.7 to 0.8 → 0.1 to 0.7 | 0 | 1.6 → 1.6 | 0 → 0 |
+| Finished chat, 300 messages | 0.1 → 0.1 | 0 | 0.03 → 0.03 | 3 → 3 |
+| Board, 8 chat cards | 0.6 to 0.8 → 0.6 to 0.8 | 0 | 0.03 → 0.03 | 0 → 0 |
+| Four panes | 0.1 → 0.1 | 0 | 1.3 → 1.3 | 2 → 2 |
+| Browser pane on a still page | 0.6 → 0.2 | 1.3 → 0.6 | 0.2 → 0.1 | 62 → 22 |
+| Window hidden | 0.1 → 0.1 | 0 | 0.03 → 0.05 | 3 → 3 |
+
+- **The browser pane** took a picture of the page every second for as long as it was open. After ten that are the same it now looks every 3 s, and every second again from the first change, a step of the agent's or a click of yours.
+- Home and four panes: the drawing is the text cursor blinking in the message box (0.1% with nothing focused).
+- The engine's 0.6 to 0.8% comes and goes in both versions: on this Mac, WebKit's screen clock (`CVDisplayLink`) sometimes keeps ticking for the app's own hidden window. It is WebKit's and not on Windows; left.
+- Not measured: Windows, release builds, the app's own window in front.
