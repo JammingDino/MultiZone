@@ -1490,7 +1490,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
             type="button"
             onClick={() => setMoreOpen((v) => !v)}
             aria-expanded={moreOpen}
-            className="flex w-full min-w-0 items-center gap-1.5 text-left"
+            className="mz-hit flex w-full min-w-0 items-center gap-1.5 text-left"
           >
             <ChevronRight size={14} className={`shrink-0 text-[var(--color-text-muted)] transition-transform ${moreOpen ? "rotate-90" : ""}`} />
             <span className="shrink-0 text-sm font-medium">More options</span>
@@ -1627,7 +1627,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
           <button
             onClick={onCreate}
             disabled={saving || !name.trim()}
-            className="rounded px-3 py-1.5 text-xs text-white disabled:opacity-50"
+            className="rounded px-3 py-1.5 text-xs text-white disabled:opacity-50 coarse:min-h-11 coarse:px-4"
             style={{ background: activeColor }}
           >
             Create zone

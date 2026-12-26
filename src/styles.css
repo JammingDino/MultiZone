@@ -351,22 +351,25 @@ select,
    This is in addition to any per-element :hover styles, not a replacement.
    `.cursor-pointer` is included so clickable <div>s (chat list items,
    provider rows, etc.) get the same affordance as <button>s. */
-button:not(:disabled):hover,
-[role="button"]:not([aria-disabled="true"]):hover,
-summary:hover,
-.cursor-pointer:hover,
-label:has(> input[type="checkbox"]):hover,
-label:has(> input[type="radio"]):hover {
-  filter: brightness(1.22);
-}
+/* Where something can hover: a finger leaves its last tap "hovered", lit until the next one. */
+@media (hover: hover) {
+  button:not(:disabled):hover,
+  [role="button"]:not([aria-disabled="true"]):hover,
+  summary:hover,
+  .cursor-pointer:hover,
+  label:has(> input[type="checkbox"]):hover,
+  label:has(> input[type="radio"]):hover {
+    filter: brightness(1.22);
+  }
 
-html.light button:not(:disabled):hover,
-html.light [role="button"]:not([aria-disabled="true"]):hover,
-html.light summary:hover,
-html.light .cursor-pointer:hover {
-  /* On light backgrounds brightness goes toward white, which is the wrong direction.
-     Use a darken + saturate combo instead. */
-  filter: brightness(0.93) saturate(1.15);
+  html.light button:not(:disabled):hover,
+  html.light [role="button"]:not([aria-disabled="true"]):hover,
+  html.light summary:hover,
+  html.light .cursor-pointer:hover {
+    /* On light backgrounds brightness goes toward white, which is the wrong direction.
+       Use a darken + saturate combo instead. */
+    filter: brightness(0.93) saturate(1.15);
+  }
 }
 
 button:not(:disabled):active,

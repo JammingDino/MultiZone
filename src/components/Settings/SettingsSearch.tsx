@@ -176,7 +176,7 @@ export function useSettingsSearch({ initial = "", owns, autoFocus: focusOnMount 
         aria-controls="settings-search-results"
         aria-activedescendant={q && flat[cursor] ? `settings-hit-${cursor}` : undefined}
         spellCheck={false}
-        className={`w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] py-1.5 pl-7 ${query ? "pr-7" : "pr-2"} text-[0.8125rem] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]`}
+        className={`w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] py-1.5 pl-7 ${query ? "pr-7 coarse:pr-10" : "pr-2"} text-[0.8125rem] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]`}
       />
       {query && (
         <button
@@ -185,7 +185,7 @@ export function useSettingsSearch({ initial = "", owns, autoFocus: focusOnMount 
             inputRef.current?.focus();
           }}
           aria-label="Clear search"
-          className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 coarse:right-0 coarse:p-3.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
         >
           <X size={12} />
         </button>

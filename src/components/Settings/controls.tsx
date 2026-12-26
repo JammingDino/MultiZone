@@ -15,7 +15,7 @@ export function CheckLine({
   label, hint, checked, onChange,
 }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
-    <label className="flex cursor-pointer items-center gap-2 text-xs">
+    <label className="flex cursor-pointer items-center gap-2 text-xs coarse:min-h-10">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span>{label}</span>
       {hint && <span className="text-[var(--color-text-muted)]">— {hint}</span>}
@@ -52,7 +52,7 @@ export function PickList({
       </div>
       <div className="flex max-h-[7.5rem] flex-col gap-0.5 overflow-y-auto">
         {rows.map((r) => (
-          <label key={r.id} className="flex cursor-pointer items-center gap-2 text-xs">
+          <label key={r.id} className="flex cursor-pointer items-center gap-2 text-xs coarse:min-h-10">
             <input type="checkbox" checked={isOn(r.id)} onChange={() => onToggle(r.id)} />
             <span className="truncate">{r.name}</span>
           </label>

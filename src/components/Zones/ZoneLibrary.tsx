@@ -468,7 +468,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
                 isDefault={!!editorZone && defaultZoneId === editorZone.id}
                 onToggleDefault={() => { if (editorZone) setDefaultZone(defaultZoneId === editorZone.id ? null : editorZone.id); }}
                 onBack={showLibrary}
-                onSaved={afterEditor}
+                onSaved={(z) => { void afterEditor(); flash(`Created “${z.name}”. Pick it with a chat's zone button.`); }}
                 onDeleted={afterEditor}
               />
             ) : view === "detail" && selected ? (

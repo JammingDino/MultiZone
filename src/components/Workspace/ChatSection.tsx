@@ -195,7 +195,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
           {chatTags.map((ct) => (
             <div
               key={ct.tagId}
-              className="group flex items-center gap-1 rounded-full border py-0.5 pl-2 pr-1 transition"
+              className="group flex items-center gap-1 rounded-full border py-0.5 pl-2 pr-1 transition coarse:py-0 coarse:pl-3 coarse:pr-0"
               style={
                 ct.contextEnabled
                   ? { background: ct.color ?? "var(--color-accent)", borderColor: "transparent", color: "white" }
@@ -205,14 +205,14 @@ export function ChatSection({ chatId }: { chatId: string }) {
               <button
                 onClick={() => void toggleChatTagContext(chatId, ct.tagId, !ct.contextEnabled)}
                 title={ct.contextEnabled ? "On: its note goes to the model. Click to turn off" : "Off. Click to send its note to the model"}
-                className="flex items-center gap-1"
+                className="flex items-center gap-1 coarse:min-h-11"
               >
                 <span className="h-2 w-2 rounded-full" style={{ background: ct.contextEnabled ? "white" : (ct.color ?? "var(--color-text-muted)") }} />
                 {ct.name}
               </button>
               <button
                 onClick={() => void removeChatTag(chatId, ct.tagId)}
-                className="rounded-full p-0.5 opacity-50 hover:opacity-100"
+                className="rounded-full p-0.5 opacity-50 hover:opacity-100 coarse:flex coarse:h-11 coarse:w-9 coarse:items-center coarse:justify-center"
                 title="Remove tag"
               >
                 <X size={9} />
@@ -297,7 +297,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
                     key={String(opt.value)}
                     onClick={() => void setChatPerspectiveMode(chatId, opt.value)}
                     aria-pressed={mode === opt.value}
-                    className={`px-1.5 py-0.5 ${
+                    className={`px-1.5 py-0.5 coarse:min-h-11 ${
                       mode === opt.value
                         ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]"
                         : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
@@ -443,14 +443,14 @@ function ZoneChip({ zone, fallback, onOpen, onRemove }: { zone: Zone | undefined
   const Icon = getZoneIcon(zone?.icon);
   const color = zone?.accentColor ?? "var(--color-accent)";
   return (
-    <div className="group flex items-center gap-1 rounded-full border border-[var(--color-border)] py-0.5 pl-0.5 pr-1">
-      <button onClick={onOpen} title={`${zone?.name ?? fallback}: open this zone`} className="flex items-center gap-1.5 text-[var(--color-text)]">
+    <div className="group flex items-center gap-1 rounded-full border border-[var(--color-border)] py-0.5 pl-0.5 pr-1 coarse:py-0 coarse:pl-2 coarse:pr-0">
+      <button onClick={onOpen} title={`${zone?.name ?? fallback}: open this zone`} className="flex items-center gap-1.5 text-[var(--color-text)] coarse:min-h-11">
         <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full" style={{ background: color }}>
           <Icon size={10} color="white" />
         </span>
         <span className="max-w-[7.5rem] truncate">{zone?.name ?? fallback}</span>
       </button>
-      <button onClick={onRemove} className="rounded-full p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Remove zone">
+      <button onClick={onRemove} className="rounded-full p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)] coarse:flex coarse:h-11 coarse:w-9 coarse:items-center coarse:justify-center" title="Remove zone">
         <X size={9} />
       </button>
     </div>
