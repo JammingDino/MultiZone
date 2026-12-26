@@ -18,7 +18,8 @@ export function ChatStarter({ x, y, narrow, with: given, onStart, onClose }: { x
   });
   const [text, setText] = useState("");
   const ta = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { const id = requestAnimationFrame(() => ta.current?.focus({ preventScroll: true })); return () => cancelAnimationFrame(id); }, []); // after the press that opened it has given the board the focus
+  // At once, so the first letters are not the board's tools; again a frame later, after the press that opened it has given the board the focus.
+  useEffect(() => { const take = () => ta.current?.focus({ preventScroll: true }); take(); const id = requestAnimationFrame(take); return () => cancelAnimationFrame(id); }, []);
   const go = (more: boolean) => {
     if (!text.trim()) return;
     try { localStorage.setItem(ZONE_KEY, zone); } catch { /* private window */ }

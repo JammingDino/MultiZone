@@ -1,6 +1,7 @@
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
+import { holdKeys } from "@/lib/keyboard";
 import { boardTab, groupOf, openTab } from "@/lib/tabLayout";
 import { placeWanted } from "@/lib/boardPages";
 import { readAhead } from "@/lib/boardAhead";
@@ -27,10 +28,12 @@ export function onePress<A extends unknown[]>(make: (...a: A) => Promise<string>
 
 /** Make a board and open it, named for renaming at once. */
 export const newBoard = onePress(async (title: string = "Untitled board", projectId?: string) => {
-  const b = await api.createBoard(title, projectId);
+  const release = holdKeys(); // or letters typed for the board land in the chat's draft while it is made
+  const b = await api.createBoard(title, projectId).catch((e) => { release(); throw e; });
   // Open at once: the list comes by itself, with the change it was told of.
   useApp.setState((s) => ({ boards: [b, ...s.boards.filter((x) => x.id !== b.id)] }));
   openBoard(b.id);
+  setTimeout(release, 100); // until the chat behind is out of the way
   return b.id;
 });
 

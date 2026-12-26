@@ -41,8 +41,8 @@ import { useAppData } from "./lib/useAppData";
 const NotebookElsewhere = part(() => import("./components/Board/notebook/now").then((m) => m.NotebookElsewhere)); // a recording with its board out of view
 const Onboarding = part(() => import("./components/Onboarding/Onboarding").then((m) => m.Onboarding));
 const ImportSettingsDialog = part(() => import("./components/Settings/ImportSettingsDialog").then((m) => m.ImportSettingsDialog));
-const ShortcutsHelpModal = part(() => import("./components/common/ShortcutsHelpModal").then((m) => m.ShortcutsHelpModal));
-const HelpModal = part(() => import("./components/common/HelpModal").then((m) => m.HelpModal));
+const ShortcutsHelpModal = part(() => import("./components/common/ShortcutsHelpModal").then((m) => m.ShortcutsHelpModal), true);
+const HelpModal = part(() => import("./components/common/HelpModal").then((m) => m.HelpModal), true);
 const PairingScreen = part(() => import("@/components/Remote/PairingScreen").then((m) => m.PairingScreen));
 
 /**
