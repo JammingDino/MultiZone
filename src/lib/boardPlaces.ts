@@ -28,17 +28,29 @@ const fromLeft = (b: Box, h: number, clear: Clear, z: number): View => ({ z, x: 
 const ROOMY = new Set(["chat", "window", "widget", "notebook"]);
 /**
  * Where a board opens when it was not seen on this device before (`fit`: with all of it in sight, so what comes after it, its
- * review cards, may be taken in too). On a phone, or where all of it is too far out to know anything by, its first thing.
+ * review cards, may be taken in too). On a phone, or where all of it is too far out to know anything by, its first thing (`first`),
+ * unless the rest comes with it at close to the same size.
  */
-export function firstView(items: BoardItem[], w: number, h: number, clear: Clear, ui = 1, phone = false): { v: View; fit?: number } {
+export function firstView(items: BoardItem[], w: number, h: number, clear: Clear, ui = 1, phone = false): { v: View; fit?: number; first?: Place["box"] } {
   const cap = (items.length <= 3 && items.every((it) => ROOMY.has(it.t)) ? 1.5 : 1) * ui, all = fitClear(items, w, h, clear, 24, cap), first = placesOf(items)[0], b = unionBox(items);
-  if (first && (phone || all.z < 0.25 * ui)) return { v: placeView(first, w, h, clear, ui) };
+  if (first && (phone || all.z < 0.25 * ui)) {
+    const v = placeView(first, w, h, clear, ui);
+    if (!phone || all.z < v.z * 0.8) return { v, first: first.box };
+  }
   const tall = b ? Math.min(READ_ZOOM * ui, (h - clear.t - clear.b - 48) / Math.max(1, b[3] - b[1])) : 0; // a wide drawing on a phone: as big as it is read at, from its left, not a strip across an empty screen
   if (b && phone && all.z < tall * 0.75) return { v: fromLeft(b, h, clear, tall) };
   return { v: all, fit: cap };
 }
 /** Whether `v`, as a board was left, is so far out that all of it takes less than half the screen each way: it opens as if for the first time. */
 export const leftFar = (v: View, items: BoardItem[], w: number, h: number, clear: Clear, ui = 1) => items.length > 0 && v.z < fitClear(items, w, h, clear, 24, ui).z / 2;
+
+/** A page's view as it was left by hand, in a window of `win` px where the app was `ui` times its size. */
+export interface LeftView extends View { ui?: number; win?: [number, number] }
+const sameWindow = (a: LeftView["win"], b: LeftView["win"]) => !a || !b || a.every((n, i) => n > b[i]! * 0.75 && b[i]! > n * 0.75); // give or take a phone's address bar; one left before windows were kept is of any
+/** Of the views a page was left at, the one left in a window like `win`: another window shows other things, a phone's a corner of them. */
+export const leftIn = (kept: unknown, win: [number, number]) => ([kept].flat() as (LeftView | undefined)[]).find((v) => !!v && [v.x, v.y, v.z].every(Number.isFinite) && v.z > 0 && sameWindow(v.win, win));
+/** `kept` with `v` as the view for windows like its own; the last few others stay for theirs. */
+export const leaveIn = (kept: unknown, v: LeftView): LeftView[] => [v, ...([kept].flat() as (LeftView | undefined)[]).filter((o): o is LeftView => !!o && !sameWindow(o.win, v.win))].slice(0, 4);
 
 /** The view that shows the whole of place `p` as large as the bars over a w × h screen allow (never past 120%, `ui` times that where the app is so much bigger). */
 export const placeView = (p: Place, w: number, h: number, clear: Clear, ui = 1): View => fitClear([p.item], w, h, clear, 12, 1.2 * ui);

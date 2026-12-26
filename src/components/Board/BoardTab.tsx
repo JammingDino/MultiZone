@@ -90,7 +90,7 @@ import { blankConfig } from "@/components/Settings/AutomationSource";
 import { byGoals } from "@/lib/automationRows";
 import { anchor as flowAnchor, fromTrigger, needs as flowSize, places as flowPlaces } from "./flow/model";
 import type { FlowApi, FlowBoard } from "./flow/store";
-import { firstView, leftFar, placesOf, placeView, wholeCards } from "@/lib/boardPlaces";
+import { firstView, leaveIn, leftFar, leftIn, placesOf, placeView, wholeCards } from "@/lib/boardPlaces";
 import { reachable } from "@/lib/approvalHere";
 import { ChatCards, autoFor, goalFor, type FlowHost, dressCard, markSeen, restage, type CardRow, type LiveCard, type NoteHost, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
@@ -440,6 +440,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const lists = useRef<BoardItem[][]>([[]]);
   const views = useRef<View[]>([]);
   const viewKey = `mz.board.view.${boardId}`, viewSaved = useRef(0), viewRestored = useRef(false), opened = useRef<{ v: View; at: number } | null>(null), reopen = useRef(() => {}); // each page's view kept between visits, as the original's dpo:view:
+  const left = useRef<Record<string, unknown>>({}); // by page id: where it was left by hand, in each size of window (boardPlaces.ts leftIn)
   const cur = useRef(0);
   const [pages, setPages] = useState<BoardPage[]>(normPages());
   const [curN, setCurN] = useState(0);
@@ -552,8 +553,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     window.clearTimeout(viewSaved.current);
     viewSaved.current = window.setTimeout(() => { // keep each page's view for the next visit
       if (presenting.current || replay.current !== null || !viewRestored.current) return; // not before the kept ones are read
-      views.current[cur.current] = view.current;
-      try { localStorage.setItem(viewKey, JSON.stringify(Object.fromEntries(pagesRef.current.flatMap((pg, i) => (views.current[i] ? [[pg.id, { ...views.current[i], ui: openZoom() }]] : []))))); } catch { /* private window */ }
+      leaveView();
+      try { localStorage.setItem(viewKey, JSON.stringify(Object.fromEntries(pagesRef.current.map((pg) => [pg.id, left.current[pg.id]])))); } catch { /* private window */ }
     }, 600);
     const carry = strokes.carry;
     let shown = carry?.from ?? strokes.current;
@@ -1164,8 +1165,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           viewRestored.current = true;
           hadView = false;
           try {
-            const kept = JSON.parse(localStorage.getItem(viewKey) ?? "{}") as Record<string, View & { ui?: number }>, ok = (v?: View) => !!v && [v.x, v.y, v.z].every(Number.isFinite) && v.z > 0;
-            pagesRef.current.forEach((pg, i) => { const v = kept[pg.id]; if (!ok(v)) return; const k = v.ui! > 0 ? openZoom() / v.ui! : 1; views.current[i] = { x: v.x * k, y: v.y * k, z: v.z * k }; }); // left on a screen where the app is another size: the same part of the page, in proportion
+            left.current = (JSON.parse(localStorage.getItem(viewKey) ?? "{}") ?? {}) as Record<string, unknown>;
+            pagesRef.current.forEach((pg, i) => { const v = leftIn(left.current[pg.id], [window.innerWidth, window.innerHeight]); if (!v) return; const k = v.ui! > 0 ? openZoom() / v.ui! : 1; views.current[i] = { x: v.x * k, y: v.y * k, z: v.z * k }; }); // left on a screen where the app is another size: the same part of the page, in proportion
             if (used) hadView = true;
             else if (views.current[cur.current]) {
               const v = views.current[cur.current]!, cv = canvasRef.current;
@@ -1184,12 +1185,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           live.current!.save();
         }
         setState("ready");
-        const onPhone = boardPhone(), first = placesOf(strokes.current)[0], cv = canvasRef.current;
+        const onPhone = boardPhone(), first = placesOf(strokes.current)[0];
         if (firstLoad && prefs.current.boardTool === "pen" && toolRef.current === "pen" && (first || (onPhone && strokes.current.length))) { setTool("select"); setDrawing(false); } // a board of chats, goals and widgets is there to be used first, and on a phone every board to be looked at; the pen is a press away
-        if (hadView === false && cv && strokes.current.length) { // not seen on this device before: all of it, or the first thing on it where that is too small to read (a phone always)
-          opened.current = { v: view.current, at: performance.now() };
-          reopen.current();
-        } else if (hadView === false) view.current = { x: 0, y: 0, z: openZoom() };
+        if (hadView === false) openView(); // not moved by hand on this device, in a window like this
         hadView = true;
         redraw();
         if (!b.joined?.ended) void bringBack();
@@ -1323,7 +1321,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       recEvents.current.push({ at, k: "page", id: pagesRef.current[i].id });
     }
     lists.current[cur.current] = strokes.current;
-    if (!presenting.current) views.current[cur.current] = view.current;
+    if (!presenting.current) leaveView();
     const back = i < cur.current;
     cur.current = i;
     setCurN(i);
@@ -1332,7 +1330,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const nf = framesOf(strokes.current).length;
     frameAt.current = fit && nf ? (back ? nf - 1 : 0) : -1;
     setFrameN(frameAt.current); // stepping onto a page with frames starts at its first (or, going back, its last)
-    view.current = fit ? presentFit(strokes.current, frameAt.current, cv) : views.current[i] ?? fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 40, openZoom());
+    if (fit) view.current = presentFit(strokes.current, frameAt.current, cv);
+    else if (views.current[i]) view.current = views.current[i]!;
+    else openView();
     sel.current = [];
     setSelN(0);
     undo.current = [];
@@ -1348,7 +1348,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const setPageList = (ps: BoardPage[], order: number[], to: number) => {
     wrapUpRef.current();
     lists.current[cur.current] = strokes.current;
-    views.current[cur.current] = view.current;
+    leaveView();
     const old = lists.current, oldViews = views.current;
     lists.current = order.map((o) => (o < 0 ? [] : old[o]));
     views.current = order.map((o) => (o < 0 ? undefined : oldViews[o])) as View[];
@@ -1357,7 +1357,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     cur.current = to;
     setCurN(to);
     strokes.current = lists.current[to];
-    view.current = views.current[to] ?? fitView(strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
+    if (views.current[to]) view.current = views.current[to]!; else openView();
     sel.current = [];
     setSelN(0);
     undo.current = [];
@@ -1419,7 +1419,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const startPresent = (page?: number) => {
     if (presenting.current) { if (page !== undefined) goPage(page, true); return; }
     wrapUpRef.current();
-    views.current[cur.current] = view.current;
+    leaveView();
     presenting.current = true;
     trail.current = [];
     laser.current = null;
@@ -1443,7 +1443,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     wrapRef.current?.focus({ preventScroll: true }); // the bar with "Leave" on it is gone
     const kept = views.current[cur.current];
     if (kept) view.current = kept;
-    else window.setTimeout(() => { const cv = canvasRef.current; if (cv && !presenting.current) { view.current = fitView(strokes.current, cv.clientWidth, cv.clientHeight, 40, openZoom()); redraw(); } }, 60); // a page first seen while presenting: fitted once the board is its own size again
+    else window.setTimeout(() => { if (!presenting.current) { openView(); redraw(); } }, 60); // a page first seen while presenting: fitted once the board is its own size again
     redraw();
   };
   /** Next or previous: the next frame on this page if it has frames, else the next page. */
@@ -1510,6 +1510,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const dpr = window.devicePixelRatio || 1;
       onPixel();
       const w = Math.ceil(wrap.clientWidth * dpr), h = Math.ceil(wrap.clientHeight * dpr);
+      if (cv.width !== w && boardPhone() && opened.current && !undo.current.length) { opened.current.at = performance.now(); window.setTimeout(() => reopen.current(), 60); } // a phone turned round before the board was moved (its keyboard changes only the height): opened again, once the bars are in place
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; if (cards.current?.inKey) { window.clearTimeout(kept); kept = window.setTimeout(() => keepIn.current(), 200); } } // once it stops changing
       for (const c of [cv, inkCv.current]) if (c) { c.style.width = `${w / dpr}px`; c.style.height = `${h / dpr}px`; } // a canvas pixel is a screen pixel, at 125% and 150% too
       if (inkCv.current) (inkLine.current ??= new LiveInk(inkCv.current)).size(w, h);
@@ -1645,7 +1646,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         const [fx, fy] = freeSpot({ x: own ? own[0] : x, y: own ? own[1] - FRESH[1] - 24 : y, w: FRESH[0], h: FRESH[1] }, there);
         there.push({ t: "notebook", notebook: n.id, x: fx, y: fy, w: FRESH[0], h: FRESH[1] });
         await api.placeNotebookCard(n.id, { boardId, x: Math.round(fx), y: Math.round(fy), page, once: true })
-          .then(() => { if (cur.current + 1 === page && view.current !== opened.current?.v) seeNew({ x: fx, y: fy, w: FRESH[0], h: FRESH[1] }); }) // a board just opened for the first time is fitted again by itself
+          .then(() => { if (cur.current + 1 === page && !(view.current === opened.current?.v && performance.now() - opened.current.at < 5000)) seeNew({ x: fx, y: fy, w: FRESH[0], h: FRESH[1] }); }) // a board just opened for the first time is fitted again by itself
           .catch((e) => { carding.current.delete(n.id); setNote(plainError(e)); });
       }
     })();
@@ -1673,12 +1674,23 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     el?.addEventListener("mz-chat-drop", drop);
     return () => { el?.removeEventListener("mz-chat-drop", drop); c.destroy(); cards.current = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once; what it calls reads refs
+  /** This page as it opens when it was not left by hand in a window like this one. */
+  const openView = () => {
+    opened.current = { v: view.current = { x: 0, y: 0, z: openZoom() }, at: strokes.current.length ? performance.now() : -Infinity }; // an empty one stays put for what is added
+    reopen.current();
+  };
+  /** Keeps where this page is looked at: for as long as the board is open, and past that if it was moved from where it opened. */
+  const leaveView = () => {
+    const was = views.current[cur.current], v = view.current, id = pagesRef.current[cur.current]?.id;
+    views.current[cur.current] = v;
+    if (id && v !== was && v !== opened.current?.v) left.current[id] = leaveIn(left.current[id], { ...v, ui: openZoom(), win: [window.innerWidth, window.innerHeight] });
+  };
   /** The board just opened, not moved yet: to where it opens, and again as what is on it turns out bigger (an automation's steps are read after it) or has review cards beside it, if they are drawn that far out. */
   reopen.current = () => {
     const o = opened.current, cv = canvasRef.current;
     if (!o || !cv || view.current !== o.v || performance.now() - o.at > 5000) return;
-    const { v, fit } = firstView(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), openZoom(), boardPhone());
-    o.v = view.current = fit ? fitAll(24, fit) : v; redraw();
+    const { v, fit, first } = firstView(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), openZoom(), boardPhone());
+    o.v = view.current = fit ? fitAll(24, fit) : first ? land(v, first) : v; redraw();
   };
   /** The board's items with each goal frame's cards (its lead and sub-agents) after it, as the cards lay them out. */
   const withCards = () => cards.current?.expand(strokes.current) ?? strokes.current;
@@ -4057,8 +4069,10 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const k = cardK / hadK.current, by = (v: View): View => ({ x: v.x * k, y: v.y * k, z: v.z * k });
     hadK.current = cardK;
     if (k === 1) return;
-    views.current = views.current.map((v) => v && by(v));
-    if (!presenting.current) view.current = by(view.current);
+    const was = view.current, now = by(was);
+    views.current = views.current.map((v) => v && (v === was ? now : by(v))); // the same one still, or it would count as moved
+    if (opened.current?.v === was) opened.current.v = now;
+    if (!presenting.current) view.current = now;
     redraw();
   }, [cardK, redraw]);
   const darkUi = useApp((st) => st.theme.mode) === "dark";

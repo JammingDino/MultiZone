@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { firstView, leftFar, placesOf, placeView, wholeCards } from "../src/lib/boardPlaces.ts";
+import { firstView, leaveIn, leftFar, leftIn, placesOf, placeView, wholeCards } from "../src/lib/boardPlaces.ts";
 import { fitClear } from "../src/lib/board.ts";
 import { emptyFills } from "../src/components/Board/emptyFills.ts";
 
@@ -39,6 +39,23 @@ test("where a board opens: readable on a phone, a few things large, never lost f
   assert.equal(firstView([c(0, 0), note(500)], 2460, 1900, none, 1.3).v.z, 1.3, "a drawing is never blown up");
   assert.ok(leftFar({ x: 0, y: 0, z: 0.2 }, [c(0, 0)], 860, 900, none) && !leftFar({ x: 0, y: 0, z: 0.6 }, [c(0, 0)], 860, 900, none) && !leftFar({ x: 0, y: 0, z: 0.2 }, [c(0, 0), c(4000, 0)], 860, 900, none));
   assert.equal(leftFar({ x: 0, y: 0, z: 0.01 }, [], 860, 900, none), false, "an empty board is left as it was");
+});
+
+test("on a phone, all of a column that is nearly as big as its first card alone is there at once", () => {
+  const bars = { l: 0, t: 8, r: 0, b: 80 }, column = [0, 980, 1960, 2940].map((y) => ({ t: "goal", goal: `${y}`, x: 0, y, w: 2580, h: 900 }));
+  assert.equal(firstView(column, 390, 750, bars, 1, true).fit, 1);
+  const { v, first } = firstView([c(0, 0), c(480, 0), c(0, 360)], 390, 750, bars, 1, true);
+  assert.deepEqual(first, { x: 0, y: 0, w: 440, h: 320 }); assert.ok(v.x >= 12 && v.x + 440 * v.z <= 378.1, "cards beside one another: the first, whole");
+});
+
+test("a view left by hand is only for windows about as big as the one it was left in", () => {
+  const big = { x: 1, y: 2, z: 1.5, win: [1600, 1067] }, phone = { x: 3, y: 4, z: 0.8, win: [390, 844] };
+  const kept = JSON.parse(JSON.stringify(leaveIn(leaveIn(undefined, big), phone)));
+  assert.deepEqual(leftIn(kept, [1500, 1000]), big); assert.deepEqual(leftIn(kept, [390, 760]), phone, "a phone's address bar came or went");
+  assert.equal(leftIn(kept, [844, 390]), undefined, "the phone on its side"); assert.equal(leftIn(kept, [3840, 2160]), undefined);
+  assert.deepEqual(leaveIn(kept, { ...big, z: 2 }), [{ ...big, z: 2 }, phone], "one a size of window");
+  assert.deepEqual(leftIn({ x: 1, y: 2, z: 1 }, [390, 844]), { x: 1, y: 2, z: 1 }, "kept by a version that didn't say the window");
+  for (const bad of [undefined, null, {}, { x: 1, y: 1, z: 0 }, { x: null, y: 1, z: 1 }, [null]]) assert.equal(leftIn(bad, [390, 844]), undefined);
 });
 
 test("a jump leaves its card whole, and the cards round it whole or out of sight", () => {
