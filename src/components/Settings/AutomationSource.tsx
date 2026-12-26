@@ -15,6 +15,8 @@ import { Field, NumberInput, SettingSelect } from "./controls";
 import { ProblemNote } from "./ProblemNote";
 
 export const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none coarse:min-h-11 focus:border-[var(--color-accent)]";
+/** Beside a select: as tall as it. */
+const BESIDE = INPUT.replace("py-1.5", "py-2");
 export const BTN = "flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)]";
 
 /** `datetime-local` wants local wall-clock time without a zone. */
@@ -113,19 +115,19 @@ export function SourceFields({ draft, set, setConfig, repeats }: { repeats?: boo
             {draft.config.repeat === "interval" ? (
               <>
                 <Field label="Minutes between">
-                  <NumberInput min={1} max={5_256_000} className={INPUT} value={draft.config.intervalMinutes ?? 60} onCommit={(intervalMinutes) => setConfig({ intervalMinutes })} />
+                  <NumberInput min={1} max={5_256_000} className={BESIDE} value={draft.config.intervalMinutes ?? 60} onCommit={(intervalMinutes) => setConfig({ intervalMinutes })} />
                 </Field>
                 <Field label="Starting at (empty: one interval from now)">
-                  <TypedInput type="datetime-local" className={INPUT} value={draft.config.runAt ? toLocalInput(draft.config.runAt) : ""} onSave={(text) => setConfig({ runAt: text ? new Date(text).getTime() : null })} />
+                  <TypedInput type="datetime-local" className={BESIDE} value={draft.config.runAt ? toLocalInput(draft.config.runAt) : ""} onSave={(text) => setConfig({ runAt: text ? new Date(text).getTime() : null })} />
                 </Field>
               </>
             ) : draft.config.repeat === "once" ? (
               <Field label="At">
-                <TypedInput type="datetime-local" className={INPUT} value={draft.config.runAt ? toLocalInput(draft.config.runAt) : ""} onSave={(text) => text && setConfig({ runAt: new Date(text).getTime() })} />
+                <TypedInput type="datetime-local" className={BESIDE} value={draft.config.runAt ? toLocalInput(draft.config.runAt) : ""} onSave={(text) => text && setConfig({ runAt: new Date(text).getTime() })} />
               </Field>
             ) : (
               <Field label="At">
-                <TypedInput type="time" className={INPUT} value={draft.config.timeOfDay ?? "09:00"} onSave={(timeOfDay) => timeOfDay && setConfig({ timeOfDay })} />
+                <TypedInput type="time" className={BESIDE} value={draft.config.timeOfDay ?? "09:00"} onSave={(timeOfDay) => timeOfDay && setConfig({ timeOfDay })} />
               </Field>
             )}
           </div>

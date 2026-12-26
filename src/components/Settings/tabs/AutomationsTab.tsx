@@ -197,7 +197,7 @@ export function AutomationsTab() {
         <ConfirmDelete
           name={askDelete.name}
           detail={askDelete.goalId
-            ? "This is a goal's check-in. The goal goes on without them, so its lead won't read your answers. To stop the goal, pause or cancel it on its page."
+            ? "These are a goal's check-ins. The goal goes on without them, so its lead won't read your answers. To stop the goal, pause or cancel it on its page."
             : "Its run history goes too, and a run under way stops. The chats its runs made stay. This can't be undone."}
           onConfirm={() => { const t = askDelete; setAskDelete(null); void api.deleteTrigger(t.id).then(() => { setTriggers((l) => l.filter((x) => x.id !== t.id)); focusBack("[data-new-automation]"); }).catch(reportError("Couldn't delete the automation")); }}
           onCancel={() => setAskDelete(null)}
@@ -423,7 +423,7 @@ export function AutomationsTab() {
                     <div className="min-w-0 flex-1 text-2xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
                       <div className="flex flex-wrap items-baseline gap-x-2">
                         <button className="line-clamp-2 min-w-0 text-left text-sm font-medium text-[var(--color-text)] hover:text-[var(--color-accent-ink)]" title={t.prompt || name} onClick={() => setDraft(asInput(t))}>{name}</button>
-                        <AutoState waiting={waiting.some((r) => r.triggerId === t.id)} running={running.has(t.id)} failed={!!bad && !bad.startsWith("Paused:")} />
+                        <AutoState waiting={waiting.some((r) => r.triggerId === t.id)} running={running.has(t.id)} />
                       </div>
                       <div title={t.kind === "folder" ? t.config.path : undefined}>{about(t)}</div>
                       {copied === t.id && <div className="text-[var(--color-text)]">Address copied</div>}
@@ -572,7 +572,7 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
             <button className={`${ICON} ml-auto`} title="Remove this step" onClick={() => onChange(steps.filter((_, j) => j !== i))}><Trash2 size={13} /></button>
           </div>
           {s.type === "split" ? null : s.type === "approval" ? (
-            <textarea className={`${INPUT} min-h-[3.125rem]`} value={s.message ?? ""} onChange={(e) => patch(i, { message: e.target.value })} placeholder="What to show you" />
+            <textarea className={`${INPUT} min-h-[5.625rem]`} value={s.message ?? ""} onChange={(e) => patch(i, { message: e.target.value })} placeholder="What to show you" />
           ) : (
             <>
               <SettingSelect value={s.zoneId ?? ""} onChange={(v) => patch(i, { zoneId: v || null })}>
@@ -615,9 +615,9 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
   );
 }
 
-/** What a run of it is doing, in a word beside its name; whether it is on, its switch says. */
-function AutoState({ waiting, running, failed }: { waiting: boolean; running: boolean; failed: boolean }) {
-  const [dot, word] = waiting ? ["bg-amber-500", "Waiting for you"] : running ? ["bg-[var(--color-accent)] animate-pulse motion-reduce:animate-none", "Running"] : failed ? ["bg-[var(--color-danger)]", "Failed"] : [];
+/** What a run of it is doing, in a word beside its name; whether it is on, its switch says, and what went wrong has a line of its own. */
+function AutoState({ waiting, running }: { waiting: boolean; running: boolean }) {
+  const [dot, word] = waiting ? ["bg-amber-500", "Waiting for you"] : running ? ["bg-[var(--color-accent)] animate-pulse motion-reduce:animate-none", "Running"] : [];
   return word && <span className="flex shrink-0 items-center gap-1.5"><span aria-hidden className={`size-1.5 rounded-full ${dot}`} />{word}</span>;
 }
 

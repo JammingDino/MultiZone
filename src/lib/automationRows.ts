@@ -15,6 +15,8 @@ export function when(ms: number | null | undefined, now = Date.now()): string {
   return new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", year, hour: "2-digit", minute: "2-digit" });
 }
 
+const every = (min: number) => (min === 1 ? "Every minute" : min === 60 ? "Every hour" : min % 60 ? `Every ${min} min` : `Every ${min / 60} hours`);
+
 /** What sets it off, in a few words. */
 export function describe(t: Pick<Trigger, "kind" | "config" | "enabled" | "lastFiredAt">): string {
   const c = t.config;
@@ -28,7 +30,7 @@ export function describe(t: Pick<Trigger, "kind" | "config" | "enabled" | "lastF
     case "schedule": {
       const days: number[] = [...(c.weekdays ?? [])].sort();
       return c.repeat === "once" ? (!t.enabled && c.runAt > (t.lastFiredAt ?? 0) ? `Once, ${when(c.runAt)}` : "Once")
-        : c.repeat === "interval" ? `Every ${c.intervalMinutes === 1 ? "minute" : `${c.intervalMinutes} min`}`
+        : c.repeat === "interval" ? every(c.intervalMinutes)
         : c.repeat === "weekly" ? `${days.join() === "1,2,3,4,5" ? "Weekdays" : days.map((d) => DAYS[d]).join(", ")} at ${c.timeOfDay}` : `Every day at ${c.timeOfDay}`;
     }
     case "imap": return `Mail to ${c.username || "an address"} in ${c.folder || "INBOX"}${c.from ? `, from “${c.from}”` : ""}${c.subject ? `, subject “${c.subject}”` : ""}`;

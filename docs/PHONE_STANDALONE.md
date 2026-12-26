@@ -17,7 +17,7 @@
 | Never started on the phone | `mobile::run` | schedules, limit resume, the knowledge watcher, folder mirroring, checkpoint pruning |
 | Providers | `upsert_provider` refuses `cli://` on mobile; the presets list hides the CLIs on a standalone phone | Claude Code, Codex |
 | Dictation | the phone records in the WebView (`MediaRecorder`) and calls `transcribe_audio_upload` on its own backend, which sends the webm as it is (no ffmpeg) | the local whisper engine refuses on a phone and its panel is hidden |
-| Settings | the Schedules, Automations and Secrets tabs are hidden on a standalone phone; "Phone & remote" comes first | |
+| Settings | the Automations and Secrets tabs are hidden on a standalone phone; "Phone & remote" comes first | |
 
 **How the mode switch works.** `src/lib/remote/phone.ts`. The mode is `standalone` (default) or `computer`, kept in localStorage because the transport decides where every call goes before React mounts. Standalone: the transport ignores the saved computer and `invoke` goes to the phone's backend. Computer: the saved computer becomes the session (the pairing screen if there is none), exactly the remote of 0.17–0.23. Flipping it reloads the window; a saved computer stays saved, so switching back is one tap. The switch is the first section of Settings → Phone & remote, and the pairing screen has "Use this phone on its own". **API:** the phone's backend mirrors the mode in the setting `phone_mode` (`"standalone"` | `"computer"`); `PUT /api/settings/phone_mode` on the phone's own API changes it, and the app adopts it at its next start (`syncPhoneMode`, `main.tsx`).
 
@@ -78,7 +78,7 @@ To drive these rules on a computer, start a debug build with `MULTIZONE_PHONE=1`
 ## What was tested where
 
 - **On the Mac:** `npm run check:android` now checks the whole shared backend for `aarch64-linux-android`. There is no NDK here, so `scripts/c-stub/` stands in for the C compiler and archiver: `cargo check` never links, so every line of Rust is checked, and the C (SQLite, ring) is compiled for real by the APK job in CI (which has the NDK). The desktop build and tests are unchanged.
-- **Through Vite, with `?phone=1`** (forces the phone paths in a desktop browser at a phone-sized viewport): the Settings → Phone & remote switch, the hidden Schedules tab, the provider presets without the CLIs, the Dictation tab without the local engine.
+- **Through Vite, with `?phone=1`** (forces the phone paths in a desktop browser at a phone-sized viewport): the Settings → Phone & remote switch, the hidden Automations tab, the provider presets without the CLIs, the Dictation tab without the local engine.
 - **Needs a real phone:** everything that depends on the APK actually linking and running: the backend starting, the database on the phone, a real provider call, dictation, the mode switch's reload.
 
 ## Phone checklist (one sitting, phone on the Mac mini's network)

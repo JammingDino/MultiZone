@@ -180,9 +180,9 @@ fn is_overlay(tab: &str) -> bool {
     t.starts_with("@replay") || t.starts_with("@find") || t.starts_with("@projects") || t.starts_with("@settings:")
 }
 
-/// Settings' pages, as `@settings:<page>` names them (SettingsModal's TAB_IDS). "schedules" opens Automations, where they are now.
-const SETTINGS_PAGES: [&str; 23] = [
-    "connections", "providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "automations", "savedRuns",
+/// Settings' pages, as `@settings:<page>` names them (SettingsModal's TAB_IDS).
+const SETTINGS_PAGES: [&str; 22] = [
+    "connections", "providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "automations", "savedRuns",
     "voice", "speech", "skills", "mcp", "secrets", "knowledge", "memory", "remote", "api", "usage", "data",
 ];
 
@@ -194,6 +194,7 @@ fn overlay_problem(tab: &str) -> Option<String> {
     match (kind, arg) {
         ("@replay", None | Some("")) => Some("`@replay` needs the chat: `@replay:<chat id>`".into()),
         ("@find", None | Some("")) => Some("`@find` needs the chat: `@find:<chat id>` or `@find:<chat id>:<words>`".into()),
+        ("@settings", Some("schedules")) => None, // its name before it became part of Automations
         ("@settings", Some(page)) if !SETTINGS_PAGES.contains(&page) => Some(format!(
             "`{page}` is not a Settings page: `@settings:<page>` takes one of {}, or `@settings` alone for the Settings tab",
             SETTINGS_PAGES.join(", ")
@@ -437,7 +438,7 @@ mod tests {
     #[test]
     fn an_overlay_needs_its_argument() {
         use super::overlay_problem as p;
-        for ok in ["@replay:abc", "@settings", "@settings:zones", "@settings:savedRuns", "@projects", "@projects:p1", "@home"] {
+        for ok in ["@replay:abc", "@settings", "@settings:zones", "@settings:schedules", "@settings:savedRuns", "@projects", "@projects:p1", "@home"] {
             assert!(p(ok).is_none(), "{ok}");
         }
         assert!(p("@replay").unwrap().contains("@replay:<chat id>"));

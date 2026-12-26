@@ -25,7 +25,7 @@ test("a row says when it runs in plain words", () => {
   assert.equal(says({ repeat: "daily", timeOfDay: "21:00" }), "Every day at 21:00");
   assert.equal(says({ repeat: "weekly", timeOfDay: "08:30", weekdays: [5, 1, 2, 3, 4] }), "Weekdays at 08:30");
   assert.equal(says({ repeat: "weekly", timeOfDay: "18:00", weekdays: [3, 0] }), "Sun, Wed at 18:00");
-  assert.equal(says({ repeat: "interval", intervalMinutes: 1 }), "Every minute");
+  assert.deepEqual([1, 45, 60, 90, 120].map((intervalMinutes) => says({ repeat: "interval", intervalMinutes })), ["Every minute", "Every 45 min", "Every hour", "Every 90 min", "Every 2 hours"]);
   assert.equal(says({ repeat: "once", runAt: 5 }), "Once");
   assert.match(says({ repeat: "once", runAt: Date.now() + 9e5 }, { enabled: false }), /^Once, to/, "switched off, it still says for when");
   const folder = (config) => describe({ kind: "folder", config });
@@ -72,6 +72,6 @@ test("a clock made here may run every minute, and Save says what is missing", ()
 test("the old name schedules opens Automations", () => {
   const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
   assert.match(src("store/app.ts"), /setSettingsTab: \(tab\) => set\(\{ settingsTab: tab === "schedules" \? "automations" : tab/);
-  assert.match(readFileSync(new URL("../src-tauri/src/commands/layout.rs", import.meta.url), "utf8"), /const SETTINGS_PAGES[^\]]*\] = \[[^\]]*"schedules"/);
+  assert.match(readFileSync(new URL("../src-tauri/src/commands/layout.rs", import.meta.url), "utf8"), /\("@settings", Some\("schedules"\)\) => None/);
   assert.match(src("components/Settings/AutomationSource.tsx"), /aria-pressed=\{on\}/);
 });
