@@ -1,6 +1,7 @@
 import { wantsTo } from "@/components/Message/visuals/families";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/store/app";
+import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { useReported } from "@/lib/reportError";
 import { heard, turnEnd } from "@/lib/errorCards";
 import { friendlyError } from "@/lib/errors";
@@ -28,7 +29,7 @@ export function Announcer() {
     const id = s.activeChatId;
     if (approval) {
       const a = s.pendingApprovalByChat[approval].at(-1)!;
-      say(`${name(approval)} needs your approval to ${wantsTo(a.name, a.arguments, s.mcpServers)}`);
+      say(`${name(approval)} needs your approval${isLockedNow(s.chats, approval, useChatLocks.getState().unlocked) ? "" : ` to ${wantsTo(a.name, a.arguments, s.mcpServers)}`}`);
     }
     else if (question) say(`${name(question)} has a question for you`);
     else if (id && was.streamingByChat[id] && !s.streamingByChat[id]) {
