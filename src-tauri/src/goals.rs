@@ -4048,7 +4048,7 @@ mod tests {
         let gdir = t.path().join("goal");
         sh(&repo, &format!("git worktree add -q '{}' goal/x", gdir.display()));
         let item = |name: &str, file: &str, text: &str| {
-            sh(&repo, &format!("git checkout -q -b {name} goal/x && printf '{text}' > {file} && git add -A && git commit -qm {name} && git checkout -q main"));
+            sh(&repo, &format!("git checkout -q -b {name} goal/x && printf '{text}' > '{file}' && git add -A && git commit -qm {name} && git checkout -q main"));
         };
         let check = Some("git grep --no-index -q ok a.txt"); // the same in sh and cmd
         let limit = Duration::from_secs(30);

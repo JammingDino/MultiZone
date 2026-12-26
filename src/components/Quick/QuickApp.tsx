@@ -62,7 +62,7 @@ export function QuickApp() {
       current.current = chat.id;
       setChatId(chat.id);
       shown.current = true;
-      await s.loadMessages(chat.id);
+      await s.loadMessages(chat.id).catch(() => {}); // it is there, and its thread asks again
     } catch (e) {
       // Back to the chat that was there, with what was typed since.
       if (before) { if (typed.current) { giveToBox(before, typed.current); type(""); } setChatId(before); }

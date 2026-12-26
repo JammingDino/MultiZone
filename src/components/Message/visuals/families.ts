@@ -320,7 +320,7 @@ export const wordLines = (line: string): string[] => line.split(/(?<=[.?!…]”
 
 /** A name a model or a tool server chose, inside the app's own sentence: in quote marks it can't close, nothing invisible, its middle cut when long. */
 export function quoted(name: string, file = false): string {
-  const all = [...new Intl.Segmenter().segment(plainly(name).replace(/["“”]/g, "'").replace(/\s+/g, " ").trim())].map((g) => g.segment);
+  const all = [...new Intl.Segmenter().segment(plainly(name).replace(/["“”]/g, "'").replace(/\s+/g, " ").trim())].map((g) => [...g.segment].slice(0, 16).join("")); // one letter is short too
   return `“${isolated((all.length > 40 ? [...all.slice(0, 24), "…", ...all.slice(-14)] : all).join(""), file)}”`;
 }
 const baseName = (p: string, parts = 1) => p.replace(/[\\/]+$/, "").split(/[\\/]/).slice(-parts).join("/") || p;
