@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { firstView, leaveIn, leftFar, leftIn, placesOf, placeView, wholeCards } from "../src/lib/boardPlaces.ts";
+import { createHash } from "node:crypto";
+import { firstView, halfSeen, leaveIn, leftFar, leftIn, placesOf, placeView, wholeCards } from "../src/lib/boardPlaces.ts";
 import { fitClear } from "../src/lib/board.ts";
 import { emptyFills } from "../src/components/Board/emptyFills.ts";
 
@@ -70,4 +71,26 @@ test("a jump leaves its card whole, and the cards round it whole or out of sight
   const many = Array.from({ length: 900 }, (_, i) => ({ x: (i % 30) * 97, y: Math.floor(i / 30) * 71 + (i % 7) * 3, w: 90, h: 64 })), start = performance.now();
   wholeCards({ x: -900, y: -600, z: 1 }, many, W, H, bars, many[450], 0.5);
   assert.ok(performance.now() - start < 300, "found at once on a board of 900 cards");
+});
+
+test("a jump lands where it did when every stop was added up card by card (T376)", () => {
+  let seed = 7; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647, spots = [];
+  for (let k = 0; k < 400; k++) {
+    const W = 300 + Math.floor(r() * 3500), H = 300 + Math.floor(r() * 1900), grid = r() < 0.4, z = [1, 1.2, 0.5, 0.25, r() * 2 + 0.05][Math.floor(r() * 5)];
+    const count = 1 + Math.floor(r() ** 3 * 60), cols = 1 + Math.floor(r() * 30), bars = { l: 0, t: r() < 0.5 ? 8 : 50, r: r() < 0.3 ? 68 : 0, b: r() < 0.5 ? 80 : 108 };
+    const cards = Array.from({ length: count }, (_, i) => (grid ? { x: (i % cols) * 480, y: Math.floor(i / cols) * 360, w: 440, h: 320 } : { x: (r() - 0.5) * 6000, y: (r() - 0.5) * 4000, w: 20 + r() * 900, h: 20 + r() * 700 }));
+    const keep = cards[Math.floor(r() * count)];
+    const v = { x: W / 2 - (keep.x + keep.w / 2) * z + (r() < 0.5 ? 0 : (r() - 0.5) * W), y: H / 2 - (keep.y + keep.h / 2) * z + (r() < 0.5 ? 0 : (r() - 0.5) * H), z };
+    const to = wholeCards(v, cards, W, H, bars, keep, z * r());
+    spots.push([to.x, to.y, to.z].map((n) => n.toFixed(6)).join());
+  }
+  assert.equal(createHash("sha256").update(spots.join(";")).digest("hex").slice(0, 16), "1edea8c38ae3878d");
+});
+
+test("on a laptop, a column of goals opens with the third clear of the bars (T376)", () => {
+  const bars = { l: 0, t: 46, r: 0, b: 108 }, goals = [2580, 1220, 1220, 1220, 1900].map((w, i) => ({ t: "goal", goal: `${i}`, x: 40, y: 40 + i * 980, w, h: 900 }));
+  const { v, first, column } = firstView(goals, 856, 950, bars), to = wholeCards(column.v, goals, 856, 950, bars, column.first, 0.12);
+  assert.ok(halfSeen(wholeCards(v, goals, 856, 950, bars, first, 0.24), goals, 856, 950, bars) > 0, "the first alone leaves one half seen");
+  assert.ok(halfSeen(to, goals, 856, 950, bars) <= 1);
+  assert.ok(to.y + goals[2].y * to.z >= bars.t && to.y + (goals[2].y + 900) * to.z <= 950 - bars.b);
 });

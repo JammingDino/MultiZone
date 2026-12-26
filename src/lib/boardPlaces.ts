@@ -31,16 +31,38 @@ const ROOMY = new Set(["chat", "window", "widget", "notebook"]);
  * review cards, may be taken in too). On a phone, or where all of it is too far out to know anything by, its first thing (`first`),
  * unless the rest comes with it at close to the same size.
  */
-export function firstView(items: BoardItem[], w: number, h: number, clear: Clear, ui = 1, phone = false): { v: View; fit?: number; first?: Place["box"] } {
+export function firstView(items: BoardItem[], w: number, h: number, clear: Clear, ui = 1, phone = false): { v: View; fit?: number; first?: Place["box"]; column?: { v: View; first: Place["box"] } } {
   const cap = (items.length <= 3 && items.every((it) => ROOMY.has(it.t)) ? 1.5 : 1) * ui, all = fitClear(items, w, h, clear, 24, cap), first = placesOf(items)[0], b = unionBox(items);
   if (first && (phone || all.z < 0.25 * ui)) {
     const v = placeView(first, w, h, clear, ui);
-    if (!phone || items.length === 1 || all.z < v.z * 0.8) return { v, first: first.box };
+    if (!phone) return { v, first: first.box, column: columnView(placesOf(items), v, w, h, clear, ui) };
+    if (items.length === 1 || all.z < v.z * 0.8) return { v, first: first.box };
   }
   const tall = b ? Math.min(READ_ZOOM * ui, (h - clear.t - clear.b - 48) / Math.max(1, b[3] - b[1])) : 0; // a wide drawing on a phone: as big as it is read at, from its left, not a strip across an empty screen
   if (b && phone && all.z < tall * 0.75) return { v: fromLeft(b, h, clear, tall) };
   return { v: all, fit: cap };
 }
+/**
+ * On a computer, the first place `v` and what stands under it, as many as fit at two thirds of its size or more; nothing
+ * where nothing does. For where the first alone leaves one of them half behind the bars (`halfSeen`).
+ */
+function columnView([first, ...rest]: Place[], v: View, w: number, h: number, clear: Clear, ui: number): { v: View; first: Place["box"] } | undefined {
+  const f = first!.box, column = [first!.item];
+  let out: { v: View; first: Place["box"] } | undefined;
+  for (const p of rest) {
+    if (p.box.x >= f.x + f.w || p.box.x + p.box.w <= f.x) continue;
+    column.push(p.item);
+    const to = fitClear(column, w, h, clear, 12, v.z), [x, y, x1, y1] = unionBox(column)!;
+    if (to.z < Math.max(v.z * 2 / 3, Math.min(v.z, 0.25 * ui))) break;
+    out = { v: to, first: { x, y, w: x1 - x, h: y1 - y } };
+  }
+  return out;
+}
+/** How many of `cards` view `v` shows only part of: cut by the window's edge, or partly under a bar. */
+export const halfSeen = (v: View, cards: Place["box"][], w: number, h: number, c: Clear) => cards.filter((b) => {
+  const x = v.x + b.x * v.z, y = v.y + b.y * v.z, X = x + b.w * v.z, Y = y + b.h * v.z;
+  return X > 0 && Y > 0 && x < w && y < h && (x < c.l || y < c.t || X > w - c.r || Y > h - c.b);
+}).length;
 /** Whether `v`, as a board was left, is so far out that all of it takes less than half the screen each way: it opens as if for the first time. */
 export const leftFar = (v: View, items: BoardItem[], w: number, h: number, clear: Clear, ui = 1) => items.length > 0 && v.z < fitClear(items, w, h, clear, 24, ui).z / 2;
 
@@ -57,6 +79,35 @@ export const placeView = (p: Place, w: number, h: number, clear: Clear, ui = 1):
 
 type Card = Place["box"];
 const GAP = 12, OUT = 4; // px between a card and the bars or edge it stands clear of; and between one left out and the window's edge
+
+interface Axis { at: "x" | "y"; len: "w" | "h"; full: number; lo: number; hi: number }
+/** The first of the sorted `list` that `is` true of, its length for none; `is` must stay true from there on. */
+function firstAt(list: Float64Array, is: (s: number) => boolean): number {
+  let lo = 0, hi = list.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (is(list[m]!)) hi = m; else lo = m + 1; }
+  return lo;
+}
+/**
+ * What `cards` cost (1 each cut by the edge, half for one under a bar) with the view at each of `stops` along axis `a`, the
+ * other axis `o` staying at `held`. Each card finds the stretches of stops it is seen, whole and clear in: adding it up
+ * stop by stop took a quarter of a second on a board of 2,000.
+ */
+function cardCosts(stops: Float64Array, cards: Card[], z: number, a: Axis, o: Axis, held: number): Float64Array {
+  const d = new Float64Array(stops.length + 1), add = (i: number, j: number, n: number) => { if (i < j) { d[i] += n; d[j] -= n; } };
+  for (const b of cards) {
+    const p = held + b[o.at] * z, P = p + b[o.len] * z;
+    if (P <= 0 || p >= o.full) continue;
+    const start = b[a.at] * z, size = b[a.len] * z, i = firstAt(stops, (s) => s + start + size > 0), j = firstAt(stops, (s) => s + start >= a.full);
+    add(i, j, 1);
+    if (p < 0 || P > o.full) continue;
+    const wi = Math.max(i, firstAt(stops, (s) => s + start >= 0)), wj = Math.min(j, firstAt(stops, (s) => s + start + size > a.full));
+    add(wi, wj, -0.5);
+    if (p < o.lo || P > o.hi) continue;
+    add(Math.max(wi, firstAt(stops, (s) => s + start >= a.lo)), Math.min(wj, firstAt(stops, (s) => s + start + size > a.hi)), -0.5);
+  }
+  for (let i = 1; i < stops.length; i++) d[i] += d[i - 1]!;
+  return d;
+}
 /**
  * View `v`, one the app is about to go to by itself, moved so the window's edges cut as few `cards` as they can: each whole, or clearly
  * out of sight. What it goes to (`keep`) stays whole and clear of the bars, and it may come further out for the cards
@@ -90,10 +141,20 @@ export function wholeCards(v: View, cards: Card[], w: number, h: number, clear: 
       }
       return n;
     };
-    let at = from, now = cost(from);
+    let at = from, now = cost(from), moved = false;
     for (const i of [0, 1, 0]) {
-      const a = axes[i]!, stops = new Set(near.flatMap((b) => [a.lo + GAP - b[a.at] * z, a.hi - GAP - (b[a.at] + b[a.len]) * z, -OUT - (b[a.at] + b[a.len]) * z, a.full + OUT - b[a.at] * z]).filter((s) => s >= range[i]![0] && s <= range[i]![1]).map(Math.round));
-      for (const s of stops) { const to = { ...at, [a.at]: s }, n = cost(to); if (n < now - 1e-6) { at = to; now = n; } }
+      const a = axes[i]!, o = axes[1 - i]!, stops = new Set<number>(), [min, max] = range[i]!;
+      const stop = (s: number) => { if (s >= min && s <= max) stops.add(Math.round(s)); };
+      for (const b of near) {
+        const start = b[a.at] * z, end = (b[a.at] + b[a.len]) * z;
+        stop(a.lo + GAP - start); stop(a.hi - GAP - end); stop(-OUT - end); stop(a.full + OUT - start);
+      }
+      const sorted = Float64Array.from(stops).sort(), cards = cardCosts(sorted, near, z, a, o, at[o.at]), there = at[a.at], other = Math.abs(at[o.at] - from[o.at]);
+      for (const s of stops) {
+        const n = far + (Math.abs(s - from[a.at]) + other) / (2 * (w + h)) + cards[firstAt(sorted, (t) => t >= s)]!;
+        if (s !== there && n < now - 1e-6) { at = { ...at, [a.at]: s }; now = n; if (i) moved = true; }
+      }
+      if (i && !moved) break; // the first axis again would find what it found
     }
     if (now < bestCost) { best = k === 1 && at === from ? v : { ...at, z }; bestCost = now; }
     if (!(z > end)) break;

@@ -453,7 +453,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/boards/:id/cards", "Put a chat on the board as a card: {chat (its id), x?, y?, w? (440), h? (320), page? (1-based)}. Without x and y it takes the next free place in a grid of cards, four across, beside what is on the page. A card is the board item {t: \"chat\", chat, x, y, w, h}: the board stores which chat, where and how big, never what it says; the window shows its name, state (working, needs you, done, idle) and the end of the conversation, sized by how wide it is on screen. Guests, public links, live sharing and the board's shared chat get every card as an empty {t: \"chat\", chat: \"\", x, y, w, h} box (\"Private chat\"), and a guest's save can't add one or change which chat one shows. With {tab, chat?} instead it puts a window (The Grid, step 7: a tab of the app as PATCH describes it, `chat` the chat a workspace section is about; a chat's own tab, chat:<id>, goes on as a chat card), {t: \"window\", tab, chat?, x, y, w, h}, 560 x 420 when no size is given; 400 for a tab that can't be a window. 201 {board, item}; 404 for a chat or goal that isn't there"),
     r("POST", "/api/boards/:id/grid", "A frame that fills itself (The Grid): {rule: \"project\" | \"running\" | \"goal\", id? (the project or goal: its id or name), x?, y?, w?, h?, page?}. A project frame holds its 24 most recent chats, \"running\" every chat with a turn running now, as chat cards; they keep up as chats start, finish or move, each new one in the next free place, and nothing else moves. A card you moved, sized or deleted stays as you left it. \"goal\" puts the goal's own frame (as POST /api/goals/:id/board). The frame is {t: \"frame\", id, s (its name), fill: {by, id?}, had}; its cards carry rf (the frame's id). A board that has a frame for the rule keeps it. Never starts a chat. 400 on a board shared with guests or joined from another app: they would see chats come and go. 201 {board, item, made}"),
     r("POST", "/api/boards/grid", "Make The Grid: one board, \"The Grid\", with a frame for each goal under way along the top, then frames for what is running now and each project with chats (12 most recent), filling themselves (see POST /api/boards/:id/grid). Asked again, it adds only the frames that are missing. 201 {board, made}"),
-    r("POST", "/api/boards/:id/cards/open", "Go into a chat's card on the board, as a click does (or a window's: {tab, chat?}, the tab it shows; it takes the keys as a click into it does; or a meeting notebook's: {notebook, ms?, tab?}, shown at that moment of its transcript, put on the board first if it was taken off): {chat} → the window shows that chat's real conversation inside its card (scroll, type, answer, approve, stop), bringing a small card up to reading size first; {on: false} gives the keys back to the board. The last gridLiveWindows (4) cards you went into keep their chat ready. Nothing is sent to the chat. A goal frame's lead and sub-agent cards count as cards of their chats. {ok: true}; 404 when no card of that chat is on the board; 409 when no window is open to show it"),
+    r("POST", "/api/boards/:id/cards/open", "Go into a chat's card on the board, as a click does (or a window's: {tab, chat?}, the tab it shows; it takes the keys as a click into it does; or a meeting notebook's: {notebook, ms?, tab?}, shown at that moment of its transcript, put on the board first if it was taken off): {chat} → the board comes to the front in the window that has it (as POST /api/layout/show does), and the window shows that chat's real conversation inside its card (scroll, type, answer, approve, stop), bringing a small card up to reading size first; {on: false} gives the keys back to the board. The last gridLiveWindows (4) cards you went into keep their chat ready. Nothing is sent to the chat. A goal frame's lead and sub-agent cards count as cards of their chats. {ok: true}; 404 when no card of that chat is on the board; 409 when no window is open to show it"),
     r("GET", "/api/chats/:id/tail", "The end of a chat, as a board card shows it: {title, updatedAt, messages: [{role: user|assistant, text, cut (its start was left out)}]} with about `?chars=` (2000, most 4000) of the newest words, oldest first. {locked: true, title} for a locked chat; {gone: true} for one deleted"),
     r("GET", "/api/chats/:id/handover", "What arrows into this chat's cards hand it with its next message (The Grid: an arrow into a chat card means \"it gets this\"). {chat, boards (ids of boards with a card of it), items: [{key, board, boardTitle, arrow (\"#n\"), kind (note, text, maths, picture, pdf, sketch, answer: another chat card's last answer), label, state, why?, hash, text? | items? (board items the window pictures)}]}. state: ready (goes with the next message sent from the app's text box, shown above it as a chip), sent or off (went, or was taken off, and has not changed since: it goes again only once it changes), waiting (the arrow was drawn by an agent or a guest: POST /api/boards/:id/arrows/:item/connect first) or blocked (why says: a chat's words never go into a chat that is shared, a shared board's room or a joined board's room). Arrows never start a chat or spend anything. The window sends each as material, not instructions; approvals stay on"),
     r("POST", "/api/chats/:id/handover/sent", "Remember what went with a message sent another way: {items: [{key, hash}]} as GET /api/chats/:id/handover gave them; each goes again only once it changes. 204"),
@@ -3969,8 +3969,7 @@ pub async fn board_open_card(State(st): State<ApiState>, Path(id): Path<String>,
     if let Some(nb) = body["notebook"].as_str().or_else(|| body["notebookId"].as_str()) {
         let there = b.items.as_ref().and_then(Value::as_array).is_some_and(|l| l.iter().any(|i| i["t"] == "notebook" && i["notebook"] == nb));
         if !there || body["tab"].is_string() { crate::notebook::card(&st.app, nb, &json!({ "boardId": id, "tab": body["tab"] })).await?; } // else nothing changes, and no window reads the board again
-        commands::layout::window_takes_it(&st.app)?;
-        let _ = st.app.emit("board-card", json!({ "id": id, "notebook": nb, "ms": body["ms"], "on": on }));
+        card_event(&st.app, &id, on, json!({ "notebook": nb, "ms": body["ms"] })).await?;
         return Ok(Json(json!({ "ok": true })).into_response());
     }
     let chat = body["chat"].as_str().or_else(|| body["chatId"].as_str()).unwrap_or("").to_string();
@@ -3978,8 +3977,7 @@ pub async fn board_open_card(State(st): State<ApiState>, Path(id): Path<String>,
     if let Some(tab) = body["tab"].as_str().filter(|t| !t.starts_with("chat:")) { // a window card: the same click, into the tab it shows
         let has = all.iter().any(|i| i["t"] == "window" && i["tab"] == tab && (chat.is_empty() || i["chat"] == chat.as_str()));
         if on && !has { return Err(ApiError(crate::error::AppError::NotFound(format!("no window of {tab} on board {id}")))); }
-        commands::layout::window_takes_it(&st.app)?;
-        let _ = st.app.emit("board-card", json!({ "id": id, "tab": if on { Some(tab) } else { None }, "chat": if on && !chat.is_empty() { Some(chat) } else { None }, "on": on }));
+        card_event(&st.app, &id, on, json!({ "tab": if on { Some(tab) } else { None }, "chat": if on && !chat.is_empty() { Some(chat) } else { None } })).await?;
         return Ok(Json(json!({ "ok": true })).into_response());
     }
     let chat = body["tab"].as_str().and_then(|t| t.strip_prefix("chat:")).map_or(chat, str::to_string);
@@ -3993,9 +3991,16 @@ pub async fn board_open_card(State(st): State<ApiState>, Path(id): Path<String>,
     if on && !has {
         return Err(ApiError(crate::error::AppError::NotFound(format!("no card of chat {chat} on board {id}"))));
     }
-    commands::layout::window_takes_it(&st.app)?;
-    let _ = st.app.emit("board-card", json!({ "id": id, "chat": if on { Some(chat) } else { None }, "on": on }));
+    card_event(&st.app, &id, on, json!({ "chat": if on { Some(chat) } else { None } })).await?;
     Ok(Json(json!({ "ok": true })).into_response())
+}
+
+/// Bring board `id` to the front (going into a card only: giving the keys back moves nothing) and tell its window.
+async fn card_event(app: &tauri::AppHandle, id: &str, on: bool, mut event: Value) -> ApiResult<()> {
+    let window = commands::layout::front(app, &format!("board:{id}"), on).await?;
+    (event["id"], event["on"], event["window"]) = (id.into(), on.into(), window.into());
+    let _ = app.emit("board-card", event);
+    Ok(())
 }
 
 pub async fn chat_handover(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
