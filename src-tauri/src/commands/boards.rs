@@ -314,7 +314,7 @@ async fn local(db: &SqlitePool, id: &str, joined: Option<&crate::remote::joined:
 }
 
 fn clean_title(title: &str) -> AppResult<String> {
-    let t = title.trim();
+    let t = crate::util::names::shown(title);
     if t.is_empty() {
         return Err(AppError::Invalid("a board needs a title".into()));
     }

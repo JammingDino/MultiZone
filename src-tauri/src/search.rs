@@ -67,11 +67,58 @@ pub fn to_match_query(input: &str) -> Option<String> {
     if out.is_empty() { None } else { Some(out) }
 }
 
+/// A letter of a script whose words are not (or not only) set apart by spaces.
+fn joined(c: char) -> bool {
+    matches!(c as u32, 0x0590..=0x06FF | 0x0750..=0x077F | 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF | 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0x20000..=0x3FFFF)
+}
+
+/// Messages holding every word of `query` anywhere, newest first.
+// shortcut: reads every message's text; a trigram index when that takes too long to type against.
+async fn search_inside(db: &SqlitePool, query: &str) -> Result<Vec<SearchHit>, sqlx::Error> {
+    let words: Vec<&str> = query.split_whitespace().collect();
+    if words.is_empty() {
+        return Ok(Vec::new());
+    }
+    let every = vec![r"messages_fts.body LIKE ? ESCAPE '\'"; words.len()].join(" AND ");
+    let sql = format!(
+        "{} SELECT m.id AS message_id, m.chat_id, c.title AS chat_title, c.parent_chat_id, m.role, messages_fts.body AS snippet, m.created_at
+           FROM messages_fts JOIN messages m ON m.rowid = messages_fts.rowid JOIN chats c ON c.id = m.chat_id
+          WHERE {every} AND m.chat_id NOT IN (SELECT id FROM locked)
+          ORDER BY m.created_at DESC LIMIT {LIMIT}",
+        crate::chat_lock::HIDDEN_CTE
+    );
+    let mut q = sqlx::query_as::<_, SearchHit>(&sql);
+    for w in &words {
+        q = q.bind(format!("%{}%", w.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_")));
+    }
+    let mut hits = q.fetch_all(db).await?;
+    for h in &mut hits {
+        h.snippet = around(&h.snippet, words[0]);
+    }
+    Ok(hits)
+}
+
+/// The stretch of `body` around `word`, marked as `snippet()` marks a hit.
+fn around(body: &str, word: &str) -> String {
+    let Some(at) = body.find(word) else { return body.chars().take(60).collect() };
+    let start = body[..at].char_indices().rev().nth(23).map_or(0, |(i, _)| i);
+    let rest = &body[at + word.len()..];
+    let end = rest.char_indices().nth(40).map_or(rest.len(), |(i, _)| i);
+    let cut = |yes: bool| if yes { "…" } else { "" };
+    format!("{}{}\u{2}{word}\u{3}{}{}", cut(start > 0), &body[start..at], &rest[..end], cut(end < rest.len()))
+}
+
 /// Searches every message of every chat. Ordered by relevance (bm25), which
 /// for a short query is mostly "how rare are these words here" — a passing
 /// mention loses to the chat that is about the thing.
 pub async fn search_messages(db: &SqlitePool, query: &str) -> Result<Vec<SearchHit>, sqlx::Error> {
-    let Some(match_query) = to_match_query(query) else {
+    let match_query = to_match_query(query);
+    // The index's words end at a space, so it can't find one inside a run of Japanese, Chinese or Thai,
+    // behind an Arabic or Hebrew prefix, or made of emoji alone: those are looked for letter by letter.
+    if query.chars().any(joined) || (match_query.is_none() && !query.is_ascii()) {
+        return search_inside(db, query).await;
+    }
+    let Some(match_query) = match_query else {
         return Ok(Vec::new());
     };
     // The join to `messages` is load-bearing rather than decoration: it is what
@@ -192,6 +239,21 @@ mod tests {
         let hits = search_messages(&pool, "sarsaparilla").await.unwrap();
         assert_eq!(hits.len(), 1, "only the assistant's visible text");
         assert_eq!(hits[0].message_id, "m3");
+    }
+
+    /// A word in the middle of a sentence written without spaces, behind a prefix, or of emoji alone.
+    #[tokio::test]
+    async fn a_word_is_found_in_scripts_that_do_not_space_their_words() {
+        let pool = pool().await;
+        for (id, said) in [("ja", "来週の会議の議事録を確認する"), ("zh", "第三季度销售报告"), ("th", "รายงานการประชุมประจำสัปดาห์"), ("ar", "خطة للفريق"), ("emoji", "shipped 🚀 today")] {
+            add(&pool, id, "c1", "user", &text(said)).await;
+        }
+        for (word, id) in [("議事録", "ja"), ("销售", "zh"), ("ประชุม", "th"), ("فريق", "ar"), ("🚀", "emoji"), ("会議 確認", "ja")] {
+            let hits = search_messages(&pool, word).await.unwrap();
+            assert_eq!(hits.iter().map(|h| h.message_id.as_str()).collect::<Vec<_>>(), [id], "{word}");
+            assert!(hits[0].snippet.contains('\u{2}'), "{word}: {:?}", hits[0].snippet);
+        }
+        assert!(search_messages(&pool, "議事録 销售").await.unwrap().is_empty(), "every word, not any");
     }
 
     /// Editing a message re-indexes it — the old words stop matching and the

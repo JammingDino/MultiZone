@@ -94,7 +94,7 @@ export function SettingsModal() {
   return (
     <Modal
       onClose={closeSettings}
-      header={<><ModalTitle>Settings</ModalTitle>{search.field}</>}
+      header={<><div className="shrink-0"><ModalTitle>Settings</ModalTitle></div>{search.field}</>}
       actions={
         narrow ? undefined : <button
           onClick={() => {

@@ -270,7 +270,8 @@ pub async fn save_project(db: &SqlitePool, input: ProjectInput) -> AppResult<Pro
     let id = crate::commands::id_or_new(input.id.clone());
 
     // Absent keeps the old name; blank is an error, not "keep".
-    let name = match (input.name.as_deref().map(str::trim), &old) {
+    let given = input.name.as_deref().map(crate::util::names::shown);
+    let name = match (given.as_deref(), &old) {
         (Some(n), _) if !n.is_empty() => n.to_string(),
         (None, Some(p)) => p.name.clone(),
         _ => return Err(AppError::Invalid("a project needs a non-empty name".into())),

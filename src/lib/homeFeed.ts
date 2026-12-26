@@ -223,6 +223,6 @@ export function dayLog(rows: HomeRow[], cards: NonNullable<DayEvent["card"] & { 
 function dayLabel(at: number, now: number): string {
   const day = (t: number) => new Date(t).toDateString();
   if (day(at) === day(now)) return "Today";
-  if (day(at) === day(now - 86_400_000)) return "Yesterday";
+  if (day(at) === day(new Date(now).setDate(new Date(now).getDate() - 1))) return "Yesterday"; // by the calendar: a day may be 23 or 25 hours
   return new Date(at).toLocaleDateString(undefined, { weekday: "long" });
 }

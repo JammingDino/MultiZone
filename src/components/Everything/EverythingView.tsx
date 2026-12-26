@@ -1,4 +1,5 @@
 import { usePoll } from "@/lib/usePoll";
+import { fold } from "@/lib/foldText";
 import { useInFront } from "@/lib/paneChat";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Search, Sparkles, Loader2, MessageSquare, PenLine, Brain, FileText, CheckCircle2, ListTodo, Trash2, RefreshCw, Settings2, Mail, ArrowLeft, Paperclip, Smartphone, SlidersHorizontal, Library, X, Archive, ArchiveRestore, Folder, type LucideIcon } from "lucide-react";
@@ -247,10 +248,10 @@ function EverythingBody() {
   }
   const project = projects.find((p) => p.id === projectId);
   // The archived list is read from the app's own chats, so it is whole: one not yet read, or left out of Everything, is in it too.
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = fold(query).split(/\s+/).filter(Boolean);
   const from = now - (RANGES.find((r) => r.id === range)?.days || Infinity) * DAY;
   const fits = (title: string, at: number, inProject: string | null, found: boolean) =>
-    (!projectId || inProject === projectId) && at >= from && (found || words.every((w) => title.toLowerCase().includes(w)));
+    (!projectId || inProject === projectId) && at >= from && (found || words.every((w) => fold(title).includes(w)));
   const said = new Set(query.trim() ? hits.filter((h) => h.kind === "chat").map((h) => h.sourceId) : []);
   const archived = !onlyArchived ? [] : [
     ...(kinds.length ? [] : projects.filter((p) => p.archivedAt && fits(p.name, p.archivedAt, p.id, false))

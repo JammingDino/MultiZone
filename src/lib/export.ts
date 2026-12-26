@@ -1691,6 +1691,7 @@ export async function buildChatPrintHtml(
   .text h1 { font-size: 18px; } .text h2 { font-size: 16px; } .text h3 { font-size: 14px; } .text h4 { font-size: 12.5px; }
   /* Each paragraph runs the way its own words do, as in the chat. */
   .text :is(p, li, h1, h2, h3, h4, h5, h6, th, td) { unicode-bidi: plaintext; }
+  .text :is(ul, ol):dir(rtl) > li { text-align: right; }
   .text :is(p, li, h1, h2, h3, h4, h5, h6) { text-align: start; }
   .text ul, .text ol { margin: 0 0 8px; padding-inline-start: 22px; }
   .text li { margin: 2px 0; }

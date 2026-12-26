@@ -189,6 +189,8 @@ body {
   font-family: var(--font-family, "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
   font-size: 14px;
   overflow: hidden;
+  /* A name of one long word wraps in a dialog, a card or a list instead of running out of it (T361). */
+  overflow-wrap: break-word;
 }
 
 /* The window's backdrop (0.20): the theme's background colour with an optional
@@ -733,6 +735,8 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 .markdown :is(p, li, h1, h2, h3, h4, h5, h6, th, td), .mz-own-words, textarea {
   unicode-bidi: plaintext;
 }
+/* In a right-to-left list an English or Japanese item keeps to the side its bullet is on. */
+.markdown :is(ul, ol):dir(rtl) > li { text-align: right; }
 .markdown :is(p, li, h1, h2, h3, h4, h5, h6), .mz-own-words {
   text-align: start;
 }

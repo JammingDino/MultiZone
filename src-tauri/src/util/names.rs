@@ -26,6 +26,14 @@ fn plain_on(name: &str, windows: bool) -> Cow<'_, str> {
     }
 }
 
+/// A name as it is shown, on one line: line breaks and control characters become a space, ends are trimmed, and a name with
+/// nothing in it that can be seen (spaces, joiners, direction marks) is empty.
+pub fn shown(name: &str) -> String {
+    let unseen = |c: char| c.is_whitespace() || matches!(c as u32, 0x00AD | 0x034F | 0x061C | 0x115F | 0x1160 | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F | 0x2800 | 0x3164 | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xE0000..=0xE0FFF);
+    let line = name.replace("\r\n", " ").replace(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'), " ");
+    if line.chars().all(unseen) { String::new() } else { line.trim().to_string() }
+}
+
 /// Is `rel` a relative path of [`plain`] names, with `/` between them?
 pub fn is_plain_path(rel: &str) -> bool {
     rel.split('/').all(|n| plain(n) == n)
@@ -48,6 +56,13 @@ mod tests {
         ] {
             assert_eq!(plain(odd), is, "{odd:?}");
             assert_eq!(plain(is), is, "{is:?} stays");
+        }
+        for blank in ["", "   ", "\u{200b}\u{200b}\u{2060}\u{200e}", "\u{3164}", "\n\t"] {
+            assert_eq!(shown(blank), "", "{blank:?}");
+        }
+        assert_eq!(shown(" line one\r\nline two\nthree "), "line one line two three");
+        for kept in ["👨\u{200d}👩\u{200d}👧", "❤\u{fe0f}", "می\u{200c}خواهم", ".env", "<b> & \"q\""] {
+            assert_eq!(shown(kept), kept);
         }
         for good in ["SKILL.md", "scripts/go.sh", "a/b/.hidden"] {
             assert!(is_plain_path(good), "{good}");
