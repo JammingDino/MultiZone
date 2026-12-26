@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useId } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from "react";
 import { Terminal, FileText, Loader2, Sparkles, ClipboardList, Play } from "lucide-react";
 import { useSkillCommands } from "./PromptHighlight";
 import * as api from "@/lib/tauri";
@@ -53,6 +53,29 @@ function entryDetail(e: Entry): string | null {
 
 /** What a row says; the whole of a skill's model-facing description is its tooltip. */
 const entryLine = (e: Entry) => (e.kind === "skill" ? skillLine(e.description) : entryDetail(e));
+
+/** Above the box, or below it where the box is near the top (the home screen on a phone: the first blanks of a saved run
+ *  were behind the tabs), and never taller than the room there. `most`: its height in rem where there is plenty, as its class has it. */
+function useSide(menu: () => HTMLElement | null, most: number) {
+  const [{ below, room }, setSide] = useState({ below: false, room: Infinity });
+  const look = useCallback(() => {
+    const box = menu()?.parentElement;
+    if (!box) return;
+    let top = 0, bottom = window.innerHeight;
+    for (let p: HTMLElement | null = box; p; p = p.parentElement) {
+      if (getComputedStyle(p).overflowY === "visible") continue;
+      const r = p.getBoundingClientRect();
+      top = Math.max(top, r.top); bottom = Math.min(bottom, r.bottom);
+    }
+    const r = box.getBoundingClientRect(), up = r.top - top - 16, down = bottom - r.bottom - 16;
+    const next = up < 260 && down > up ? { below: true, room: down } : { below: false, room: up };
+    setSide((was) => (was.below === next.below && was.room === next.room ? was : next));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useLayoutEffect(look); // the list and the form are two elements, and the box grows with its text
+  useEffect(() => { window.addEventListener("resize", look); return () => window.removeEventListener("resize", look); }, [look]);
+  return { className: below ? "top-full mt-2" : "bottom-full mb-2", style: room < 448 ? { maxHeight: `min(${most}rem, ${Math.max(room, 96)}px)` } : undefined };
+}
 
 export function SlashMenu({
   query,
@@ -144,6 +167,7 @@ export function SlashMenu({
   // The arrow keys walk past what is in sight: the list follows.
   const list = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLElement>(null); // where the list isn't the whole menu
+  const side = useSide(() => rootRef.current ?? list.current, form ? 20 : 18);
   useEffect(() => { list.current?.querySelector("[data-selected]")?.scrollIntoView({ block: "nearest" }); }, [cursor]);
   // The focus stays in the message box, which says which row is picked.
   const id = useId();
@@ -237,7 +261,8 @@ export function SlashMenu({
         ref={(el) => { rootRef.current = el; }}
         onSubmit={submit}
         aria-label={`Arguments for ${title}`}
-        className="absolute bottom-full left-0 z-50 mb-2 flex max-h-80 w-full max-w-md flex-col gap-2 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-3 shadow-xl"
+        style={side.style}
+        className={`absolute left-0 z-50 flex max-h-80 w-full max-w-md flex-col gap-2 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-3 shadow-xl ${side.className}`}
       >
         <div className="flex items-center gap-2 text-sm font-medium">
           {e.kind === "prompt" ? <Terminal size={13} className="text-[var(--color-text-muted)]" /> : <Play size={13} className="text-[var(--color-text-muted)]" />}
@@ -259,7 +284,7 @@ export function SlashMenu({
         ))}
         <div className="flex items-center gap-2">
           <span className="mr-auto text-2xs text-[var(--color-text-muted)]">{blank.length ? `Needs ${blank.join(", ")}` : "Expands into the prompt, not sent."}</span>
-          <button type="button" onClick={() => setForm(null)} className="rounded border border-[var(--color-border)] px-2.5 py-1 text-xs">Back</button>
+          <button type="button" onClick={() => setForm(null)} className="rounded border border-[var(--color-border)] px-2.5 py-1 text-xs coarse:min-h-11 coarse:px-3.5">Back</button>
           <button type="submit" disabled={blank.length > 0} className={`rounded px-2.5 py-1 text-xs ${PRIMARY_ACTION}`}>Insert</button>
         </div>
       </form>
@@ -297,7 +322,7 @@ export function SlashMenu({
   // top, mono rows with the match marked, and the keys in a footer.
   if (editorial) {
     return (
-      <div ref={(el) => { rootRef.current = el; }} className="mz-palette absolute bottom-full left-0 z-50 mb-2 flex max-h-72 w-full max-w-md flex-col">
+      <div ref={(el) => { rootRef.current = el; }} style={side.style} className={`mz-palette absolute left-0 z-50 flex max-h-72 w-full max-w-md flex-col ${side.className}`}>
         <div className="mz-palette-q">
           /{query}
           <span>{results.length} {results.length === 1 ? "match" : "matches"}</span>
@@ -323,7 +348,7 @@ export function SlashMenu({
 
   // Bubble: the selected row takes the message bubble's gradient.
   return (
-    <div ref={list} id={id} role="listbox" aria-label="Commands and skills" className="mz-slash mz-fade-end absolute bottom-full left-0 z-50 mb-2 max-h-72 w-full overflow-y-auto">
+    <div ref={list} id={id} role="listbox" aria-label="Commands and skills" style={side.style} className={`mz-slash mz-fade-end absolute left-0 z-50 max-h-72 w-full overflow-y-auto ${side.className}`}>
       {asking || results.map((e, i) => row(e, i, "mz-slash-row", (
         <>
           {e.kind === "builtin" ? <ClipboardList size={14} /> : e.kind === "skill" ? <Sparkles size={14} /> : e.kind === "run" ? <Play size={14} /> : e.kind === "prompt" ? <Terminal size={14} /> : <FileText size={14} />}
