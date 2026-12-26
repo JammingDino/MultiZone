@@ -40,3 +40,9 @@ test("the New goal form shows what it will start: no more workers than allowed, 
 test("a double press on Copy makes one template", () => {
   assert.match(read("components/Goals/GoalTemplates.tsx"), /one\(\(\) => api\.copyGoalTemplate/);
 });
+
+test("an answer edited, messages taken out and a chat's tags changed elsewhere are read again where they are held (T381)", () => {
+  const data = read("lib/useAppData.ts");
+  assert.match(data, /\(messages\\\/\|participant-messages\|tags\)/);
+  assert.match(data, /s\.messagesByChat\[of\[1\]\] && !s\.streamingByChat\[of\[1\]\]\) void s\.loadMessages/);
+});

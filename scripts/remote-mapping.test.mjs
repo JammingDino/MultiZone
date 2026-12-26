@@ -349,6 +349,16 @@ test("a change made in the computer's own window is told to phones and other win
   for (const c of ["list_zones", "list_projects", "list_mcp_servers", "send_message", "no_such_command"]) assert.equal(changesList(ROUTE_MAP[c]), null, c);
 });
 
+test("so is a change to one chat, by its own address: its name, project, tags, zone, limits, and an answer edited (T381)", () => {
+  const at = (c, args) => changesList(ROUTE_MAP[c], args)?.path;
+  assert.equal(at("rename_chat", { id: "c1", title: "New" }), "/api/chats/c1/title");
+  assert.equal(at("update_message", { chatId: "c1", messageId: "m1", text: "x" }), "/api/chats/c1/messages/m1");
+  for (const c of ["set_chat_project", "add_chat_tag", "set_chat_tag_context", "set_chat_zone", "set_chat_models", "add_perspective_zone", "set_chat_spend_limit", "set_chat_plan_mode", "delete_messages_from", "rewind_forward"])
+    assert.ok(at(c, { chatId: "c1", tagId: "t", messageId: "m" })?.startsWith("/api/chats/c1/"), c);
+  assert.ok(changesList(ROUTE_MAP.upsert_saved_run));
+  for (const c of ["write_terminal", "browser_input", "cancel_stream", "respond_tool_approval", "unlock_chat"]) assert.equal(changesList(ROUTE_MAP[c], { chatId: "c1" }), null, c);
+});
+
 test("a computer older than a feature is told apart, so the page does not offer what it would ignore", () => {
   for (const v of ["0.23.13", "0.23.9", "0.9.99"]) assert.equal(olderVersion(v, "0.23.14"), true, v);
   for (const v of ["0.23.14", "0.23.100", "0.24.0", "1.0.0", "", undefined]) assert.equal(olderVersion(v, "0.23.14"), false, String(v));
