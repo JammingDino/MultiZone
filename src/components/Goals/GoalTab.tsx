@@ -17,7 +17,7 @@ import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
 import { useGoalDraft } from "./goalDraft";
 import { SaveAsTemplate, TemplateList, plainName, TemplateToggle, useTemplatesAsked } from "./GoalTemplates";
-import { capWarning, cardOpen, readyWord, stuckLine, waitWord, finishedItems, fillBlanks, cardsByDay, estimateText, totalNote, goalStatus, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
+import { capWarning, cardOpen, readyWord, stuckLine, waitWord, finishedItems, fillBlanks, cardsByDay, estimateText, totalNote, goalStatus, ownModel, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
 import { isStale } from "@/lib/boardLive";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { OptionCards } from "@/components/Settings/controls";
@@ -383,6 +383,7 @@ function GoalView({ id }: { id: string }) {
   const [menu, setMenu] = useState<"more" | "board" | null>(null);
   const [templating, setTemplating] = useState(false);
   const [showDone, setShowDone] = useState(false);
+  const [models, setModels] = useState(false); // every item's model shown, to change one
   const moreBtn = useRef<HTMLButtonElement>(null);
   // "Show on a board": the goal in detail on a board (its lead and each sub-agent a card), then that board opened.
   const showOn = (board: string | null) => {
@@ -431,6 +432,8 @@ function GoalView({ id }: { id: string }) {
   const tryAgain = (itemId: string) => () => {
     if (atLimit) { setRetrying(itemId); setRaise(String(Math.ceil((goal.capUsd ?? 0) * 2))); } else act(() => api.retryGoalItem(id, itemId), "Couldn't try it again")();
   };
+  const workerZone = goal.workerZoneId ?? goal.leadZoneId ?? useApp.getState().chats.find((c) => c.id === goal.leadChatId)?.zoneId;
+  const zoneModel = useApp.getState().zones.find((z) => z.id === workerZone)?.model;
   const review = phoneStandalone(); // away from the computer: progress and cards only, no controls
   return (
     <div className="space-y-5">
@@ -531,7 +534,10 @@ function GoalView({ id }: { id: string }) {
       </div>
 
       <section aria-labelledby="goal-plan">
-        <h2 id="goal-plan" className="mb-2 text-sm font-semibold">Plan</h2>
+        <div className="mb-2 flex items-baseline gap-2">
+          <h2 id="goal-plan" className="text-sm font-semibold">Plan</h2>
+          {!review && goal.items.length > 0 && <button type="button" className="mz-hit ml-auto text-2xs text-[var(--color-text-muted)] underline hover:text-[var(--color-text)]" aria-pressed={models} onClick={() => setModels((v) => !v)}>{models ? "Hide models" : "Choose models"}</button>}
+        </div>
         {goal.items.length === 0 ? (
           <p className="text-sm text-[var(--color-text-muted)]">{goal.status === "planning" ? "No plan yet." : "No items."}</p>
         ) : (
@@ -548,7 +554,7 @@ function GoalView({ id }: { id: string }) {
                     {ITEM_BADGE[it.status]}
                   </span>
                 </div>
-                {it.status === "pending" && !review && (
+                {it.status === "pending" && !review && (models || ownModel(goal, it, zoneModel)) && (
                   <label className="mt-1 flex items-center gap-2 pl-7 text-2xs text-[var(--color-text-muted)]">Model
                     <input key={`${it.id}:${it.model ?? ""}`} className={`${INPUT} max-w-[16rem] !py-0.5 text-xs`} defaultValue={it.model ?? ""} placeholder="the worker zone's"
                       aria-label={`Model for item ${it.position}`}
@@ -560,7 +566,7 @@ function GoalView({ id }: { id: string }) {
                       }} />
                   </label>
                 )}
-                {it.status !== "pending" && !review && (
+                {it.status !== "pending" && !review && (models || ownModel(goal, it, zoneModel)) && (
                   <div className="mt-1 pl-7 text-2xs text-[var(--color-text-muted)]">Model <span className="text-[var(--color-text)]" data-testid={`item-model-${it.position}`}>{it.modelUsed || it.model || goal.workerModel || "the worker zone's"}</span></div>
                 )}
                 {!review && estimateText(it.estimate) && <div className="mt-1 pl-7 text-2xs text-[var(--color-text-muted)]" data-testid={`item-estimate-${it.position}`}>{estimateText(it.estimate)}</div>}
@@ -634,8 +640,9 @@ export function CardView({ card, ended, onSaved, dated, onRetry }: { card: GoalC
             <textarea className={`${INPUT} min-h-[2.25rem] flex-[1_1_12rem]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder={card.kind === "question" ? "Your answer for the lead" : "A comment for the lead"} aria-label="Comment"
               onKeyDown={(e) => { if (isModEnter(e)) { e.preventDefault(); if (comment !== (card.comment ?? "")) answer({ comment }); } }} />
             <button type="button" className={BTN} disabled={comment === (card.comment ?? "")} onClick={() => answer({ comment })}>Send</button>
-            {onRetry && <button type="button" className={`${BTN} whitespace-nowrap`} onClick={onRetry}><RefreshCw size={13} /> Try again</button>}
           </div>
+          {/* Its own line, in words: beside Send it read as a second way to answer. */}
+          {onRetry && <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-[var(--color-text-muted)]">Or, without answering, start the item again: <button type="button" className={`${BTN} whitespace-nowrap`} onClick={onRetry}><RefreshCw size={13} /> Try again</button></p>}
           {card.answeredAt && (card.comment || card.rating || card.ticked) && <p className="text-2xs text-[var(--color-text-muted)]">{card.fedBackAt ? "The lead has read this." : ended ? "Kept here. The goal has ended, so the lead won't read it." : "The lead reads this at the next check-in."}</p>}
         </div>
       )}

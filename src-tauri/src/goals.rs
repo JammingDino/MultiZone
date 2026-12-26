@@ -248,6 +248,7 @@ pub fn pace(spent: f64, cap: Option<f64>, start: i64, deadline: Option<i64>, now
 }
 
 const PACING: &str = "Waiting: it is spending the";
+const PAUSED_BY_USER: &str = "Paused: workers finish the item in hand; nothing new starts.";
 
 /// "Waiting: ...", with when the line reaches what is spent.
 fn pace_note(spent: f64, goal: &Goal) -> String {
@@ -673,7 +674,7 @@ fn standstill(status: &str, note: Option<&str>, questions: i64, wait: Option<goa
         Some(w) if live => ("retry", w.why, Some(w.since), Some(w.until)),
         _ if live && pace_until.is_some() && note.starts_with(PACING) => ("pace", note.into(), None, pace_until),
         _ if live && note.starts_with("Waiting: the disk") => ("disk", note.into(), None, None),
-        _ if questions > 0 && (status == "paused" || live && note.starts_with("Waiting for")) => ("you", note.into(), None, None),
+        _ if questions > 0 && (status == "paused" && note != PAUSED_BY_USER || live && note.starts_with("Waiting for")) => ("you", note.into(), None, None),
         _ => return Value::Null,
     };
     json!({ "kind": kind, "why": why, "since": since, "until": until })
@@ -2833,7 +2834,7 @@ pub async fn pause(app: &AppHandle, id: &str) -> AppResult<Goal> {
     if !matches!(goal.status.as_str(), "planning" | "running") {
         return Err(AppError::Invalid(format!("the goal is {}, so there is nothing to pause", goal.status)));
     }
-    set_status(&db, id, "paused", Some("Paused: workers finish the item in hand; nothing new starts.")).await?;
+    set_status(&db, id, "paused", Some(PAUSED_BY_USER)).await?;
     enable_schedule(app, &goal, false).await;
     changed(app, id);
     let mut goal = get(&db, id).await?;
@@ -3265,6 +3266,7 @@ mod tests {
         assert_eq!(standstill("running", Some("Waiting: the disk …"), 0, None, None)["kind"], "disk");
         assert_eq!(standstill("running", Some("Waiting for your answer: which?"), 1, None, None)["kind"], "you");
         assert_eq!(standstill("paused", Some("Paused: the model can't be used."), 1, None, None)["kind"], "you");
+        assert!(standstill("paused", Some(PAUSED_BY_USER), 1, None, None).is_null(), "an answer doesn't start a goal the user paused");
         for (status, note) in [("running", None), ("done", Some("Waiting: the disk")), ("capped", Some("Stopped."))] {
             assert!(standstill(status, note, 0, None, Some(1)).is_null(), "{status}");
         }

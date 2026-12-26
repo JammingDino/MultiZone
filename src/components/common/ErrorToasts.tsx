@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AlertCircle, X } from "lucide-react";
 import { useReported, type Reported } from "@/lib/reportError";
 import { lastPress } from "@/lib/keyboard";
@@ -6,15 +6,48 @@ import { useIsNarrow } from "@/lib/useIsNarrow";
 import { useApp } from "@/store/app";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { CHROME_QUIET } from "@/lib/chrome";
+import { footClear } from "@/lib/footClear";
 
 /** Where `reportError` failures appear: at the right, above modals, high enough to leave a chat's Send and a board's bars
- *  alone. On a phone, under the tabs. With a phone's `drawer` out they stand in it, above its places: its list gives way,
+ *  alone. On a phone, under the tabs, but Undo at the foot (under the tabs it covered the top of the home screen). With a phone's `drawer` out they stand in it, above its places: its list gives way,
  *  and New chat stays in reach. Not under a dialog opened over it, such as Settings. */
 export function ErrorToasts({ drawer = false }: { drawer?: boolean }) {
   const items = useReported((s) => s.items), out = useApp((s) => s.sidebarOpen), covered = useReported((s) => s.dialogs > 0), narrow = useIsNarrow();
   if (items.length === 0 || (narrow && out && !covered) !== drawer) return null;
+  const foot = narrow && !drawer ? items.filter((i) => i.undo) : [], rest = items.filter((i) => !foot.includes(i));
+  return (<>
+    {foot.length > 0 && <Foot items={foot} />}
+    {rest.length > 0 && <div className={drawer ? "flex shrink-0 flex-col gap-2 p-2" : "pointer-events-none fixed bottom-32 right-4 narrow:bottom-auto narrow:top-[min(max(5.25rem,var(--mz-bars,0px)+3rem),100dvh-9rem)] z-[61] flex w-[22.5rem] max-w-[calc(100vw-32px)] flex-col gap-2"}>
+      {rest.map((item) => <Toast key={item.id} item={item} />)}
+    </div>}
+  </>);
+}
+
+/** What the foot notices never lie over: the message box, an approval's answers, a board's bars, the field being typed in. */
+const TAKEN = ".mz-composer, [data-approval-answer], [data-approval-queue] button, .mz-board-bar, .mz-ph, .mz-ph-sheet, textarea:focus, input:focus";
+
+function Foot({ items }: { items: Reported[] }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      const el = box.current!, seen = window.visualViewport;
+      // iOS lays the keyboard over the page: what is in sight ends above it.
+      const limit = seen ? Math.min(innerHeight, seen.offsetTop + seen.height) : innerHeight;
+      const taken = [...document.querySelectorAll(TAKEN)].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+      el.style.bottom = `max(${innerHeight - footClear(limit, el.offsetHeight, taken)}px, calc(env(safe-area-inset-bottom) + 8px))`;
+    };
+    place();
+    // Looked at again when the page changes under it: no timer, and a window out of sight draws no frames.
+    let due = 0;
+    const soon = () => { due ||= requestAnimationFrame(() => { due = 0; place(); }); };
+    const seen = window.visualViewport, grown = new MutationObserver(soon), on = ["resize", "focusin", "focusout", "input", "scroll"] as const;
+    grown.observe(document.body, { childList: true, subtree: true });
+    on.forEach((e) => addEventListener(e, soon, true));
+    seen?.addEventListener("resize", soon);
+    return () => { cancelAnimationFrame(due); grown.disconnect(); on.forEach((e) => removeEventListener(e, soon, true)); seen?.removeEventListener("resize", soon); };
+  }, [items]);
   return (
-    <div className={drawer ? "flex shrink-0 flex-col gap-2 p-2" : "pointer-events-none fixed bottom-32 right-4 narrow:bottom-auto narrow:top-[min(max(5.25rem,var(--mz-bars,0px)+3rem),100dvh-9rem)] z-[61] flex w-[22.5rem] max-w-[calc(100vw-32px)] flex-col gap-2"}>
+    <div ref={box} data-testid="foot-notices" className="pointer-events-none fixed right-4 z-[61] flex w-[22.5rem] max-w-[calc(100vw-32px)] flex-col gap-2">
       {items.map((item) => <Toast key={item.id} item={item} />)}
     </div>
   );

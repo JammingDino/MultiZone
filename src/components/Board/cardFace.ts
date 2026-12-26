@@ -98,7 +98,7 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
   const only = p.word === "mark" && p.lines > 0, chip = el("span", "mz-gc-chip"); // little room: how it is stands in its mark's place, and at rest nothing does
   if (p.word) drawChip(chip, w.tone, w.word!);
   if (only && w.tone !== "idle") name.prepend(chip);
-  else if ((w.icon || w.zone) && !(w.first && sw < 110)) { if (!w.icon) icon.className = "mz-far-dot"; name.prepend(icon); }
+  else if ((w.icon || w.zone) && !(w.first && sw < 110) && sw >= 100) /* narrower, the icon took a line of the name's own */ { if (!w.icon) icon.className = "mz-far-dot"; name.prepend(icon); }
   if (p.lines) top.append(name);
   if (p.word && !only) { const say = p.marks === "beside" ? el("div", "mz-far-say") : top; if (say !== top) top.append(say); say.append(chip); if (p.marks === "beside") say.append(marks(w.rows!)); }
   if (p.big) { const b = el("div", "mz-far-big", p.of || !short ? w.big : short); if (w.of && p.of) b.append(el("small", "", ` ${w.of}`)); foot.append(b); }

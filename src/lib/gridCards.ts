@@ -37,11 +37,15 @@ export function farPlan(w: number, h: number, has: FarHas): FarPlan {
   if (w < 56 || h < 26) return { ...plan, lines: has.first && has.big ? 0 : has.word ? 0 : 1, word: has.first ? "" : has.word ? "mark" : "", big: !!has.first && !!has.big }; // a speck: one thing
   if (has.first) plan.big = take(has.big, b * 1.05);
   if (!take(true, line) && plan.big) plan.lines = 0;
+  // A long name is cut to a few letters on a small card: its second line comes before a line for how it is (that goes in the
+  // name). So too where a button under it already says what it waits for.
+  const kept = iw < 128 ? 0 : (has.big ? b * 1.05 + gap : 0) + s * 1.75 + gap; // on a bigger one the number and the button keep their room
+  if ((iw < 128 || has.need) && plan.lines && !has.first && letters * t > iw * 0.92 && left >= line + gap + kept && take(true, line)) { plan.lines = 2; plan.need = take(has.need, s * 1.75); plan.big = take(has.big, b * 1.05); } // before how it is, which can be a mark
   const chip = has.word ? has.word * s * 0.56 + 30 : 0;
   const steps = has.rows && !has.now, low = steps && ih < line + s * 1.5 + s * 1.7 + 2 * gap; // too low for its name, how it is and its steps under each other
   if (chip) plan.word = low && chip + letters * t + 24 <= iw ? "beside" : take(chip <= iw, s * 1.5) ? "under" : iw >= 72 && chip + letters * t + 24 <= iw ? "beside" : iw < 72 && take(true, s * 1.35) ? "below" : "mark";
-  plan.need = take(has.need, s * 1.75);
-  if (!has.first) plan.big = take(has.big, b * 1.05);
+  plan.need ||= take(has.need, s * 1.75);
+  if (!has.first) plan.big ||= take(has.big, b * 1.05);
   for (const need = letters * t + (iw < 72 ? 0 : 20); plan.lines && plan.lines < (has.first || has.asks ? 2 : 3) && need > plan.lines * iw * 0.92 && left >= line && !(has.first && !plan.big); ) { plan.lines++; left -= line; }
   plan.bar = take(has.bar && (plan.big || !has.big), 7);
   if (has.rows) { // its steps, each with its name: as many side by side as it takes to show them all, while a name still reads
