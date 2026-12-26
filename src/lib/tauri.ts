@@ -238,7 +238,7 @@ export const listChats = () => invoke<Chat[]>("list_chats");
 export const homeChats = (limit?: number) => invoke<{ id: string; line: string | null; at: number }[]>("home_chats", { limit });
 /** Cross-chat message search (0.15.0). Safe to call on every keystroke. */
 export const searchMessages = (query: string) =>
-  invoke<SearchHit[]>("search_messages", { query });
+  invoke<SearchHit[]>("search_messages", { query: query.slice(0, 10_000) });
 /** Everything, the second brain (docs/SECOND_BRAIN.md). */
 export const brainSearch = (opts: { q?: string; kinds?: string; from?: number; to?: number; projectId?: string; sort?: "relevance" | "date"; limit?: number; entities?: string }) =>
   invoke<BrainHit[]>("brain_search", opts);
