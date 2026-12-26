@@ -88,7 +88,7 @@ test("a window left alone doesn't close an unlock that another window is using",
   assert.equal(check(), 0);
 });
 
-test("a clock put back doesn't keep a lock open, whatever time was noted before", (t) => {
+test("idle time counts from no later than now", (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 3e12 });
   setUnlocked("own", false);
   setUnlocked("own", true);
