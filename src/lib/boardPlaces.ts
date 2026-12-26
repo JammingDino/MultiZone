@@ -35,7 +35,7 @@ export function firstView(items: BoardItem[], w: number, h: number, clear: Clear
   const cap = (items.length <= 3 && items.every((it) => ROOMY.has(it.t)) ? 1.5 : 1) * ui, all = fitClear(items, w, h, clear, 24, cap), first = placesOf(items)[0], b = unionBox(items);
   if (first && (phone || all.z < 0.25 * ui)) {
     const v = placeView(first, w, h, clear, ui);
-    if (!phone || all.z < v.z * 0.8) return { v, first: first.box };
+    if (!phone || items.length === 1 || all.z < v.z * 0.8) return { v, first: first.box };
   }
   const tall = b ? Math.min(READ_ZOOM * ui, (h - clear.t - clear.b - 48) / Math.max(1, b[3] - b[1])) : 0; // a wide drawing on a phone: as big as it is read at, from its left, not a strip across an empty screen
   if (b && phone && all.z < tall * 0.75) return { v: fromLeft(b, h, clear, tall) };

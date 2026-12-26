@@ -44,6 +44,7 @@ test("where a board opens: readable on a phone, a few things large, never lost f
 test("on a phone, all of a column that is nearly as big as its first card alone is there at once", () => {
   const bars = { l: 0, t: 8, r: 0, b: 80 }, column = [0, 980, 1960, 2940].map((y) => ({ t: "goal", goal: `${y}`, x: 0, y, w: 2580, h: 900 }));
   assert.equal(firstView(column, 390, 750, bars, 1, true).fit, 1);
+  assert.deepEqual(firstView([c(0, 0)], 390, 750, bars, 1, true).v, placeView(placesOf([c(0, 0)])[0], 390, 750, bars), "one alone is as wide as the screen lets it be");
   const { v, first } = firstView([c(0, 0), c(480, 0), c(0, 360)], 390, 750, bars, 1, true);
   assert.deepEqual(first, { x: 0, y: 0, w: 440, h: 320 }); assert.ok(v.x >= 12 && v.x + 440 * v.z <= 378.1, "cards beside one another: the first, whole");
 });
