@@ -105,8 +105,20 @@ fn fmt_date(ms: i64) -> String {
         .unwrap_or_default()
 }
 
-/// Filesystem-safe slug from the chat title (matches export.ts slugify).
+/// The name of a chat's file, from its title in any script (as exportText.ts `fileSlug`). At most 150 bytes: the id, "(your edit …)"
+/// and ".md" go after it, and a file system takes 255.
 fn slugify(title: &str) -> String {
+    static NOT_WORDS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"[^\p{L}\p{M}\p{N}]+").unwrap());
+    let mut slug: String = NOT_WORDS.replace_all(&title.to_lowercase(), "-").trim_matches('-').chars().take(60).collect();
+    while slug.len() > 150 {
+        slug.pop();
+    }
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() { "chat".to_string() } else { slug.to_string() }
+}
+
+/// The same as apps before 0.23.15 make it: a file with this name keeps it.
+fn old_slugify(title: &str) -> String {
     let mut out = String::new();
     let mut prev_dash = false;
     for ch in title.trim().to_lowercase().chars() {
@@ -313,16 +325,18 @@ async fn mirror_chat(db: &SqlitePool, dir: &Path, chat_id: &str) -> AppResult<bo
     }
 
     let md = chat_markdown_of(db, &chat).await?;
-    write_chat_file(dir, &chat.id, &slugify(&chat.title), &md)?;
+    write_chat_file(dir, &chat.id, &chat.title, &md)?;
     Ok(true)
 }
 
 /// Write a chat's `.md`, removing any stale file for the same chat id first (so
 /// a title change renames cleanly rather than leaving an orphan).
-fn write_chat_file(dir: &Path, chat_id: &str, slug: &str, md: &str) -> AppResult<()> {
+fn write_chat_file(dir: &Path, chat_id: &str, title: &str, md: &str) -> AppResult<()> {
     std::fs::create_dir_all(dir)?;
     let suffix = format!("--{chat_id}.md");
-    let target = format!("{slug}--{chat_id}.md");
+    // An older app writing to the same (synced) folder makes the old name again each time: two names would take turns.
+    let old = format!("{}{suffix}", old_slugify(title));
+    let target = if dir.join(&old).is_file() { old } else { format!("{}{suffix}", slugify(title)) };
     if let Ok(rd) = std::fs::read_dir(dir) {
         for entry in rd.flatten() {
             let name = entry.file_name();
@@ -1134,6 +1148,28 @@ mod tests {
             super::sync_chat_from_parsed(&db, "c1", &file).await.unwrap();
             assert_eq!(super::title_of(&db, "c1").await.as_deref(), Some(title));
         }
+    }
+
+    /// A title in any script names its file, and one written by an older app, or by one beside it in a synced folder, keeps its name.
+    #[test]
+    fn a_mirror_file_is_named_in_any_script_and_an_old_one_keeps_its_name() {
+        let names = |d: &Path| std::fs::read_dir(d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let md = "---\ntitle: T\n---\nhi\n";
+        for (title, new, old) in [("東京 旅行", "東京-旅行", "chat"), ("خطة السفر", "خطة-السفر", "chat"), ("हिन्दी", "हिन्दी", "chat"), ("Café plans!", "café-plans", "caf-plans"), ("Tea (2)", "tea-2", "tea-2"), ("🎉", "chat", "chat")] {
+            let d = tempfile::tempdir().unwrap();
+            super::write_chat_file(d.path(), "c1", title, md).unwrap();
+            assert_eq!(names(d.path()), [format!("{new}--c1.md")]);
+            // The older app writes its own name and removes ours; from then on both write that one file.
+            let (ours, theirs) = (d.path().join(format!("{new}--c1.md")), d.path().join(format!("{old}--c1.md")));
+            std::fs::rename(ours, &theirs).unwrap();
+            super::write_chat_file(d.path(), "c1", title, md).unwrap();
+            assert_eq!(names(d.path()), [format!("{old}--c1.md")]);
+            // Another title is another name, as before.
+            super::write_chat_file(d.path(), "c1", "京都", md).unwrap();
+            assert_eq!(names(d.path()), [format!("{}--c1.md", if old == "chat" { "chat" } else { "京都" })]);
+        }
+        let long = super::slugify(&"ก่".repeat(200));
+        assert!(long.len() <= 150 && format!("{long}--{}{}12345678).md", crate::commands::new_id(), super::KEPT).len() <= 255);
     }
 
     /// A write in place cuts the file first: with the disk full the cut copy stayed, and the watcher read it back into the chat.
