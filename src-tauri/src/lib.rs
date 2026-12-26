@@ -364,6 +364,9 @@ pub fn run() {
             // Paths for dropped files and folders (0.19.3), without giving up
             // the webview's own HTML5 drag-and-drop — see `dropbridge`.
             dropbridge::init(&handle);
+            if let Some(w) = handle.get_webview_window("main") {
+                reveal::hold_browser_keys(&w);
+            }
             remote::joined::set_app(&handle);
             // Frames that fill themselves (The Grid, step 6) catch up when chats change.
             { let h = handle.clone(); tauri::Listener::listen(app, "chats-changed", move |_| grid::poke(&h)); }

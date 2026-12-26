@@ -357,6 +357,7 @@ pub mod windows {
         }
         let w = b.build().map_err(|e| AppError::Other(format!("the new window: {e}")))?;
         crate::reveal::veil(&w);
+        crate::reveal::hold_browser_keys(&w);
         let _ = w.show();
         let _ = w.set_focus();
         Ok(())
