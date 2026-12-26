@@ -5080,7 +5080,17 @@ async fn run_participant_turn_inner(
                 (crate::approvals::Decision::Ask, "app_control") => Some(tools::app_words::of(&ctx.db, &tc.function.arguments, chat_id).await),
                 _ => None,
             };
-            let asks_to = words.as_ref().and_then(|w| w["title"].as_str()).unwrap_or(&tc.function.name).to_string();
+            // What the phone's notification says is being asked.
+            let asks_to = match words.as_ref().and_then(|w| w["title"].as_str()) {
+                Some(title) => title.to_string(),
+                None => {
+                    let server: Option<String> = match tc.function.name.strip_prefix("mcp__").and_then(|t| t.split_once("__")) {
+                        Some((id, _)) => sqlx::query_scalar("SELECT name FROM mcp_servers WHERE substr(replace(id, '-', ''), 1, 8) = ?1").bind(id).fetch_optional(&ctx.db).await.ok().flatten(),
+                        None => None,
+                    };
+                    crate::approvals::asks_to(&tc.function.name, &tc.function.arguments, server.as_deref())
+                }
+            };
             let shown_arguments = shown_arguments(&tc.function.arguments, reason, words, schema);
 
             // A denied shell prefix or edit path is refused here, on the same

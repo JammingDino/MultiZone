@@ -8,7 +8,6 @@ import * as api from "@/lib/tauri";
 import { lockRoot } from "@/lib/chatLock";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { useZoneById } from "@/lib/zoneById";
-import { humanizeTool, parseMcpName } from "@/lib/useToolName";
 import { wantsTo } from "@/components/Message/visuals/families";
 import { openEverything } from "@/lib/everything";
 import { openConnections } from "@/lib/connections";
@@ -115,13 +114,11 @@ export function useHomeFeed(on: boolean) {
 
 /** What a call wants to do: "run npm test" for a command, the app's own words for a change to it, "run" and the tool's name otherwise. */
 function toolPhrase(name: string, args: string): string {
-  const does = wantsTo(name, args);
-  if (does) return does;
   try {
     const a = JSON.parse(args);
-    if (typeof a?.command === "string" && a.command.length < 80) return `run ${a.command}`;
-  } catch { /* not JSON: the name will do */ }
-  return "run " + humanizeTool(parseMcpName(name)?.tool ?? name).toLowerCase();
+    if (!a?.["in plain words"] && typeof a?.command === "string" && a.command.length < 80) return `run ${a.command}`;
+  } catch { /* not JSON: the words will do */ }
+  return wantsTo(name, args, useApp.getState().mcpServers);
 }
 
 export function openRow(r: HomeRow, where: "here" | "right" | "tab" = "here") {

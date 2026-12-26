@@ -26,19 +26,13 @@ import { useApp } from "@/store/app";
 import type { PendingApproval } from "@/lib/types";
 import { adoptQueuedApprovals } from "@/lib/chatMaps";
 import { ToolChanged } from "@/components/Chat/ToolChanged";
-import { askedOf, OUTWARD, wantsTo } from "@/components/Message/visuals/families";
+import { askedOf, askTitle, OUTWARD, wantsTo } from "@/components/Message/visuals/families";
 import { PlainWords } from "@/components/Message/visuals/PlainWords";
 import { ScrollBox, WholeText } from "@/components/Message/visuals/WholeText";
 import { approvalsHere, queueForBar, setChatsInBar } from "@/lib/approvalHere";
 import { formatRemaining, recordDeadlines, useJustShown } from "@/lib/approvalClock";
 import { usePoll } from "@/lib/usePoll";
 import { connection, onConnectionChange } from "@/lib/remote/transport";
-import { humanizeTool, parseMcpName } from "@/lib/useToolName";
-
-/** What a call would do, as the end of "wants to …", where there are words for it. */
-const wants = (i: PendingApproval) => wantsTo(i.tool, i.arguments) ?? (i.tool === "bash" ? "run a command" : null);
-/** "enter_plan_mode" reads as "Enter plan mode"; an MCP tool by its own name; a command, or a change to the app, by what it does. */
-const callName = (i: PendingApproval) => { const w = wants(i) ?? humanizeTool(parseMcpName(i.tool)?.tool ?? i.tool); return w.charAt(0).toUpperCase() + w.slice(1); };
 
 /** How often the queue is re-read when something is waiting.
  *
@@ -78,6 +72,7 @@ export function ApprovalQueue() {
   // Over another chat, the bar says whose question it is.
   const activeChatId = useApp((s) => s.activeChatId);
   const chats = useApp((s) => s.chats);
+  const servers = useApp((s) => s.mcpServers);
   const where = (item: PendingApproval) =>
     item.chatId === activeChatId ? "" : ` in “${chats.find((c) => c.id === item.chatId)?.title ?? "another chat"}”`;
 
@@ -147,8 +142,8 @@ export function ApprovalQueue() {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 coarse:py-3.5">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldQuestion size={18} /></span>
         <div className="min-w-0 flex-1 leading-snug">
-          <div className="text-[15px] font-semibold">
-            {queue.length === 1 ? wants(first) ? <>An agent{where(first)} wants to {wants(first)}</> : <>“{callName(first)}” is waiting for you{where(first)}</> : <>{queue.length} approvals are waiting for you</>}
+          <div className="text-[15px] font-semibold [overflow-wrap:anywhere]">
+            {queue.length === 1 ? <>An agent{where(first)} wants to {wantsTo(first.tool, first.arguments, servers)}</> : <>{queue.length} approvals are waiting for you</>}
           </div>
           {first.expiresInSecs !== null && !open && ( // opened, each card says its own
             <div className="mt-0.5 whitespace-nowrap text-[13px] text-[var(--color-text-muted)]">{formatRemaining(first.expiresInSecs)}</div>
@@ -177,7 +172,7 @@ export function ApprovalQueue() {
               className="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-3.5 py-3"
             >
               <div className="min-w-[14rem] flex-1">
-                <div className="text-sm font-semibold leading-snug [overflow-wrap:anywhere]">{callName(item)}</div>
+                <div className="text-sm font-semibold leading-snug [overflow-wrap:anywhere]">{askTitle(item.tool, item.arguments, servers)}</div>
                 <div className="text-xs text-[var(--color-text-muted)]">{[`Asked${where(item) || " in this chat"}`, item.expiresInSecs !== null && formatRemaining(item.expiresInSecs)].filter(Boolean).join(" · ")}</div>
                 <Asked item={item} />
               </div>
@@ -220,7 +215,7 @@ function Answer({
           onClick={() => answer(true)}
           disabled={busy}
           className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px] font-medium coarse:px-4 ${PRIMARY_ACTION}`}
-          aria-label={`Approve ${callName(item)}`}
+          aria-label={`Approve ${askTitle(item.tool, item.arguments, useApp.getState().mcpServers)}`}
         >
           <Check size={14} />Approve
         </button>
@@ -229,7 +224,7 @@ function Answer({
         onClick={() => answer(false)}
         disabled={busy}
         className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-[13px] font-medium disabled:opacity-50 coarse:min-h-11 coarse:px-4"
-        aria-label={`Deny ${callName(item)}`}
+        aria-label={`Deny ${askTitle(item.tool, item.arguments, useApp.getState().mcpServers)}`}
       >
         <X size={14} />Deny
       </button>

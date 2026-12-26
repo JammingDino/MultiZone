@@ -1,4 +1,5 @@
 import { readJson } from "../../../lib/exactJson.ts";
+import ASKS from "../../../lib/askWords.json" with { type: "json" };
 
 /**
  * Which visual family a tool belongs to (0.13.0).
@@ -319,10 +320,51 @@ export const wordLines = (line: string): string[] => line.split(/(?<=[.?!…]”
   return lines;
 }, []);
 
-/** What a waiting call would do, as the end of "wants to …": in the app's plain words where it has them, else null. */
-export function wantsTo(tool: string, raw: string): string | null {
+/** A name a model or a tool server chose, inside the app's own sentence: in quote marks it can't close, nothing invisible, its middle cut when long. */
+export function quoted(name: string): string {
+  const all = [...plainly(name).replace(/["“”]/g, "'").replace(/\s+/g, " ").trim()];
+  return `“${(all.length > 40 ? [...all.slice(0, 24), "…", ...all.slice(-14)] : all).join("")}”`;
+}
+const baseName = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+
+/** The words for a call that has none of its own from the app (`askWords.json`, which Rust reads too for the phone's notification).
+ *  The heading only: the whole path and command are shown under it. */
+function askWords(tool: string, raw: string, servers: ReadonlyArray<{ id: string; name: string }>): string {
+  const mcp = /^mcp__([0-9a-zA-Z]+)__(.+)$/.exec(tool);
+  if (mcp) {
+    const server = servers.find((s) => s.id.replace(/-/g, "").slice(0, 8) === mcp[1])?.name ?? `MCP server ${mcp[1]}`;
+    return `use ${quoted(mcp[2]!.replace(/[_-]+/g, " "))} from ${quoted(server)}`;
+  }
+  const words = (ASKS as Record<string, string | string[]>)[canonicalToolName(tool)];
+  if (!words) return `use the tool ${quoted(tool)}`;
+  if (typeof words === "string") return words;
+  let args: Record<string, unknown> = {};
+  try { args = Object(readJson(raw)); } catch { /* not JSON: the words without a name */ }
+  const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string).trim() : "");
+  const files = pathsOf(args);
+  let host = "";
+  try { host = new URL(str("url")).host; } catch { /* no address to name */ }
+  const names: Record<string, string> = {
+    file: files.length > 1 ? `${files.length} files` : files.length ? quoted(baseName(files[0]!)) : "",
+    from: str("from") && quoted(baseName(str("from"))),
+    to: str("to") && quoted(baseName(str("to"))),
+    host: host && quoted(host),
+  };
+  let missing = false;
+  const said = words[0]!.replace(/\{(\w+)\}/g, (_, k: string) => names[k] || ((missing = true), ""));
+  return missing ? words[1]! : said;
+}
+
+/** What a waiting call would do, as the end of "wants to …": in the app's plain words. */
+export function wantsTo(tool: string, raw: string, servers: ReadonlyArray<{ id: string; name: string }> = []): string {
   const title = askedOf(tool, raw).does?.title;
-  return title ? title.charAt(0).toLowerCase() + title.slice(1) : null;
+  return title ? title.charAt(0).toLowerCase() + title.slice(1) : askWords(tool, raw, servers);
+}
+
+/** The same as a heading, without its question mark. */
+export function askTitle(tool: string, raw: string, servers: ReadonlyArray<{ id: string; name: string }> = []): string {
+  const said = wantsTo(tool, raw, servers);
+  return said.charAt(0).toUpperCase() + said.slice(1);
 }
 
 /** May a card that shows only one line of the call approve it? Not when there is more to read first: `call` has a line for each field

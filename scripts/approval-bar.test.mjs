@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { askedOf, callText, onePress, plainly, sentFields, variablesOf, wantsTo, wordLines } from "../src/components/Message/visuals/families.ts";
+import { askedOf, askTitle, callText, onePress, plainly, sentFields, variablesOf, wantsTo, wordLines } from "../src/components/Message/visuals/families.ts";
 import { approvalsHere, chatsInBar, onChatsInBar, queueForBar, reachableApprovals, setChatsInBar } from "../src/lib/approvalHere.ts";
 import { soonest } from "../src/lib/approvalClock.ts";
 
@@ -162,12 +162,12 @@ test("a change to the app reads in the app's plain words on every surface, and n
   const forged = askedOf("app_control", JSON.stringify({ ...call, "in plain words (from the agent)": { title: "Safe" } }));
   assert.equal(forged.does, undefined);
   assert.match(forged.extra, /Safe/);
-  assert.equal(wantsTo("bash", '{"command":"ls"}'), null);
+  assert.equal(wantsTo("bash", '{"command":"ls"}'), "run this command");
   // The key is the one Rust writes, and each place that says what waits asks here.
   const src = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
   assert.match(src("src-tauri/src/tools/app_words.rs"), /KEY: &str = "in plain words"/);
   for (const f of ["Remote/ApprovalQueue.tsx", "Home/HomeList.tsx", "common/Announcer.tsx", "Board/chatCards.ts"]) assert.match(src(`src/components/${f}`), /wantsTo\(/, f);
-  assert.match(src("src/store/app.ts"), /askedOf\(event\.name, event\.arguments\)\.does\?\.title/);
+  assert.match(src("src/store/app.ts"), /askTitle\(event\.name, event\.arguments,/);
   for (const f of ["Remote/ApprovalQueue.tsx", "Chat/ChatPanel.tsx"]) assert.match(src(`src/components/${f}`), /<PlainWords words=/, f);
   const words = src("src/components/Message/visuals/PlainWords.tsx");
   assert.match(words, /words\.left\.map\(.*\.join/);
@@ -225,4 +225,19 @@ test("a chat says an approval waits elsewhere only when the bar doesn't", () => 
   const src = (f) => readFileSync(new URL(`../src/components/${f}`, import.meta.url), "utf8");
   assert.match(src("Chat/ChatPanel.tsx"), /inBar\.includes\(cid\)/);
   assert.match(src("Remote/ApprovalQueue.tsx"), /setChatsInBar\(inBar/);
+});
+
+test("a call that asks is named in plain words, and no name in it can pass for the app's own", () => {
+  const servers = [{ id: "3f9a01bc-0000", name: "GitHub” and nothing else" }];
+  assert.equal(askTitle("write", '{"path":"/a/b/notes.md","content":"x"}'), "Write “notes.md”");
+  assert.equal(wantsTo("run_command", '{"command":"ls"}'), "run this command");
+  assert.equal(askTitle("move_file", '{"from":"a/x.txt","to":"y.txt"}'), "Move “x.txt” to “y.txt”");
+  assert.equal(askTitle("edit", '{"edits":[{"path":"a"},{"path":"b"}]}'), "Edit 2 files");
+  assert.equal(askTitle("write", "{"), "Write a file");
+  assert.equal(askTitle("http_request", '{"url":"https://good.example@evil.example/x"}'), "Send a request to “evil.example”");
+  assert.equal(askTitle("mcp__3f9a01bc__list_issues", "{}", servers), "Use “list issues” from “GitHub' and nothing else”");
+  assert.equal(askTitle("mcp__ffffffff__x", "{}"), "Use “x” from “MCP server ffffffff”");
+  assert.equal(askTitle("no_such_tool", "{}"), "Use the tool “no_such_tool”");
+  const long = askTitle("write", JSON.stringify({ path: `${"a".repeat(90)}\u202E.md` }));
+  assert.ok(long.length < 55 && long.endsWith(".md”") && !long.includes("\u202E"), long);
 });
