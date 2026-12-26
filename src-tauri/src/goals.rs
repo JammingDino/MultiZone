@@ -3027,7 +3027,7 @@ pub async fn delete(app: &AppHandle, id: &str, with_board: bool) -> AppResult<()
 }
 
 /// The user's answer on a card: a 1-10 rating, the "looks good" tick, a comment. It reaches the lead
-/// at the next check-in (answering again sends it again).
+/// at the next check-in (another answer is sent again).
 pub async fn answer_card(app: &AppHandle, card_id: &str, rating: Option<i64>, ticked: Option<bool>, comment: Option<String>, waiting: bool) -> AppResult<GoalCard> {
     let db = app.state::<AppState>().db.clone();
     if rating.is_some_and(|r| !(1..=10).contains(&r)) {
@@ -3043,19 +3043,7 @@ pub async fn answer_card(app: &AppHandle, card_id: &str, rating: Option<i64>, ti
         changed(app, &card.goal_id);
         return Ok(sqlx::query_as(&format!("SELECT {CARD_COLS} FROM goal_cards WHERE id = ?1")).bind(card_id).fetch_one(&db).await?);
     }
-    let comment = comment.map(|c| c.trim().to_string());
-    sqlx::query(
-        "UPDATE goal_cards SET rating = COALESCE(?2, rating), ticked = COALESCE(?3, ticked),
-                comment = CASE WHEN ?4 IS NULL THEN comment WHEN ?4 = '' THEN NULL ELSE ?4 END,
-                answered_at = ?5, fed_back_at = NULL WHERE id = ?1",
-    )
-    .bind(card_id)
-    .bind(rating)
-    .bind(ticked)
-    .bind(comment)
-    .bind(now_ts())
-    .execute(&db)
-    .await?;
+    save_answer(&db, card_id, rating, ticked, comment).await?;
     // The goal has nothing left to do but read this: it doesn't sit until the next check-in. A minute, for the other cards.
     let goal = get(&db, &card.goal_id).await?;
     if let Some(sid) = goal.schedule_id.as_ref().filter(|_| goal.status == "running" && goal.note.as_deref().is_some_and(|n| n.starts_with("Waiting for you"))) {
@@ -3064,6 +3052,25 @@ pub async fn answer_card(app: &AppHandle, card_id: &str, rating: Option<i64>, ti
     }
     changed(app, &card.goal_id);
     Ok(sqlx::query_as(&format!("SELECT {CARD_COLS} FROM goal_cards WHERE id = ?1")).bind(card_id).fetch_one(&db).await?)
+}
+
+/// The same answer again (Send pressed twice) is no new one: the lead isn't told what it has read.
+async fn save_answer(db: &SqlitePool, card_id: &str, rating: Option<i64>, ticked: Option<bool>, comment: Option<String>) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE goal_cards SET rating = COALESCE(?2, rating), ticked = COALESCE(?3, ticked),
+                comment = CASE WHEN ?4 IS NULL THEN comment ELSE NULLIF(?4, '') END,
+                answered_at = ?5, fed_back_at = NULL
+          WHERE id = ?1 AND (answered_at IS NULL OR rating IS NOT COALESCE(?2, rating) OR ticked IS NOT COALESCE(?3, ticked)
+                OR (?4 IS NOT NULL AND comment IS NOT NULLIF(?4, '')))",
+    )
+    .bind(card_id)
+    .bind(rating)
+    .bind(ticked)
+    .bind(comment.map(|c| c.trim().to_string()))
+    .bind(now_ts())
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// The user's edit of the plan: the same rules as the lead's `goal_plan`.
@@ -3298,6 +3305,24 @@ mod tests {
         fed_back(&db, &read).await.unwrap();
         let next = new_feedback(&db, "g").await.unwrap();
         assert_eq!(next.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["a"]);
+    }
+
+    /// Send pressed twice, the second after the lead has read the first.
+    #[tokio::test]
+    async fn the_same_answer_again_is_not_told_the_lead_twice() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, created_at, updated_at) VALUES ('g', 't', 'd', '/f', 'main', 'goal/g', 'running', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO goal_cards (id, goal_id, kind, title, question, created_at) VALUES ('q', 'g', 'question', 'Q', 'Which one?', 0)").execute(&db).await.unwrap();
+        let say = |c: &str| save_answer(&db, "q", None, None, Some(c.into()));
+        say("the blue one").await.unwrap();
+        let read = new_feedback(&db, "g").await.unwrap();
+        assert_eq!(read.len(), 1);
+        fed_back(&db, &read).await.unwrap();
+        say("the blue one ").await.unwrap();
+        assert!(new_feedback(&db, "g").await.unwrap().is_empty());
+        say("no, the red one").await.unwrap();
+        assert_eq!(new_feedback(&db, "g").await.unwrap()[0].comment.as_deref(), Some("no, the red one"));
     }
 
     #[tokio::test]
