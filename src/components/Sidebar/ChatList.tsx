@@ -184,12 +184,21 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
   const on = useRef<RowActions>({ onSelect, openMenu, startRename, commitRename, toggleBranches });
   useEffect(() => { on.current = { onSelect, openMenu, startRename, commitRename, toggleBranches }; });
 
+  const approves = (id: string) => (pendingApprovalByChat[id]?.length ?? 0) > 0 || runNews.some((n) => n.what === "waiting" && n.chatId === id);
+  const asks = (id: string) => (questionsByChat[id]?.length ?? 0) > 0;
+  const limited = (id: string) => !!limitResumeByChat[id];
+  // Mostly none, and then no row looks at what is folded under it.
+  const waiting = new Set([...Object.keys(pendingApprovalByChat), ...runNews.map((n) => n.chatId ?? ""), ...Object.keys(questionsByChat), ...Object.keys(limitResumeByChat)].filter((id) => approves(id) || asks(id) || limited(id)));
+
   const renderChat = (chat: Chat, depth: number): React.ReactNode => {
     const editing = chat.id === editingId;
     const isRegenerating = regenerating.has(chat.id);
-    const awaitingApproval = (pendingApprovalByChat[chat.id]?.length ?? 0) > 0 || runNews.some((n) => n.what === "waiting" && n.chatId === chat.id);
     const kids = childrenByParent[chat.id] ?? [];
     const branchesOpen = !collapsedBranches.has(chat.id);
+    const awaitingApproval = approves(chat.id), asked = asks(chat.id), goalWaits = goalsWaiting.includes(chat.id);
+    // What this row waits for itself comes first; then what one folded under it does.
+    const below = waiting.size > 0 && !branchesOpen && !awaitingApproval && !asked && !goalWaits && under(childrenByParent, chat.id, (id) => waiting.has(id));
+    const folded = (has: (id: string) => boolean) => below && under(childrenByParent, chat.id, has);
     // A nested child is a subchat when a zone owns it, otherwise a branch. No
     // icon for either (0.18.1): the split bar on its left says it hangs off the
     // chat above, in the driving zone's colour for a sub-agent.
@@ -206,12 +215,12 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
         chat={chat}
         editing={editing}
         regenerating={isRegenerating}
-        awaitingApproval={awaitingApproval}
+        awaitingApproval={awaitingApproval ? "Waiting for your approval" : folded(approves) ? "A chat folded under this one is waiting for your approval" : null}
         interrupted={interrupted && interrupted.reason !== "stopped" && !awaitingApproval ? (interrupted.reason === "outage" ? "outage" : "closed") : null}
         running={runningIds.has(chat.id)}
-        asked={(questionsByChat[chat.id]?.length ?? 0) > 0}
-        limitWaits={limitResumeByChat[chat.id] ? "Waiting for the plan limit" : !branchesOpen && under(childrenByParent, chat.id, limitResumeByChat) ? "A chat folded under this one is waiting for the plan limit" : null}
-        goalWaits={goalsWaiting.includes(chat.id)}
+        asked={asked ? "Waiting for your answer" : folded(asks) ? "A chat folded under this one is waiting for your answer" : null}
+        limitWaits={limitResumeByChat[chat.id] ? "Waiting for the plan limit" : folded(limited) ? "A chat folded under this one is waiting for the plan limit" : null}
+        goalWaits={goalWaits}
         when={shortTime(chat.updatedAt, now)}
         pinned={mark !== "project" && !!chat.pinnedAt}
         mark={depth > 0 ? "none" : mark === "project" && !project ? "board" : mark}
@@ -521,14 +530,12 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
   chat: Chat;
   editing: boolean;
   regenerating: boolean;
-  awaitingApproval: boolean;
+  /** What each of the three marks for something it waits for says; null for none. */
+  awaitingApproval: string | null;
   interrupted: "outage" | "closed" | null;
   /** It is answering now. */
   running: boolean;
-  /** It asked something and waits for the answer. */
-  asked: boolean;
-  /** It waits for a plan's usage limit to reset. */
-  /** What the hourglass says. */
+  asked: string | null;
   limitWaits: string | null;
   /** It leads a goal with something for the user to answer or look over. */
   goalWaits: boolean;
@@ -630,12 +637,12 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
           background sub-agents: without a marker here the request is
           invisible until it times out and auto-denies. */}
       {awaitingApproval && (
-        <span role="img" aria-label="Waiting for your approval" title="Waiting for your approval" className="shrink-0">
+        <span role="img" aria-label={awaitingApproval} title={awaitingApproval} className="shrink-0">
           <ShieldAlert size={13} className="animate-pulse text-amber-500" />
         </span>
       )}
       {asked && !awaitingApproval && (
-        <span role="img" aria-label="Waiting for your answer" title="Waiting for your answer" className="shrink-0">
+        <span role="img" aria-label={asked} title={asked} className="shrink-0">
           <CircleHelp size={13} className="text-amber-500" />
         </span>
       )}

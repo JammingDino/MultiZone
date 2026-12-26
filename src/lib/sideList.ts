@@ -27,9 +27,9 @@ export function chatTree(chats: Chat[], pinsApart = false): { roots: Chat[]; kid
   return { roots, kids };
 }
 
-/** Is any chat under this one, at any depth, one of `ids`? For a row whose branches and sub-agents are folded away. */
-export const under = (kids: Record<string, Chat[]>, id: string, ids: Record<string, unknown>): boolean =>
-  (kids[id] ?? []).some((k) => !!ids[k.id] || under(kids, k.id, ids));
+/** Does `has` say yes to any chat under this one, at any depth? For a row whose branches and sub-agents are folded away. */
+export const under = (kids: Record<string, Chat[]>, id: string, has: (id: string) => boolean): boolean =>
+  (kids[id] ?? []).some((k) => has(k.id) || under(kids, k.id, has));
 
 /** Chats and boards in one list, newest first. */
 export const mix = (chats: Chat[], boards: Board[]): SideRow[] => [...chats.map(chatRow), ...boards.map(boardRow)].sort((a, b) => b.at - a.at);

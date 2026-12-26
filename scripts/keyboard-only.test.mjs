@@ -32,7 +32,12 @@ test("an approval that takes the composer's place gets the focus on its card, no
 
 test("a sidebar row says its state by name, not only by an icon", () => {
   const s = src("components/Sidebar/ChatList.tsx");
-  for (const name of ["Waiting for your approval", "Locked", "Working", "Cut off when MultiZone closed"]) assert.match(s, new RegExp(`aria-label=.{0,60}${name}`), name);
+  // These three are the row's own wait, or that of one folded under it.
+  for (const [mark, name] of [["awaitingApproval", "Waiting for your approval"], ["asked", "Waiting for your answer"], ["limitWaits", "Waiting for the plan limit"]]) {
+    assert.ok(s.includes(`aria-label={${mark}} title={${mark}}`), mark);
+    assert.match(s, new RegExp(`${mark}=\\{.{0,60}"${name}" : .{0,40}"A chat folded under this one is waiting for `), name);
+  }
+  for (const name of ["Locked", "Working", "Cut off when MultiZone closed"]) assert.match(s, new RegExp(`aria-label=.{0,60}${name}`), name);
 });
 
 test("the waiting bar: named buttons, and answering one keeps the focus", () => {
