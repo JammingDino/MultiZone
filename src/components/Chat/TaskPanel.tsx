@@ -357,24 +357,24 @@ function StepRow({ step, onStrike }: { step: PlanStep; onStrike: () => void }) {
             </div>
           )}
         </div>
-        {hasDetail && (
-          <button
-            onClick={() => setOpen((v) => !v)}
-            title={open ? "Hide what was agreed for this step" : "What was agreed for this step"}
-            aria-expanded={open}
-            className="shrink-0 rounded p-0.5 text-[var(--color-text-muted)] transition hover:text-[var(--color-text)]"
-          >
-            {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-          </button>
-        )}
         {/* Striking a finished step marked its work as skipped, and putting it back had it done again. */}
         {step.status !== "done" && (
           <button
             onClick={onStrike}
             title={step.status === "skipped" ? "Put this step back" : "Strike this step"}
-            className="shrink-0 rounded p-0.5 text-[var(--color-text-muted)] opacity-0 transition hover:text-[var(--color-text)] group-hover:opacity-100"
+            className="mz-hit mz-reveal shrink-0 rounded p-0.5 text-[var(--color-text-muted)] opacity-0 transition coarse:px-2 coarse:opacity-100 hover:text-[var(--color-text)] group-hover:opacity-100"
           >
             {step.status === "skipped" ? <Undo2 size={11} /> : <Minus size={11} />}
+          </button>
+        )}
+        {hasDetail && (
+          <button
+            onClick={() => setOpen((v) => !v)}
+            title={open ? "Hide what was agreed for this step" : "What was agreed for this step"}
+            aria-expanded={open}
+            className="mz-hit shrink-0 rounded p-0.5 text-[var(--color-text-muted)] transition hover:text-[var(--color-text)] coarse:px-2"
+          >
+            {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
           </button>
         )}
       </div>

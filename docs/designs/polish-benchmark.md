@@ -932,3 +932,25 @@ Board far out 4.75 to 5.92, close up 5.50 to 5.83, fitted 6.75 to 7.42, waiting 
 A 60-card board, pan and zoom (grid-trial.mjs, laptop, three runs each, in turn): p95 and p99 the same within the runs' spread.
 
 **Limits.** Stills, Chromium, a mock model. No real phone or iOS keyboard, no 4K. Retry waits (provider down, plan limit) live in the engine's memory, so the pictures show the disk and question waits; the others are covered by tests of the shared helper.
+
+## Round 45: screens seldom or never marked (27 Dec)
+
+T387. 39 screens, most never marked: the plan in its tab, People and topics, goals failed and finished, the replay, import settings, the lock dialogs, the quick window, three approvals waiting, a failed automation, a write-up, study sheets, and Settings for MCP, limits, usage and data. Same made-up data on one instance, the page at the round's start (51533375) and after, 1600×1067 at 1.5×, 390×844 with touch, dark and light; three screens at 4K. One fresh Sonnet marker, one mark a pair, pictures and rubric only, six criteria. 50 pairs of changed screens and 9 of unchanged ones, as a check on the marker.
+
+| Marking | Pairs | Before | After | Newer / older / same |
+|---|---|---|---|---|
+| All | 59 | 6.30 | 6.82 | 46 / 0 / 13 |
+| Phone | 26 | 6.13 | 6.71 | 20 / 0 / 6 |
+| Laptop | 30 | 6.47 | 6.93 | 23 / 0 / 7 |
+| 4K | 3 | 6.17 | 6.61 | 3 / 0 / 0 |
+
+All 9 unchanged pairs were called the same. Replay 5.08 to 6.25, MCP 5.53 to 6.13, the waiting plan 5.87 to 6.70, a person's page 6.00 to 7.04, import 6.29 to 7.17, an automation's history 6.17 to 7.00. Nothing taken back. MCP on a phone and the usage limits changed too little to be told apart; one limits sentence was shortened after the marking.
+
+**Weakest still:** MCP (a server's error is still its raw output, and buttons wrap on a phone), the replay (faint small rows, an empty right half), an automation's form (long and flat).
+
+**Needs a decision, not built**
+- The sidebar says "8:34" where the rest of the app says "08:34". Use "08:34" there too?
+- The goals list is in order of the latest change. Put goals with a question for you first?
+- A waiting plan's card fills its tab to the foot, so on a tall window there is a large gap above Approve. End the card after the last step? Approve would then move with the plan's length.
+
+**Limits.** Stills, Chromium, a mock model, made-up data. One marker, one mark a pair, so half a point on one screen means little. No real phone, no real window, no motion.

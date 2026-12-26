@@ -240,7 +240,7 @@ export function AutomationsTab() {
       {draft && kind && (
         <EditBox key={draft.id}>
           {/* Not a Field: its label would press the first of these buttons for a click anywhere near them. */}
-          <div className="mb-2">
+          <div className="mb-3">
             <div className="mb-1 text-xs font-medium">When</div>
             {/* What sets it off is picked once: a saved one only says it. The form opens with the focus here either way. */}
             {draft.id ? (
@@ -285,12 +285,12 @@ export function AutomationsTab() {
             <p className="mb-2 text-xs text-[var(--color-text-muted)]">{item.goalId ? "Its goal says what happens: the lead reads the board and your answers, then goes on." : "It sends last week's numbers of your goals as a notification."} Here you set only when.</p>
           ) : (
             <>
-              {(!!draft.prompt || !draft.steps?.length) && <Field label={<span className="font-medium text-[var(--color-text)]">What it should do</span>}>
+              {(!!draft.prompt || !draft.steps?.length) && <div className="mt-4"><Field label={<span className="font-medium text-[var(--color-text)]">What it should do</span>}>
                 {/* A new one starts with an example: picked whole on the way in, so typing takes its place. */}
                 <textarea className={AREA} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })}
                   onFocus={(e) => { if (!draft.id && draft.prompt === kind.example) e.currentTarget.select(); }}
                   onMouseDown={(e) => { if (!draft.id && draft.prompt === kind.example && document.activeElement !== e.currentTarget) { e.preventDefault(); e.currentTarget.focus(); } }} />
-              </Field>}
+              </Field></div>}
               {kind.fields && <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Fields: {`${kind.fields} `}{"{{time}}"} {"{{event}}"}. The run also sees the whole event.</p>}
 
               <div className="grid grid-cols-2 gap-x-2 narrow:grid-cols-1">
@@ -464,7 +464,11 @@ export function AutomationsTab() {
                   {history?.id === t.id && (
                     <ul className="mt-2 flex flex-col gap-1 border-t border-[var(--color-border)] pt-2">
                       {history.runs.length === 0 && <li className="text-xs text-[var(--color-text-muted)]">It hasn't run yet.</li>}
-                      {history.runs.map((r) => (
+                      {history.runs.map((r) => {
+                        // One plain step says only what the run's own line says: its chat's link goes there instead.
+                        const st = r.steps[0], one = r.steps.length === 1 && !st.carried && !st.condition && (st.attempts?.length ?? 0) < 2 && st.status === r.status;
+                        const chat = one ? st.chatId : r.status === "running" ? r.chatId : null;
+                        return (
                         <li key={r.id} className="flex flex-col gap-0.5 text-xs">
                           <div className="flex items-start gap-2">
                             <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{STATUS(r.status)}</span>
@@ -484,9 +488,9 @@ export function AutomationsTab() {
                                 {r.status === "failed" ? "Try again" : "Run it"}
                               </button>
                             )}
-                            {r.status === "running" && r.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(r.chatId)}>Open chat</button>}
+                            {chat && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(chat)}>Open chat</button>}
                           </div>
-                          <ul className="ml-[4.5rem] flex flex-col gap-0.5">
+                          {!one && <ul className="ml-[4.5rem] flex flex-col gap-0.5">
                             {r.steps.map((st, i) => st.status !== "later" && st.status !== "none" && ( // not come to, or not there
                               <li key={i} className="flex items-start gap-2" data-step-status={st.status}>
                                 <span className="shrink-0 text-[var(--color-text-muted)]">{triggers.find((x) => x.id === r.triggerId)?.steps.find((x) => x.id && x.id === st.id)?.name || `Step ${i + 1}`}</span>
@@ -501,9 +505,10 @@ export function AutomationsTab() {
                                 {st.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(st.chatId ?? null)}>Open chat</button>}
                               </li>
                             ))}
-                          </ul>
+                          </ul>}
                         </li>
-                      ))}
+                        );
+                      })}
                     </ul>
                   )}
                 </li>

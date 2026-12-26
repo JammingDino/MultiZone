@@ -128,13 +128,13 @@ export function QuickApp() {
     >
       <div
         data-tauri-drag-region
-        className="flex shrink-0 items-center gap-2 border-b border-[var(--color-border)] px-3 py-1.5 text-xs"
+        className="flex shrink-0 items-center gap-2 whitespace-nowrap border-b border-[var(--color-border)] px-3 py-1.5 text-xs"
       >
         <Zap size={13} className="text-amber-500" data-tauri-drag-region />
         <span className="font-medium" data-tauri-drag-region>
           Quick
         </span>
-        <span className="text-[var(--color-text-muted)]" data-tauri-drag-region>
+        <span className="text-[var(--color-text-muted)] narrow:hidden" data-tauri-drag-region>
           Esc to hide
         </span>
         <div className="ml-auto flex items-center gap-1">

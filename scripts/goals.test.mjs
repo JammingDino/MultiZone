@@ -1,7 +1,7 @@
 // Goals (docs/GOALS.md): the review page's day groups and the goal tab's ids.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory, cancelDetail, deleteDetail, plainFailure, goalStatus, readyWord, stuckLine, goalTone, ownModel, startNeeds } from "../src/lib/goals.ts";
+import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory, cancelDetail, deleteDetail, plainFailure, goalStatus, readyWord, stuckLine, goalTone, ownModel, startNeeds, weekLines } from "../src/lib/goals.ts";
 import { GOALS_TAB, goalOf, goalTab, isFileTab, isTabId } from "../src/lib/tabLayout.ts";
 import { kindOf } from "../src/lib/trellisLayout.ts";
 
@@ -138,4 +138,11 @@ test("an item says its model only where it isn't the goal's worker default", () 
   assert.equal(ownModel({ workerModel: null }, { model: null }), null);
   // the worker zone's model, run by default, is no news either
   assert.equal(ownModel({ workerModel: null }, { model: null, modelUsed: "zone" }, "zone"), null);
+});
+
+test("a week leaves out the counts that are nothing", () => {
+  const week = { finished: 0, failed: 0, open: 0, goalsDone: 0, spentUsd: 0, activeMs: 0, estimate: { scored: 0 }, fixRounds: 0, hitTryLimit: 0, cardsWaiting: 0 };
+  assert.deepEqual(weekLines({ ...week, goalsDone: 1 }), ["1 goal done"]);
+  assert.deepEqual(weekLines({ ...week, finished: 2, open: 3 }), ["2 finished, 3 still open"]);
+  assert.deepEqual(weekLines(week), ["Nothing finished yet"]); // always a first line: the board's widget drops it
 });

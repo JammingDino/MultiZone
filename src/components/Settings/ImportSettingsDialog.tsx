@@ -96,7 +96,7 @@ export function ImportSettingsDialog() {
       if (r.failures.length) console.warn("settings import failures", r.failures);
     } catch (e) {
       console.error(e);
-      setPlanError(`Import failed. ${errorText(e)}`);
+      setPlanError(`Couldn't import it. ${errorText(e)}`);
     } finally {
       setBusy(false);
     }
@@ -142,18 +142,18 @@ export function ImportSettingsDialog() {
                 tone="update"
                 label="To update"
                 text={describeCounts(summary.updated)}
-                hint="you already have these; the file's version replaces yours"
+                hint="You already have these; the file's version replaces yours."
               />
               <PlanLine
                 icon={<SkipForward size={13} />}
                 tone="skip"
                 label="Left as they are"
                 text={describeCounts(summary.skipped)}
-                hint="you already have something with this name"
+                hint="You already have them."
               />
             </div>
 
-            {summary.totalSkipped > 0 && <ConflictList plan={plan} />}
+            <ConflictList plan={plan} />
 
             {plan.unresolvedProviderZones.length > 0 && (
               <div className="mt-3 flex gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs">
@@ -190,7 +190,7 @@ export function ImportSettingsDialog() {
                 : plan.includeTheme
                 ? "The theme is applied too. "
                 : ""}
-              Your chats, projects and paths are untouched.
+              Your chats, projects and folders stay as they are.
               {plan.keptLocal.length > 0 && ` Kept from your computer: ${keptWords(plan.keptLocal)}.`}
               {!pending.bundle.includesSecrets &&
                 " No API keys in this export; add them after."}
@@ -270,14 +270,14 @@ function PlanLine({
         <span className="font-medium">{label}: </span>
         <span>{text}</span>
         {hint && !empty && (
-          <span className="text-[var(--color-text-muted)]"> — {hint}</span>
+          <span className="text-[var(--color-text-muted)]">. {hint}</span>
         )}
       </div>
     </div>
   );
 }
 
-/** Name every skipped row, so "kept as-is" isn't a number the user has to trust. */
+/** Name every skipped row, so "left as they are" isn't a number the user has to trust. */
 function ConflictList({ plan }: { plan: ImportPlan }) {
   const rows: { kind: string; name: string }[] = [];
   const collect = (kind: string, list: PlanRow<{ name: string }>[]) => {
@@ -287,12 +287,12 @@ function ConflictList({ plan }: { plan: ImportPlan }) {
   collect("Zone", plan.zones);
   collect("Skill", plan.skills);
   collect("MCP server", plan.mcpServers);
-  const skippedMemories = plan.memories.filter((m) => m.disposition === "skip").length;
+  if (!rows.length) return null; // memories have no name to list: the count above says it all
 
   return (
     <div className="mt-3 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
       <div className="mb-1.5 text-2xs font-medium text-[var(--color-text-muted)]">
-        Kept as-is
+        Left as they are
       </div>
       <div className="flex flex-col gap-1">
         {rows.slice(0, 8).map((r, i) => (
@@ -304,11 +304,6 @@ function ConflictList({ plan }: { plan: ImportPlan }) {
         {rows.length > 8 && (
           <div className="text-xs text-[var(--color-text-muted)]">
             and {rows.length - 8} more
-          </div>
-        )}
-        {skippedMemories > 0 && (
-          <div className="text-xs text-[var(--color-text-muted)]">
-            {skippedMemories} memor{skippedMemories === 1 ? "y" : "ies"} you already have, the same or newer
           </div>
         )}
       </div>
@@ -326,7 +321,7 @@ function ImportOutcome({ result }: { result: ImportResult }) {
       </div>
       {result.skipped > 0 && (
         <div className="text-xs text-[var(--color-text-muted)]">
-          {result.skipped} item{result.skipped === 1 ? "" : "s"} left as-is because you already had
+          {result.skipped} item{result.skipped === 1 ? "" : "s"} left as {result.skipped === 1 ? "it was" : "they were"} because you already had
           something with the same name.
         </div>
       )}

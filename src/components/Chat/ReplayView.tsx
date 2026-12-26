@@ -35,6 +35,7 @@ import {
   REMOVED_KIND,
   matches,
   place,
+  plainLabel,
   runStats,
   toolLine,
   turnSummaries,
@@ -166,7 +167,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
     ? [
         { id: "summary", label: "Summary" },
         ...(e.tool || (e.detail && e.detailLabel === "Arguments") ? [{ id: "args" as Tab, label: "Arguments" }] : []),
-        ...(e.body || (e.detail && e.detailLabel !== "Arguments") ? [{ id: "output" as Tab, label: e.tool ? "Output" : "Payload" }] : []),
+        ...(e.body || (e.detail && e.detailLabel !== "Arguments") ? [{ id: "output" as Tab, label: e.tool ? "Output" : "Details" }] : []),
         { id: "timing", label: "Timing" },
       ]
     : [];
@@ -175,7 +176,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
   return (
     <Modal onClose={onClose} header={<ModalTitle>Replay this chat</ModalTitle>}>
       <div
-        className="flex min-h-0 flex-1 flex-col"
+        className="flex min-h-0 flex-1 flex-col outline-none"
         onKeyDown={(ev) => {
           if ((ev.target as HTMLElement).tagName === "INPUT") return;
           if (ev.key === "ArrowDown" || ev.key === "ArrowRight") setIndex((i) => Math.min(i + 1, shown.length - 1));
@@ -186,7 +187,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
         {/* The run in numbers, as DeepSeek's trajectory header has it. */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-[var(--color-border)] px-4 py-2 text-xs" data-replay-stats>
           <Stat label="Took" value={elapsed(stats.durationMs)} />
-          <Stat label="Turns" value={stats.turns} />
+          <Stat label="Answers" value={stats.turns} />
           <Stat label="Tool calls" value={stats.calls} />
           <Stat label="Problems" value={stats.problems} danger={stats.problems > 0} />
           <Stat label="Files" value={stats.files} />
@@ -228,7 +229,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
           <button
             onClick={() => setPlaying((p) => !p)}
             disabled={shown.length === 0}
-            className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-40"
+            className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-40 coarse:min-h-11 coarse:px-3"
           >
             {playing ? <Pause size={11} /> : <Play size={11} />}
             {playing ? "Pause" : "Play"}
@@ -250,7 +251,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
           <span className="text-[var(--color-text-muted)]">
             {shown.length === 0 ? "nothing to show" : `${at + 1} of ${shown.length}`}
           </span>
-          <div className="ml-auto flex flex-wrap items-center gap-1">
+          <div className="ml-auto flex flex-wrap items-center gap-1 narrow:basis-full narrow:flex-nowrap narrow:overflow-x-auto">
             {present.map((c) => (
               <button
                 key={c}
@@ -262,7 +263,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                     return next;
                   });
                 }}
-                className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-2xs ${cats.has(c) ? CHROME_ACTIVE : CHROME_OUTLINED}`}
+                className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-2xs ${cats.has(c) ? CHROME_ACTIVE : CHROME_OUTLINED}`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${CATEGORY_COLOR[c]}`} />
                 {CATEGORY_LABEL[c]}
@@ -296,7 +297,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                         data-replay-turn={p.turn}
                       >
                         <ChevronDown size={11} className={folded.has(p.turn) ? "-rotate-90" : ""} />
-                        {p.turn === 0 ? "Before the first message" : `Turn ${p.turn}`}
+                        {p.turn === 0 ? "Before the first message" : `Answer ${p.turn}`}
                         {t && (
                           <span className="font-normal normal-case tracking-normal">
                             · {elapsed(t.endAt - t.startAt)}
@@ -344,7 +345,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                     <span className="min-w-0 break-words font-medium">{e.label}</span>
                   </div>
                   <div className="mb-2 text-2xs text-[var(--color-text-muted)]">
-                    {current.turn > 0 ? `Turn ${current.turn}` : "Before the first message"}
+                    {current.turn > 0 ? `Answer ${current.turn}` : "Before the first message"}
                     {current.step !== null ? ` · step ${current.step}` : ""} · {kindLabel(e.kind)}
                     {e.meta ? ` · ${e.meta}` : ""}
                   </div>
@@ -399,7 +400,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                       )}
                       <dt className="text-[var(--color-text-muted)]">Where</dt>
                       <dd>
-                        {current.turn > 0 ? `Turn ${current.turn}` : "Before the first message"}
+                        {current.turn > 0 ? `Answer ${current.turn}` : "Before the first message"}
                         {current.step !== null ? `, step ${current.step}` : ""}
                         {e.turnId ? ` (${e.turnId.slice(0, 8)})` : ""}
                       </dd>
@@ -467,7 +468,7 @@ function mergeTimeline(events: SessionEvent[], messages: Message[], who: string)
     id: e.id,
     at: e.createdAt,
     kind: e.kind,
-    label: e.label,
+    label: plainLabel(e.label),
     detail: e.detail,
     turnId: e.turnId,
   }));
@@ -499,7 +500,7 @@ function transcriptEntries(messages: Message[], who: string): ReplayEntry[] {
           id: id(),
           at: item.timestamp,
           kind: you ? "user_message" : "assistant_text",
-          label: `${you ? `${who}: ` : ""}${oneLine(item.text)}`,
+          label: `${you ? `${who}: ` : ""}${plainLabel(oneLine(item.text))}`,
           body: item.text,
         });
       } else if (item.kind === "thinking") {

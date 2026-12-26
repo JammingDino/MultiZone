@@ -447,7 +447,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "resets",
       "continue",
       "Continue after reset",
-      "A stopped turn resumes at the reset, up to three tries.",
+      "A stopped answer goes on at the reset, up to three tries.",
       "Hold runs near the limit",
       "Due runs wait while weekly use is at or above the level below.",
       "% of the weekly limit"
@@ -472,7 +472,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Changed files",
     "description": "What each answer changed in the chat's folders, including files made by commands.",
     "keywords": [
-      "A dropdown at the end of the turn",
+      "A dropdown at the end of the answer",
       "Under the tool that changed them"
     ]
   },
@@ -1645,10 +1645,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "mcp",
     "tabLabel": "MCP",
-    "heading": "MCP server catalog",
+    "heading": "MCP server catalogue",
     "description": "Installing connects it. If it needs a key, add one under Edit.",
     "keywords": [
       "connector catalog",
+      "mcp server catalog",
       "import entries from a url",
       "← Back",
       "Loading…",
@@ -1669,11 +1670,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "local commands or remote endpoints",
       "Hosted servers (web addresses) run on this phone. Ones that start a program need a computer.",
       "Tools from other programs and services. Tick them for each zone that may use them.",
-      "Browse catalog",
+      "Browse the catalogue",
       "Add manually",
       "From Claude Code",
       "No MCP servers yet",
-      "Browse the catalog, add one by hand, or bring yours from Claude Code."
+      "Browse the catalogue, add one by hand, or bring yours from Claude Code."
     ]
   },
   {
@@ -2127,11 +2128,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "tray",
       "The app password opens every chat locked since you set it, even one with its own password. A locked chat is encrypted on disk. Agents can lock a chat, never unlock one or set a password.",
       "Lock again after",
-      "Idle means no input on that screen, or the window is in the tray.",
+      "Counted while nobody types or clicks on that screen, or the window is in the tray.",
       "minutes",
-      "An app password is set.",
-      "No app password yet.",
-      "Set only in the app window on your computer, never over the network.",
+      "An app password is set. Change it",
+      "No app password yet. Set one",
+      "in the app window on your computer, never over the network.",
       "Current app password",
       "New app password",
       "App password",

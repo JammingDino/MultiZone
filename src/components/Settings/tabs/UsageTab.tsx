@@ -392,7 +392,7 @@ function PeriodRows({ label, rise, total, models, cell, onPlan }: { onPlan: bool
                 <span className="hidden h-1.5 w-12 sm:inline-block overflow-hidden rounded-full bg-[var(--color-border)]">
                   <span className="block h-full rounded-full bg-[var(--color-accent)]" style={{ width: `${share}%` }} />
                 </span>
-                <span className="w-8">{Math.round(share)}%</span>
+                <span className="w-9 whitespace-nowrap">{Math.round(share)}%</span>
               </span>
             </td>
             <td className={cell}>{costText(m)}</td>
@@ -467,7 +467,7 @@ function HowItWorks() {
     <details className="rounded border border-[var(--color-border)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
       <summary className="cursor-pointer text-[var(--color-text)] coarse:py-2">What these numbers mean</summary>
       <ul className="mt-2 flex flex-col gap-1.5">
-        <li><b className="font-medium text-[var(--color-text)]">Plan use</b> is what Claude Code and Codex report each turn; the app never probes your plan.</li>
+        <li><b className="font-medium text-[var(--color-text)]">Plan use</b> is what Claude Code and Codex report with each answer; the app never probes your plan.</li>
         <li><b className="font-medium text-[var(--color-text)]">Tokens and cost</b> count the requests the app makes.</li>
         <li><b className="font-medium text-[var(--color-text)]">Daily average</b> is how much of the weekly limit a day uses. Recent days count most.</li>
         <li><b className="font-medium text-[var(--color-text)]">Projected week</b> assumes every day to the reset is average.</li>
