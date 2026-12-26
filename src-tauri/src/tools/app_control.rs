@@ -195,7 +195,7 @@ pub(super) fn refusal(method: &str, path: &str) -> Option<&'static str> {
             "running a turn from inside a turn is what the `subchat` tool is for — \
              it runs under the user's supervision and streams where they can see it",
         ),
-        "resume" | "now" if p.starts_with("/api/chats/") => Some("carrying on a stopped answer is the user's to say: tell them it stopped, and they press Continue in that chat"),
+        "resume" | "now" if p.starts_with("/api/chats/") && method.eq_ignore_ascii_case("POST") => Some("carrying on a stopped answer is the user's to say: tell them it stopped, and they press Continue in that chat"),
         "review" if p == "/api/usage/review" => Some("a usage review is a turn of its own, which is the user's to start (Usage, Review); GET /api/usage/review gives you its facts to answer from"),
         "automation" if p.starts_with("/api/reminders/") => {
             Some("running an automation spends and may send or write, which is the user's to say: tell them it is ready, and they run it from the to-do")
@@ -491,6 +491,15 @@ mod tests {
 
     /// The two refusals are the tool's whole safety story beyond the approval
     /// prompt, so they hold whatever the path is dressed up as.
+    /// A wait for a plan's limit (a chat's or a helper's) can be seen and cancelled; going on now spends, so it is the user's.
+    #[test]
+    fn a_limit_wait_can_be_seen_and_cancelled_but_not_run() {
+        for m in ["GET", "DELETE"] {
+            assert!(refusal(m, "/api/chats/abc/resume").is_none(), "{m}");
+        }
+        assert!(refusal("POST", "/api/chats/abc/resume").is_some() && refusal("POST", "/api/chats/abc/resume/now?x=1").is_some());
+    }
+
     #[test]
     fn turn_running_and_self_approval_are_refused() {
         assert!(refusal("POST", "/api/chats/abc/messages").is_some());

@@ -248,9 +248,11 @@ pub fn pace(spent: f64, cap: Option<f64>, start: i64, deadline: Option<i64>, now
 }
 
 /// "Waiting: ...", with when the line reaches what is spent.
+const PACING: &str = "Waiting: it is spending the";
+
 fn pace_note(spent: f64, goal: &Goal) -> String {
     let (cap, at) = (goal.cap_usd.unwrap_or_default(), line_reaches(spent, goal));
-    format!("Waiting: it is spending the ${cap:.2} evenly up to the deadline, and is ahead (${spent:.2} so far). The next item starts by itself at {}.", goal_wait::clock(at))
+    format!("{PACING} ${cap:.2} evenly up to the deadline, and is ahead (${spent:.2} so far). The next item starts by itself at {}.", goal_wait::clock(at))
 }
 
 /// When a goal that spends evenly up to its deadline may have spent this much.
@@ -565,7 +567,9 @@ pub async fn view(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
     v["items"] = its;
     v["estimate"] = total;
     v["leadSpentUsd"] = json!(chat_spend(db, goal.lead_chat_id.as_deref().unwrap_or("")).await);
-    v["cards"] = serde_json::to_value(cards(db, &goal.id).await?)?;
+    let cards = cards(db, &goal.id).await?;
+    v["waiting"] = waiting_of(goal, cards.iter().filter(|c| c.kind == "question" && c.answered_at.is_none()).count() as i64, spent);
+    v["cards"] = serde_json::to_value(cards)?;
     Ok(v)
 }
 
@@ -659,6 +663,27 @@ async fn retry_in(db: &SqlitePool, goal_id: &str, item_id: &str, cap_usd: Option
     Ok(())
 }
 
+/// Why a goal isn't getting on, for a script (`waiting`; the note says it in words). `retry`: something outside, tried again at
+/// `until`. `pace`: spending evenly up to its deadline. `disk`: too little room. `you`: an open question. None while it works,
+/// and where `status` or `locked` already says why.
+fn standstill(status: &str, note: Option<&str>, questions: i64, wait: Option<goal_wait::Wait>, pace_until: Option<i64>) -> Value {
+    let live = matches!(status, "planning" | "running");
+    let note = note.unwrap_or("");
+    let (kind, why, since, until) = match wait {
+        Some(w) if live => ("retry", w.why, Some(w.since), Some(w.until)),
+        _ if live && pace_until.is_some() && note.starts_with(PACING) => ("pace", note.into(), None, pace_until),
+        _ if live && note.starts_with("Waiting: the disk") => ("disk", note.into(), None, None),
+        _ if questions > 0 && (status == "paused" || live && note.starts_with("Waiting for")) => ("you", note.into(), None, None),
+        _ => return Value::Null,
+    };
+    json!({ "kind": kind, "why": why, "since": since, "until": until })
+}
+
+fn waiting_of(goal: &Goal, questions: i64, spent: f64) -> Value {
+    let pace_until = goal.deadline_at.map(|_| line_reaches(spent, goal));
+    standstill(&goal.status, goal.note.as_deref(), questions, goal_wait::current(&goal.id), pace_until)
+}
+
 /// The list row: the goal plus counts, without every card.
 pub async fn summary(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
     let (spent, _) = spend(db, goal).await;
@@ -668,6 +693,7 @@ pub async fn summary(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
         .fetch_one(db)
         .await?;
     let questions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_cards WHERE goal_id = ?1 AND answered_at IS NULL AND kind = 'question'").bind(&goal.id).fetch_one(db).await?;
+    let goal_as_is = goal.clone();
     let mut goal = goal.clone();
     let shut = results::goal_shut(db, &goal).await;
     if shut {
@@ -679,6 +705,7 @@ pub async fn summary(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
     }
     v["spentUsd"] = json!(spent);
     v["openQuestions"] = json!(questions);
+    v["waiting"] = if shut { Value::Null } else { waiting_of(&goal_as_is, questions, spent) };
     v["itemsTotal"] = json!(all.iter().filter(|i| i.status != "skipped").count());
     v["itemsMerged"] = json!(all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "done")).count());
     v["openCards"] = json!(open_cards);
@@ -3224,6 +3251,26 @@ async fn unlock(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
+    /// A script reads why a goal stands still from fields, not from the note's prose.
+    #[test]
+    fn a_standing_goal_says_why_in_fields() {
+        goal_wait::hold("standstill", "the plan's usage limit is reached", Some(now_ts() + 3_600_000));
+        let w = goal_wait::current("standstill");
+        let v = standstill("running", Some("Waiting: …"), 0, w.clone(), None);
+        assert_eq!((v["kind"].as_str(), v["why"].as_str()), (Some("retry"), Some("the plan's usage limit is reached")));
+        assert!(v["until"].as_i64().unwrap() > now_ts());
+        assert!(standstill("paused", None, 0, w, None).is_null(), "paused is said by the status");
+        let v = standstill("running", Some("Waiting: it is spending the $5.00 evenly …"), 0, None, Some(42));
+        assert_eq!((v["kind"].as_str(), v["until"].as_i64()), (Some("pace"), Some(42)));
+        assert_eq!(standstill("running", Some("Waiting: the disk …"), 0, None, None)["kind"], "disk");
+        assert_eq!(standstill("running", Some("Waiting for your answer: which?"), 1, None, None)["kind"], "you");
+        assert_eq!(standstill("paused", Some("Paused: the model can't be used."), 1, None, None)["kind"], "you");
+        for (status, note) in [("running", None), ("done", Some("Waiting: the disk")), ("capped", Some("Stopped."))] {
+            assert!(standstill(status, note, 0, None, Some(1)).is_null(), "{status}");
+        }
+        goal_wait::over("standstill");
+    }
+
     #[tokio::test]
     async fn a_goals_results_leave_what_is_drawn_on_its_board_meanwhile() {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
