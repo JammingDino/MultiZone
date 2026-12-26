@@ -49,7 +49,7 @@ test("the press that opened a menu can't also choose from it", () => {
 
 test("both the menu and the ground behind it ask, so a double tap leaves the menu open", () => {
   assert.equal(src.match(/onClickCapture=\{dropIfOpening\}/g)?.length, 2);
-  assert.match(src, /openedByIt\(e, opening\.current\.from, opening\.current\.at, performance\.now\(\)\)\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); \}/);
+  assert.match(src, /openedByIt\(\{ clientX: press\.x, clientY: press\.y, detail: e\.detail \}, opening\.current\.from, opening\.current\.at, performance\.now\(\)\)\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); \}/);
 });
 
 test("a menu opened by key starts on its first line, not on an on/off line that is on", () => {

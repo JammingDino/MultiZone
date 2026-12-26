@@ -148,7 +148,8 @@ export function useDropOpeningPress(shows: unknown) {
   const opening = useRef({ from: press, at: 0 });
   useLayoutEffect(() => { opening.current = { from: press, at: performance.now() }; }, [shows]);
   return (e: MouseEvent) => {
-    if (openedByIt(e, opening.current.from, opening.current.at, performance.now())) { e.preventDefault(); e.stopPropagation(); }
+    // Where the finger went down, not the click's own place: Chromium moves that up to 10 px or so, towards what it hit.
+    if (openedByIt({ clientX: press.x, clientY: press.y, detail: e.detail }, opening.current.from, opening.current.at, performance.now())) { e.preventDefault(); e.stopPropagation(); }
   };
 }
 
