@@ -11,6 +11,7 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { PersonAvatar } from "@/components/Message/PersonAvatar";
 import { Modal, ModalTitle } from "@/components/common/Modal";
+import { More } from "@/components/common/ClampText";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText, plainError } from "@/lib/errors";
@@ -452,10 +453,10 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               </button>
             </label>
             <div className={`text-xs ${share.capped ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"}`} data-share-spent>
-              Guests have used ${(share.spentUsd ?? 0).toFixed(2)} of ${(share.capUsd ?? 0).toFixed(2)} today{share.capped ? ": limit reached" : ""}. This counts guests you removed.
+              Guests have used ${(share.spentUsd ?? 0).toFixed(2)} of ${(share.capUsd ?? 0).toFixed(2)} today{share.capped ? ": limit reached" : ""}.
             </div>
             <div className="text-xs text-[var(--color-text-muted)]" data-share-limits>{CAN_ASK}</div>
-            <div className="text-xs text-[var(--color-text-muted)]">What the agent may do here: {[...new Set((share.guestTools ?? []).map((t) => toolLabel(t).toLowerCase()))].join(", ") || "only answer"}.</div>
+            <More className="-mt-2">What the agent may do here: {[...new Set((share.guestTools ?? []).map((t) => toolLabel(t).toLowerCase()))].join(", ") || "only answer"}. The daily limit counts guests you removed too.</More>
           </>
         )}
         {error && <div className="text-xs text-[var(--color-danger-ink)]">{error}</div>}

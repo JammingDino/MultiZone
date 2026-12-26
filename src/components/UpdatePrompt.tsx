@@ -185,6 +185,7 @@ export function UpdatePrompt() {
               Skip this version
             </button>
             <button
+              autoFocus // it opens by itself: a key pressed just then must not skip the version
               onClick={() => setDismissed(true)}
               className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[0.78125rem] coarse:min-h-11 font-medium transition hover:bg-[var(--color-panel-hover)]"
             >
@@ -201,7 +202,7 @@ export function UpdatePrompt() {
 
         {downloading && (
           <span className="text-[0.78125rem] text-[var(--color-text-muted)] narrow:text-center">
-            {installsOnRestart() ? "You choose when to restart." : "Installing — this window closes on restart."}
+            You choose when to restart.
           </span>
         )}
 
