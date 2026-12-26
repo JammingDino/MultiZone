@@ -126,8 +126,8 @@ mod starter_dedupe;
 mod tts_api;
 #[cfg(desktop)]
 mod startup_failure;
-#[cfg(desktop)]
 mod undelete;
+#[cfg(desktop)]
 mod updater_access;
 mod updater_token;
 #[cfg(desktop)]
@@ -478,10 +478,10 @@ pub fn run() {
                     // Reminders from notebook to-dos (and the API), and audio left by deleted boards.
                     reminders::start(handle.clone());
                     notebook::sweep(&handle);
-                    // Encrypts locked chats nobody has open (0.21), first of all
-                    // any a crash left decrypted.
                     // Deleted, and the app was closed by force before the time for Undo was over.
                     tauri::async_runtime::spawn({ let h = handle.clone(); async move { undelete::finish(&h, None).await } });
+                    // Encrypts locked chats nobody has open (0.21), first of all
+                    // any a crash left decrypted.
                     chat_lock::start_sealer(handle.clone());
                     // A SIGTERM (logout, `kill`, a service manager) ends the process
                     // without Tauri's Exit event, leaving terminals running; quit the
