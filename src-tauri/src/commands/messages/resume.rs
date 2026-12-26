@@ -682,7 +682,7 @@ pub async fn resumable(db: &SqlitePool, chat_id: &str) -> AppResult<(Interrupted
 }
 
 /// The turn to go on with, now this caller's alone for as long as it keeps the [`super::Held`].
-async fn claim(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> AppResult<(Interrupted, Vec<LaneStop>, super::Held)> {
+async fn claim(ctx: &EngineCtx, chat_id: &str, ov: &mut TurnOverride) -> AppResult<(Interrupted, Vec<LaneStop>, super::Held)> {
     // Checked and claimed under one lock: two resumes must not both run.
     let mut streams = ctx.active_streams.write().await;
     if streams.contains_key(chat_id) {
@@ -693,13 +693,17 @@ async fn claim(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> AppResult<(
     // What the limit stopped waits until it is raised: run now, it would only stop again.
     stops.retain(|l| !at_limit && l.at_token_limit());
     let held = super::hold(&ctx.active_streams, &mut streams, chat_id);
+    // Whoever presses Continue, a turn an agent asked for still works for it: its Stop reaches it (as `limit_resumes.for_lead`).
+    ov.for_lead |= sqlx::query_scalar::<_, i64>("SELECT 1 FROM session_events WHERE chat_id = ?1 AND turn_id = ?2 AND kind = 'turn_start' AND zone_id IS NULL AND json_extract(detail, '$.forLead')")
+        .bind(chat_id).bind(&i.turn_id).fetch_optional(&ctx.db).await?.is_some();
+    held.asked_by(ov);
     super::note_watched(&ctx.db, chat_id, ov).await;
     Ok((i, stops, held))
 }
 
-async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOverride) -> AppResult<()> {
+async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, mut ov: TurnOverride) -> AppResult<()> {
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let (i, mut sides, mut held) = claim(ctx, chat_id, &ov).await?;
+    let (i, mut sides, mut held) = claim(ctx, chat_id, &mut ov).await?;
     held.tells(ctx, sink);
     crate::limit_resume::cancel(&ctx.db, sink.app(), chat_id).await;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
@@ -801,12 +805,38 @@ mod tests {
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'w-resumed', 'user', '[]', 1)").execute(&db).await.unwrap();
         crate::events::record(&db, "w-resumed", Some("turn"), None, "turn_start", "", None).await;
         let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
-        for (ov, nobody) in [(TurnOverride { unattended: true, autonomous: true, ..Default::default() }, true), (TurnOverride::default(), false)] {
-            let _held = claim(&ctx, "w-resumed", &ov).await.unwrap();
+        for (mut ov, nobody) in [(TurnOverride { unattended: true, autonomous: true, ..Default::default() }, true), (TurnOverride::default(), false)] {
+            let _held = claim(&ctx, "w-resumed", &mut ov).await.unwrap();
             assert_eq!(super::super::nobody_watches("w-resumed"), nobody);
-            assert!(claim(&ctx, "w-resumed", &ov).await.is_err(), "it runs already");
+            assert!(claim(&ctx, "w-resumed", &mut ov).await.is_err(), "it runs already");
             ctx.active_streams.write().await.clear();
         }
+    }
+
+    /// After a restart only the log knows that the lead asked for a helper's turn.
+    #[tokio::test]
+    async fn a_helpers_turn_continued_after_a_restart_is_still_the_leads_to_stop() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            "INSERT INTO providers (id, name, base_url, default_model, created_at) VALUES ('p', 'p', 'u', 'm', 0)",
+            "INSERT INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES ('z', 'z', 'p', 'm', 0, 0)",
+            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('rl', 't', 0, 0)",
+            "INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('rl-led', 't', 'rl', 'z', 0, 0), ('rl-yours', 't', 'rl', 'z', 0, 0)",
+            "INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m1', 'rl-led', 'user', '[]', 1), ('m2', 'rl-yours', 'user', '[]', 1)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        crate::events::record(&db, "rl-led", Some("t1"), None, "turn_start", "", Some(serde_json::json!({ "forLead": true }))).await;
+        crate::events::record(&db, "rl-yours", Some("t2"), None, "turn_start", "", Some(serde_json::json!({ "zoneId": "z" }))).await;
+        let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
+        let mut ov = TurnOverride::default();
+        let (_, _, led) = claim(&ctx, "rl-led", &mut ov).await.unwrap();
+        assert!(ov.for_lead, "so a usage limit's wait, and the next restart, know it too");
+        let (_, _, yours) = claim(&ctx, "rl-yours", &mut TurnOverride::default()).await.unwrap();
+        let mut targets = super::super::detached_helpers(None, &ctx.db, "rl").await;
+        super::super::stop_turns(&ctx.active_streams, &mut targets).await;
+        assert!(led.cancel.load(std::sync::atomic::Ordering::SeqCst) && !yours.cancel.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     /// Cut off in its setup, a Continue lets go of the chat, and the next one may start.
@@ -820,8 +850,8 @@ mod tests {
         let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
         let c = ctx.clone();
         let died = tokio::spawn(async move {
-            let _claimed = claim(&c, "w-dies", &TurnOverride::default()).await.unwrap();
-            assert!(claim(&c, "w-dies", &TurnOverride::default()).await.is_err(), "it runs already");
+            let _claimed = claim(&c, "w-dies", &mut TurnOverride::default()).await.unwrap();
+            assert!(claim(&c, "w-dies", &mut TurnOverride::default()).await.is_err(), "it runs already");
             panic!("in its setup");
         });
         assert!(died.await.unwrap_err().is_panic());
@@ -829,7 +859,7 @@ mod tests {
             if ctx.active_streams.read().await.is_empty() { break; }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        assert!(claim(&ctx, "w-dies", &TurnOverride::default()).await.is_ok());
+        assert!(claim(&ctx, "w-dies", &mut TurnOverride::default()).await.is_ok());
     }
 
     #[tokio::test]
@@ -846,7 +876,7 @@ mod tests {
         assert!(share::asked_again(&db, "w-limit").await.is_err(), "shared, the limit holds");
         share::end(&db, "w-limit").await.unwrap();
         let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
-        let _held = claim(&ctx, "w-limit", &TurnOverride::default()).await.unwrap();
+        let _held = claim(&ctx, "w-limit", &mut TurnOverride::default()).await.unwrap();
         assert_eq!(share::asked_again(&ctx.db, "w-limit").await.unwrap().expect("Ana's turn").name, "Ana");
     }
 
@@ -978,17 +1008,17 @@ mod tests {
                 crate::events::record(&ctx.db, "w-two", Some(turn), lane, end, "", (end == "spend_limit").then(|| stop.clone())).await;
             }
             assert!(limit_stop(&ctx.db, "w-two").await.0.is_some(), "{own} {other}");
-            let (i, stops, _held) = claim(&ctx, "w-two", &TurnOverride::default()).await.unwrap();
+            let (i, stops, _held) = claim(&ctx, "w-two", &mut TurnOverride::default()).await.unwrap();
             assert_eq!(i.reason, "limit", "{own} {other}");
             assert_eq!(stops.iter().map(|l| l.lane.as_deref()).collect::<Vec<_>>(), goes, "{own} {other}");
-            assert!(claim(&ctx, "w-two", &TurnOverride::default()).await.is_err(), "a second press, while it runs");
+            assert!(claim(&ctx, "w-two", &mut TurnOverride::default()).await.is_err(), "a second press, while it runs");
             ctx.active_streams.write().await.clear();
             // And after: each is marked as picked up, so nothing is offered again.
             for l in stops {
                 crate::events::record(&ctx.db, "w-two", Some(&l.turn_id), l.lane.as_deref(), "resumed", "", None).await;
             }
             assert!(limit_stop(&ctx.db, "w-two").await.0.is_none(), "{own} {other}");
-            assert!(claim(&ctx, "w-two", &TurnOverride::default()).await.is_err(), "a second press, after it");
+            assert!(claim(&ctx, "w-two", &mut TurnOverride::default()).await.is_err(), "a second press, after it");
         }
     }
 
@@ -1015,18 +1045,18 @@ mod tests {
                 crate::events::record(&ctx.db, "w-held", Some(turn), lane, "turn_start", "", None).await;
                 crate::events::record(&ctx.db, "w-held", Some(turn), lane, end, "", detail).await;
             }
-            let (i, stops, _) = claim(&ctx, "w-held", &TurnOverride::default()).await.unwrap();
+            let (i, stops, _) = claim(&ctx, "w-held", &mut TurnOverride::default()).await.unwrap();
             assert!(stops.is_empty(), "{own}: the other zone is left as it was");
             ctx.active_streams.write().await.clear();
             // The chat's own answer runs, and stops at the limit before its first step.
             crate::events::record(&ctx.db, "w-held", Some(&i.turn_id), None, "resumed", "", None).await;
             crate::events::record(&ctx.db, "w-held", Some("ta2"), None, "turn_start", "", None).await;
             crate::events::record(&ctx.db, "w-held", Some("ta2"), None, "spend_limit", "", stop(false)).await;
-            assert!(claim(&ctx, "w-held", &TurnOverride::default()).await.err().unwrap().to_string().contains("token limit"), "{own}: nothing to go on with yet");
+            assert!(claim(&ctx, "w-held", &mut TurnOverride::default()).await.err().unwrap().to_string().contains("token limit"), "{own}: nothing to go on with yet");
             assert!(ctx.active_streams.read().await.is_empty());
 
             sqlx::query("UPDATE chats SET spend_limit = 500").execute(&ctx.db).await.unwrap();
-            let (i, stops, _) = claim(&ctx, "w-held", &TurnOverride::default()).await.unwrap();
+            let (i, stops, _) = claim(&ctx, "w-held", &mut TurnOverride::default()).await.unwrap();
             assert_eq!(i.reason, "limit");
             let told: Vec<_> = stops.iter().map(|l| (l.lane.as_deref(), l.mid_turn)).collect();
             assert_eq!(told, [(None, true), (Some("zb"), true)], "{own}: each is told of the work it had done");

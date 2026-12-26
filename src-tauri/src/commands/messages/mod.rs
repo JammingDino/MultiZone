@@ -3811,6 +3811,7 @@ async fn run_participant_turn_inner(
     // did", which spans the whole agentic loop, not one iteration of it.
     let turn_id = turn_id.to_string();
 
+    let for_lead = persp.is_none() && LEADS_TURNS.lock().unwrap().contains(chat_id);
     // The session event log (0.12.2). Written alongside the turn rather than
     // derived from it afterwards, because the things worth replaying — an
     // approval denied, a zone switched, a turn that died on a provider error —
@@ -3822,7 +3823,7 @@ async fn run_participant_turn_inner(
         persp,
         "turn_start",
         format!("{} started a turn", zone.name),
-        Some(serde_json::json!({ "zoneId": zone.id, "model": zone.model })),
+        Some(serde_json::json!({ "zoneId": zone.id, "model": zone.model, "forLead": for_lead })),
     )
     .await;
 
