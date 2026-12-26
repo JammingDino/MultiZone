@@ -27,7 +27,7 @@ import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, rowsOf, type View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardNotebook, BoardWidget, BoardWindow, Chat, Message, StagedEdit, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
-import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, sameWidgets, widgetTitle, windowChat, windowOf, winPicturesToDrop, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
+import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, plannedCount, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, sameWidgets, widgetTitle, windowChat, windowOf, winPicturesToDrop, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
 import { askedOf, onePress, wantsTo } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
 import { reportError } from "@/lib/reportError";
@@ -1188,7 +1188,7 @@ export class ChatCards {
       e.append(head);
       return;
     }
-    const n = g.items.length, inn = g.items.filter((i) => i.status === "merged" || i.status === "done").length, working = g.status === "running" ? g.items.filter((i) => i.status === "working").length : 0, ready = g.cards.filter(cardOpen).length;
+    const n = plannedCount(g.items), inn = g.items.filter((i) => i.status === "merged" || i.status === "done").length, working = g.status === "running" ? g.items.filter((i) => i.status === "working").length : 0, ready = g.cards.filter(cardOpen).length;
     const state = working ? `${working} working` : goalStatus(g), spent = `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}`;
     e.dataset.tone = working ? "working" : ready || g.status === "capped" ? "needs" : "idle";
     if (ge.far) {
@@ -1532,7 +1532,7 @@ export class ChatCards {
       if (f.goal && !gone) foot = { text: "Open goal", run: () => openGoals(f.goal!) };
       if (!g) empty = gone ? (f.goal ? "This goal was deleted" : "No goal picked") : failed ? "Couldn't load this goal" : "Reading the goal…";
       else {
-        const n = g.items.length, inn = g.items.filter((i) => i.status === "merged" || i.status === "done").length, busy = g.status === "running" ? g.items.filter((i) => i.status === "working") : [], ready = g.cards.filter(cardOpen).length;
+        const n = plannedCount(g.items), inn = g.items.filter((i) => i.status === "merged" || i.status === "done").length, busy = g.status === "running" ? g.items.filter((i) => i.status === "working") : [], ready = g.cards.filter(cardOpen).length;
         tone = busy.length ? "working" : ready ? "needs" : "idle";
         face.chip = busy.length ? { state: "working", word: `${busy.length} working` } : ready ? { state: "needs", word: readyWord(g.cards, true) } : { state: g.status === "done" && inn ? "finished" : "idle", word: goalStatus(g) };
         const spent = `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""} spent`, look2 = readyWord(g.cards);
@@ -1541,7 +1541,7 @@ export class ChatCards {
           face.sub = busy.length ? `Now: ${busy.map((i) => i.title).join(", ")}` : look2 || goalStatus(g);
           if (look === "ledger") { // the steps themselves, from the last one finished on
             count = `${inn} / ${n}`;
-            const room = Math.max(1, Math.floor((area - (plain ? 0 : 60)) / 31)), from = Math.max(0, Math.min(g.items.findIndex((i) => !finishedStatus(i.status)) - 1, n - room));
+            const room = Math.max(1, Math.floor((area - (plain ? 0 : 60)) / 31)), from = Math.max(0, Math.min(g.items.findIndex((i) => !finishedStatus(i.status)) - 1, g.items.length - room));
             face.items = g.items.slice(from, from + room).map((i, k) => ({ n: from + k + 1, title: i.title, ...stepState(i.status) }));
             if (busy.length) face.sub = look2; else if (!look2) face.sub = goalStatus(g);
           } else if (busy.length && look2) lines.push(look2);
@@ -1704,7 +1704,7 @@ export class ChatCards {
     const own = !block && !goal && chat ? s.chats.find((c) => c.id === chat) : undefined, at = own && this.howIs(own), steps = goal?.items ?? [], inn = steps.filter((i) => i.status === "merged" || i.status === "done").length, busy = goal?.status === "running" && steps.some((i) => i.status === "working");
     const all = !w.lv && !block ? this.inside(kind?.kind) : null;
     const far: FarWords | null = w.lv ? null : { icon: WINDOW_ICON[icon]!, title, ...(all ?? { tone: block === "Locked chat" ? "locked" : block ? "gone" : goal ? (busy ? "working" : goal.cards.some(cardOpen) ? "needs" : goal.status === "done" && inn ? "finished" : "idle") : at?.state ?? "idle", word: block || (goal ? goalStatus(goal) : at ? chipWord(at.state, at.word) : undefined) }), sub: sub || undefined,
-      ...(goal && steps.length ? { big: String(inn), of: `of ${steps.length} done`, steps: { done: inn, working: busy ? steps.filter((i) => i.status === "working").length : 0, of: steps.length } } : {}) };
+      ...(goal && steps.length ? { big: String(inn), of: `of ${plannedCount(steps)} done`, steps: { done: inn, working: busy ? steps.filter((i) => i.status === "working").length : 0, of: plannedCount(steps) } } : {}) };
     const sig = JSON.stringify([w.lv, title, sub, icon, block, pic?.at ?? 0, far, far && [w.sw, w.sh]]);
     if (sig !== w.drawn) {
       w.drawn = sig;

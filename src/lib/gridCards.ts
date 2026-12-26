@@ -376,6 +376,8 @@ export interface GoalShape { head: Box; lead: Box | null; trunkY: number; x0: nu
 /** The goal frame's band at its top (name, state, progress, spend), and the room round what is in it, in board units. */
 export const GOAL_HEAD = 96;
 const PAD = 28, STEM = 44, GAP = 28, END_R = 22;
+/** What there is to finish: an item left out of the plan is not waited for (Rust `itemsTotal`). */
+export const plannedCount = (items: { status: ItemStatus }[]) => items.filter((i) => i.status !== "skipped").length;
 export const finishedStatus = (s: ItemStatus) => s === "merged" || s === "done" || s === "skipped";
 
 /** Where everything of goal `g` goes in frame `f` (board units). */
