@@ -925,8 +925,8 @@ export class ChatCards {
       this.opts.needs?.(rows); this.frameBadges(needing);
     }
     for (const l of this.live) { // at most a few: their heads follow every change
-      const c = this.cards.get(l.key), row = byId.get(l.chat);
-      if (c) this.headLive(l, row?.title || "Untitled chat", stateOf(l.chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: s.streamingByChat[l.chat] ?? null, approvals: yesOf(l.chat), questions: s.questionsByChat[l.chat]?.length ?? 0, unseen: c.state === "done" }).word, c.state);
+      const c = this.cards.get(l.key);
+      if (c) this.headCard(l, c, byId.get(l.chat));
     }
     this.syncReviews();
     if (this.dirty.size && !this.raf && performance.now() - this.moved > SETTLE_MS) this.wake(Math.max(0, this.last + DRAW_GAP_MS - performance.now()));
@@ -1989,7 +1989,7 @@ export class ChatCards {
     if (this.camera?.l.key === key) this.stopCamera();
     let l = this.live.find((x) => x.key === key);
     if (!l) l = c ? this.makeLive(key, c.it.chat, undefined, c.title.textContent || "Chat", c.chip.textContent || "", c.state) : this.makeLive(key, w!.it.chat ?? "", w!.it.tab, w!.title.textContent || "Window", w!.sub.textContent || "", "idle");
-    if (c) l.el.querySelector<HTMLElement>(".mz-gc-dot")!.style.background = c.dot.style.background;
+    if (c) { l.el.querySelector<HTMLElement>(".mz-gc-dot")!.style.background = c.dot.style.background; this.headCard(l, c); } // gone into before it was ever drawn: it has no words of its own yet
     this.live = [l, ...this.live.filter((x) => x !== l)];
     for (const old of this.live.slice(this.maxLive())) this.dropLive(old);
     this.setIn(l);
@@ -2079,6 +2079,11 @@ export class ChatCards {
     this.headLive(l, title0, word0, state0);
     this.liveHost.append(e);
     return l;
+  }
+
+  private headCard(l: Live, c: Card, row = useApp.getState().chats.find((x) => x.id === l.chat)) {
+    const s = useApp.getState();
+    this.headLive(l, row?.title || "Untitled chat", stateOf(l.chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: s.streamingByChat[l.chat] ?? null, approvals: yesOf(l.chat), questions: s.questionsByChat[l.chat]?.length ?? 0, unseen: c.state === "done" }).word, c.state);
   }
 
   private headLive(l: Live, title: string, word: string, state: string) {
