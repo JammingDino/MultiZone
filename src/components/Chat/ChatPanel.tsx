@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ArchivedLine } from "@/components/common/ArchivedLine";
 import { bringBack } from "@/lib/archiveActions";
 import { goneChats } from "@/lib/archive";
@@ -10,7 +10,7 @@ import { batchUpdates } from "@/lib/batchStore";
 import { usePoll } from "@/lib/usePoll";
 import { streamDrain } from "@/lib/streamDrain";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
-import { APPROVAL_ATTR } from "@/lib/approvalHere";
+import { APPROVAL_ATTR, chatsInBar, onChatsInBar } from "@/lib/approvalHere";
 import { useDeadline, useJustShown, waitText } from "@/lib/approvalClock";
 import { isRead, openMessages, refreshChatsSoon, useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
@@ -494,18 +494,20 @@ function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean
   const pendingApprovalByChat = useApp((s) => (waiting ? s.pendingApprovalByChat : null));
   const tabLayout = useApp((s) => (waiting ? s.tabLayout : null));
   const chats = useApp((s) => (waiting ? s.chats : null));
+  const inBar = useSyncExternalStore(onChatsInBar, chatsInBar);
   const elsewhereApprovals = useMemo(() => {
     const out: { chatId: string; title: string; count: number; sub: boolean }[] = [];
     if (!pendingApprovalByChat || !tabLayout || !chats) return out;
     for (const [cid, list] of Object.entries(pendingApprovalByChat)) {
       // Not one that is on screen already, in this pane or another.
-      if (!list?.length || isShowing(tabLayout, chatTab(cid))) continue;
+      // Nor one the bar at the top of the window already says.
+      if (!list?.length || inBar.includes(cid) || isShowing(tabLayout, chatTab(cid))) continue;
       const chat = byId(chats, cid);
       if (!chat) continue;
       out.push({ chatId: cid, title: chat.title || "Untitled chat", count: list.length, sub: !!chat.parentChatId });
     }
     return out;
-  }, [pendingApprovalByChat, tabLayout, chats]);
+  }, [pendingApprovalByChat, tabLayout, chats, inBar]);
 
   // A chat with no zone (Quick) or smart routing enabled runs the base zone, or
   // the first provider's default model. Zone chats need their zone configured.
@@ -564,7 +566,15 @@ function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean
   // Anything else in that slot — an approval, a question, a banner — keeps
   // the old stacked layout, where nothing sits on top of it. So does a card on
   // a board: it is too low for words to go behind the box and be read again above it.
-  const showElsewhere = elsewhereApprovals.length > 0;
+  // The bar reads its list a moment after a call asks, and lets go of an answered one a moment before: no flash of this between.
+  const [barHadTime, setBarHadTime] = useState(false);
+  const anyElsewhere = elsewhereApprovals.length > 0;
+  useEffect(() => {
+    if (!anyElsewhere) return setBarHadTime(false);
+    const t = setTimeout(() => setBarHadTime(true), 1500);
+    return () => clearTimeout(t);
+  }, [anyElsewhere]);
+  const showElsewhere = anyElsewhere && barHadTime;
   const floatComposer =
     !inCard && !showElsewhere && pendingApprovals.length === 0 && !pendingAskUser && !liveQuestion;
   const cardIn = useRef<string | null>(null);

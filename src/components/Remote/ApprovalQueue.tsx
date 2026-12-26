@@ -29,7 +29,7 @@ import { ToolChanged } from "@/components/Chat/ToolChanged";
 import { askedOf, OUTWARD, wantsTo } from "@/components/Message/visuals/families";
 import { PlainWords } from "@/components/Message/visuals/PlainWords";
 import { ScrollBox, WholeText } from "@/components/Message/visuals/WholeText";
-import { approvalsHere, queueForBar } from "@/lib/approvalHere";
+import { approvalsHere, queueForBar, setChatsInBar } from "@/lib/approvalHere";
 import { formatRemaining, recordDeadlines, useJustShown } from "@/lib/approvalClock";
 import { usePoll } from "@/lib/usePoll";
 import { onConnectionChange } from "@/lib/remote/transport";
@@ -115,6 +115,10 @@ export function ApprovalQueue() {
       void un.then((f) => f());
     };
   }, [refresh]);
+
+  const inBar = queue.map((i) => i.chatId).join("\n");
+  useEffect(() => { setChatsInBar(inBar ? inBar.split("\n") : []); }, [inBar]);
+  useEffect(() => () => setChatsInBar([]), []);
 
   if (queue.length === 0) return null;
 

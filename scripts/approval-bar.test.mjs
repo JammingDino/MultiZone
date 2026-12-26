@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { askedOf, callText, onePress, plainly, sentFields, variablesOf, wantsTo, wordLines } from "../src/components/Message/visuals/families.ts";
-import { approvalsHere, queueForBar, reachableApprovals } from "../src/lib/approvalHere.ts";
+import { approvalsHere, chatsInBar, onChatsInBar, queueForBar, reachableApprovals, setChatsInBar } from "../src/lib/approvalHere.ts";
 import { soonest } from "../src/lib/approvalClock.ts";
 
 const q = [{ key: "a" }, { key: "b::z" }, { key: "c" }];
@@ -213,4 +213,16 @@ test("two approvals opened: each says its own time left, once, and one left is n
   assert.match(bar, /first\.expiresInSecs !== null && !open &&/);
   assert.match(bar, /\{open && \(/);
   assert.match(readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8"), /narrow:has-\[\[data-approval-queue=open\]\]:absolute/, "over the page, which keeps its place");
+});
+
+test("a chat says an approval waits elsewhere only when the bar doesn't", () => {
+  let told = 0;
+  const off = onChatsInBar(() => told++);
+  setChatsInBar(["a", "b"]); setChatsInBar(["a", "b"]);
+  assert.deepEqual([chatsInBar(), told], [["a", "b"], 1]);
+  off(); setChatsInBar([]);
+  assert.deepEqual([chatsInBar(), told], [[], 1]);
+  const src = (f) => readFileSync(new URL(`../src/components/${f}`, import.meta.url), "utf8");
+  assert.match(src("Chat/ChatPanel.tsx"), /inBar\.includes\(cid\)/);
+  assert.match(src("Remote/ApprovalQueue.tsx"), /setChatsInBar\(inBar/);
 });
