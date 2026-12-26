@@ -38,7 +38,7 @@ function folded(text: string): Folded {
   if (!f) {
     const t = fold(text);
     f = t.length === text.length && !/\p{M}/u.test(text) ? { t, from: null } : foldFrom(text);
-    if (folds.size > 20_000) folds.clear();
+    if (folds.size > 100_000) folds.clear();
     folds.set(text, f);
   }
   return f;
