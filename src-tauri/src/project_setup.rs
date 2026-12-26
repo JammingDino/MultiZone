@@ -578,6 +578,16 @@ fn free_name(dir: &Path, name: &std::ffi::OsStr, bytes: &[u8]) -> PathBuf {
     dest
 }
 
+/// Where an upload goes: under its name as every system takes it (a long one is cut), unless that very file is there under its
+/// whole name, as one added on this computer is.
+fn upload_dest(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+    let whole = dir.join(name);
+    if crate::util::names::is_plain_path(name) && std::fs::read(&whole).is_ok_and(|b| b == bytes) {
+        return whole;
+    }
+    free_name(dir, plain(name).as_ref().as_ref(), bytes)
+}
+
 /// The project's folder, made under the save directory if it has none.
 async fn source_dir(db: &SqlitePool, app: &tauri::AppHandle, project_id: &str) -> AppResult<PathBuf> {
     let project = load_project(db, project_id).await?;
@@ -667,11 +677,10 @@ pub async fn add_uploaded_sources(
 ) -> AppResult<Vec<String>> {
     let mut named = Vec::new();
     for f in files {
-        let name = Path::new(&f.name).file_name().map(|n| std::ffi::OsString::from(&*plain(&n.to_string_lossy())));
-        let Some(name) = name else {
+        let Some(name) = Path::new(&f.name).file_name().map(|n| n.to_string_lossy().into_owned()) else {
             return Err(AppError::Invalid(format!("\"{}\" is not a file name", f.name)));
         };
-        crate::knowledge::check_readable(&name.to_string_lossy()).map_err(AppError::Invalid)?;
+        crate::knowledge::check_readable(&plain(&name)).map_err(AppError::Invalid)?;
         named.push((name, f.bytes));
     }
     if named.is_empty() {
@@ -680,7 +689,7 @@ pub async fn add_uploaded_sources(
     let dir = source_dir(db, app, project_id).await?;
     let mut saved = Vec::new();
     for (name, bytes) in named {
-        let dest = free_name(&dir, &name, &bytes);
+        let dest = upload_dest(&dir, &name, &bytes);
         if !dest.exists() {
             std::fs::write(&dest, bytes)
                 .map_err(|e| AppError::Invalid(format!("couldn't save {}: {e}", dest.display())))?;
@@ -924,6 +933,15 @@ mod tests {
         let name = std::ffi::OsStr::new("a.md");
         assert_eq!(free_name(dir.path(), name, b"one"), dir.path().join("a.md"));
         assert_eq!(free_name(dir.path(), name, b"two"), dir.path().join("a (2).md"), "nothing is overwritten");
+        // A long name too: uploaded twice, or uploaded after it was added on this computer under its whole name.
+        let long = format!("{}.md", "議".repeat(80));
+        let cut = upload_dest(dir.path(), &long, b"one");
+        assert_ne!(cut, dir.path().join(&long));
+        std::fs::write(&cut, "one").unwrap();
+        assert_eq!(upload_dest(dir.path(), &long, b"one"), cut);
+        std::fs::write(dir.path().join(&long), "two").unwrap();
+        assert_eq!(upload_dest(dir.path(), &long, b"two"), dir.path().join(&long));
+        assert_ne!(upload_dest(dir.path(), &long, b"three"), cut, "nothing is overwritten");
     }
 
     #[tokio::test]
