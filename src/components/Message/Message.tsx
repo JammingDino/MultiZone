@@ -520,6 +520,7 @@ function TurnBody({
   isStreaming,
   chatId,
   lane,
+  latest,
   citations,
 }: {
   blocks: TurnBlock[];
@@ -527,13 +528,15 @@ function TurnBody({
   chatId: string;
   /** The zone beside the chat's own whose turn this is. */
   lane?: string;
+  /** The newest answer: what waits for approval is a call of it, never one an older answer was cut off at. */
+  latest?: boolean;
   citations?: Citation[];
 }) {
   // Compact mode folds each unbroken stretch of thinking/tool steps into one
   // activity rail; a text block ends the stretch, so the model's prose always
   // sits at the top level of the turn rather than inside a collapsed block.
   const compact = useApp((s) => s.appSettings.compactSteps);
-  const asked = useApp((s) => s.pendingApprovalByChat[chatId]?.find((a) => (a.zoneId ?? undefined) === lane));
+  const asked = useApp((s) => (latest ? s.pendingApprovalByChat[chatId] : undefined)?.find((a) => (a.zoneId ?? undefined) === lane));
   const held = heldSteps(blocks.flatMap((b) => (b.kind === "step" ? [b.step] : [])), asked);
   const blockElements: React.ReactNode[] = [];
   let stepIdx = 0;
@@ -742,6 +745,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
       card: (
         <ParticipantCard
           key="primary"
+          latest={isLatest}
           zoneId={resolvedZoneId}
           fallbackName="Primary"
           blocks={turn.blocks}
@@ -778,6 +782,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
         <ParticipantCard
           key={p.lane}
           lane={p.lane}
+          latest={isLatest}
           zoneId={p.zoneId}
           askedBy={p.askedBy}
           fallbackName="Zone"
@@ -883,6 +888,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
                 blocks={turn.blocks}
                 isStreaming={isStreaming}
                 chatId={chatId}
+                latest={isLatest}
                 citations={citations}
               />
               {turn.streaming && (
@@ -940,6 +946,7 @@ export const BotTurnView = memo(BotTurnViewImpl, (prev, next) => prev.isLatest =
  */
 function ParticipantCard({
   lane,
+  latest,
   zoneId,
   askedBy = null,
   fallbackName,
@@ -960,6 +967,7 @@ function ParticipantCard({
   statusLine,
 }: {
   lane?: string;
+  latest: boolean;
   zoneId: string | null;
   /** Set when this card is an answer to another zone's `ask_zone`. */
   askedBy?: string | null;
@@ -1103,6 +1111,7 @@ function ParticipantCard({
                   isStreaming={isStreaming}
                   chatId={chatId}
                   lane={lane}
+                  latest={latest}
                   citations={citations}
                 />
                 {!isStreaming && <StoppedMark ids={messageIds} />}

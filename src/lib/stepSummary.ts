@@ -1,4 +1,4 @@
-import { canonicalToolName, wantsTo } from "../components/Message/visuals/families.ts";
+import { canonicalToolName, plainly, wantsTo } from "../components/Message/visuals/families.ts";
 import { readJson } from "./exactJson.ts";
 import type { Step, ToolStep } from "@/lib/grouping";
 import type { ContentPart } from "@/lib/types";
@@ -265,13 +265,14 @@ export function toolTarget(args: any): string | null {
   for (const key of TARGET_KEYS) {
     const value = args[key];
     if (typeof value !== "string" || !value.trim()) continue;
-    let text = value.trim().split(/\r?\n/)[0];
+    const [line, ...more] = value.trim().split(/\r?\n/);
+    let text = line!;
     // Paths read better as just their last segment.
     if ((key === "path" || key === "file_path" || key === "source_path") && text.length > 28) {
       const parts = text.split(/[\\/]/);
       text = parts[parts.length - 1] || text;
     }
-    return text.length > 48 ? `${text.slice(0, 47)}…` : text;
+    return text.length > 48 ? `${text.slice(0, 47)}…` : more.length ? `${text} …` : text; // a command's other lines are not kept quiet
   }
   return null;
 }
@@ -307,12 +308,13 @@ export function stepLabel(step: Step): string {
 export function askLabel(wants: "Wants" | "Wanted", tool: string, raw: string, servers: Parameters<typeof wantsTo>[2]): string {
   const said = `${wants} to ${wantsTo(tool, raw, servers)}`;
   const target = said.includes("“") || tool === "app_control" ? null : toolTarget(parseJson(raw));
-  return target ? `${said} · ${target}` : said;
+  return target ? `${said} · ${plainly(target)}` : said;
 }
 
 /** Of a turn's steps, the one `asked` waits for, and those after it: calls run one at a time, in order, so they haven't begun. */
 export function heldSteps(steps: Step[], asked: { name: string } | undefined): { waits: string | null; later: Set<string> } {
-  const open = asked ? steps.filter((s) => s.kind === "tool" && !s.pending && !s.toolResult) as ToolStep[] : [];
+  const all = asked ? steps.filter((s) => s.kind === "tool" && !s.pending && !s.toolResult) as ToolStep[] : [];
+  const open = all.filter((s) => s.messageId === all.at(-1)!.messageId); // one of an earlier round was cut off (a crash, then Resume)
   return open[0]?.toolCall.function.name === asked?.name && open.length
     ? { waits: open[0].key, later: new Set(open.slice(1).map((s) => s.key)) }
     : { waits: null, later: new Set() };
@@ -403,8 +405,8 @@ export function summarizeRun(steps: Step[]): RunSummary {
     if (a.errorKind === "denied") declined++;
     if (a.errorKind === "unanswered") unanswered.push(a.name);
     if (a.status === "pending" || a.status === "running") {
-      // Calls run one at a time, in order: the first with no answer is the one on now.
-      if (a.status === "pending" || !running) current = step;
+      // A round's calls run one at a time, in order: the first with no answer is the one on now.
+      if (a.status === "pending" || !running || (current as ToolStep).messageId !== (step as ToolStep).messageId) current = step;
       active = true;
       running ||= a.status === "running";
     }

@@ -8,7 +8,7 @@ import * as api from "@/lib/tauri";
 import { lockRoot } from "@/lib/chatLock";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { useZoneById } from "@/lib/zoneById";
-import { wantsTo } from "@/components/Message/visuals/families";
+import { familyOf, plainly, wantsTo } from "@/components/Message/visuals/families";
 import { openEverything } from "@/lib/everything";
 import { openConnections } from "@/lib/connections";
 import { openGoals } from "@/components/Goals/openGoals";
@@ -112,11 +112,11 @@ export function useHomeFeed(on: boolean) {
   return { all, goals, ready };
 }
 
-/** What a call wants to do: "run npm test" for a command, the app's own words for a change to it, "run" and the tool's name otherwise. */
+/** What a call wants to do: "run npm test" for a command, the words on its card otherwise. */
 function toolPhrase(name: string, args: string): string {
   try {
     const a = JSON.parse(args);
-    if (!a?.["in plain words"] && typeof a?.command === "string" && a.command.length < 80) return `run ${a.command}`;
+    if (familyOf(name) === "terminal" && typeof a?.command === "string" && a.command.length < 80) return `run ${plainly(a.command)}`;
   } catch { /* not JSON: the words will do */ }
   return wantsTo(name, args, useApp.getState().mcpServers);
 }
