@@ -81,7 +81,7 @@ function GoalsHome() {
                 <span className="min-w-0 flex-[1_1_15rem]">
                   <span className="block truncate text-sm font-medium">{g.title}</span>
                   <span className="block text-xs text-[var(--color-text-muted)]">
-                    {goalStatus(g)} · {g.itemsMerged}/{g.itemsTotal} {g.kind === "general" ? "done" : "merged"} · {money(g.spentUsd)}{g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}
+                    {!(goalStatus(g).startsWith("Waiting") && stuckLine(g)?.startsWith("Waiting")) && `${goalStatus(g)} · `}{g.itemsMerged}/{g.itemsTotal} {g.kind === "general" ? "done" : "merged"} · {money(g.spentUsd)}{g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}
                   </span>
                   {stuckLine(g) && <span className="mt-0.5 line-clamp-2 text-xs text-[var(--color-text)]">{stuckLine(g)}</span>}
                 </span>
