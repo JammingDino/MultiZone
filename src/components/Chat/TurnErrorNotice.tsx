@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Hourglass, PauseCircle, Play, RotateCw, Settings as SettingsIcon, X } from "lucide-react";
 import { openConnections } from "@/lib/connections";
 import { HELD_TOO_LONG_MS, useApp } from "@/store/app";
@@ -8,7 +9,7 @@ import { failedAnswer, midLine } from "@/lib/errors";
 import { cannotResume, goOnWords, keptSteps, turnCards } from "@/lib/errorCards";
 import { reportError } from "@/lib/reportError";
 import { laneZone } from "@/lib/grouping";
-import type { InterruptedRun } from "@/lib/types";
+import type { Chat, InterruptedRun } from "@/lib/types";
 import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
 import { activeConnection } from "@/lib/remote/connections";
 import { isPhoneApp, wakeComputer } from "@/lib/remote/phone";
@@ -148,8 +149,9 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
   const limit = useApp((s) => s.limitResumeByChat[chatId]);
   const unsent = useApp((s) => s.unsentByChat[chatId]);
   const messages = useApp((s) => s.messagesByChat[chatId]) ?? [];
+  const waiting = useApp(useShallow((s) => Object.keys(s.limitResumeByChat).filter((id) => helps(s.chats, id, chatId))));
 
-  if ((!errors || errors.length === 0) && !interrupted && !limit && !unsent) return null;
+  if ((!errors || errors.length === 0) && !interrupted && !limit && !unsent && !waiting.length) return null;
   const cards = turnCards(errors ?? [], interrupted, !!limit);
   // Both, or the stored outage draws the card again as soon as the live one is gone. A run you stopped has a card, and a ✕, of its own.
   const dismiss = () => { useApp.getState().dismissChatErrors(chatId); if (cards.outage) useApp.getState().dismissInterrupted(chatId); };
@@ -192,6 +194,41 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
       )}
       {cards.paused && interrupted && <InterruptedCard chatId={chatId} reason={interrupted.reason} kept={keptSteps(messages)} />}
       {limit && <LimitResumeCard chatId={chatId} at={limit.resetsAt + 60_000} attempts={limit.attempts} error={errors?.find((e) => !e.zoneId && !e.kind)?.message} />}
+      {waiting.map((id) => <HelperWaitLine key={id} chatId={id} />)}
+    </div>
+  );
+}
+
+/** Chat `id` is a helper of `lead`, or a helper's helper. */
+function helps(chats: Chat[], id: string, lead: string): boolean {
+  const c = chats.find((x) => x.id === id);
+  return !!c?.initiatedByZoneId && !!c.parentChatId && (c.parentChatId === lead || helps(chats, c.parentChatId, lead));
+}
+
+/** A helper's wait for the plan limit, said in its lead's chat. */
+function HelperWaitLine({ chatId }: { chatId: string }) {
+  const at = useApp((s) => s.limitResumeByChat[chatId]?.resetsAt);
+  const title = useApp((s) => s.chats.find((c) => c.id === chatId)?.title ?? "A helper").replace(/^↳ /, "");
+  const cancel = useApp((s) => s.cancelLimitResume);
+  const [busy, setBusy] = useState(false);
+  if (at === undefined) return null;
+  return (
+    // Its own clicks: Open goes to the helper, not back to this chat's message box.
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--color-text-muted)]" data-testid="helper-limit" onClick={(e) => e.stopPropagation()}>
+      <Hourglass size={13} className="shrink-0 text-amber-500" />
+      <span className="min-w-0 flex-1 basis-40 [overflow-wrap:anywhere]">{title} waits for the plan limit until {whenLocal(at + 60_000)}</span>
+      <span className="ml-auto flex gap-2">
+        <button onClick={() => void useApp.getState().setActiveChat(chatId)} className={CARD_BUTTON}>Open</button>
+        <button
+          disabled={busy}
+          onClick={() => { setBusy(true); void cancel(chatId).catch(reportError("Couldn't change the usage-limit wait")).finally(() => setBusy(false)); }}
+          aria-label={`Cancel the wait of ${title}`}
+          className={CARD_BUTTON}
+        >
+          <X size={12} />
+          Cancel
+        </button>
+      </span>
     </div>
   );
 }

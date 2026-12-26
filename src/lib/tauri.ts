@@ -1006,6 +1006,7 @@ export const listInterruptedRuns = () => invoke<InterruptedRun[]>("list_interrup
 /** Cancel the chat's wait for the usage limit to reset (0.23.0). */
 export const cancelLimitResume = (chatId: string) => goneIsDone(invoke<void>("cancel_limit_resume", { chatId }));
 /** Send the chat's continue message now instead of at the reset. */
+export const listLimitResumes = () => invoke<import("@/lib/types").LimitResume[]>("list_limit_resumes");
 export const runLimitResumeNow = (chatId: string) => invoke<void>("run_limit_resume_now", { chatId });
 /** The latest plan usage each CLI reported (0.23.0). */
 export const planUsage = () => invoke<PlanUsage>("plan_usage");

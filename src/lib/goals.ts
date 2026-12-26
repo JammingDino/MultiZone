@@ -174,6 +174,8 @@ export const STATUS_LABEL: Record<GoalStatus, string> = {
 
 /** How many items got finished: the list's count, or the detail's items. */
 export const finishedItems = (g: { itemsMerged?: number; items?: { status: string }[] }) => g.itemsMerged ?? g.items?.filter((i) => i.status === "merged" || i.status === "done").length ?? 0;
+/** What its finished items are called: a code goal's are merged. */
+export const doneWord = (g: { kind?: string }) => (g.kind === "general" ? "done" : "merged");
 /** Over, with nothing merged or done. The stored status stays "done". */
 export const nothingDone = (g: { status: string; itemsMerged?: number; items?: { status: string }[] }) => g.status === "done" && !finishedItems(g);
 /** What stands where the plan would, when there is none to show. */
