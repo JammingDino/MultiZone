@@ -12,14 +12,13 @@ fn device(name: &str) -> bool {
 /// `name` as the name of one file and nothing else on every system: no folder, no stream (`a:b`), nothing Windows drops from the end
 /// (a dot, a space), no device; on Windows also none of the signs only it refuses (`what?.md`). Unchanged when it already is one.
 pub fn plain(name: &str) -> Cow<'_, str> {
-    plain_on(name, cfg!(windows))
+    short(plain_on(name, cfg!(windows)))
 }
 
 fn plain_on(name: &str, windows: bool) -> Cow<'_, str> {
     let odd = |c: char| matches!(c, '/' | '\\' | ':') || c.is_control() || windows && matches!(c, '?' | '*' | '"' | '<' | '>' | '|');
     let end = name.trim_end_matches(['.', ' ']);
     let name = if end.contains(odd) { Cow::Owned(end.replace(odd, "-")) } else { Cow::Borrowed(end) };
-    let name = short(name);
     match &*name {
         "" => "file".into(),
         n if device(n) => format!("_{n}").into(),
@@ -48,9 +47,9 @@ pub fn shown(name: &str) -> String {
     if line.chars().all(unseen) { String::new() } else { line.trim().to_string() }
 }
 
-/// Is `rel` a relative path of [`plain`] names, with `/` between them?
+/// Is `rel` a relative path of [`plain`] names, with `/` between them? A long one that is there already is one too.
 pub fn is_plain_path(rel: &str) -> bool {
-    rel.split('/').all(|n| plain(n) == n)
+    rel.split('/').all(|n| plain_on(n, cfg!(windows)) == n)
 }
 
 #[cfg(test)]
@@ -80,7 +79,8 @@ mod tests {
         for kept in ["👨\u{200d}👩\u{200d}👧", "❤\u{fe0f}", "می\u{200c}خواهم", ".env", "<b> & \"q\""] {
             assert_eq!(shown(kept), kept);
         }
-        for good in ["SKILL.md", "scripts/go.sh", "a/b/.hidden"] {
+        // One that is there already keeps its name, though a new one is made shorter.
+        for good in ["SKILL.md", "scripts/go.sh", "a/b/.hidden", &format!("notes/{}.md", "ก".repeat(80))] {
             assert!(is_plain_path(good), "{good}");
         }
         for bad in ["", "/etc/x", "../x", "a/../../b", "a//b", "a/./b", "a/", "./a", r"scripts\go.sh", "C:/x", "C:x", "a.sh:x", "scripts /go", "nul/x"] {

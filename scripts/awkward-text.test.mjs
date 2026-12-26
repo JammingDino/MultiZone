@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fold } from "../src/lib/foldText.ts";
-import { nameWhole } from "../src/lib/fullNames.ts";
+import { nameWhole, showFullNames } from "../src/lib/fullNames.ts";
 import { cardsByDay } from "../src/lib/goals.ts";
 import { formatTokens } from "../src/lib/format.ts";
 
@@ -29,6 +29,22 @@ test("a cut name is whole on hover, and only then", () => {
   const named = el({ title: "Its own words" });
   nameWhole(named, ellipsis);
   assert.equal(named.title, "Its own words");
+});
+
+test("the whole name goes as soon as its element says something else, or the pointer is elsewhere", () => {
+  let over, changed;
+  globalThis.HTMLElement = Object;
+  globalThis.getComputedStyle = ellipsis;
+  globalThis.addEventListener = (_type, f) => { over = f; };
+  globalThis.MutationObserver = class { constructor(f) { changed = f; } observe() {} disconnect() {} };
+  showFullNames();
+  const a = el(), b = el({ textContent: "Another name" });
+  over({ pointerType: "mouse", target: a });
+  assert.equal(a.title, "A long name");
+  over({ pointerType: "mouse", target: b });
+  assert.deepEqual([a.title, b.title], ["", "Another name"]);
+  changed(); // the row says something else now, under a pointer that stands still
+  assert.equal(b.title, "");
 });
 
 test("a long word wraps instead of running out of its box, and a list item sits by its bullet", () => {

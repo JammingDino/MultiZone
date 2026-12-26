@@ -150,3 +150,28 @@ test("an approval that didn't get through is said, one answered elsewhere first 
   const card = readFileSync(new URL("../src/components/Chat/ChatPanel.tsx", import.meta.url), "utf8");
   assert.equal(card.match(/respondApproval\(chatId, pa\.zoneId, .*\)\.catch\(unanswered\)/g)?.length, 2);
 });
+
+test("back after a gap, a helper's wait for the plan limit that ended in it goes and one begun in it shows", async () => {
+  const wait = (chatId) => ({ chatId, zoneId: null, resetsAt: 1, attempts: 0, createdAt: 0 });
+  useApp.setState({ limitResumeByChat: { ended: wait("ended") } });
+  answers.list_limit_resumes = async () => [wait("begun")];
+  await app().resyncAfterReconnect();
+  await soon();
+  assert.deepEqual(Object.keys(app().limitResumeByChat), ["begun"]);
+  answers.list_limit_resumes = async () => { throw new Error("cut off"); };
+  await app().resyncAfterReconnect();
+  await soon();
+  assert.deepEqual(Object.keys(app().limitResumeByChat), ["begun"], "a read that failed says nothing");
+  delete answers.list_limit_resumes;
+  useApp.setState({ limitResumeByChat: {} });
+});
+
+test("naming a study tab leaves the goal tabs their names, in memory only", () => {
+  const kept = [], was = globalThis.localStorage.setItem;
+  globalThis.localStorage.setItem = (_k, v) => kept.push(v);
+  useApp.setState({ studyTabTitles: { "goal:g": "Ship it" } });
+  app().setStudyTabTitle("study:set:s", "Quiz");
+  globalThis.localStorage.setItem = was;
+  assert.deepEqual(app().studyTabTitles, { "goal:g": "Ship it", "study:set:s": "Quiz" });
+  assert.ok(!kept.join().includes("Ship it"));
+});

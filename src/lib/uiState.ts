@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { wordsOwner } from "./wordsOwner.ts";
 
 /**
  * View-state for UI toggles: which project folders are collapsed, which
@@ -64,6 +65,9 @@ function cache(key: string, v: unknown) {
 let values: Row = Object.fromEntries(UI_KEYS.map((k) => [k, cached(k)]).filter(([, v]) => v !== undefined));
 const listeners = new Set<() => void>();
 let save: ((patch: Row) => void) | null = null;
+/** What was set here and the row isn't known to hold yet: a row read meanwhile is older, so it doesn't undo it. `lost`: it
+ *  couldn't be sent, and goes with the next read. `by`: the computer it was set for. */
+const unsaved = new Map<string, { v: unknown; by?: string; lost?: boolean }>();
 // Once a row has been seen or written, a missing one means deleted (back to
 // defaults), not "not moved up yet".
 let moved = cached("rowMoved") === true;
@@ -87,7 +91,7 @@ export function getUi(key: string): unknown {
 export function setUi(key: string, v: unknown) {
   values = { ...values, [key]: v };
   cache(key, v);
-  if (synced.has(key)) save?.({ [key]: v });
+  if (synced.has(key) && save) { unsaved.set(key, { v, by: wordsOwner() }); save({ [key]: v }); }
   emit();
 }
 
@@ -116,7 +120,10 @@ type SettingsApi = {
 
 /** Reads the row (again, after a write from elsewhere) and applies it. */
 export async function loadUiRow(api: SettingsApi) {
-  save = (patch) => { api.patchSetting("ui", patch).catch(() => {}); };
+  save = (patch) => {
+    const settle = (lost: boolean) => { for (const [k, u] of unsaved) if (k in patch && u.v === patch[k]) { if (lost) u.lost = true; else unsaved.delete(k); } };
+    api.patchSetting("ui", patch).then(() => settle(false), () => settle(true));
+  };
   let raw: string | null;
   try { raw = await api.getSetting("ui"); } catch { return; } // unreachable: keep the cache
   let stored: Row | null = null;
@@ -126,8 +133,10 @@ export async function loadUiRow(api: SettingsApi) {
   } catch { /* unreadable: rewritten from the cache */ }
   if (stored === null && moved && raw === null) stored = {};
   rowRead = true;
+  for (const [k, u] of unsaved) if (u.by !== wordsOwner()) unsaved.delete(k); else if (stored) stored[k] = u.v;
+  const again = Object.fromEntries([...unsaved].filter(([, u]) => u.lost).map(([k, u]) => { u.lost = false; return [k, u.v]; }));
   const up = applyUiRow(stored);
-  if (up) { save(up); emit(); }
+  if (up) { save(up); emit(); } else if (Object.keys(again).length) save(again);
   moved = true;
   cache("rowMoved", true);
 }
