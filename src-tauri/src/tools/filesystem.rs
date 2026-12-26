@@ -1690,7 +1690,12 @@ pub async fn never(name: &str, args: &Value, zone_config: &Value, project_dir: O
 
 /// [`checked_path`] for a call that moves or deletes whatever is at the path, a whole folder included.
 fn checked_tree(path: &str, zone_config: &Value, project_dir: Option<&str>) -> Result<PathBuf, String> {
-    let p = checked_path(path, zone_config, project_dir)?;
+    let mut p = checked_path(path, zone_config, project_dir)?;
+    // `link/` and `link/.` name the folder a link points to, and the system then deletes or moves that; the link is meant.
+    let plain: PathBuf = p.components().collect();
+    if plain.is_symlink() {
+        p = plain;
+    }
     match crate::own_data::refuse_tree(&p) {
         Some(why) => Err(json!({ "error": why }).to_string()),
         None => Ok(p),
@@ -3525,6 +3530,30 @@ mod tests {
         let out = move_file(&json!({ "from": "real", "to": "link", "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
         assert!(out.contains("a link to that folder"), "{out}");
         assert!(sb.root.join("real/n.txt").exists() && sb.root.join("link").is_symlink());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_to_a_folder_is_only_ever_removed_or_moved_as_a_link() {
+        let sb = Sandbox::new("link_slash");
+        sb.write("real/n.txt", "n");
+        let link = sb.root.join("link");
+        for written in ["link", "link/", "link//", "link/.", "./link/./"] {
+            for tool in ["delete_file", "move_file"] {
+                std::os::unix::fs::symlink(sb.root.join("real"), &link).unwrap();
+                let out = if tool == "delete_file" {
+                    delete_file(&json!({ "path": written, "recursive": true }), &sb.zone_config(), sb.dir()).await.unwrap()
+                } else {
+                    move_file(&json!({ "from": written, "to": "moved" }), &sb.zone_config(), sb.dir()).await.unwrap()
+                };
+                assert!(sb.root.join("real/n.txt").is_file(), "{tool} {written}: what the link points to stays ({out})");
+                assert!(out.contains("\"ok\":true") && !link.is_symlink(), "{tool} {written}: the link goes ({out})");
+                if tool == "move_file" {
+                    assert!(sb.root.join("moved").is_symlink(), "{written}: moved as a link ({out})");
+                    std::fs::remove_file(sb.root.join("moved")).unwrap();
+                }
+            }
+        }
     }
 
     /// A link whose target is missing (a drive that isn't connected) is still somebody's link.

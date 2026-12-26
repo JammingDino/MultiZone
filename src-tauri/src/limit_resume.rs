@@ -40,9 +40,12 @@ pub struct LimitResume {
     /// Continue messages already sent for this wait.
     pub attempts: i64,
     pub created_at: i64,
+    /// The refused turn was asked for by an agent, so Stop of a chat above ends the wait.
+    #[serde(skip)]
+    pub for_lead: bool,
 }
 
-const COLS: &str = "chat_id, zone_id, resets_at, attempts, created_at";
+const COLS: &str = "chat_id, zone_id, resets_at, attempts, created_at, for_lead";
 
 /// When the limit that refused a turn resets (ms), or `None` when the failure
 /// was not a usage limit. `info` is the CLI's latest `rate_limit_info` (with
@@ -223,6 +226,21 @@ pub async fn cancel(db: &SqlitePool, app: &AppHandle, chat_id: &str) -> bool {
     gone
 }
 
+/// Stop of a chat ends the waits of the helpers working for it, at every depth, and returns their ids. One whose wait is
+/// for a turn of the user's own (`for_lead` 0) keeps it.
+pub async fn end_helpers_waits(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "WITH RECURSIVE d(id) AS (
+            SELECT ?1
+            UNION
+            SELECT c.id FROM chats c JOIN d ON c.parent_chat_id = d.id WHERE c.initiated_by_zone_id IS NOT NULL
+         ) DELETE FROM limit_resumes WHERE for_lead AND chat_id != ?1 AND chat_id IN (SELECT id FROM d) RETURNING chat_id",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await?)
+}
+
 /// Store the wait after the `attempt`-th continue was refused (0 = the user's
 /// own turn), or `None` once [`MAX_ATTEMPTS`] continues have been refused.
 pub async fn record(
@@ -231,20 +249,22 @@ pub async fn record(
     zone_id: Option<&str>,
     resets_at: i64,
     attempt: i64,
+    for_lead: bool,
 ) -> AppResult<Option<LimitResume>> {
     if attempt >= MAX_ATTEMPTS {
         take(db, chat_id).await?;
         return Ok(None);
     }
     sqlx::query(
-        "INSERT INTO limit_resumes (chat_id, zone_id, resets_at, attempts, created_at) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(chat_id) DO UPDATE SET zone_id = ?2, resets_at = ?3, attempts = ?4",
+        "INSERT INTO limit_resumes (chat_id, zone_id, resets_at, attempts, created_at, for_lead) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(chat_id) DO UPDATE SET zone_id = ?2, resets_at = ?3, attempts = ?4, for_lead = ?6",
     )
     .bind(chat_id)
     .bind(zone_id)
     .bind(resets_at)
     .bind(attempt)
     .bind(now_ts())
+    .bind(for_lead)
     .execute(db)
     .await?;
     get(db, chat_id).await
@@ -252,7 +272,7 @@ pub async fn record(
 
 /// A primary turn failed: if on a usage limit, wait for the reset (setting
 /// `autoResumeOnLimit`, on by default). `attempt` is the continue this turn
-/// was (0 for any other turn). `goal_turn`: one a goal runs, which waits and goes on by itself (`goal_wait`).
+/// was (0 for any other turn). `for_lead`: an agent asked for it. `goal_turn`: one a goal runs, which waits and goes on by itself (`goal_wait`).
 pub async fn on_turn_error(
     ctx: &EngineCtx,
     sink: &StreamSink,
@@ -262,6 +282,7 @@ pub async fn on_turn_error(
     error: &str,
     attempt: i64,
     goal_turn: bool,
+    for_lead: bool,
 ) {
     let stops = stops_so_far();
     let now = now_ts();
@@ -323,7 +344,7 @@ pub async fn on_turn_error(
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
-            if let Err(e) = send_continue(&app, &chat_id, attempt + 1, stops).await {
+            if let Err(e) = send_continue(&app, &chat_id, attempt + 1, stops, for_lead).await {
                 tracing::warn!("continue on the fallback zone failed for {chat_id}: {e}");
                 gave_up(&app, &chat_id, format!("The other zone could not carry on after the usage limit: {e}")).await;
             }
@@ -334,7 +355,7 @@ pub async fn on_turn_error(
         return;
     }
     let zone = (!zone_id.is_empty()).then_some(zone_id);
-    match record(&ctx.db, chat_id, zone, resets_at, attempt).await {
+    match record(&ctx.db, chat_id, zone, resets_at, attempt, for_lead).await {
         Ok(Some(_)) => {
             crate::events::record(
                 &ctx.db,
@@ -379,7 +400,7 @@ async fn fire(app: &AppHandle, firing: Firing) -> AppResult<()> {
     let attempt = row.attempts;
     let label = format!("Sending a continue message after the usage limit (try {attempt} of {MAX_ATTEMPTS})");
     crate::events::record(&db, chat_id, None, None, "limit_resume", label, None).await;
-    let sent = send_continue(app, chat_id, attempt, stops).await;
+    let sent = send_continue(app, chat_id, attempt, stops, row.for_lead).await;
     if let Err(e) = &sent {
         if let Some(over) = not_sent(&db, chat_id, attempt).await? {
             if over {
@@ -419,6 +440,7 @@ fn send_continue<'a>(
     chat_id: &'a str,
     attempt: i64,
     stops: u64,
+    for_lead: bool,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppResult<()>> + Send + 'a>> {
     Box::pin(async move {
         if stopped_since(chat_id, stops) {
@@ -440,6 +462,7 @@ fn send_continue<'a>(
         let ov = TurnOverride {
             unattended: true,
             limit_attempt: attempt,
+            for_lead,
             continues: true,
             stops_before: Some(stops),
             // The continue keeps the stopped turn's sandbox.
@@ -687,7 +710,7 @@ mod tests {
     #[tokio::test]
     async fn a_wait_is_kept_rescheduled_and_capped() {
         let db = db().await;
-        let w = record(&db, "c", Some("z"), NOW, 0).await.unwrap().unwrap();
+        let w = record(&db, "c", Some("z"), NOW, 0, false).await.unwrap().unwrap();
         assert_eq!(
             (w.resets_at, w.attempts, w.zone_id.as_deref()),
             (NOW, 0, Some("z"))
@@ -705,18 +728,18 @@ mod tests {
         assert!(due(&db, NOW + AFTER_RESET_MS + 15_000).await.unwrap().is_empty(), "fires once");
         sent(&mut db.acquire().await.unwrap(), "c").await.unwrap();
         assert!(get(&db, "c").await.unwrap().is_none());
-        let w = record(&db, "c", Some("z"), NOW + 5, 1)
+        let w = record(&db, "c", Some("z"), NOW + 5, 1, false)
             .await
             .unwrap()
             .unwrap();
         assert_eq!((w.resets_at, w.attempts), (NOW + 5, 1));
-        record(&db, "c", Some("z"), NOW + 6, 2)
+        record(&db, "c", Some("z"), NOW + 6, 2, false)
             .await
             .unwrap()
             .unwrap();
         // The third continue refused: give up, nothing left waiting.
         assert_eq!(
-            record(&db, "c", Some("z"), NOW + 7, MAX_ATTEMPTS)
+            record(&db, "c", Some("z"), NOW + 7, MAX_ATTEMPTS, false)
                 .await
                 .unwrap(),
             None
@@ -728,7 +751,7 @@ mod tests {
     #[tokio::test]
     async fn a_continue_that_could_not_be_sent_is_tried_again_then_said() {
         let db = db().await;
-        record(&db, "c", None, NOW, 0).await.unwrap();
+        record(&db, "c", None, NOW, 0, false).await.unwrap();
         let mut now = NOW + AFTER_RESET_MS;
         for attempt in 1..=MAX_ATTEMPTS {
             assert_eq!(due(&db, now).await.unwrap(), ["c"], "try {attempt}");
@@ -756,8 +779,8 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
-        record(&db, "lr-locked", None, NOW, 0).await.unwrap();
-        record(&db, "c", None, NOW, 0).await.unwrap();
+        record(&db, "lr-locked", None, NOW, 0, false).await.unwrap();
+        record(&db, "c", None, NOW, 0, false).await.unwrap();
         let later = NOW + AFTER_RESET_MS;
         assert_eq!(due(&db, later).await.unwrap(), vec!["c".to_string()]);
         crate::chat_lock::tests_support::open_session("lr-locked");
@@ -766,10 +789,33 @@ mod tests {
         assert_eq!(both, vec!["c".to_string(), "lr-locked".to_string()]);
     }
 
+    /// Stop of the lead left a helper's wait: it went on, and spent, after the reset.
+    #[tokio::test]
+    async fn stop_ends_the_waits_of_the_helpers_working_for_the_chat() {
+        let db = db().await;
+        for q in ["INSERT INTO providers (id, name, base_url, default_model, created_at) VALUES ('p', 'p', 'u', 'm', 0)", "INSERT INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES ('z', 'z', 'p', 'm', 0, 0)"] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        for (id, parent, helper) in [("h", "c", true), ("deep", "h", true), ("yours", "c", true), ("branch", "c", false), ("other", "branch", true)] {
+            sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES (?1, 't', ?2, ?3, 0, 0)")
+                .bind(id).bind(parent).bind(helper.then_some("z")).execute(&db).await.unwrap();
+        }
+        for id in ["h", "deep", "yours", "branch", "other"] {
+            // `yours`: the user wrote to that helper, and their own turn met the limit.
+            record(&db, id, None, NOW, 0, id != "yours").await.unwrap();
+        }
+        let mut ended = end_helpers_waits(&db, "c").await.unwrap();
+        ended.sort();
+        assert_eq!(ended, ["deep", "h"]);
+        let mut left: Vec<String> = list(&db).await.unwrap().into_iter().map(|w| w.chat_id).collect();
+        left.sort();
+        assert_eq!(left, ["branch", "other", "yours"]);
+    }
+
     #[tokio::test]
     async fn deleting_the_chat_drops_its_wait() {
         let db = db().await;
-        record(&db, "c", None, NOW, 0).await.unwrap();
+        record(&db, "c", None, NOW, 0, false).await.unwrap();
         sqlx::query("PRAGMA trusted_schema=ON")
             .execute(&db)
             .await

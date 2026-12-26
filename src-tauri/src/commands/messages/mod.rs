@@ -231,6 +231,8 @@ pub struct TurnOverride {
     /// Which continue message after a usage limit this turn is (0.23.0), 0
     /// for any other turn: a refused continue counts towards the cap.
     pub limit_attempt: i64,
+    /// A continue of a turn an agent asked for: refused again, its wait is still the lead's to stop.
+    pub for_lead: bool,
     /// The sender's own id for this message (`clientId`), kept with it so that one sent again is known (`sent_before`).
     pub client_id: Option<String>,
     /// This turn's message carries on the last one (a usage-limit continue),
@@ -726,6 +728,12 @@ pub async fn cancel_chat(
             crate::commands::pending::hold(id, kept);
             crate::commands::pending::mark_held(&db, &ids).await;
         }
+    }
+    // A helper waiting for a usage limit to reset would go on by itself: its wait ends, and it is stopped like a running
+    // one, so a continue already on its way hears it.
+    for id in crate::limit_resume::end_helpers_waits(&db, chat_id).await.unwrap_or_default() {
+        crate::limit_resume::changed(app, &id);
+        targets.push(id);
     }
     stop_turns(active_streams, &mut targets).await;
     // Deny every pending tool approval for the cancelled chats — the primary
@@ -1609,6 +1617,9 @@ pub async fn run_send_entry(
                     continue; // the turn ended meanwhile: this one is ours
                 };
                 crate::commands::pending::persist(&ctx.db, chat_id, &id).await;
+                // Queued again under a new id (another turn got there first): the old row would offer it twice.
+                let old: Vec<String> = ov.from_queue.iter().map(|p| p.id.clone()).collect();
+                crate::commands::pending::forget(&ctx.db, &old).await;
                 // It is queued whatever happens here: at worst a repeat isn't known as one.
                 if let Ok(mut db) = ctx.db.acquire().await {
                     let _ = note_sent(&mut db, chat_id, &ov).await;
@@ -1664,7 +1675,6 @@ pub async fn run_send_entry(
         }
         let queued = crate::commands::pending::alike(chat_id, queued);
         let ids: Vec<String> = queued.iter().map(|p| p.id.clone()).collect();
-        crate::commands::pending::forget(&ctx.db, &ids).await;
         sink.emit(chat_id, StreamPayload::PendingCleared { ids });
 
         crate::tools::subchat::keep_follow_up(&ctx.db, chat_id, &queued).await;
@@ -1773,7 +1783,6 @@ async fn flush_pending_after(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, 
     }
     let queued = crate::commands::pending::alike(chat_id, queued);
     let ids: Vec<String> = queued.iter().map(|p| p.id.clone()).collect();
-    crate::commands::pending::forget(&ctx.db, &ids).await;
     sink.emit(chat_id, StreamPayload::PendingCleared { ids });
     let parts = crate::commands::pending::as_parts(&queued);
     if let Err(e) = run_send_entry(ctx, sink, chat_id, parts, TurnOverride { stops_before: Some(stops), ..crate::commands::pending::turn_of(&queued) }).await {
@@ -1967,6 +1976,10 @@ async fn save_sent(
     .await?;
     sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2").bind(now).bind(chat_id).execute(&mut *tx).await?;
     note_sent(&mut tx, chat_id, ov).await?;
+    // A queued message leaves the queue's table only here: a quit before this brings it back, one after finds it in the chat.
+    for p in &ov.from_queue {
+        sqlx::query("DELETE FROM pending_messages WHERE id = ?1").bind(&p.id).execute(&mut *tx).await?;
+    }
     let saved = sqlx::query_as::<_, Message>(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1")).bind(id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok((saved, removed))
@@ -2768,7 +2781,7 @@ async fn run_agentic_loop(
         if !cancel.load(Ordering::Relaxed) && ov.guest.is_none() {
             let e = e.to_string();
             let goal_turn = ov.autonomous && crate::goals::is_goal_chat(&ctx.db, chat_id).await;
-            crate::limit_resume::on_turn_error(ctx, sink, chat_id, &zone_id, &base_url, &e, ov.limit_attempt, goal_turn).await;
+            crate::limit_resume::on_turn_error(ctx, sink, chat_id, &zone_id, &base_url, &e, ov.limit_attempt, goal_turn, ov.agent_driven || ov.for_lead).await;
         }
     }
     result
@@ -7233,12 +7246,21 @@ mod save_sent_tests {
         assert!(save_sent(&db, "c", &ov, "new2", 40, "[]", false).await.is_err());
         assert!(!sent_before(&db, "c", "c2").await.unwrap());
         // The wait for a usage limit ends with its continue message saved, not before.
-        crate::limit_resume::record(&db, "c", None, 1, 0).await.unwrap();
+        crate::limit_resume::record(&db, "c", None, 1, 0, false).await.unwrap();
         let ov = TurnOverride { limit_attempt: 1, replaces: Some("old".into()), ..Default::default() };
         assert!(save_sent(&db, "c", &ov, "go", 50, "[]", false).await.is_err());
         assert!(crate::limit_resume::get(&db, "c").await.unwrap().is_some());
         save_sent(&db, "c", &TurnOverride { limit_attempt: 1, ..Default::default() }, "go", 50, "[]", false).await.unwrap();
         assert!(crate::limit_resume::get(&db, "c").await.unwrap().is_none());
+        // A queued message leaves its queue's table in the step that saves it: never neither, never both.
+        sqlx::query("INSERT INTO pending_messages (id, chat_id, text, hidden, mode, state) VALUES ('p', 'c', 'hi', '[]', 'next', 'queued')").execute(&db).await.unwrap();
+        let queued = crate::commands::pending::Pending { id: "p".into(), text: "hi".into(), hidden: vec![], mode: crate::commands::pending::Mode::Next, pick: Default::default(), held: false, asks_first: false, from_agent: false, stops_before: None };
+        let ov = TurnOverride { from_queue: vec![queued], ..Default::default() };
+        let rows = || sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM pending_messages").fetch_one(&db);
+        assert!(save_sent(&db, "c", &TurnOverride { replaces: Some("old".into()), ..ov.clone() }, "q", 60, "[]", false).await.is_err());
+        assert_eq!(rows().await.unwrap(), 1, "not saved, still queued");
+        save_sent(&db, "c", &ov, "q", 60, "[]", false).await.unwrap();
+        assert_eq!(rows().await.unwrap(), 0);
         db.close().await;
     }
 }
