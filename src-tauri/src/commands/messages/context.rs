@@ -1286,6 +1286,7 @@ pub(crate) async fn history_for(
     .fetch_all(db)
     .await?;
     rows.retain(|m| upto.is_none_or(|t| m.created_at <= t));
+    crate::chat_lock::say_unreadable(&mut rows);
 
     if let Some(guest) = guest {
         as_the_guest_sees(&mut rows, guest);
@@ -1770,6 +1771,7 @@ pub(super) async fn build_multi_model_history(
     .bind(chat_id)
     .fetch_all(db)
     .await?;
+    crate::chat_lock::say_unreadable(&mut rows);
     if let Some(guest) = guest {
         as_the_guest_sees(&mut rows, guest);
     }

@@ -1648,6 +1648,7 @@ pub async fn review_card(db: &SqlitePool, card_id: &str, grade: Grade) -> AppRes
         .fetch_optional(db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("study card {card_id}")))?;
+    get_set(db, &card.set_id).await?; // hidden with the locked chat it came from
     let next = schedule(
         Schedule {
             ease: card.ease,
@@ -1697,14 +1698,15 @@ pub struct AnswerResult {
 }
 
 pub async fn answer_question(db: &SqlitePool, question_id: &str, chosen: i64) -> AppResult<AnswerResult> {
-    let row: Option<(String, i64, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT project_id, answer_index, explanation, source FROM study_questions WHERE id = ?1",
+    let row: Option<(String, i64, Option<String>, Option<String>, String)> = sqlx::query_as(
+        "SELECT project_id, answer_index, explanation, source, set_id FROM study_questions WHERE id = ?1",
     )
     .bind(question_id)
     .fetch_optional(db)
     .await?;
-    let (project_id, answer_index, explanation, source) =
+    let (project_id, answer_index, explanation, source, set_id) =
         row.ok_or_else(|| AppError::NotFound(format!("study question {question_id}")))?;
+    get_set(db, &set_id).await?;
     let correct = chosen == answer_index;
     sqlx::query(
         "INSERT INTO study_attempts (id, question_id, project_id, chosen_index, correct, answered_at)
@@ -1967,6 +1969,27 @@ mod tests {
         let ov = overview(&db, "p").await.unwrap();
         assert_eq!((ov.sets.len(), ov.card_count, ov.sources[0].items), (2, 2, 2));
         assert!(get_set(&db, &deck.set.id).await.is_ok());
+    }
+
+    /// Marking a card or answering a question hands back its words, so it waits for the lock as the set does.
+    #[tokio::test]
+    async fn a_locked_chats_cards_and_questions_are_not_answered_until_it_is_opened() {
+        let db = pool().await;
+        let chat = "study-locked-answers";
+        sqlx::query("INSERT INTO chats (id, title, project_id, lock_kind, created_at, updated_at) VALUES (?1, 't', 'p', 'app', 0, 0)")
+            .bind(chat).execute(&db).await.unwrap();
+        let deck = create_deck(&db, "p", None, "Deck", &[NewCard { front: "Q".into(), back: "A".into(), source: None }]).await.unwrap();
+        sqlx::query("UPDATE study_sets SET chat_id = ?1").bind(chat).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO study_questions (id, set_id, project_id, ordinal, question, options, answer_index, explanation, created_at) VALUES ('q', ?1, 'p', 0, 'Q', '[]', 0, 'why', 0)")
+            .bind(&deck.set.id).execute(&db).await.unwrap();
+        let marks = || async { sqlx::query_scalar::<_, i64>("SELECT (SELECT COUNT(*) FROM study_attempts) + (SELECT COUNT(*) FROM study_cards WHERE last_reviewed_at IS NOT NULL)").fetch_one(&db).await.unwrap() };
+        assert!(review_card(&db, &deck.cards[0].id, Grade::Good).await.is_err());
+        assert!(answer_question(&db, "q", 0).await.is_err());
+        assert_eq!(marks().await, 0, "and nothing is marked");
+        crate::chat_lock::tests_support::open_session(chat);
+        assert_eq!(review_card(&db, &deck.cards[0].id, Grade::Good).await.unwrap().back, "A");
+        assert_eq!(answer_question(&db, "q", 0).await.unwrap().explanation.as_deref(), Some("why"));
+        assert_eq!(marks().await, 2);
     }
 
     /// The screen locks, and the chat with it, while its turn goes on: what the turn makes is handed back to it,

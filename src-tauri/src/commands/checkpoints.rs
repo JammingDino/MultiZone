@@ -56,6 +56,7 @@ pub async fn restore_checkpoint(
     paths: Option<Vec<String>>,
     force: Option<bool>,
 ) -> AppResult<checkpoints::RestoreReport> {
+    crate::chat_lock::ensure_row_open(&state.db, "checkpoints", &checkpoint_id).await?;
     checkpoints::restore(
         &state.db,
         &checkpoint_id,

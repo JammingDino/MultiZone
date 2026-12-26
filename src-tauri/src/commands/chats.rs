@@ -991,6 +991,17 @@ async fn copy_child_chats(
         .execute(db)
         .await?;
 
+        // A child with a lock of its own (not the parent's) is copied as it stands under the same lock and key, its
+        // encrypted title with it: without them the copy would be unreadable for good, or readable by anyone.
+        if child.lock_kind.is_some() {
+            crate::chat_lock::copy_lock(db, &child.id, &child_new_id).await?;
+            sqlx::query("UPDATE chats SET (sealed_title, sealed_summary) = (SELECT sealed_title, sealed_summary FROM chats WHERE id = ?1) WHERE id = ?2")
+                .bind(&child.id)
+                .bind(&child_new_id)
+                .execute(db)
+                .await?;
+        }
+
         // A child is copied whole: its own history is all "before" its point,
         // so there is nothing in it the parent's cut should trim.
         let child_map = copy_messages_and_attachments(db, &child.id, &child_new_id, i64::MAX).await?;
@@ -1137,6 +1148,16 @@ pub(crate) async fn delete_row(db: &sqlx::SqlitePool, id: &str) -> AppResult<boo
 
 /// [`delete_row`] for every chat whose `column` (`id` or `project_id`) is `value`; the ids of those deleted.
 pub(crate) async fn delete_rows(db: &sqlx::SqlitePool, column: &str, value: &str) -> AppResult<Vec<String>> {
+    // A locked chat's files go with it: they are in the clear if it is open now. One another chat still uses stays.
+    let locked: Vec<String> = crate::chat_lock::locked_chats(db).await?.into_keys().collect();
+    let files: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT DISTINCT a.storage_path FROM attachments a JOIN chats c ON c.id = COALESCE(a.chat_id, (SELECT chat_id FROM messages WHERE id = a.message_id))
+          WHERE c.{column} = ?1 AND c.id IN (SELECT value FROM json_each(?2))"
+    ))
+    .bind(value)
+    .bind(serde_json::to_string(&locked)?)
+    .fetch_all(db)
+    .await?;
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     crate::db::wipe_search_words(&mut tx, true).await?;
     sqlx::query(&format!("DELETE FROM kb_documents WHERE project_id = ?1 AND kind = 'chat' AND source_id IN (SELECT id FROM chats WHERE {column} = ?2)"))
@@ -1147,6 +1168,16 @@ pub(crate) async fn delete_rows(db: &sqlx::SqlitePool, column: &str, value: &str
     let gone = sqlx::query_scalar(&format!("DELETE FROM chats WHERE {column} = ?1 RETURNING id")).bind(value).fetch_all(&mut *tx).await?;
     crate::db::wipe_search_words(&mut tx, false).await?;
     tx.commit().await?;
+    for path in files {
+        let p = std::path::Path::new(&path);
+        if !matches!(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM attachments WHERE storage_path = ?1)").bind(&path).fetch_one(db).await, Ok(false)) {
+            continue;
+        }
+        let done = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+        if let Err(e) = done.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
+            tracing::warn!("could not remove a deleted chat's file {path}: {e}");
+        }
+    }
     Ok(gone)
 }
 
@@ -1173,6 +1204,10 @@ pub async fn after_delete(db: &sqlx::SqlitePool, id: &str) {
     crate::events::clear(db, &id).await.ok();
     crate::plans::delete_for_chat(db, &id).await;
     crate::tools::outputs::remove(&id);
+    // Without a foreign key onto chats, like the log: its queued edits, its queued messages and its team's notes.
+    for (table, column) in [("staged_edits", "chat_id"), ("pending_messages", "chat_id"), ("work_notes", "session_id")] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE {column} = ?1")).bind(&id).execute(db).await.ok();
+    }
     // A chat's own memories are part of it, as sync already has it.
     sqlx::query("DELETE FROM memories WHERE scope = 'chat' AND scope_id = ?1").bind(&id).execute(db).await.ok();
     if let Err(e) = crate::checkpoints::forget_deleted_chats(db).await {
@@ -1208,6 +1243,7 @@ pub async fn read_messages(db: &sqlx::SqlitePool, chat_id: &str, last: Option<i6
     .fetch_all(db)
     .await?;
     rows.reverse();
+    crate::chat_lock::say_unreadable(&mut rows);
     Ok(rows)
 }
 
@@ -2285,6 +2321,23 @@ mod fork_tests {
         assert_eq!(grandkids, 1, "a run carried whole carries its own children");
     }
 
+    /// A branch with a password of its own is copied with it, so the same password opens the copy.
+    #[tokio::test]
+    async fn a_child_with_its_own_lock_is_copied_with_it() {
+        let pool = pool().await;
+        for (id, parent) in [("lk-src", None), ("lk-dst", None), ("lk-kid", Some("lk-src")), ("lk-open", Some("lk-src"))] {
+            chat(&pool, id, parent, None).await;
+        }
+        sqlx::query("UPDATE chats SET lock_kind = 'chat', lock_hash = 'h', lock_public = 'p', lock_secret = 's', lock_secret_app = 'a', sealed_title = 'st', sealed_summary = 'ss' WHERE id = 'lk-kid'")
+            .execute(&pool).await.unwrap();
+        copy_child_chats(&pool, "lk-src", "lk-dst", &Default::default(), i64::MAX).await.unwrap();
+        let locks: Vec<Option<String>> = sqlx::query_scalar(
+            "SELECT lock_kind || lock_hash || lock_public || lock_secret || lock_secret_app || sealed_title || sealed_summary FROM chats WHERE parent_chat_id = 'lk-dst' ORDER BY 1",
+        )
+        .fetch_all(&pool).await.unwrap();
+        assert_eq!(locks, [None, Some("chathpsastss".into())]);
+    }
+
     /// A continuation fork hangs under the chat it copies, so it is among the
     /// children being copied. It must not copy itself into itself.
     #[tokio::test]
@@ -2430,6 +2483,7 @@ pub async fn list_context_pins(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Vec<crate::tools::rolling::Pin>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     Ok(crate::tools::rolling::pins(&state.db, &chat_id).await)
 }
 

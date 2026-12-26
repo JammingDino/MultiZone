@@ -253,7 +253,7 @@ fn mine(a: &str) -> String {
     format!("({a}.chat_id IN t OR {a}.message_id IN (SELECT id FROM messages WHERE chat_id IN t))")
 }
 
-fn sealed_sql(col: &str) -> String {
+pub(crate) fn sealed_sql(col: &str) -> String {
     format!("substr({col}, 1, {}) = '{PREFIX}'", PREFIX.len())
 }
 
@@ -294,7 +294,9 @@ fn replace(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
         use std::io::Write;
         let mut w = std::fs::File::create(&tmp)?;
         #[cfg(unix)]
-        w.set_permissions(std::fs::metadata(f)?.permissions())?;
+        if let Ok(was) = std::fs::metadata(f) {
+            w.set_permissions(was.permissions())?;
+        }
         w.write_all(bytes)?;
         w.sync_all()?;
         std::fs::rename(&tmp, f)
@@ -318,15 +320,43 @@ async fn public_key(db: &SqlitePool, root: &str) -> AppResult<Option<Key>> {
 /// Other tables that quote a member chat: (table, its rows under the lock,
 /// the columns that say anything). Each value carries its own marker, so a
 /// row is picked up while any of them is in the clear (or encrypted).
-const QUOTES: &[(&str, &str, &[&str])] = &[
+/// Whatever writes one of these while its chat is closed must leave an encrypted value alone.
+pub(super) const QUOTES: &[(&str, &str, &[&str])] = &[
     ("plans", "chat_id IN t", &["title", "goal", "context", "steps", "doc_path"]),
     ("research_runs", "chat_id IN t", &["question", "queries", "sources", "sub_questions", "notes"]),
     ("memories", "((scope = 'chat' AND scope_id IN t) OR origin_chat_id IN t)", &["content", "title", "label"]),
     // Not `guest_steer`: it holds only a message's id, and SQL reads it as JSON (remote/share.rs).
-    ("session_events", "chat_id IN t AND kind != 'guest_steer'", &["detail"]),
+    ("session_events", "chat_id IN t AND kind != 'guest_steer'", &["label", "detail"]),
     ("brain_facts", "chat_id IN t", &["text"]),
     ("brain_mentions", "src_kind = 'chat' AND src_id IN t", &["text"]),
+    ("context_pins", "chat_id IN t", &["note"]),
+    ("reviews", "chat_id IN t", &["findings", "fix_prompt", "error"]),
+    ("compete_runs", "chat_id IN t", &["task", "test_command", "baseline", "candidates", "ranking", "reason", "review", "error"]),
+    ("staged_edits", "chat_id IN t", &["path", "display_path", "content"]),
+    ("pending_messages", "chat_id IN t", &["text", "hidden"]),
+    // By the session, not the author: a sub-agent locked on its own must not hide its notes from the lead that reads them.
+    ("work_notes", "session_id IN t", &["text"]),
+    ("browser_shots", "chat_id IN t", &["url", "title"]),
 ];
+
+/// Pass the pictures of the agent browser's steps (`browser_shots.image`, bytes marked like a file) through `f`, one at a
+/// time: they are large. `sealed`: those that are encrypted, or those that aren't. `None` from `f` leaves one as it is.
+async fn pass_shots(
+    tx: &mut sqlx::SqliteConnection, root: &str, sealed: bool, mut f: impl FnMut(Vec<u8>) -> AppResult<Option<Vec<u8>>>,
+) -> AppResult<()> {
+    for id in sqlx::query_scalar::<_, String>(&shots_sql(sealed)).bind(root).bind(FILE_MAGIC).fetch_all(&mut *tx).await? {
+        let image: Vec<u8> = sqlx::query_scalar("SELECT image FROM browser_shots WHERE id = ?1").bind(&id).fetch_one(&mut *tx).await?;
+        if let Some(image) = f(image)? {
+            sqlx::query("UPDATE browser_shots SET image = ?2 WHERE id = ?1").bind(&id).bind(image).execute(&mut *tx).await?;
+        }
+    }
+    Ok(())
+}
+
+/// `?2` is [`FILE_MAGIC`].
+fn shots_sql(sealed: bool) -> String {
+    format!("{MEMBERS} SELECT id FROM browser_shots WHERE chat_id IN t AND substr(image, 1, length(?2)) {} ?2", if sealed { "=" } else { "!=" })
+}
 
 /// Pass the [`QUOTES`] values of `root`'s rows that `which` picks
 /// (`plain_sql` or `sealed_sql`) through `f`; a row is only updated if it
@@ -378,21 +408,88 @@ type ChatRow = (String, String, Option<String>, Option<String>, Option<String>);
 
 /// Is anything of `?1` and what is under its lock in the clear (`?2`: the title of a locked chat)?
 pub fn readable_sql() -> String {
+    let quotes: String = QUOTES
+        .iter()
+        .map(|(table, members, cols)| {
+            let any = cols.iter().map(|c| plain_sql(c)).collect::<Vec<_>>().join(" OR ");
+            format!(" OR EXISTS (SELECT 1 FROM {table} WHERE {members} AND ({any}))")
+        })
+        .collect();
     format!(
         "{MEMBERS} SELECT EXISTS (SELECT 1 FROM chats WHERE id IN t AND title != ?2)
-          OR EXISTS (SELECT 1 FROM messages WHERE chat_id IN t AND ({} OR {} OR {}))",
+          OR EXISTS (SELECT 1 FROM messages WHERE chat_id IN t AND ({} OR {} OR {})){quotes}",
         plain_sql("content"),
         plain_sql("reasoning"),
         plain_sql("tool_calls"),
     )
 }
 
+/// A file `root` shares only with other locked chats, some under another key: neither key can encrypt it for
+/// both, so `root` gets an encrypted copy of its own and leaves the file to them.
+async fn split_shared_files(db: &SqlitePool, root: &str, same_key: &[&String], other_key: &[&String], s: &Sealer) -> AppResult<()> {
+    let users = format!(
+        "SELECT 1 FROM attachments b WHERE b.storage_path = a.storage_path AND NOT IFNULL({}, 0)
+            AND COALESCE(b.chat_id, (SELECT chat_id FROM messages WHERE id = b.message_id), '')",
+        mine("b")
+    );
+    let paths: Vec<String> = sqlx::query_scalar(&format!(
+        "{MEMBERS} SELECT DISTINCT a.storage_path FROM attachments a WHERE {}
+           AND EXISTS ({users} IN (SELECT value FROM json_each(?2)))
+           AND NOT EXISTS ({users} NOT IN (SELECT value FROM json_each(?2) UNION SELECT value FROM json_each(?3)))",
+        mine("a"),
+    ))
+    .bind(root)
+    .bind(serde_json::to_string(other_key)?)
+    .bind(serde_json::to_string(same_key)?)
+    .fetch_all(db)
+    .await?;
+    for path in paths {
+        let (old, files) = (Path::new(&path), files_at(&path));
+        // Encrypted already: under whose key is not known here.
+        if files.is_empty() || files.iter().any(|f| is_sealed_file(f)) {
+            continue;
+        }
+        let ext = old.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        let new = old.with_file_name(format!("{}{ext}", crate::commands::new_id()));
+        let copy = || -> AppResult<()> {
+            if old.is_dir() {
+                std::fs::create_dir(&new)?;
+            }
+            for f in &files {
+                let mut out = FILE_MAGIC.to_vec();
+                out.extend(s.seal_bytes(&std::fs::read(f)?)?);
+                let to = if old.is_dir() { new.join(f.file_name().unwrap_or_default()) } else { new.clone() };
+                replace(&to, &out)?;
+            }
+            Ok(())
+        };
+        let done = match copy() {
+            Ok(()) => sqlx::query(&format!("{MEMBERS} UPDATE attachments AS a SET storage_path = ?2 WHERE a.storage_path = ?3 AND {}", mine("a")))
+                .bind(root)
+                .bind(new.to_string_lossy())
+                .bind(&path)
+                .execute(db)
+                .await
+                .map(drop)
+                .map_err(AppError::from),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = done {
+            tracing::warn!("chat lock: could not encrypt a copy of {path}: {e}");
+            let _ = if old.is_dir() { std::fs::remove_dir_all(&new) } else { std::fs::remove_file(&new) };
+        }
+    }
+    Ok(())
+}
+
 /// Encrypt whatever of `root`'s data is still in the clear. Nothing to do for
 /// a root with no key yet (locked before 0.21, until its password is typed).
 /// `same_key`: the other closed chats whose lock has this key (a standalone copy and its source).
-pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String]) -> AppResult<()> {
+/// `other_key`: the locked chats, open or closed, whose lock has another.
+pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String], other_key: &[&String]) -> AppResult<()> {
     let Some(public) = public_key(db, root).await? else { return Ok(()) };
     let s = Sealer::to(&public)?;
+    split_shared_files(db, root, same_key, other_key, &s).await?;
 
     // A file another chat outside the lock also uses (a branch made before the
     // lock) stays as it is: that chat shows the same file in the clear anyway,
@@ -457,6 +554,7 @@ pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String]) -> App
         .await?;
     }
     pass_quotes(&mut tx, root, plain_sql, |v| s.seal_opt(v)).await?;
+    pass_shots(&mut tx, root, false, |plain| Ok(Some([FILE_MAGIC, &s.seal_bytes(&plain)?].concat()))).await?;
     let rows: Vec<MsgRow> = sqlx::query_as(&format!(
         "{MEMBERS} SELECT id, content, reasoning, tool_calls FROM messages
           WHERE chat_id IN t AND ({} OR {} OR {})",
@@ -540,11 +638,21 @@ pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String]) -> App
     Ok(())
 }
 
-/// Decrypt everything of `root`'s that `secret` opens. Returns how many values
-/// would not open (left as they are, so nothing is lost by trying).
-pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult<usize> {
+/// What [`unseal_root`] left encrypted.
+#[derive(Clone, Copy, Default)]
+pub struct Left {
+    /// Values its own key does not open: damaged, or from a key that is gone. Nothing will ever open them.
+    pub unreadable: usize,
+    /// A file could not be read or written just now (a full disk): the key still opens it, so the key must stay.
+    pub stuck: bool,
+}
+
+/// Decrypt everything of `root`'s that `secret` opens; what does not open is
+/// left as it is, so nothing is lost by trying.
+pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult<Left> {
     let mut o = Opener::new(secret);
     let mut failures = 0;
+    let mut stuck = false;
 
     let paths: Vec<String> =
         sqlx::query_scalar(&format!("{MEMBERS} SELECT DISTINCT a.storage_path FROM attachments a WHERE {}", mine("a")))
@@ -552,21 +660,30 @@ pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult
             .fetch_all(db)
             .await?;
     for f in paths.iter().flat_map(|p| files_at(p)).chain(kept_outputs(db, root).await?) {
-        let Ok(data) = std::fs::read(&f) else {
-            failures += 1;
-            continue;
-        };
-        if let Some(blob) = data.strip_prefix(FILE_MAGIC) {
-            match o.open_bytes(blob).map(|plain| replace(&f, &plain)) {
-                Some(Ok(())) => {}
-                _ => failures += 1,
-            }
+        let done = std::fs::read(&f).and_then(|data| match data.strip_prefix(FILE_MAGIC).map(|blob| o.open_bytes(blob)) {
+            Some(Some(plain)) => replace(&f, &plain),
+            Some(None) => Ok(failures += 1),
+            None => Ok(()),
+        });
+        if let Err(e) = done {
+            tracing::warn!("chat lock: could not decrypt {}: {e}", f.display());
+            stuck = true;
         }
     }
 
     let docs = plan_docs(db, root, false).await?;
+    let queued: Vec<String> = sqlx::query_scalar(&format!("{MEMBERS} SELECT id FROM pending_messages WHERE chat_id IN t AND {}", sealed_sql("text")))
+        .bind(root)
+        .fetch_all(db)
+        .await?;
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     pass_quotes(&mut tx, root, sealed_sql, |v| Ok(o.open_opt(v, &mut failures))).await?;
+    pass_shots(&mut tx, root, true, |sealed| {
+        let plain = sealed.strip_prefix(FILE_MAGIC).and_then(|blob| o.open_bytes(blob));
+        failures += usize::from(plain.is_none());
+        Ok(plain)
+    })
+    .await?;
     let rows: Vec<MsgRow> = sqlx::query_as(&format!(
         "{MEMBERS} SELECT id, content, reasoning, tool_calls FROM messages
           WHERE chat_id IN t AND ({} OR {} OR {})",
@@ -659,10 +776,11 @@ pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult
     for (plan, _) in docs.iter().filter(|(id, _)| !still.contains(id)) {
         crate::plans::refresh_doc(db, plan).await;
     }
+    crate::commands::pending::bring_back(db, Some(&queued)).await;
     if failures > 0 {
         tracing::warn!("chat lock: {failures} encrypted value(s) under {root} did not open with its key; left as they are");
     }
-    Ok(failures)
+    Ok(Left { unreadable: failures, stuck })
 }
 
 /// Whether any of `chat_id`'s data (as a lock root) is encrypted. Its key must
@@ -695,6 +813,9 @@ pub async fn has_sealed(db: &SqlitePool, chat_id: &str) -> AppResult<bool> {
         if found {
             return Ok(true);
         }
+    }
+    if sqlx::query_scalar::<_, String>(&shots_sql(true)).bind(chat_id).bind(FILE_MAGIC).fetch_optional(db).await?.is_some() {
+        return Ok(true);
     }
     let paths: Vec<String> =
         sqlx::query_scalar(&format!("{MEMBERS} SELECT DISTINCT a.storage_path FROM attachments a WHERE {}", mine("a")))

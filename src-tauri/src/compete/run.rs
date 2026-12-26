@@ -369,13 +369,21 @@ pub async fn stop_by_user(app: &tauri::AppHandle, id: &str) -> AppResult<Run> {
 }
 
 /// A lead's compete chats (candidates and the reviewer: the sub-chats that worked in a copy),
-/// deleted with it; they are disposable. Ordinary sub-agents have no `work_dir` and stay.
+/// deleted with it; they are disposable. Ordinary sub-agents have no `work_dir` and stay, and so do the user's own
+/// branches, which no zone started. A branch of a candidate keeps the lock it was under, as with any deleted chat.
 pub async fn delete_chats_of(db: &SqlitePool, lead: &str) -> Vec<String> {
-    sqlx::query_scalar("DELETE FROM chats WHERE parent_chat_id = ?1 AND work_dir IS NOT NULL RETURNING id")
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM chats WHERE parent_chat_id = ?1 AND work_dir IS NOT NULL AND initiated_by_zone_id IS NOT NULL")
         .bind(lead)
         .fetch_all(db)
         .await
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let mut gone = Vec::new();
+    for id in ids {
+        if crate::chat_lock::hand_down(db, &id).await.is_ok() && crate::commands::chats::delete_row(db, &id).await.unwrap_or(false) {
+            gone.push(id);
+        }
+    }
+    gone
 }
 
 /// At start: compete chats whose lead was deleted before `delete_chats_of` (the lead's
@@ -628,7 +636,8 @@ async fn save(db: &SqlitePool, id: &str, cands: &[Candidate]) {
             c
         })
         .collect();
-    let _ = sqlx::query("UPDATE compete_runs SET candidates = ?2, updated_at = ?3, tokens = ?4, cost_usd = ?5 WHERE id = ?1")
+    // Encrypted under a closed lock, they read as none: writing that back would lose them.
+    let _ = sqlx::query(&format!("UPDATE compete_runs SET candidates = ?2, updated_at = ?3, tokens = ?4, cost_usd = ?5 WHERE id = ?1 AND NOT {}", crate::chat_lock::seal::sealed_sql("candidates")))
         .bind(id)
         .bind(serde_json::to_string(&stored).unwrap_or_else(|_| "[]".into()))
         .bind(now_ts())
@@ -1690,22 +1699,37 @@ mod tests {
         let add = |id: &'static str, parent: Option<&'static str>, title: &'static str, dir: Option<&'static str>| {
             let db = db.clone();
             async move {
-                sqlx::query("INSERT INTO chats (id, title, parent_chat_id, work_dir, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 0, 0)")
+                sqlx::query("INSERT INTO chats (id, title, parent_chat_id, work_dir, initiated_by_zone_id, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, IIF(?2 LIKE '↳%', 'z', NULL), 0, 0)")
                     .bind(id).bind(title).bind(parent).bind(dir).execute(&db).await.unwrap();
             }
         };
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'z', 'm', 0, 0)").execute(&db).await.unwrap();
         add("cand", Some("lead"), "↳ Candidate 1: x", Some("/c/1")).await;
         add("rev", Some("lead"), "↳ Reviewer (compete)", Some("/c/1")).await;
         add("agent", Some("lead"), "↳ Helper", None).await;
         add("old", None, "↳ Candidate 2: y", Some("/c/2")).await; // its lead deleted before the fix
         add("branch", None, "↳ Candidate 2: y (branch)", Some("/c/2")).await;
         add("mine", None, "↳ Candidate 3: a chat the user named so", None).await;
+        add("my-branch", Some("lead"), "A branch of a chat with its own folder", Some("/w")).await;
         let mut gone = delete_chats_of(&db, "lead").await;
         gone.sort();
         assert_eq!(gone, ["cand", "rev"]);
         assert_eq!(delete_orphaned_chats(&db).await, ["old"]);
         let left: Vec<String> = sqlx::query_scalar("SELECT id FROM chats ORDER BY id").fetch_all(&db).await.unwrap();
-        assert!(left.contains(&"agent".into()) && left.contains(&"mine".into()) && left.contains(&"lead".into()));
+        assert!(["agent", "mine", "lead", "my-branch"].iter().all(|id| left.contains(&id.to_string())), "{left:?}");
+    }
+    #[tokio::test]
+    async fn a_branch_of_a_deleted_candidate_keeps_its_lock() {
+        let db = pool().await;
+        sqlx::raw_sql(
+            "INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'z', 'm', 0, 0);
+             UPDATE chats SET lock_kind = 'chat', lock_hash = 'h' WHERE id = 'lead';
+             INSERT INTO chats (id, title, parent_chat_id, work_dir, initiated_by_zone_id, created_at, updated_at) VALUES ('cand', 't', 'lead', '/c/1', 'z', 0, 0);
+             INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES ('of-cand', 't', 'cand', 0, 0)",
+        )
+        .execute(&db).await.unwrap();
+        assert_eq!(delete_chats_of(&db, "lead").await, ["cand"]);
+        assert_eq!(crate::chat_lock::lock_root(&db, "of-cand").await.unwrap().as_deref(), Some("of-cand"));
     }
     #[tokio::test]
     async fn a_run_the_app_closed_on_ends_at_the_next_start_and_its_copies_go() {

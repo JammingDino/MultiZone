@@ -185,6 +185,10 @@ async fn page_of(db: &SqlitePool, log: Vec<(i64, String, String, Option<String>,
         if !deleted && chats_in(&tbl, &id, chat_id.as_deref(), row.as_ref()).into_iter().any(|c| locked.contains(c)) {
             continue;
         }
+        // Nor one encrypted since `locked` was read.
+        if row.iter().flat_map(|r| r.values()).filter_map(Value::as_str).any(crate::chat_lock::seal::is_sealed) {
+            continue;
+        }
         let deleted = row.is_none();
         if tbl == "boards" {
             if let Some(r) = &row {
@@ -2656,6 +2660,20 @@ mod tests {
         run(&p, &c, &mut st).await;
         assert_eq!(ids(&p, "SELECT id FROM boards").await, ["b"]);
         assert_eq!(ids(&p, "SELECT id FROM chats").await, ["k", "k2"], "and the rest goes on");
+    }
+
+    /// A chat encrypted after the page was begun: what is encrypted stays here, the rest goes.
+    #[tokio::test]
+    async fn an_encrypted_value_is_never_sent() {
+        let c = pool().await;
+        chat(&c, "free", 1).await;
+        msg(&c, "plain", "free", 1).await;
+        msg(&c, "shut", "free", 2).await;
+        sqlx::query("UPDATE messages SET content = 'mzenc:v1:AAAA' WHERE id = 'shut'").execute(&c).await.unwrap();
+        let page = changes(&c, 0, None, PAGE).await.unwrap();
+        let sent: Vec<&str> = page.changes.iter().filter(|c| c.tbl == "messages").map(|c| c.id.as_str()).collect();
+        assert_eq!(sent, ["plain"], "nor is it sent as deleted");
+        assert!(!serde_json::to_string(&page).unwrap().contains("mzenc"));
     }
 
     #[tokio::test]

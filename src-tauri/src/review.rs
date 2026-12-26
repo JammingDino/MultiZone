@@ -530,6 +530,7 @@ pub async fn apply_change(
     .await?;
     // "Apply anyway" is for a file someone edited, never for another file than the one that was looked at.
     let (own, own_name): (String, String) = sqlx::query_as("SELECT path, display_path FROM staged_edits WHERE id = ?1").bind(id).fetch_one(db).await?;
+    ensure_readable(&own)?;
     if let Some(path) = std::iter::once(&own).chain(siblings.iter().map(|s| &s.1)).find(|p| moved(p)) {
         let detail = format!("{path} leads to another file: a link has taken its place since this change was queued, or it was queued before an update of the app. Nothing was written. Discard the change and ask for it again.");
         let rest = siblings.iter().filter(|s| s.0 != id).map(|s| (s.0.as_str(), &s.3));
@@ -562,6 +563,14 @@ pub async fn apply_change(
         }
     }
     Ok(all)
+}
+
+/// Not a value still encrypted under its chat's lock: that must never reach the user's file.
+fn ensure_readable(v: &str) -> AppResult<()> {
+    match crate::chat_lock::seal::is_sealed(v) {
+        true => Err(AppError::Invalid(crate::chat_lock::LOCKED_MESSAGE.into())),
+        false => Ok(()),
+    }
 }
 
 /// The file changed on disk since it was staged with `disk_hash`.
@@ -597,6 +606,8 @@ async fn apply_row(
         });
     };
 
+    ensure_readable(&path)?;
+    ensure_readable(&content)?;
     let current = std::fs::read_to_string(&path).ok();
     if !force {
         if diverged(&disk_hash, &path) {

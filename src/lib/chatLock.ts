@@ -50,6 +50,8 @@ interface ChatLocks {
   /** Lock roots opened this session. Rust forgets them on restart; so do we. */
   unlocked: string[];
   appPasswordSet: boolean;
+  /** Open lock roots holding values that could not be decrypted, and how many. */
+  unreadable?: Record<string, number>;
 }
 
 export const useChatLocks = create<ChatLocks>(() => ({ unlocked: [], appPasswordSet: false }));

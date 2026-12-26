@@ -1119,7 +1119,14 @@ async fn chat_lock_mw(
     next: Next,
 ) -> Response {
     let holder = crate::chat_lock::Holder::of(req.extensions().get::<crate::remote::DeviceAuth>());
-    if let Some(id) = lock_checked_chat(req.uri().path()) {
+    let mut chat = lock_checked_chat(req.uri().path()).map(|id| id.into_owned());
+    if let Some((table, id)) = lock_checked_row(req.uri().path()) {
+        chat = match crate::chat_lock::chat_of(&db, table, &id).await {
+            Ok(chat) => chat,
+            Err(e) => return ApiError(e.into()).into_response(),
+        };
+    }
+    if let Some(id) = chat {
         match crate::chat_lock::lock_root(&db, &id).await {
             Ok(None) => {}
             Ok(Some(root)) if crate::chat_lock::is_unlocked_for(&holder, &root) => {}
@@ -1140,6 +1147,19 @@ async fn chat_lock_mw(
 fn lock_checked_chat(path: &str) -> Option<std::borrow::Cow<'_, str>> {
     let (id, rest) = path.strip_prefix("/api/chats/")?.split_once('/')?;
     (!id.is_empty() && !rest.is_empty() && rest != "lock" && rest != "unlock").then(|| percent_encoding::percent_decode_str(id).decode_utf8_lossy())
+}
+
+/// The same for a path that names something of a chat by its own id: its table, and that id.
+fn lock_checked_row(path: &str) -> Option<(&'static str, std::borrow::Cow<'_, str>)> {
+    const ROWS: [(&str, &str); 5] = [
+        ("/api/compete/", "compete_runs"),
+        ("/api/reviews/", "reviews"),
+        ("/api/browser/shots/", "browser_shots"),
+        ("/api/staged-edits/", "staged_edits"),
+        ("/api/checkpoints/", "checkpoints"),
+    ];
+    let (table, id) = ROWS.iter().find_map(|(at, table)| Some((*table, path.strip_prefix(at)?.split('/').next()?)))?;
+    Some((table, percent_encoding::percent_decode_str(id).decode_utf8_lossy()))
 }
 
 fn unauthorized() -> Response {
@@ -2068,7 +2088,7 @@ mod tests {
         assert_eq!(out[0]["chars"], 400_001, "characters, not bytes");
         assert_eq!(out[0]["estTokens"], 100_001);
     }
-    use super::{chat_lock_mw, lock_checked_chat};
+    use super::{chat_lock_mw, lock_checked_chat, lock_checked_row};
 
     /// axum's own refusals read like the API's: `{"error": …}`; a bare POST is `{}`.
     #[tokio::test]
@@ -2215,6 +2235,47 @@ mod tests {
         assert_eq!(status(Some(device("gate-phone")), "/api/chats/%64l/messages").await, 200, "still open to who opened it");
         // The unlock route itself is reachable while locked, or nothing could unlock.
         assert_eq!(status(Some(device("gate-tablet")), "/api/chats/other/unlock").await, 405, "past the gate (GET on a POST route)");
+    }
+
+    /// And so is what a chat owns, reached by its own id, whatever the route does with it.
+    #[tokio::test]
+    async fn a_row_of_a_locked_chat_is_behind_its_lock_too() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for sql in [
+            "INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES ('row-shut', 't', 'chat', 0, 0), ('row-free', 't', NULL, 0, 0)",
+            "INSERT INTO compete_runs (id, chat_id, status, created_at, updated_at) SELECT id || '-r', id, 'ranked', 0, 0 FROM chats",
+            "INSERT INTO reviews (id, chat_id, turn_id, created_at, updated_at) SELECT id || '-r', id, id, 0, 0 FROM chats",
+            "INSERT INTO browser_shots (id, chat_id, action, image, created_at) SELECT id || '-r', id, 'open', X'00', 0 FROM chats",
+            "INSERT INTO staged_edits (id, chat_id, path, display_path, tool, existed, content, created_at) SELECT id || '-r', id, 'p', 'p', 'write', 0, '', 0 FROM chats",
+            "INSERT INTO checkpoints (id, chat_id, turn_id, created_at) SELECT id || '-r', id, id, 0 FROM chats",
+        ] {
+            sqlx::query(sql).execute(&db).await.unwrap();
+        }
+        // Every route the app has under these ids, answered by nothing but the gate.
+        let source = include_str!("mod.rs");
+        let paths: Vec<&str> = source
+            .split('"')
+            .filter(|p| p.contains("/:id") && lock_checked_row(p).is_some())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        assert!(paths.len() >= 8, "{paths:?}");
+        let app = paths
+            .iter()
+            .fold(Router::new(), |r, p| r.route(p, axum::routing::any(|| async { "row" })))
+            .route_layer(middleware::from_fn_with_state(db.clone(), chat_lock_mw));
+        let status = |path: String| {
+            let app = app.clone();
+            async move { app.oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap().status().as_u16() }
+        };
+        for p in &paths {
+            let at = |id: &str| p.replace(":id", id).replace(":k", "1");
+            assert_eq!(status(at("row-shut-r")).await, 423, "{p}");
+            assert_eq!(status(at("row-%73hut-r")).await, 423, "{p}, spelled another way");
+            assert_eq!(status(at("row-free-r")).await, 200, "{p}");
+            assert_eq!(status(at("none")).await, 200, "{p}: the route says it isn't there");
+        }
     }
 
     /// Every route inside a chat is behind its lock — messages, events, export

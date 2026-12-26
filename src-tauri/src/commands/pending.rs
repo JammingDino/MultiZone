@@ -29,6 +29,7 @@ use std::sync::{Mutex, OnceLock};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, State};
 
+use crate::chat_lock::seal::sealed_sql;
 use crate::commands::messages::{EngineCtx, InputPart, StreamPayload, StreamSink};
 use crate::error::AppResult;
 use crate::state::AppState;
@@ -177,7 +178,8 @@ pub async fn forget(db: &SqlitePool, ids: &[String]) {
 /// their rows behind: drop every row of the chat that the registry no longer holds.
 pub async fn sync_chat(db: &SqlitePool, chat_id: &str) {
     let live: Vec<String> = list(chat_id).into_iter().map(|p| p.id).collect();
-    let rows: Vec<String> = sqlx::query_scalar("SELECT id FROM pending_messages WHERE chat_id = ?1")
+    // One still encrypted is in the table alone: the registry gets it when its chat is opened.
+    let rows: Vec<String> = sqlx::query_scalar(&format!("SELECT id FROM pending_messages WHERE chat_id = ?1 AND NOT {}", sealed_sql("text")))
         .bind(chat_id)
         .fetch_all(db)
         .await
@@ -196,13 +198,25 @@ pub async fn mark_held(db: &SqlitePool, ids: &[String]) {
 pub async fn restore(db: &SqlitePool) {
     let _ = sqlx::query("DELETE FROM pending_messages WHERE chat_id NOT IN (SELECT id FROM chats)").execute(db).await;
     let _ = sqlx::query("UPDATE pending_messages SET state = 'held'").execute(db).await;
-    let rows: Vec<(String, String, String, String, String, bool)> =
-        sqlx::query_as("SELECT id, chat_id, text, hidden, mode, asks_first FROM pending_messages ORDER BY seq")
-            .fetch_all(db)
-            .await
-            .unwrap_or_default();
+    bring_back(db, None).await;
+}
+
+/// Put rows of the table that the registry doesn't hold into it, held: all of them, or `only` these. One still
+/// encrypted waits for its chat to be opened, which brings it back.
+pub async fn bring_back(db: &SqlitePool, only: Option<&[String]>) {
+    let rows: Vec<(String, String, String, String, String, bool)> = sqlx::query_as(&format!(
+        "SELECT id, chat_id, text, hidden, mode, asks_first FROM pending_messages WHERE NOT {} AND NOT {} ORDER BY seq",
+        sealed_sql("text"),
+        sealed_sql("hidden"),
+    ))
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
     let mut map = queues().lock().unwrap();
     for (id, chat, text, hidden, mode, asks_first) in rows {
+        if only.is_some_and(|only| !only.contains(&id)) {
+            continue;
+        }
         let list = map.entry(chat).or_default();
         if list.iter().any(|p| p.id == id) {
             continue;
