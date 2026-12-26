@@ -205,6 +205,7 @@ pub async fn delete_zone_in(db: &sqlx::SqlitePool, id: &str) -> AppResult<()> {
     if gone.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("zone {id}")));
     }
+    crate::commands::pending::zone_gone(db, id).await;
     Ok(())
 }
 

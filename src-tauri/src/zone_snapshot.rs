@@ -106,15 +106,15 @@ async fn live_zone(db: &SqlitePool, zone_id: &str) -> AppResult<Option<Zone>> {
     Ok(sqlx::query_as(&format!("SELECT {ZONE_COLS} FROM zones WHERE id = ?1")).bind(zone_id).fetch_optional(db).await?)
 }
 
-async fn zone_of(db: &SqlitePool, chat_id: &str, zone_id: Option<String>) -> AppResult<String> {
+/// None: the chat has no zone, or its zone was deleted.
+async fn zone_of(db: &SqlitePool, chat_id: &str, zone_id: Option<String>) -> AppResult<Option<String>> {
     match zone_id {
-        Some(z) => Ok(z),
-        None => sqlx::query_scalar::<_, Option<String>>("SELECT zone_id FROM chats WHERE id = ?1")
+        Some(z) => Ok(Some(z)),
+        None => sqlx::query_scalar("SELECT zone_id FROM chats WHERE id = ?1")
             .bind(chat_id)
             .fetch_optional(db)
             .await?
-            .flatten()
-            .ok_or_else(|| AppError::NotFound("the chat has no zone".into())),
+            .ok_or_else(|| AppError::NotFound(format!("chat {chat_id}"))),
     }
 }
 
@@ -122,7 +122,7 @@ async fn zone_of(db: &SqlitePool, chat_id: &str, zone_id: Option<String>) -> App
 /// chat's zone (or `zone_id`), or null when none was taken. `stale`: the zone
 /// was edited since and a role field differs.
 pub async fn get(db: &SqlitePool, chat_id: &str, zone_id: Option<String>) -> AppResult<Value> {
-    let zone_id = zone_of(db, chat_id, zone_id).await?;
+    let Some(zone_id) = zone_of(db, chat_id, zone_id).await? else { return Ok(Value::Null) };
     let Some((snap, zone_updated_at, taken_at)) = stored(db, chat_id, &zone_id).await else { return Ok(Value::Null) };
     let current = live_zone(db, &zone_id).await?.map(|z| serde_json::to_value(z)).transpose()?;
     let changed = current.as_ref().map(|c| changed(&snap, c)).unwrap_or_default();
@@ -160,7 +160,7 @@ pub async fn copy(db: &SqlitePool, from_chat: &str, to_chat: &str) -> AppResult<
 
 /// Re-take the chat's snapshot from the live zone: "Use the zone's current setup".
 pub async fn refresh(db: &SqlitePool, chat_id: &str, zone_id: Option<String>) -> AppResult<Value> {
-    let zone_id = zone_of(db, chat_id, zone_id).await?;
+    let zone_id = zone_of(db, chat_id, zone_id).await?.ok_or_else(|| AppError::NotFound("the chat has no zone".into()))?;
     let zone = live_zone(db, &zone_id).await?.ok_or_else(|| AppError::NotFound(format!("zone {zone_id}")))?;
     take(db, chat_id, &zone, true).await?;
     get(db, chat_id, Some(zone_id)).await
@@ -266,6 +266,15 @@ mod tests {
         let s = refresh(&db, "c1", None).await.unwrap();
         assert_eq!(s["stale"], false);
         assert_eq!(turn(&db, "c1").await.system_prompt.as_deref(), Some("new prompt"));
+    }
+
+    #[tokio::test]
+    async fn a_chat_whose_zone_was_deleted_has_none() {
+        let db = db().await;
+        sqlx::query("DELETE FROM zones").execute(&db).await.unwrap();
+        assert_eq!(get(&db, "c1", None).await.unwrap(), Value::Null);
+        assert!(refresh(&db, "c1", None).await.is_err(), "nothing to take");
+        assert!(get(&db, "no such chat", None).await.is_err());
     }
 
     #[tokio::test]

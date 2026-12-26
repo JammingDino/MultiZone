@@ -359,6 +359,16 @@ pub async fn keep_held(db: &SqlitePool, chat_id: &str, queued: Vec<Pending>) {
     hold(chat_id, queued);
 }
 
+/// A zone was deleted: what waits to be sent to it goes out in its chat's own zone instead.
+pub async fn zone_gone(db: &SqlitePool, zone_id: &str) {
+    for p in queues().lock().unwrap().values_mut().flatten().filter(|p| p.pick.zone_id.as_deref() == Some(zone_id)) {
+        p.pick = Pick::default();
+    }
+    if let Err(e) = sqlx::query("UPDATE pending_messages SET zone_id = NULL, model = NULL WHERE zone_id = ?1").bind(zone_id).execute(db).await {
+        tracing::warn!("could not move what was queued for zone {zone_id}: {e}");
+    }
+}
+
 /// Drop one queued message before it is delivered (the ✕ on its chip).
 pub fn remove(chat_id: &str, id: &str) -> bool {
     let mut map = queues().lock().unwrap();
@@ -525,6 +535,12 @@ mod tests {
         take_all(&chat);
         restore(&db).await;
         assert_eq!(list(&chat).into_iter().find(|p| p.text == "d").unwrap().pick, pick);
+        // Its zone deleted: the chat's own, now and after a restart.
+        zone_gone(&db, "z").await;
+        assert_eq!(list(&chat).into_iter().find(|p| p.text == "d").unwrap().pick, Pick::default());
+        take_all(&chat);
+        restore(&db).await;
+        assert_eq!(list(&chat).into_iter().find(|p| p.text == "d").unwrap().pick, Pick::default());
         remove(&chat, &format!("{chat}c"));
         remove(&chat, &format!("{chat}d"));
     }

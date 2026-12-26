@@ -264,6 +264,8 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
   // ovModel "" = no model override.
   const [ovZone, setOvZone] = useState<string | null | undefined>(undefined);
   const [ovModel, setOvModel] = useState("");
+  // The zone picked was deleted: the message goes to the chat's own, not to an error.
+  useEffect(() => { if (ovZone && ovZone !== SMART_ZONE_ID && !zoneOf(ovZone)) { setOvZone(undefined); setOvModel(""); } }, [ovZone, zones]);
   // "Allow sub-agents" for this message (0.24): sends it with `/agents`.
   const [ovAgents, setOvAgents] = useState(false);
   // Its Compete item (0.23.3): `/agents compete`, candidates in copies, picked by tests.
