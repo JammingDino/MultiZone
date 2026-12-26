@@ -8,17 +8,17 @@ export const far = <T,>(load: () => Promise<T>) => (browserRemoteOrigin() || isL
 
 const waiting: (() => Promise<unknown>)[] = [];
 
-function HoldKeys() {
-  useLayoutEffect(() => holdKeys(), []);
+function HoldKeys({ cancel }: { cancel: () => void }) {
+  useLayoutEffect(() => holdKeys(window, cancel), []); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
 
 /**
  * A screen kept out of the start-up script. It loads when first shown or, long before that as a rule, in a spare moment
  * after the app has started (`warmParts`); once loaded it draws at once, in the same frame as any other component.
- * `dialog`: it opens over the box being typed in, so keys are held until it is there.
+ * `dialog`: for one that opens over the box being typed in, what closes it. Keys are held until it is there.
  */
-export function part<P extends object>(load: () => Promise<ComponentType<P>>, dialog = false): FC<P> {
+export function part<P extends object>(load: () => Promise<ComponentType<P>>, dialog?: () => void): FC<P> {
   let ready: ComponentType<P> | null = null;
   const get = () => load().then((c) => { ready = c; return { default: c }; });
   const Later = lazy(() => far(get));
@@ -26,7 +26,7 @@ export function part<P extends object>(load: () => Promise<ComponentType<P>>, di
   return function Part(props: P) {
     // Pinned for this mount: swapping `Later` for the component itself would remount it and lose its state.
     const [C] = useState<ComponentType<P>>(() => ready ?? (Later as unknown as ComponentType<P>));
-    return <Suspense fallback={dialog ? <HoldKeys /> : null}><C {...props} /></Suspense>;
+    return <Suspense fallback={dialog ? <HoldKeys cancel={dialog} /> : null}><C {...props} /></Suspense>;
   };
 }
 

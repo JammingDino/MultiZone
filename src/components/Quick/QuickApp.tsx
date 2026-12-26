@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { giveToBox } from "@/lib/drafts";
+import { useEffect, useRef, useState, useLayoutEffect } from "react";
 import { Zap, Plus, ExternalLink, X } from "lucide-react";
 import { MessageThread } from "@/components/Chat/MessageThread";
 import { InputBar } from "@/components/Chat/InputBar";
@@ -31,24 +32,44 @@ export function QuickApp() {
   const shown = useRef(false);
   const hasMessages = useApp((s) => !!chatId && (s.messagesByChat[chatId]?.length ?? 0) > 0);
 
-  const focusComposer = () => rootRef.current?.querySelector("textarea")?.focus();
+  const focusComposer = () => {
+    const box = rootRef.current?.querySelector("textarea");
+    box?.focus();
+    box?.setSelectionRange(box.value.length, box.value.length);
+  };
+  // Typed while a chat is on its way (the first one, or Ctrl+N's): it goes to that chat's box.
+  const [early, setEarly] = useState("");
+  const typed = useRef("");
+  const current = useRef<string | null>(null);
+  const starting = useRef(false);
+  const type = (words: string) => { typed.current = words; setEarly(words); };
+  useLayoutEffect(() => { if (chatId) focusComposer(); }, [chatId]); // in the same commit as the box, or letters are lost between
 
   async function start() {
+    if (starting.current) return; // one at a time, or the words go to a chat that is then replaced
+    starting.current = true;
+    const before = current.current;
     try {
       setError(null);
+      setChatId(null);
       const chat = await api.quickChat();
       const s = useApp.getState();
       await s.refreshChats();
       // Set directly, not through setActiveChat: that one moves the main
       // window's tab layout, which this window must leave alone.
       useApp.setState({ activeChatId: chat.id });
+      if (typed.current) { giveToBox(chat.id, typed.current); type(""); }
+      current.current = chat.id;
       setChatId(chat.id);
       shown.current = true;
       await s.loadMessages(chat.id);
-      window.setTimeout(focusComposer, 30);
     } catch (e) {
+      // Back to the chat that was there, with what was typed since.
+      if (before) { if (typed.current) { giveToBox(before, typed.current); type(""); } setChatId(before); }
       setError(errorText(e));
       if (shown.current) reportError("Couldn't start a new chat")(e); // the line above is only drawn before the first one
+    } finally {
+      starting.current = false;
     }
   }
 
@@ -148,14 +169,19 @@ export function QuickApp() {
           <div className="relative flex min-h-0 flex-1 flex-col">
             <MessageThread key={chatId} chatId={chatId} />
             <div className="shrink-0">
-              <InputBar chatId={chatId} />
+              <InputBar key={chatId} chatId={chatId} />
             </div>
           </div>
         </PaneChat.Provider>
       ) : (
-        <div className="flex flex-1 items-center justify-center p-4 text-center text-xs text-[var(--color-text-muted)]">
-          {error ?? (ready ? "Opening…" : "Signing in…")}
-        </div>
+        <>
+          <div className="flex flex-1 items-center justify-center p-4 text-center text-xs text-[var(--color-text-muted)]">
+            {error ?? (ready ? "Opening…" : "Signing in…")}
+          </div>
+          <textarea autoFocus aria-label="Message" placeholder="Message" rows={2} value={early} onChange={(e) => type(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) e.preventDefault(); }} // nothing to send to yet
+            className="input m-2 shrink-0 resize-none text-sm" />
+        </>
       )}
       <ErrorToasts />
     </div>
