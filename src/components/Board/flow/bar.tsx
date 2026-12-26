@@ -103,7 +103,7 @@ export function RunOnce() {
       <button type="button" className={`${MAIN} fe-runbtn`} onClick={(e) => { if (e.detail < 2) run(); /* a double click is one run: each spends */ }} title={`Run it once now${test ? `, with "${test.label}"` : ""}. It really runs, and spends (Ctrl+Enter)`}><Play size={14} />Run once</button>
       {asks && <button type="button" className={`${MAIN} fe-caret`} aria-label="Choose the test data" aria-expanded={open} onClick={() => setOpen(!open)}><ChevronDown size={15} /></button>}
       <Popover open={open} onClose={() => setOpen(false)} anchorRef={pick} align="end" className="fe fe-pop fe-menu">
-        <div onKeyDown={(e) => e.stopPropagation()}>
+        <div>
           {old.length > 0 && <><p className="fe-label">Run it with what came before</p>
             {old.map((r) => { const { trigger: _, ...event } = r.event ?? {}, label = eventLine(f, r); return <button key={r.id} type="button" className="fe-old" aria-pressed={test?.label === label} onClick={() => go(label, event)}>{label}<span className="fe-hint">{ago(r.firedAt)}{event.from ? `, from ${String(event.from)}` : ""}</span></button>; })}</>}
           <p className="fe-label">{old.length ? "Or type something" : "Type what it should run with"}</p>
@@ -149,10 +149,13 @@ export function Asks({ phone }: { phone?: boolean }) {
 export function Adder({ phone }: { phone?: boolean }) {
   const F = useF(), a = useFlow((s) => s.adding), groups = useMemo(() => (a ? adds(!!F.board) : []), [!!a, F]); // eslint-disable-line react-hooks/exhaustive-deps -- as it opens
   const shut = () => F.set({ adding: null, link: null, drop: null });
-  useDismissOnEscape(!!a, shut);
+  const from = useRef<HTMLElement | null>(null); // where the keys were: the panel takes them as it opens, before an effect here runs
+  if (!a) from.current = null; else from.current ??= document.activeElement as HTMLElement;
+  const back = () => { const el = from.current; shut(); requestAnimationFrame(() => el?.isConnected && el.focus({ preventScroll: true })); };
+  useDismissOnEscape(!!a, back);
   useEffect(() => { if (!a) return; const out = (e: PointerEvent) => { if (!(e.target as Element).closest?.("[data-board-add]")) shut(); }; addEventListener("pointerdown", out, true); return () => removeEventListener("pointerdown", out, true); }, [!!a]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!a) return null;
-  const panel = (style: React.CSSProperties) => <AddPanel groups={groups} mode={phone ? "sheet" : "pop"} onClose={shut} style={style} onPick={(c, row) => {
+  const panel = (style: React.CSSProperties) => <AddPanel groups={groups} mode={phone ? "sheet" : "pop"} onClose={back} style={style} onPick={(c, row) => {
     if (c.key === "chat" && row) return F.hand(fromOf(F), { id: row.id, title: row.label });
     F.addStep(stepFrom(F.get().flow, c, row), a.spot, a.at);
   }} />;

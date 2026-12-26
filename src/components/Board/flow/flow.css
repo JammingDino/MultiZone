@@ -114,7 +114,7 @@
 .fe-port[data-used]:hover i { width: 15px; height: 15px; }
 .fe-port span { position: absolute; right: calc(27px / var(--big, 1)); top: 50%; transform: translateY(-50%); font-size: 12px; line-height: 1.15; font-weight: 550; color: var(--color-text-muted); pointer-events: none; }
 [data-phone] .fe-port { margin: 0 0 -22px -22px; width: 44px; height: 44px; }
-[data-phone] .fe-port span { right: auto; left: 50%; top: -1px; transform: translateX(-50%); }
+:is([data-phone], .fe-node[data-open]) .fe-port span { right: auto; left: 50%; top: -1px; transform: translateX(-50%); } /* over the port: beside it, an open step's fields lie under */
 .fe-node[data-kind="split"]:not([data-open]) .fe-card { padding-right: 46px !important; }
 /* Yes and No start under its header, which has the card's whole width. */
 .fe-node[data-kind="split"][data-lv="2"]:not([data-open]) .fe-tile > .fe-head { margin-right: calc((11px - 46px) / var(--big, 1)); }
@@ -307,7 +307,7 @@ html:not([data-cards="glance"], [data-cards="colour"]) .fe-node[data-kind="split
 .fe-menu .fe-btn.fe-main:hover { background: var(--color-accent-fill-hover); }
 
 /* ── Steps, on a phone ── */
-.fe-phone { --goal-ink: var(--color-text); --goal-lit: var(--color-accent); --goal-amber: var(--mz-needs); } /* the last runs' dots, which a frame on the board colours itself */
+.fe-phone { --on: var(--color-text); --goal-ink: var(--color-text); --goal-lit: var(--color-accent); --goal-amber: var(--mz-needs); } /* the last runs' dots, which a frame on the board colours itself */
 .mz-sheet-body:has(> .fe-phone) { padding: 0; overflow: hidden; }
 .fe-phone { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .fe-phone .fe-bar { position: static; container-type: normal; padding: 2px 10px 4px; border-bottom: 1px solid var(--color-border); }

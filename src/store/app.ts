@@ -2736,8 +2736,14 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     }
   },
   async loadInterruptedRuns() {
-    const runs = await api.listInterruptedRuns();
-    set({ interruptedByChat: Object.fromEntries(runs.map((r) => [r.chatId, r])) });
+    const was = get().interruptedByChat, asked = Date.now(), runs = await api.listInterruptedRuns();
+    set((s) => {
+      const now = s.interruptedByChat, next = Object.fromEntries(runs.filter((r) => !dismissedInterrupted.has(r.turnId)).map((r) => [r.chatId, r]));
+      // What was heard of one since asking is newer than this answer, and a chat that has worked since was not left off.
+      for (const id of Object.keys(next)) if (resuming.has(id) || s.streamingByChat[id] || turnEndedAt[id] >= asked) delete next[id];
+      for (const id of new Set([...Object.keys(was), ...Object.keys(now)])) if (now[id] !== was[id]) { if (now[id]) next[id] = now[id]; else delete next[id]; }
+      return { interruptedByChat: next };
+    });
   },
   async loadLimitResumes() {
     const was = get().limitResumeByChat, all = await api.listLimitResumes().catch(() => null);
@@ -2753,6 +2759,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   async resyncAfterReconnect() {
     void readList("chats", get().refreshChats);
     void readList("questions", readAskedBefore);
+    void readList("interrupted", get().loadInterruptedRuns);
     void readList("boards", get().loadBoards);
     rereadAutomationRuns();
     rereadNotes();

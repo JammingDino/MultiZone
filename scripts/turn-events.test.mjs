@@ -175,3 +175,22 @@ test("naming a study tab leaves the goal tabs their names, in memory only", () =
   assert.deepEqual(app().studyTabTitles, { "goal:g": "Ship it", "study:set:s": "Quiz" });
   assert.ok(!kept.join().includes("Ship it"));
 });
+
+test("a reconnect reads the list of interrupted runs, and a list that comes late brings back none resumed or dismissed (T379)", async () => {
+  const run = (chatId) => ({ chatId, turnId: `turn ${chatId}`, at: 1 });
+  let arrive;
+  answers.list_interrupted_runs = () => new Promise((r) => { arrive = () => r([run("a"), run("b"), run("d"), run("e")]); });
+  useApp.setState({ interruptedByChat: {}, streamingByChat: {}, activeChatId: null });
+  await app().resyncAfterReconnect(); // the first read failed while out of reach: this is the one that brings it
+  arrive(); await new Promise((r) => later(r, 0));
+  assert.deepEqual(Object.keys(app().interruptedByChat), ["a", "b", "d", "e"]);
+
+  useApp.setState({ interruptedByChat: { a: run("a"), d: run("d") } });
+  const late = app().loadInterruptedRuns();
+  app().dismissInterrupted("a");
+  app().resumeRun("d"); // the call is still out
+  useApp.setState({ streamingByChat: { e: {} } }); // resumed in another window: heard by its events
+  useApp.setState((s) => ({ interruptedByChat: { ...s.interruptedByChat, c: run("c") } })); // heard of since asking
+  arrive(); await late;
+  assert.deepEqual(Object.keys(app().interruptedByChat).sort(), ["b", "c"]);
+});

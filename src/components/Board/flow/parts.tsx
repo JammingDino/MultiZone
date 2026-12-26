@@ -13,6 +13,7 @@ import { ReviewBody } from "../ReviewCards";
 import type { AddCard, AddGroup, AddRow } from "../addMenu";
 import { drawChip } from "../cardFace";
 import { TOKEN, before, checkWords, givable, givers, into, nameOf, newId, onWords, runId, stepOf, tokenWords, type Check, type Flow, type Step } from "./model";
+import { nodeEl } from "./link";
 import { got, type Did } from "./run";
 import { didsOf, useDid, useF, useFlow, useRun } from "./store";
 
@@ -145,7 +146,7 @@ function Foot({ s }: { s: Step }) {
   return <>
     {s.kind !== "on" && <After s={s} />}
     <div className="fe-foot">
-      {s.kind !== "on" && <button type="button" className={BTN} onClick={() => F.takeOut(s.id)}><Trash2 size={14} />Take out</button>}<span className="fe-grow" />
+      {s.kind !== "on" && <button type="button" className={BTN} onClick={() => { const prev = into(F.get().flow, s.id)[0]?.from; F.takeOut(s.id); if (prev) requestAnimationFrame(() => nodeEl(F, prev)?.focus({ preventScroll: true })); /* or the next button gets the keys, "Stop here" among them */ }}><Trash2 size={14} />Take out</button>}<span className="fe-grow" />
       <button type="button" className={MAIN} onClick={() => { F.set({ open: null }); void F.save(); }}>Done</button>
     </div>
   </>;
@@ -177,7 +178,7 @@ export const plain = (t: string) => t.replace(/```[\s\S]*?(```|$)/g, " ").replac
 /** What can be answered or tried again from step `id`: its own question, a cut-off run, a failure, or its chat asking before it does something. */
 export function Acts({ id, d, whole }: { id: string; d?: Did; /** the step is open: its chat's own question is answered in it */ whole?: boolean }) {
   const F = useF(), run = useRun(), ask = useApp((s) => (d?.state === "waiting" && !d.asks && d.chat ? asking(s, d.chat) : undefined)?.kind);
-  const B = (cls: string, words: React.ReactNode, go: () => void) => <button type="button" className={cls} onClick={(e) => { e.stopPropagation(); go(); }}>{words}</button>;
+  const B = (cls: string, words: React.ReactNode, go: () => void) => <button type="button" className={cls} onClick={(e) => { e.stopPropagation(); nodeEl(F, id)?.focus({ preventScroll: true }); /* the button goes with the press: the keys stay on its step */ go(); }}>{words}</button>;
   if (d?.state === "failed" && run?.status === "failed") return <div className="fe-acts">{B(MAIN, <><RotateCcw size={14} />Retry from here</>, F.retry)}</div>;
   if (d?.state !== "waiting") return null;
   if (d.asks) return <div className="fe-acts">{B(MAIN, <><Tick size={14} />{d.cut ? "Carry on" : "Go ahead"}</>, () => F.answer(d, true))}{d.cut?.canRepeat && B(BTN, "Do it again", () => F.answer(d, true, true))}{B(BTN, "Stop here", () => F.answer(d, false))}</div>;

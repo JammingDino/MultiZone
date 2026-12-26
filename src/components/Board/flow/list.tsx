@@ -36,7 +36,7 @@ function Row({ s, x, last, held, press, reveal }: { s: Step; x: number; last: bo
   return (
     <div className="fe-line" data-loose={loose || undefined}>
       <span className="fe-dot" data-tone={toneOf(d)} style={{ left: x }} aria-hidden><I size={13} strokeWidth={2} /></span>
-      <div className="fe-row-card" data-node={s.id} data-open={open || undefined} data-sel={sel || undefined} data-tone={open ? "done" : toneOf(d)} data-held={held !== null || undefined} data-land={v ? (v.ok ? (link!.to === s.id ? "here" : "yes") : "no") : undefined} style={held !== null ? { transform: `translateY(${held}px)` } : undefined}
+      <div className="fe-row-card" data-node={s.id} data-open={open || undefined} data-sel={sel || undefined} data-tone={open && (!d || d.state === "done") ? "done" : toneOf(d)} data-held={held !== null || undefined} data-land={v ? (v.ok ? (link!.to === s.id ? "here" : "yes") : "no") : undefined} style={held !== null ? { transform: `translateY(${held}px)` } : undefined}
         role="group" aria-label={`${name}${d ? `: ${d.word}` : ""}`} tabIndex={sel ? 0 : -1} onFocus={() => { if (F.get().sel !== s.id) F.set({ sel: s.id }); }} onKeyDown={(e) => stepKeys(F, e, s.id, reveal)} onPointerDown={(e) => press(e, s)}>
         {via && <span className="fe-via">If {via}</span>}
         <div className="fe-rhead">{open && s.kind !== "on" ? <input className="fe-name" type="text" aria-label="Name" placeholder={name} value={s.name} onChange={(e) => F.setStep(s.id, { name: e.target.value }, "name")} /> : <b>{name}</b>}<Chip d={d} />{s.kind === "run" && !open && <span className="fe-mv" data-move title="Drag to another place" aria-hidden><GripVertical size={15} /></span>}</div>

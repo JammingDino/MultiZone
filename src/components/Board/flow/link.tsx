@@ -15,7 +15,7 @@ let openedAt = -1e4; // a finger's click comes after the step has opened under i
 /** Where the hand last was, so what is asked is asked there. */
 export const lastAt = { x: 0, y: 0, type: "mouse" };
 if (typeof window !== "undefined") {
-  addEventListener("mousedown", (e) => { if (lastAt.type === "touch" && performance.now() - openedAt < 400 && (e.target as Element).closest?.(".fe")) e.preventDefault(); }, true);
+  for (const type of ["mousedown", "click"]) addEventListener(type, (e) => { if (lastAt.type === "touch" && performance.now() - openedAt < 400 && (e.target as Element).closest?.(".fe")) { e.preventDefault(); e.stopPropagation(); } }, true);
   addEventListener("pointerup", (e) => { lastAt.x = e.clientX; lastAt.y = e.clientY; lastAt.type = e.pointerType; }, true);
   addEventListener("keydown", (e) => { const r = (e.target as Element).closest?.(".fe") && document.activeElement?.closest(".fe [data-node], .fe button, .fe input")?.getBoundingClientRect(); if (r) { lastAt.x = r.left + r.width / 2; lastAt.y = r.top + 30; } lastAt.type = "keys"; }, true);
 }
@@ -121,9 +121,12 @@ export function stepKeys(F: FlowApi, e: React.KeyboardEvent, id: string, reveal:
   else if (/^c$/i.test(e.key)) { stop(); if (!all.some((x) => landing(f, id, port, x.id).ok)) return F.say("There is no other step it can go to yet"); F.set({ link: { from: id, port, to: null, keys: true } }); const n = nodeEl(F, id)!.getBoundingClientRect(); hand.x = n.right + 60; hand.y = n.bottom + 40; }
   else if (e.key === "Delete" || e.key === "Backspace") { stop(); const prev = into(f, id)[0]?.from; F.takeOut(id); go(prev); }
 }
+/** Was the key pressed in here? A menu, the Add panel or a question drawn elsewhere on the page is heard too (React's portals): its keys are its own. */
+export const keyInside = (e: React.KeyboardEvent) => e.currentTarget.contains(e.target as Node);
 /** The keys of the whole flow: undo, redo, run it once. */
 export function flowKeys(F: FlowApi, e: React.KeyboardEvent) {
   if (e.repeat && e.key === "Enter" && (e.ctrlKey || e.metaKey || (e.target as HTMLElement).tagName === "BUTTON")) { e.preventDefault(); e.stopPropagation(); return; } // held down it is one press: each run spends
+  if (!keyInside(e)) return;
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const k = e.key.toLowerCase(), eat = () => { e.preventDefault(); e.stopPropagation(); };
   if (k === "z") { eat(); if (e.shiftKey) F.redo(); else F.undo(); } else if (k === "y") { eat(); F.redo(); } else if (k === "enter") { eat(); F.root?.closest("[data-flow]")?.querySelector<HTMLElement>(".fe-runbtn")?.click(); }
