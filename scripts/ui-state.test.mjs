@@ -62,3 +62,34 @@ test("the row counts as read only once it has been, so a stale cache decides not
   await fresh.loadUiRow({ getSetting: async () => "{}", patchSetting: async () => {} });
   assert.equal(fresh.uiRowRead(), true);
 });
+
+test("what was folded while the computer was out of reach stays folded, and goes up when it is back", async () => {
+  const ui = await import("../src/lib/uiState.ts?offline");
+  let row = { collapsedProjects: ["p1"] }, away = false;
+  const api = { getSetting: async () => JSON.stringify(row), patchSetting: async (_k, p) => { if (away) throw new TypeError("Failed to fetch"); row = { ...row, ...p }; } };
+  await ui.loadUiRow(api);
+  away = true;
+  ui.setUi("collapsedProjects", ["p1", "p2"]);
+  await new Promise((r) => setTimeout(r));
+  away = false;
+  row.sidebarWidth = 320; // and another window's change is taken over
+  await ui.loadUiRow(api);
+  assert.deepEqual(ui.getUi("collapsedProjects"), ["p1", "p2"]);
+  assert.equal(ui.getUi("sidebarWidth"), 320);
+  await new Promise((r) => setTimeout(r));
+  assert.deepEqual(row.collapsedProjects, ["p1", "p2"]);
+  row = { collapsedProjects: [] }; // changed elsewhere since: ours is up, so theirs counts
+  await ui.loadUiRow(api);
+  assert.deepEqual(ui.getUi("collapsedProjects"), []);
+});
+
+test("a row asked for before a press doesn't undo it", async () => {
+  const ui = await import("../src/lib/uiState.ts?race");
+  let sent;
+  await ui.loadUiRow({ getSetting: async () => "{}", patchSetting: () => new Promise(() => {}) });
+  const reading = ui.loadUiRow({ getSetting: () => new Promise((r) => { sent = r; }), patchSetting: () => new Promise(() => {}) });
+  ui.setUi("collapsedProjects", ["p9"]);
+  sent("{}");
+  await reading;
+  assert.deepEqual(ui.getUi("collapsedProjects"), ["p9"]);
+});

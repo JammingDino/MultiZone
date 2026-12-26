@@ -48,6 +48,7 @@ import {
   SIDEBAR_TAB, DEFAULT_SECTIONS, allGroups, dockPanel, ensureHome, isPanelTab, revealSection, sectionOf, sectionTab,
   isShowing, parseLayout, stillFull, type TabLayout, SETTINGS_TAB, settingsOpensIn,
   TAB_LAYOUT_KEY,
+  goalOf,
 } from "@/lib/tabLayout";
 import { afterPaint } from "@/lib/afterPaint";
 import { closedBy, pushClosed, reopenLast, reopened, type Closed } from "@/lib/closedTabs";
@@ -656,6 +657,8 @@ interface AppStore {
    */
   interruptedByChat: Record<string, import("@/lib/types").InterruptedRun>;
   loadInterruptedRuns: () => Promise<void>;
+  /** Every wait for a plan's limit, those of chats not opened yet (a helper's) too: its lead and its row say them. */
+  loadLimitResumes: () => Promise<void>;
   /** Re-read one chat's interrupted run and seed its loop-guard notices. */
   refreshTurnState: (chatId: string) => Promise<void>;
   /** A remote's event stream is back: end the turns that ended while it was down, and re-read the chats. */
@@ -2735,12 +2738,23 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const runs = await api.listInterruptedRuns().catch(() => []);
     set({ interruptedByChat: Object.fromEntries(runs.map((r) => [r.chatId, r])) });
   },
+  async loadLimitResumes() {
+    const was = get().limitResumeByChat, all = await api.listLimitResumes().catch(() => null);
+    if (!all) return;
+    set((s) => {
+      const next = Object.fromEntries(all.map((r) => [r.chatId, r])), now = s.limitResumeByChat;
+      // What was heard of one since asking is newer than this answer.
+      for (const id of new Set([...Object.keys(was), ...Object.keys(now)])) if (now[id] !== was[id]) { if (now[id]) next[id] = now[id]; else delete next[id]; }
+      return { limitResumeByChat: next };
+    });
+  },
   async resyncAfterReconnect() {
     void get().refreshChats().catch(() => {});
     void readAskedBefore();
     void get().loadBoards();
     rereadAutomationRuns();
     rereadNotes();
+    void get().loadLimitResumes();
     // What has an editor that saves itself: one still open on the copy from before the gap would write it all back.
     const s = get();
     void Promise.allSettled([s.refreshZones(), s.refreshProjects(), s.refreshTags(), s.refreshSkills(), s.refreshProviders(), s.refreshMcpServers()]);
@@ -3232,7 +3246,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const next: Record<string, string> = { [tab]: title };
     for (const [k, v] of Object.entries(get().studyTabTitles)) if (open.has(k) && k !== tab) next[k] = v;
     try { localStorage.setItem(STUDY_TITLES_KEY, JSON.stringify(next)); } catch { /* in memory only */ }
-    set({ studyTabTitles: next });
+    // A goal's name is in memory only (lib/goalsWaiting.ts), and stays.
+    set((s) => ({ studyTabTitles: { ...Object.fromEntries(Object.entries(s.studyTabTitles).filter(([k]) => goalOf(k))), ...next } }));
   },
   closeWorkspaceFile: (path) => {
     get().updateTabLayout((l) => {

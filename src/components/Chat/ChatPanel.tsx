@@ -224,8 +224,7 @@ export function ChatPanel() {
       if (cancelled) u();
       else unlistenZone = u;
     });
-    // Waits of chats not opened yet (a helper's): its lead and its row say them.
-    void api.listLimitResumes().then((all) => useApp.setState((s) => ({ limitResumeByChat: { ...Object.fromEntries(all.map((r) => [r.chatId, r])), ...s.limitResumeByChat } })), () => {});
+    void useApp.getState().loadLimitResumes();
     // A chat started or stopped waiting out a usage limit (0.23.0), or a turn's end settled its plan.
     api.onLimitResumeChanged(({ chatId }) => {
       void useApp.getState().refreshTurnState(chatId);

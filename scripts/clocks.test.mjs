@@ -53,3 +53,9 @@ test("after a gap the page's own row is read again before a switch writes it", (
   const app = readFileSync(new URL("../src/store/app.ts", import.meta.url), "utf8");
   assert.match(app.slice(app.indexOf("async resyncAfterReconnect()")).slice(0, 900), /loadUiRow\(api\)/);
 });
+
+test("find reads a Greek word in capitals and a Korean one typed as its parts, beside an accent of two characters", async () => {
+  const { foundIn } = await import("../src/lib/foldText.ts");
+  for (const [text, word] of [["cafe\u0301 ΟΔΟΣ", "ΟΔΟΣ"], ["cafe\u0301 ΟΔΟΣ", "οδος"], ["사진 한국어".normalize("NFD"), "한국어"]])
+    assert.deepEqual(foundIn(text, [word]).map(([a, b]) => text.slice(a, b).normalize("NFC").toUpperCase()), [word.toUpperCase()], word);
+});
