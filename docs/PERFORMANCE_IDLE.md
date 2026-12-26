@@ -255,7 +255,7 @@ The engine's figures go up and down by 40 MB with no direction. The database gro
 
 **What grew, and now doesn't**
 
-1. **Every window ever shown on a board left a copy of itself** (a Files window on a folder of 240 files: 2,100 elements), for showing it at once when you go back. Now an open board keeps its own; of the others the latest 12,000 elements stay, about 25 ordinary windows. A locked or deleted chat's go at once. Closed and opened again, a board showed all its windows' pictures within 0.7 s, before and after.
+1. **Every window ever shown on a board left a copy of itself** (a Files window on a folder of 240 files: 2,100 elements), for showing it at once when you go back. Now an open board keeps its own; of the others the latest 12,000 elements stay, about 25 ordinary windows. A deleted chat's go at once. Closed and opened again, a board showed all its windows' pictures within 0.7 s, before and after.
 2. **Every plot ever drawn stayed**, page elements, listeners and all: the plotting library keeps them for a redraw by name, which MultiZone never asks for.
 
 **The suspect that wasn't: the messages of chats opened today.** Since 17 December only the 12 read last keep them (and those open or busy). Chats opened, in ms, first time / again: 4 to 80 messages 73 / 37, 300 messages 74 / 39, 3,000 steps 450 / 35, 500 commands of 79 KB 1,875 / 191. Left alone. The limit counts chats, not size: 3,000 short steps are 6 MB, but 500 long results are 46 MB, so twelve such chats would be about 550 MB.
