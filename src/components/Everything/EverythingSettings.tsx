@@ -32,7 +32,7 @@ function MailSources() {
       {list?.length === 0 && <p className="text-xs text-[var(--color-text-muted)]">No mailbox connected. <button type="button" onClick={() => openConnections()} className="text-[var(--color-accent)] hover:underline">Connect one</button>, then tick it here. Email is never read until you do.</p>}
       {list?.map((m) => (
         <div key={m.id} className="mb-2 rounded border border-[var(--color-border)] p-2">
-          <ToggleRow label={`Search ${m.label}`} description={m.enabled ? `${m.indexed} messages in Everything${m.error ? ` · ${m.error}` : ""}` : "Off: nothing from this mailbox is read."} checked={m.enabled} onChange={(v) => save(m, { enabled: v })} />
+          <ToggleRow label={`Search ${m.label}`} description={(m.enabled ? `${m.indexed} messages in Everything${m.error ? ` · ${m.error}` : ""}` : "Off: nothing from this mailbox is read.") + (m.kind !== "gmail" ? "" : m.enabled ? ". Only the newest 300 that match the label and date below are covered." : " Only its newest 300 messages are covered.")} checked={m.enabled} onChange={(v) => save(m, { enabled: v })} />
           {m.enabled && (
             <div className="mt-2 grid grid-cols-2 narrow:grid-cols-1 gap-2">
               <label className="block">
