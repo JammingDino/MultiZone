@@ -15,7 +15,7 @@ let openedAt = -1e4; // a finger's click comes after the step has opened under i
 /** Where the hand last was, so what is asked is asked there. */
 export const lastAt = { x: 0, y: 0, type: "mouse" };
 if (typeof window !== "undefined") {
-  addEventListener("mousedown", (e) => { if (lastAt.type === "touch" && performance.now() - openedAt < 400 && (e.target as Element).closest?.(".fe")) e.preventDefault(); }, true);
+  for (const type of ["mousedown", "click"]) addEventListener(type, (e) => { if (lastAt.type === "touch" && performance.now() - openedAt < 400 && (e.target as Element).closest?.(".fe")) { e.preventDefault(); e.stopPropagation(); } }, true);
   addEventListener("pointerup", (e) => { lastAt.x = e.clientX; lastAt.y = e.clientY; lastAt.type = e.pointerType; }, true);
   addEventListener("keydown", (e) => { const r = (e.target as Element).closest?.(".fe") && document.activeElement?.closest(".fe [data-node], .fe button, .fe input")?.getBoundingClientRect(); if (r) { lastAt.x = r.left + r.width / 2; lastAt.y = r.top + 30; } lastAt.type = "keys"; }, true);
 }

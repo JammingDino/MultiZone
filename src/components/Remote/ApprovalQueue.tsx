@@ -24,6 +24,7 @@ import { goneIsDone } from "@/lib/goneIsDone";
 import { reportError } from "@/lib/reportError";
 import { useApp } from "@/store/app";
 import type { PendingApproval } from "@/lib/types";
+import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { adoptQueuedApprovals } from "@/lib/chatMaps";
 import { ToolChanged } from "@/components/Chat/ToolChanged";
 import { askedOf, OUTWARD, wantsTo } from "@/components/Message/visuals/families";
@@ -78,6 +79,8 @@ export function ApprovalQueue() {
   // Over another chat, the bar says whose question it is.
   const activeChatId = useApp((s) => s.activeChatId);
   const chats = useApp((s) => s.chats);
+  const unlocked = useChatLocks((s) => s.unlocked);
+  const shut = (item: PendingApproval) => isLockedNow(chats, item.chatId, unlocked);
   const where = (item: PendingApproval) =>
     item.chatId === activeChatId ? "" : ` in “${chats.find((c) => c.id === item.chatId)?.title ?? "another chat"}”`;
 
@@ -149,7 +152,7 @@ export function ApprovalQueue() {
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldQuestion size={18} /></span>
         <div className="min-w-0 flex-1 leading-snug">
           <div className="text-[15px] font-semibold">
-            {queue.length === 1 ? wants(first) ? <>An agent{where(first)} wants to {wants(first)}</> : <>“{callName(first)}” is waiting for you{where(first)}</> : <>{queue.length} approvals are waiting for you</>}
+            {queue.length === 1 ? shut(first) ? <>An agent{where(first)} needs your approval</> : wants(first) ? <>An agent{where(first)} wants to {wants(first)}</> : <>“{callName(first)}” is waiting for you{where(first)}</> : <>{queue.length} approvals are waiting for you</>}
           </div>
           {first.expiresInSecs !== null && !open && ( // opened, each card says its own
             <div className="mt-0.5 whitespace-nowrap text-[13px] text-[var(--color-text-muted)]">{formatRemaining(first.expiresInSecs)}</div>
@@ -165,9 +168,9 @@ export function ApprovalQueue() {
             {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
         ) : (
-          <Answer item={first} busy={answering === first.key} onAnswer={answer} className="narrow:order-last" />
+          <Answer item={first} shut={shut(first)} busy={answering === first.key} onAnswer={answer} className="narrow:order-last" />
         )}
-        {queue.length === 1 && <div className="basis-full pl-12 narrow:pl-0"><Asked item={first} /></div>}
+        {queue.length === 1 && !shut(first) && <div className="basis-full pl-12 narrow:pl-0"><Asked item={first} /></div>}
       </div>
 
       {open && (
@@ -178,11 +181,11 @@ export function ApprovalQueue() {
               className="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-3.5 py-3"
             >
               <div className="min-w-[14rem] flex-1">
-                <div className="text-sm font-semibold leading-snug [overflow-wrap:anywhere]">{callName(item)}</div>
+                <div className="text-sm font-semibold leading-snug [overflow-wrap:anywhere]">{shut(item) ? "Needs your approval" : callName(item)}</div>
                 <div className="text-xs text-[var(--color-text-muted)]">{[`Asked${where(item) || " in this chat"}`, item.expiresInSecs !== null && formatRemaining(item.expiresInSecs)].filter(Boolean).join(" · ")}</div>
-                <Asked item={item} />
+                {!shut(item) && <Asked item={item} />}
               </div>
-              <Answer item={item} busy={answering === item.key} onAnswer={answer} />
+              <Answer item={item} shut={shut(item)} busy={answering === item.key} onAnswer={answer} />
             </div>
           ))}
         </div>
@@ -193,11 +196,14 @@ export function ApprovalQueue() {
 
 function Answer({
   item,
+  shut,
   busy,
   onAnswer,
   className = "",
 }: {
   item: PendingApproval;
+  /** Its chat is locked: what it asks is read, and answered, once that is open. */
+  shut: boolean;
   busy: boolean;
   onAnswer: (item: PendingApproval, approved: boolean) => void;
   className?: string;
@@ -209,12 +215,12 @@ function Answer({
   return (
     <div className={`flex shrink-0 gap-2 ${className}`}>
       {/* Approve, then Deny, as on the chat's own card: a hand that knows one place must not press the other answer here. */}
-      {outward ? (
+      {outward || shut ? (
         <button
           onClick={() => void useApp.getState().setActiveChat(item.chatId)}
           className={`rounded-lg px-3.5 py-2 text-[13px] font-medium ${PRIMARY_ACTION} coarse:px-4`}
         >
-          Read it
+          {shut ? "Open the chat" : "Read it"}
         </button>
       ) : (
         <button
@@ -226,14 +232,14 @@ function Answer({
           <Check size={14} />Approve
         </button>
       )}
-      <button
+      {!shut && <button
         onClick={() => answer(false)}
         disabled={busy}
         className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-[13px] font-medium disabled:opacity-50 coarse:min-h-11 coarse:px-4"
         aria-label={`Deny ${callName(item)}`}
       >
         <X size={14} />Deny
-      </button>
+      </button>}
     </div>
   );
 }
