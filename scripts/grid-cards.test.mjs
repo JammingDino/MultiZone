@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { plannedCount, askReach, USE_MIN, usedBox, farPlan, farTall, roomUnder, isFar, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, gistOf, goalLayout, goalLines, goalSize, WIDGET_SIZE, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
+import { plannedCount, askReach, USE_MIN, usedBox, farPlan, farTall, namesBeside, roomUnder, isFar, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, gistOf, goalLayout, goalLines, goalSize, WIDGET_SIZE, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText, undrawn } from "../src/lib/board.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
@@ -367,4 +367,17 @@ test("a small card gives its name the second line before its state has one of it
   assert.ok(2 * p.t * 1.22 + p.gap <= 41 - 2 * p.pad + p.gap, "both lines fit");
   // a short name keeps how it is under it
   assert.equal(farPlan(60, 41, { title: "Tiles", word: 9 }).word, "below");
+});
+
+test("far out, goals' names stand beside them where every cut one has room, or none do", () => {
+  const goal = (id, x, y, w = 1220) => ({ t: "goal", goal: id, x, y, w, h: 900 }), title = (id) => ({ a: "Move the shop to the new till", b: "Tax" })[id] ?? "Find a caterer for the summer fair";
+  const column = [goal("a", 40, 40, 2580), goal("c", 40, 1020), goal("d", 40, 2000)], beside = (items, W, z = 0.05) => items.filter((it) => namesBeside(items, z, W, title).has(it)).length;
+  assert.equal(beside(column, 856), 3); assert.equal(beside(column, 390), 3, "a phone");
+  assert.equal(beside(column, 856, 0.154), 0, "near enough for whole names on them");
+  assert.equal(beside(column, 200), 0, "they would run off a window this narrow");
+  assert.equal(beside([...column, { t: "chat", chat: "x", x: 1300, y: 2100, w: 440, h: 320 }], 856), 0, "a card in the way of one");
+  assert.equal(beside([...column, { t: "frame", id: "f", x: 0, y: 0, w: 2700, h: 3000 }], 856), 0, "a frame round them ends their room");
+  assert.equal(beside([goal("b", 0, 0), goal("b", 0, 1000)], 856), 0, "short names are whole on them");
+  const many = Array.from({ length: 900 }, (_, i) => goal("c", (i % 30) * 4000, Math.floor(i / 30) * 1000)), start = performance.now();
+  namesBeside(many, 0.05, 9000, title); assert.ok(performance.now() - start < 200, "found at once on a board of 900");
 });

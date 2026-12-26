@@ -28,7 +28,7 @@ import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, rowsOf, type View } from "@/lib/board";
 import { isPlace } from "@/lib/boardPlaces";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardNotebook, BoardWidget, BoardWindow, Chat, Message, StagedEdit, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
-import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, plannedCount, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, sameWidgets, widgetTitle, windowChat, windowOf, winPicturesToDrop, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
+import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, namesBeside, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, plannedCount, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, sameWidgets, widgetTitle, windowChat, windowOf, winPicturesToDrop, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
 import { askedOf, onePress, wantsTo } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
 import { reportError } from "@/lib/reportError";
@@ -1161,12 +1161,19 @@ export class ChatCards {
       st.transform = at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       st.borderRadius = `${(Math.min(LOOK_RADIUS[wornLook] * 1.5, ge.it.w / 6, ge.it.h / 6) * S.z).toFixed(1)}px`; // as its ground's on the canvas
-      const ask = this.askingIn(ge), sig = `${goalVer}|${Math.round(sw)}|${Math.round(sh)}|${ask.length}`;
+      const ask = this.askingIn(ge), sig = `${goalVer}|${Math.round(sw)}|${Math.round(sh)}|${ask.length}|${this.named(ge.it, S.z)}`;
       if (sig !== ge.drawn) { ge.drawn = sig; this.drawGoal(ge, S.z, ask); }
       this.probe.changed = true;
     }
   }
 
+  private beside = { sig: "", of: null as BoardItem[] | null, names: new Set<BoardItem>() };
+  /** Whether goal `it` has its name beside it at zoom `z`; found once for each change of the board, the zoom or the window. */
+  private named(it: BoardGoal, z: number): boolean {
+    const b = this.beside, sig = `${z}|${this.W}|${goalVer}`;
+    if (b.of !== this.items || b.sig !== sig) this.beside = { sig, of: this.items, names: namesBeside(this.items ?? [], z, this.W, (id) => goalFor(id).g?.title ?? "") };
+    return this.beside.names.has(it);
+  }
   /** A frame's band, `hh` high on the board now: no higher than a chat card's own header needs, however close the view; its mark, name and level. */
   private bandOf(hh: number, icon: string, name: string): { head: HTMLDivElement; title: HTMLSpanElement; lv: 1 | 2 } {
     const lv = hh < 30 ? 1 : 2, big = wornLook === "glance", touch = COARSE.matches;
@@ -1216,7 +1223,7 @@ export class ChatCards {
       const tone: CardState = goalTone(g, working);
       drawFar(e, { icon: WINDOW_ICON.goal!, title: g.title, tone, word: state, big: n ? String(inn) : undefined, of: `of ${n} ${doneWord(g)}`, steps: { done: inn, working, of: n }, need: wants,
         now: working ? `Now: ${g.items.filter((i) => i.status === "working").map((i) => i.title).join(", ")}` : n ? undefined : noPlan(g), sub: `${spent} spent`,
-        rows: g.items.map((i) => ({ title: i.title, ...stepState(i.status) })) }, ...size);
+        rows: g.items.map((i) => ({ title: i.title, ...stepState(i.status) })) }, ...size, this.named(f, z));
       return;
     }
     // What the band says first is the look's: how it is going, how far it is, a row of figures, or the name on the theme's colour.
