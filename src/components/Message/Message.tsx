@@ -53,7 +53,7 @@ import { useSkillCommands } from "@/components/Chat/PromptHighlight";
 import { SkillRuns, useSkillRuns } from "@/components/Chat/SkillRuns";
 import { segments, sentPaths } from "@/lib/promptTokens";
 import { withAgentsCommand } from "@/lib/agentsMode";
-import { redoneKeys } from "@/lib/stepSummary";
+import { heldSteps, redoneKeys } from "@/lib/stepSummary";
 import { byId, indexOfId } from "@/lib/byId";
 import { zoneById } from "@/lib/zoneById";
 
@@ -519,17 +519,22 @@ function TurnBody({
   blocks,
   isStreaming,
   chatId,
+  lane,
   citations,
 }: {
   blocks: TurnBlock[];
   isStreaming: boolean;
   chatId: string;
+  /** The zone beside the chat's own whose turn this is. */
+  lane?: string;
   citations?: Citation[];
 }) {
   // Compact mode folds each unbroken stretch of thinking/tool steps into one
   // activity rail; a text block ends the stretch, so the model's prose always
   // sits at the top level of the turn rather than inside a collapsed block.
   const compact = useApp((s) => s.appSettings.compactSteps);
+  const asked = useApp((s) => s.pendingApprovalByChat[chatId]?.find((a) => (a.zoneId ?? undefined) === lane));
+  const held = heldSteps(blocks.flatMap((b) => (b.kind === "step" ? [b.step] : [])), asked);
   const blockElements: React.ReactNode[] = [];
   let stepIdx = 0;
   let run: Step[] = [];
@@ -544,13 +549,15 @@ function TurnBody({
           steps={run}
           startIndex={runStart}
           chatId={chatId}
+          asked={asked}
+          held={held}
         />,
       );
     } else {
       const redone = redoneKeys(run);
       for (const [i, step] of run.entries()) {
         blockElements.push(
-          <StepBlock key={step.key} step={step} index={runStart + i} chatId={chatId} redone={redone.has(step.key)} />,
+          <StepBlock key={step.key} step={step} index={runStart + i} chatId={chatId} redone={redone.has(step.key)} held={step.key === held.waits ? "asks" : held.later.has(step.key) ? "later" : undefined} />,
         );
       }
     }
@@ -770,6 +777,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
       card: (
         <ParticipantCard
           key={p.lane}
+          lane={p.lane}
           zoneId={p.zoneId}
           askedBy={p.askedBy}
           fallbackName="Zone"
@@ -931,6 +939,7 @@ export const BotTurnView = memo(BotTurnViewImpl, (prev, next) => prev.isLatest =
  * avatar and accent colour are the only things that differ between cards.
  */
 function ParticipantCard({
+  lane,
   zoneId,
   askedBy = null,
   fallbackName,
@@ -950,6 +959,7 @@ function ParticipantCard({
   carriedCitations,
   statusLine,
 }: {
+  lane?: string;
   zoneId: string | null;
   /** Set when this card is an answer to another zone's `ask_zone`. */
   askedBy?: string | null;
@@ -1092,6 +1102,7 @@ function ParticipantCard({
                   blocks={blocks}
                   isStreaming={isStreaming}
                   chatId={chatId}
+                  lane={lane}
                   citations={citations}
                 />
                 {!isStreaming && <StoppedMark ids={messageIds} />}

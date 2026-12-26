@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { useKept } from "@/lib/kept";
-import { Activity, AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
+import { Activity, AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Loader2, ShieldQuestion } from "lucide-react";
 import type { Step } from "@/lib/grouping";
-import { analyzeToolStep, stepLabel, pastTense, summarizeRun, redoneKeys } from "@/lib/stepSummary";
+import { analyzeToolStep, askLabel, stepLabel, pastTense, summarizeRun, redoneKeys, type heldSteps } from "@/lib/stepSummary";
 import { StepBlock, ToolStepVisual } from "./StepBlock";
-import { useApp } from "@/store/app";
+import { useApp, type PendingApproval } from "@/store/app";
 import { useAppWords } from "@/lib/useAppWords";
 import { missingConnection } from "@/lib/connect";
 import { openConnections } from "@/lib/connections";
@@ -49,11 +49,16 @@ export function ActivityRail({
   steps,
   startIndex,
   chatId,
+  asked,
+  held,
 }: {
   steps: Step[];
   /** Step number of the first step in this run, so numbering spans the turn. */
   startIndex: number;
   chatId: string;
+  /** The approval this turn waits for, and which steps it holds. */
+  asked?: PendingApproval;
+  held: ReturnType<typeof heldSteps>;
 }) {
   const [open, setOpen] = useKept(`rail${startIndex}`, false);
   const { current, errors, warnings, stopped, declined, unanswered, toolCount, active, visualSteps } = useMemo(
@@ -65,10 +70,16 @@ export function ActivityRail({
   const issues = errors + warnings;
   // A change to the app says what it does in the approval's own words, not the route it calls.
   const words = useAppWords(current.kind === "tool" ? current.toolCall : null, chatId);
-  const label = active
+  const servers = useApp((s) => s.mcpServers);
+  const asking = !!asked && steps.some((s) => s.key === held.waits);
+  const label = asking
+    ? askLabel("Wants", asked.name, asked.arguments, servers)
+    : active
     ? words ?? stepLabel(current)
     : steps.length === 1
-      ? words ?? (errors ? stepLabel(current) : pastTense(stepLabel(current))) // "Edited file" says it was done
+      ? words ?? (current.kind === "tool" && (declined || unanswered.length)
+        ? askLabel("Wanted", current.toolCall.function.name, current.toolCall.function.arguments, servers)
+        : issues ? stepLabel(current) : pastTense(stepLabel(current))) // "Edited file" says it was done
       : `Worked through ${steps.length} steps`;
 
   /**
@@ -87,11 +98,13 @@ export function ActivityRail({
     errors > 0
       ? steps.length === 1 ? "Failed" : `${errors}/${steps.length} steps failed`
       : unanswered.length > 0
-        ? `${unanswered[0]} waited for approval and didn't run`
+        ? (steps.length === 1 ? "Nobody answered in time" : `${unanswered.length}/${steps.length} steps waited for approval and didn't run`)
         : declined === warnings ? (steps.length === 1 ? "Declined" : `${declined}/${steps.length} steps declined`)
         : steps.length === 1 ? "Needs setup" : `${warnings}/${steps.length} steps needed setup`;
 
-  const icon = active ? (
+  const icon = asking ? (
+    <ShieldQuestion size={14} className="text-[var(--color-accent)]" />
+  ) : active ? (
     <Loader2 size={14} className="animate-spin text-[var(--color-accent)]" />
   ) : allFailed ? (
     <AlertCircle size={14} className="text-[var(--color-danger-ink)]" />
@@ -142,6 +155,7 @@ export function ActivityRail({
               chatId={chatId}
               hideVisual
               redone={redone.has(step.key)}
+              held={step.key === held.waits ? "asks" : held.later.has(step.key) ? "later" : undefined}
             />
           ))}
         </div>
