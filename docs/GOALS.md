@@ -58,6 +58,10 @@ Where things live: worktrees under the app's data folder, `goals/<goal id>/goal`
 - The check runs on the merge before it is committed, so a close during the check leaves the goal branch as it was. A merge that had been committed is recognised, not made twice.
 - Commands an agent was running are stopped by a quit, and after a crash at the next start (macOS and Linux; on Windows they run on), and a git lock they left in a goal's own worktrees is removed, as are worktrees of finished items.
 
+## A goal whose chat is locked
+
+A goal belongs to the lock of its lead's chat. While that is locked and not open for you, the goal shows as "Locked goal" with its state, counts and spend; its words, plan, cards, model instructions and changes don't show anywhere, and are encrypted on disk like the chat (`chat_lock/results.rs`). `GET /api/goals` and `GET /api/goals/:id` say `locked: true`; everything that would show or change more is refused. A running goal waits, and goes on when the chat is unlocked. Notices say only that there is news. Its results board stays as it is, with no new notes while the lead's chat has a lock. Branch names and commits in your folder keep their words. A locked chat that leads a goal can be deleted only after the goal.
+
 ## The API
 
 All routes take the session token like every other route. Changes emit `goals-changed` `{id, notify?}` on `GET /api/events`.

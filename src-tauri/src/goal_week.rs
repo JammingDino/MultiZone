@@ -113,6 +113,16 @@ pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) ->
         lead += share;
     }
     micros += lead;
+    // A goal of a locked chat keeps its numbers, not its words.
+    let mut shut = std::collections::HashSet::new();
+    for p in per.iter_mut() {
+        if let Ok(g) = crate::goals::get(db, &p.0).await {
+            if crate::chat_lock::results::goal_shut(db, &g).await {
+                p.1 = crate::chat_lock::results::GOAL_LOCKED.into();
+                shut.insert(p.0.clone());
+            }
+        }
+    }
     per.sort_by_key(|p| std::cmp::Reverse(p.2));
     let usd = |m: i64| (m as f64 / 1e4).round() / 1e2;
     let this = label(Local::now().date_naive().iso_week());
@@ -121,7 +131,7 @@ pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) ->
         "week": label(start.iso_week()), "from": from, "to": to, "prev": prev, "next": (label(start.iso_week()) < this).then_some(next),
         "finished": finished, "failed": failed, "open": open, "goalsDone": done, "cardsWaiting": cards,
         "spentUsd": usd(micros), "leadUsd": usd(lead), "activeMs": active, "fixRounds": fix, "hitTryLimit": limit,
-        "priciest": priciest.map(|(r, c)| json!({ "goalId": r.0, "goal": r.1, "itemId": r.2, "title": r.3, "usd": usd(c) })),
+        "priciest": priciest.map(|(r, c)| json!({ "goalId": r.0, "goal": if shut.contains(&r.0) { crate::chat_lock::results::GOAL_LOCKED } else { &r.1 }, "itemId": r.2, "title": if shut.contains(&r.0) { "Locked" } else { &r.3 }, "usd": usd(c) })),
         "estimate": { "scored": scored, "inRange": in_range, "timeOverPct": (!over.is_empty()).then(|| (over.iter().sum::<f64>() / over.len() as f64 * 100.0).round() as i64) },
         "goals": per.iter().map(|p| json!({ "goalId": p.0, "title": p.1, "spentUsd": usd(p.2), "activeMs": p.3, "finished": p.4, "failed": p.5 })).collect::<Vec<_>>(),
     }))

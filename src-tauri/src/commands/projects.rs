@@ -534,8 +534,14 @@ pub async fn delete_project(
                 if closed == 1 { "it" } else { "them" }, if closed == 1 { "it" } else { "them" }
             )));
         }
+        for chat in &ids {
+            if crate::study::sets_to_delete(&state.db, chat, None, Some(&id)).await.is_err() {
+                return Err(AppError::Invalid("a locked chat in this project has study sets in another project: delete that chat by itself first, and say what becomes of them, or keep the chats".into()));
+            }
+            crate::chat_lock::results::ensure_leads_no_goal(&state.db, chat).await?;
+        }
         if let Some(seconds) = crate::undelete::asked(undo_seconds) {
-            return crate::undelete::hide(&app, &state, "projects", &id, seconds).await;
+            return crate::undelete::hide(&app, &state, "projects", &id, false, seconds).await;
         }
         for chat in &ids {
             crate::chat_lock::hand_down(&state.db, chat).await?;
@@ -557,14 +563,18 @@ pub async fn delete_project(
 
 /// A goal still going can't lose its chats: its lead and workers live in them.
 async fn goals_ended(db: &SqlitePool, id: &str) -> AppResult<()> {
-    let live: Vec<String> = sqlx::query_scalar(
-        "SELECT g.title FROM goals g JOIN chats c ON c.id = g.lead_chat_id WHERE c.project_id = ?1 AND g.status NOT IN ('done', 'cancelled') ORDER BY g.created_at",
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT g.title, g.lead_chat_id FROM goals g JOIN chats c ON c.id = g.lead_chat_id WHERE c.project_id = ?1 AND g.status NOT IN ('done', 'cancelled') ORDER BY g.created_at",
     )
     .bind(id)
     .fetch_all(db)
     .await?;
-    if live.is_empty() {
+    if rows.is_empty() {
         return Ok(());
+    }
+    let mut live = vec![];
+    for (title, lead) in rows {
+        live.push(crate::chat_lock::results::goal_title(db, title, lead.as_deref()).await);
     }
     let (is, it) = if live.len() == 1 { ("is", "it") } else { ("are", "them") };
     Err(AppError::Invalid(format!("the goal{} “{}” {is} still going: cancel {it} first, or keep the chats", if live.len() == 1 { "" } else { "s" }, live.join("”, “"))))

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
-import { BookmarkPlus, Check, Ellipsis, Flag, GitMerge, LayoutDashboard, MessageSquare, Pause, PenLine, Play, RefreshCw, Square, Trash2, TriangleAlert } from "lucide-react";
+import { BookmarkPlus, Check, Ellipsis, Flag, GitMerge, LayoutDashboard, Lock, MessageSquare, Pause, PenLine, Play, RefreshCw, Square, Trash2, TriangleAlert } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import { whenSeen } from "@/lib/appActivity";
@@ -400,6 +400,15 @@ function GoalView({ id }: { id: string }) {
     </div>
   );
   if (!goal) return null;
+  if (goal.locked) return (
+    <div className="flex flex-col items-center gap-3 py-24 text-center text-sm">
+      <Lock size={28} className="text-[var(--color-text-muted)]" />
+      <h1 className="font-medium">This goal is locked with its chat</h1>
+      <p className="text-xs text-[var(--color-text-muted)]">{goalStatus({ ...goal, locked: false })}. {goal.status === "planning" || goal.status === "running" ? "It goes on when you unlock the chat." : "Unlock the chat to see it."}</p>
+      {goal.leadChatId && <button type="button" className={BTN_MAIN} onClick={() => void useApp.getState().setActiveChat(goal.leadChatId!, "tab")}>Open its chat</button>}
+      <button type="button" className="text-xs underline hover:text-[var(--color-text)] coarse:min-h-11" onClick={() => openGoals()}>All goals</button>
+    </div>
+  );
   // Counted as it is asked: what the workers changed or made is what deleting would take.
   const askDelete = () => void (goal.kind === "general" ? api.goalChanges(id).then((c) => c.files.length, () => null) : Promise.resolve(null)).then((n) => { setLost(n); setAsking(true); });
   const act = (fn: () => Promise<unknown>, what: string) => () => void fn().then(reload, reportError(what));

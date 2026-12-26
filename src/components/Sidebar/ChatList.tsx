@@ -21,7 +21,7 @@ import { phoneNow } from "@/lib/mobileLayout";
 import { lockRoot, useChatLocks } from "@/lib/chatLock";
 import { warmMarkdown } from "@/components/Renderers/Markdown";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
-import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock, keptGoes } from "@/components/Chat/LockGate";
+import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock, keptGoes, setsAsked } from "@/components/Chat/LockGate";
 import { useZoneById } from "@/lib/zoneById";
 import { BoardRow } from "./BoardRow";
 import { openOnPress, openedByPress, undoPress } from "./press";
@@ -83,7 +83,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
   // The lock dialogs outlive the menu that opened them.
   const [askDelete, deleteDialog] = useConfirmDelete();
   const [lockDialog, setLockDialog] = useState<{ chatId: string; remove: boolean } | null>(null);
-  const [deleteLocked, setDeleteLocked] = useState<string | null>(null);
+  const [deleteLocked, setDeleteLocked] = useState<{ chatId: string; sets?: number } | null>(null);
   // Every chat, not just this section's: a lock is inherited from a parent
   // that may sit in another project.
   const allChats = useApp((s) => s.chats);
@@ -146,7 +146,11 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
     const kept = await api.keptEdits(chatId, false).catch(() => 0);
     const goes = [kept ? keptGoes(kept) : "", lockRoot(allChats, chatId) ? "What this locked chat saved to memory goes too." : ""].filter(Boolean).join(" ");
     if (goes && !(await askDelete({ name: allChats.find((c) => c.id === chatId)?.title || "Untitled", detail: goes }))) return;
-    await deleteChat(chatId).catch(reportError("Couldn't delete the chat"));
+    await deleteChat(chatId).catch((e) => {
+      const sets = setsAsked(e);
+      if (sets) setDeleteLocked({ chatId, sets });
+      else reportError("Couldn't delete the chat")(e);
+    });
   }
 
   async function onRegenerate(chatId: string) {
@@ -296,7 +300,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
         ? <RemoveLockDialog chatId={lockDialog.chatId} onClose={() => setLockDialog(null)} />
         : <LockDialog chatId={lockDialog.chatId} onClose={() => setLockDialog(null)} />)}
       {deleteDialog}
-      {deleteLocked && <DeleteLockedDialog chatId={deleteLocked} onClose={() => setDeleteLocked(null)} />}
+      {deleteLocked && <DeleteLockedDialog {...deleteLocked} onClose={() => setDeleteLocked(null)} />}
 
       {menu && (
         <ContextMenu
@@ -451,7 +455,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
             {
               label: "Delete",
               icon: <Trash2 size={14} />,
-              onClick: () => (menuLockedNow ? (setDeleteLocked(menu.chatId), setMenu(null)) : onDelete(menu.chatId)),
+              onClick: () => (menuLockedNow ? (setDeleteLocked({ chatId: menu.chatId }), setMenu(null)) : onDelete(menu.chatId)),
               danger: true,
             },
           ]}

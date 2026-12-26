@@ -1340,7 +1340,7 @@ pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<()> {
     sqlx::query("DELETE FROM reminders_fired WHERE reminder_id IN (SELECT id FROM reminders WHERE board_id = ?1)").bind(id).execute(db).await?;
     sqlx::query("DELETE FROM reminders WHERE board_id = ?1").bind(id).execute(db).await?;
     for chat in rooms {
-        sqlx::query("DELETE FROM chats WHERE id = ?1").bind(&chat).execute(db).await?;
+        crate::commands::chats::delete_row(db, &chat).await?;
         crate::commands::chats::after_delete(db, &chat).await;
     }
     Ok(())
@@ -1853,7 +1853,8 @@ pub async fn reviews(db: &SqlitePool, id: &str, approvals: &[crate::commands::me
             let lead: Option<String> = sqlx::query_scalar("SELECT lead_chat_id FROM goals WHERE id = ?1").bind(g).fetch_optional(db).await?.flatten();
             let subs: Vec<String> = sqlx::query_scalar("SELECT chat_id FROM goal_items WHERE goal_id = ?1 AND chat_id IS NOT NULL ORDER BY position").bind(g).fetch_all(db).await?;
             chats.extend(lead.into_iter().chain(subs).map(|c| (c, Some(g.to_string()))));
-            let open: Vec<Value> = crate::goals::cards(db, g).await?.into_iter().filter(|c| c.answered_at.is_none() && (c.kind == "item" || c.kind == "question"))
+            let shut = crate::chat_lock::results::ensure_goal_open(db, g).await.is_err(); // or gone
+            let open: Vec<Value> = if shut { vec![] } else { crate::goals::cards(db, g).await? }.into_iter().filter(|c| c.answered_at.is_none() && (c.kind == "item" || c.kind == "question"))
                 .map(|c| json!({ "id": c.id, "kind": c.kind, "item": c.item_id, "title": c.title, "body": c.body, "question": c.question, "answer": format!("POST /api/goal-cards/{} {{rating?, ticked?, comment?}}", c.id) })).collect();
             if !open.is_empty() { goals.push(json!({ "goal": g, "cards": open })); }
         }
@@ -1965,7 +1966,11 @@ async fn add_frame(db: &SqlitePool, id: &str, item: Value, (dw, dh): (f64, f64),
 /// "Show on a board": goal `goal` onto board `board` ("new": a new board named after it), or with none onto the goal's own
 /// results board, else a new board. Answers {board, item}, and whether a board was made.
 pub async fn show_goal(db: &SqlitePool, goal: &str, board: Option<&str>, at: &Value) -> AppResult<(Value, bool)> {
-    let g = crate::goals::get(db, goal).await?;
+    crate::chat_lock::results::ensure_goal_open(db, goal).await?;
+    let mut g = crate::goals::get(db, goal).await?;
+    if crate::chat_lock::results::under_lock(db, g.lead_chat_id.as_deref()).await {
+        g.title = "Goal".into(); // a board's name shows to anyone, also once the chat is closed again
+    }
     let (id, made) = match board.filter(|b| !b.is_empty()) {
         Some("new") => (create(db, &json!({ "title": g.title })).await?.id, true),
         Some(b) => (b.to_string(), false),

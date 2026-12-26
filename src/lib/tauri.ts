@@ -344,8 +344,8 @@ export const setChatSubagents = (chatId: string, zoneIds: string[]) =>
 /** The leader→sub-agent(→nested) call tree for a chat (0.6.1 stack tracer). */
 export const getSubchatTree = (chatId: string) =>
   invoke<SubchatNode[]>("get_subchat_tree", { chatId });
-/** A chat under a closed lock needs its password (or the app password) to be deleted. With `undoSeconds` it can be brought back (`restoreChat`) for that long. */
-export const deleteChat = (id: string, password?: string, undoSeconds?: number) => goneIsDone(invoke<void>("delete_chat", { id, password, undoSeconds }));
+/** A chat under a closed lock needs its password (or the app password) to be deleted, and `studySets` when study sets came from it (an error that starts with how many asks for it). With `undoSeconds` it can be brought back (`restoreChat`) for that long. */
+export const deleteChat = (id: string, password?: string, undoSeconds?: number, studySets?: "delete" | "keep") => goneIsDone(invoke<void>("delete_chat", { id, password, undoSeconds, studySets }));
 export const restoreChat = (id: string) => invoke<void>("restore_chat", { id });
 /**
  * Fork a chat at `messageId` into a new chat copying history up to that point.
@@ -929,7 +929,7 @@ export const newestMessages = (chatId: string, last: number) => invoke<Message[]
 // Chat locks (0.20). Hashing and checking happen in Rust; the window only ever
 // sends a password and hears yes or no.
 export const chatLockStatus = () =>
-  invoke<{ appPasswordSet: boolean; unlocked: string[]; unreadable?: Record<string, number> }>("chat_lock_status");
+  invoke<{ appPasswordSet: boolean; unlocked: string[]; unreadable?: Record<string, number>; notEncrypted?: Record<string, boolean> }>("chat_lock_status");
 /** With `password`, a per-chat lock; without, the app password. */
 export const lockChat = (chatId: string, password?: string) =>
   invoke<void>("lock_chat", { chatId, password: password ?? null });
@@ -1289,8 +1289,19 @@ export interface SyncStatus {
   branched: number;
   running: boolean;
   blocked: string | null;
+  /** What only this phone still has after the computer went back to an earlier copy of its data. */
+  held: { chats: number; boards: number; other: number; names: string[] };
+  /** The user has not said yet whether to give it back; or they said yes and it is still to be sent. */
+  ask: boolean;
+  give: boolean;
+  /** Titles of the boards on this phone, and on the computer, that are too big to sync. */
+  tooBig: { here: string[]; there: string[] };
 }
 export const syncStatus = () => invoke<SyncStatus>("sync_status");
+/** Give the computer back what only this phone still has, or keep it only here; then syncs. */
+export const syncGiveBack = (give: boolean) => invoke<SyncStatus>("sync_give_back", { give });
+/** Fires after every sync; read {@link syncStatus} again. */
+export const onSyncStatus = (handler: () => void): Promise<UnlistenFn> => listen("sync-status", handler);
 /** Sync now (waits for it); returns the status. */
 export const syncNow = () => invoke<SyncStatus>("sync_now");
 export const getDbStats = () => invoke<DbStats>("get_db_stats");
@@ -1334,7 +1345,7 @@ export const keptEdits = (chatId: string, branches: boolean) => invoke<number>("
 export const oldMirrorCopies = (dir: string) => invoke<number>("old_mirror_copies", { dir });
 export const deleteOldMirrorCopies = (dir: string) => invoke<number>("delete_old_mirror_copies", { dir });
 /** What an import of conversations from another app found and did (`POST /api/import/chats`). */
-export interface ChatImportReport { found: number; imported: number; skipped: number; source: string | null; chatIds: string[] }
+export interface ChatImportReport { found: number; imported: number; updated: number; added: number; skipped: number; locked: number; source: string | null; chatIds: string[] }
 /** Bring in a ChatGPT or Claude.ai export (.zip or conversations.json) or a Claude Code / Codex session (.jsonl) as chats. */
 export const importChats = (path: string, opts: { zoneId?: string | null; projectId?: string | null; dryRun?: boolean } = {}) =>
   invoke<ChatImportReport>("import_chats", { path, zoneId: opts.zoneId ?? null, projectId: opts.projectId ?? null, dryRun: opts.dryRun ?? false });

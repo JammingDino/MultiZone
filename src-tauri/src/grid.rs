@@ -198,8 +198,8 @@ async fn project(db: &SqlitePool, id: &str) -> AppResult<(String, String)> {
 
 /// A goal by its id or its title (any case).
 async fn goal(db: &SqlitePool, id: &str) -> AppResult<String> {
-    sqlx::query_scalar("SELECT id FROM goals WHERE id = ?1 OR instr(lower(title), lower(?1)) > 0 ORDER BY id = ?1 DESC, updated_at DESC LIMIT 1")
-        .bind(id.trim()).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("goal {id}")))
+    sqlx::query_scalar("SELECT id FROM goals WHERE id = ?1 OR (instr(lower(title), lower(?1)) > 0 AND IFNULL(lead_chat_id, '') NOT IN (SELECT value FROM json_each(?2))) ORDER BY id = ?1 DESC, updated_at DESC LIMIT 1")
+        .bind(id.trim()).bind(crate::chat_lock::hidden_chats_json(db).await?).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("goal {id}")))
 }
 
 /// `POST /api/boards/:id/grid`: a frame on board `id` that fills itself by `rule` ("project" with `id`, "running", or

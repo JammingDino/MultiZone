@@ -1579,6 +1579,22 @@ pub async fn write_scratchpad(
     }
 }
 
+/// Before chat `chat_id` is deleted: the study sets made in it are hidden with it only while it is there to be locked, so
+/// whoever deletes a locked one says what becomes of them, `answer` "delete" or "keep". Gives those to delete with it.
+/// `but`: a project whose sets go anyway.
+pub async fn sets_to_delete(db: &SqlitePool, chat_id: &str, answer: Option<&str>, but: Option<&str>) -> AppResult<Vec<String>> {
+    if crate::chat_lock::lock_root(db, chat_id).await?.is_none() {
+        return Ok(vec![]);
+    }
+    let sets: Vec<String> = sqlx::query_scalar("SELECT id FROM study_sets WHERE chat_id = ?1 AND kind != 'scratchpad' AND project_id IS NOT ?2").bind(chat_id).bind(but).fetch_all(db).await?;
+    match (sets.len(), answer) {
+        (0, _) | (_, Some("keep")) => Ok(vec![]),
+        (_, Some("delete")) => Ok(sets),
+        (n, None) => Err(AppError::Invalid(format!("{n} study set{} came from this locked chat. Delete {} too, or keep {} for anyone to see? (studySets: \"delete\" or \"keep\")", if n == 1 { "" } else { "s" }, if n == 1 { "it" } else { "them" }, if n == 1 { "it" } else { "them" }))),
+        _ => Err(AppError::Invalid("studySets is \"delete\" or \"keep\"".into())),
+    }
+}
+
 pub async fn delete_set(db: &SqlitePool, set_id: &str) -> AppResult<()> {
     if sqlx::query("DELETE FROM study_sets WHERE id = ?1").bind(set_id).execute(db).await?.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("study set {set_id}")));
@@ -1810,6 +1826,23 @@ mod tests {
         assert!(!same_source("unit 1/notes.md", "unit 2/notes.md"), "another folder's file");
         assert!(!same_source("1.pdf", "unit 2/My Lecture 1.pdf"));
         assert!(!same_source("notes.mdx", "notes.md"));
+    }
+
+    #[tokio::test]
+    async fn deleting_a_locked_chat_asks_what_becomes_of_its_study_sets() {
+        let db = pool().await;
+        for (id, lock) in [("shut", Some("chat")), ("open", None), ("bare", Some("chat"))] {
+            sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES (?1, 'x', ?2, 0, 0)").bind(id).bind(lock).execute(&db).await.unwrap();
+        }
+        let set = create_cheatsheet(&db, "p", Some("shut"), "S", "words").await.unwrap().set.id;
+        create_cheatsheet(&db, "p", Some("open"), "O", "words").await.unwrap();
+        let asked = sets_to_delete(&db, "shut", None, None).await.unwrap_err().to_string();
+        assert!(asked.contains("1 study set came from this locked chat") && !asked.contains("words"), "{asked}");
+        assert!(sets_to_delete(&db, "shut", Some("yes"), None).await.is_err());
+        assert_eq!(sets_to_delete(&db, "shut", Some("delete"), None).await.unwrap(), [set]);
+        for (chat, answer, but) in [("shut", Some("keep"), None), ("shut", None, Some("p")), ("open", None, None), ("open", Some("delete"), None), ("bare", None, None)] {
+            assert!(sets_to_delete(&db, chat, answer, but).await.unwrap().is_empty(), "{chat} {answer:?} {but:?}");
+        }
     }
 
     #[tokio::test]

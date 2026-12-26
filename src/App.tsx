@@ -9,6 +9,7 @@ import { TitleBar } from "./components/TitleBar";
 import { McpApprovalBanner } from "./components/Onboarding/McpApprovalBanner";
 import { NoProviderBanner } from "./components/Onboarding/NoProviderBanner";
 import { setupOpen } from "@/lib/setupGate";
+import { SyncGiveBack } from "./components/SyncGiveBack";
 import { UpdatePrompt } from "./components/UpdatePrompt";
 import { WhatsNew } from "./components/WhatsNew";
 import { AppContextMenu } from "@/components/common/AppContextMenu";
@@ -364,6 +365,7 @@ export default function App() {
           finds one — see UpdatePrompt for why the failures stay quiet. */}
       <UpdatePrompt />
       <WhatsNew />
+      <SyncGiveBack />
       {/* Right-click anywhere gets the app's menu, never the webview's (0.22). */}
       <AppContextMenu />
       {/* Failures of one-off actions that have no panel to show them in. */}

@@ -54,6 +54,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+pub mod results;
 pub mod seal;
 
 /// What no key opens reads as that to a person and to a model; the rows keep what they have.
@@ -344,15 +345,18 @@ fn kick() {
 /// running in it (`busy`: chat ids), which would read back ciphertext; the
 /// sweep after the turn ends gets it.
 pub async fn seal_closed(db: &SqlitePool, busy: &HashSet<String>) {
-    seal_closed_with(db, async { busy.clone() }).await
+    seal_closed_with(db, async { busy.clone() }).await;
 }
 
 /// [`seal_closed`], reading `busy` once the lock is held, so a turn that starts
 /// while the sweep waits on an unlock still holds the encrypting off.
-async fn seal_closed_with(db: &SqlitePool, busy: impl std::future::Future<Output = HashSet<String>>) {
+/// Answers with the closed lock roots it could not encrypt whole, and whether a full disk was why.
+async fn seal_closed_with(db: &SqlitePool, busy: impl std::future::Future<Output = HashSet<String>>) -> HashMap<String, bool> {
+    let mut readable = HashMap::new();
     let _g = CRYPT.lock().await;
-    let busy = busy.await;
-    let Ok(locked) = locked_chats(db).await else { return };
+    let mut busy = busy.await;
+    busy.extend(results::held_chats());
+    let Ok(locked) = locked_chats(db).await else { return readable };
     let mut roots: HashMap<&str, bool> = HashMap::new();
     for (id, root) in &locked {
         *roots.entry(root.as_str()).or_default() |= busy.contains(id);
@@ -362,7 +366,7 @@ async fn seal_closed_with(db: &SqlitePool, busy: impl std::future::Future<Output
         .filter(|(root, busy)| !busy && !sessions(|s| s.open_anywhere(root, Instant::now(), backstop())))
         .map(|(root, _)| root)
         .collect();
-    let Ok(keys) = sqlx::query_as::<_, (String, String)>("SELECT id, lock_public FROM chats WHERE lock_public IS NOT NULL").fetch_all(db).await else { return };
+    let Ok(keys) = sqlx::query_as::<_, (String, String)>("SELECT id, lock_public FROM chats WHERE lock_public IS NOT NULL").fetch_all(db).await else { return readable };
     let keys: HashMap<String, String> = keys.into_iter().collect();
     for &root in &shut {
         let same_key: Vec<&String> = locked
@@ -371,9 +375,28 @@ async fn seal_closed_with(db: &SqlitePool, busy: impl std::future::Future<Output
             .map(|(id, _)| id)
             .collect();
         let other_key: Vec<&String> = locked.iter().filter(|(_, r)| keys.get(*r) != keys.get(root)).map(|(id, _)| id).collect();
-        if let Err(e) = seal::seal_root(db, root, &same_key, &other_key).await {
-            tracing::warn!("chat lock: encrypting {root} failed, will retry: {e}");
+        match seal::seal_root(db, root, &same_key, &other_key).await {
+            Ok(None) => {}
+            Ok(Some(e)) => drop(readable.insert(root.to_string(), disk_full(&e))),
+            Err(e) => {
+                tracing::warn!("chat lock: encrypting {root} failed, will retry: {e}");
+                readable.insert(root.to_string(), disk_full(&e));
+            }
         }
+    }
+    readable
+}
+
+/// What the last sweep could not encrypt, for the user to know. Tried again every sweep.
+fn not_encrypted<T>(f: impl FnOnce(&mut HashMap<String, bool>) -> T) -> T {
+    static N: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    f(&mut N.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()))
+}
+
+fn disk_full(e: &AppError) -> bool {
+    match e {
+        AppError::Io(e) => matches!(e.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded),
+        e => e.to_string().contains("disk is full"),
     }
 }
 
@@ -383,7 +406,10 @@ pub fn start_sealer(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             let state = app.state::<AppState>();
-            seal_closed_with(&state.db, async { state.active_streams.read().await.keys().cloned().collect() }).await;
+            let readable = seal_closed_with(&state.db, async { state.active_streams.read().await.keys().cloned().collect() }).await;
+            if not_encrypted(|n| std::mem::replace(n, readable.clone())) != readable {
+                let _ = app.emit("chats-changed", serde_json::json!({})); // the window reads the lock status again
+            }
             if let Err(e) = crate::tools::outputs::sweep(&state.db, crate::tools::outputs::root()).await {
                 tracing::warn!("could not look for deleted chats' saved outputs: {e}");
             }
@@ -487,7 +513,7 @@ fn agent_idle_change(current: u32, new: u32) -> Result<(), String> {
 pub fn window_hidden(app: &AppHandle) {
     if IDLE_MINUTES.load(Ordering::Relaxed) != 0 && sessions(|s| s.close_holder(&Holder::Window)) {
         kick();
-        let _ = app.emit("chats-changed", serde_json::json!({}));
+        notify(app);
     }
 }
 
@@ -502,7 +528,7 @@ pub fn screen_locked(app: &AppHandle) {
     tracing::info!("screen locked: chat unlocks at this machine {}", if closed { "closed" } else { "(none open)" });
     if closed {
         kick();
-        let _ = app.emit("chats-changed", serde_json::json!({}));
+        notify(app);
     }
 }
 
@@ -689,6 +715,7 @@ pub async fn own_root(db: &SqlitePool, chat_id: &str) -> Result<Option<String>, 
 /// child holds may be encrypted under them.
 pub async fn hand_down(db: &SqlitePool, chat_id: &str) -> crate::error::AppResult<()> {
     let Some(root) = own_root(db, chat_id).await? else { return Ok(()) };
+    results::before_delete(db, chat_id).await?;
     // What was remembered in it stays behind its lock only while it is here to be locked.
     let own: Vec<String> = sqlx::query_scalar("SELECT id FROM memories WHERE origin_chat_id = ?1").bind(chat_id).fetch_all(db).await?;
     for id in own {
@@ -988,8 +1015,11 @@ async fn open_key(db: &SqlitePool, chat_id: &str, password: &str) -> AppResult<O
     }
 }
 
-fn notify(app: &AppHandle) {
+/// What is open changed. A goal's text and an automation's results are shown or hidden with their chat, so those are read again too.
+pub fn notify(app: &AppHandle) {
     let _ = app.emit("chats-changed", serde_json::json!({}));
+    let _ = app.emit("goals-changed", serde_json::json!({ "id": "" }));
+    let _ = app.emit("triggers-changed", serde_json::json!({}));
 }
 
 /// Lock with the app password, or re-lock now if already locked. The only lock
@@ -1058,6 +1088,8 @@ pub struct LockStatus {
     pub unlocked: Vec<String>,
     /// Of those, the ones holding values that could not be decrypted, and how many.
     pub unreadable: HashMap<String, usize>,
+    /// Closed lock roots that could not be encrypted yet: true when the disk is full. For people only, not agents.
+    pub not_encrypted: HashMap<String, bool>,
 }
 
 #[tauri::command(root = "crate")]
@@ -1065,7 +1097,8 @@ pub async fn chat_lock_status(state: State<'_, AppState>) -> AppResult<LockStatu
     let h = current_holder();
     let unlocked = sessions(|s| s.roots(&h, Instant::now(), backstop()));
     let unreadable = left(|l| unlocked.iter().filter_map(|r| Some((r.clone(), l.get(r)?.unreadable))).filter(|(_, n)| *n > 0).collect());
-    Ok(LockStatus { app_password_set: app_hash(&state.db).await?.is_some(), unlocked, unreadable })
+    let not_encrypted = if by_agent() { HashMap::new() } else { not_encrypted(|n| n.clone()) };
+    Ok(LockStatus { app_password_set: app_hash(&state.db).await?.is_some(), unlocked, unreadable, not_encrypted })
 }
 
 /// The caller's user did something (`idle` false), keeping its unlocks open;
@@ -1073,17 +1106,19 @@ pub async fn chat_lock_status(state: State<'_, AppState>) -> AppResult<LockStatu
 /// caller's own: the static token's are always none, so a model calling this
 /// keeps nothing open.
 #[tauri::command(root = "crate")]
-pub async fn chat_lock_activity(idle: Option<bool>) -> AppResult<()> {
+pub async fn chat_lock_activity(app: AppHandle, idle: Option<bool>) -> AppResult<()> {
     let h = current_holder();
-    sessions(|s| {
+    let closed = sessions(|s| {
         if idle == Some(true) {
-            if s.close_holder(&h) {
-                kick();
-            }
-        } else {
-            s.touch(&h, Instant::now(), backstop());
+            return s.close_holder(&h);
         }
+        s.touch(&h, Instant::now(), backstop());
+        false
     });
+    if closed {
+        kick();
+        notify(&app);
+    }
     Ok(())
 }
 
@@ -1109,6 +1144,7 @@ pub async fn unlock_as(db: &SqlitePool, holder: &Holder, chat_id: &str, password
         unseal(db, &root, &key).await?;
     }
     sessions(|s| s.open(holder, &root, Instant::now()));
+    results::OPENED.notify_one();
     Ok(true)
 }
 
@@ -1203,8 +1239,12 @@ async fn lock_as_asked(db: &SqlitePool, chat_id: &str, password: Option<String>)
 /// Open a locked chat for the caller — the window over IPC, or the device or
 /// tab whose request this is. `false` for a wrong password.
 #[tauri::command(root = "crate")]
-pub async fn unlock_chat(state: State<'_, AppState>, chat_id: String, password: String) -> AppResult<bool> {
-    unlock_as(&state.db, &current_holder(), &chat_id, &password).await
+pub async fn unlock_chat(app: AppHandle, state: State<'_, AppState>, chat_id: String, password: String) -> AppResult<bool> {
+    let open = unlock_as(&state.db, &current_holder(), &chat_id, &password).await?;
+    if open {
+        notify(&app);
+    }
+    Ok(open)
 }
 
 /// "Lock now": close the chat early, everywhere it is open, which encrypts it
@@ -1259,6 +1299,7 @@ async fn remove_lock(db: &SqlitePool, chat_id: &str, password: &str) -> AppResul
     crate::sync::unlocked(&mut tx, chat_id).await?;
     tx.commit().await?;
     close_everywhere(chat_id);
+    results::OPENED.notify_one();
     Ok(Some(left.unreadable))
 }
 
@@ -1821,6 +1862,18 @@ mod tests {
         ] {
             sqlx::query(sql).bind(root).bind(&words).execute(&db).await.unwrap();
         }
+        // The goal its branch leads, with a worker's instructions; and an automation that ran in it, one over and one that waits.
+        for sql in [
+            "INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_chat_id, test_command, finish_line, note, created_at, updated_at) VALUES ('goal', ?2, ?2, '', '', ?2, ?1, ?2, ?2, ?2, 0, 0)",
+            "INSERT INTO goal_items (id, goal_id, position, title, detail, branch, note, created_at, updated_at) VALUES ('item', 'goal', 1, ?2, ?2, ?2, ?2, 0, 0)",
+            "INSERT INTO goal_cards (id, goal_id, kind, title, body, question, comment, created_at) VALUES ('card', 'goal', 'item', ?2, ?2, ?2, ?2, 0)",
+            "UPDATE chats SET agent_spec = json_object('instructions', ?2) WHERE id = ?1",
+            "INSERT INTO triggers (id, name, kind, prompt, created_at, updated_at) VALUES ('auto', 'Nightly', 'webhook', 'p', 0, 0)",
+            "INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, chat_id, output, error, in_call, steps_log)
+             VALUES ('ran', 'auto', 0, ?2, json_object('deliveryId', 'd1', 'text', ?2), 'failed', ?1, ?2, ?2, json_object(?1, ?2), json_array(json_object('chatId', ?1, 'error', ?2, 'output', ?2, 'status', 'done')))",
+        ] {
+            sqlx::query(sql).bind(&branch).bind(&words).execute(&db).await.unwrap();
+        }
         (db, dir)
     }
 
@@ -1858,6 +1911,8 @@ mod tests {
             let v: Vec<String> = sqlx::query_scalar(&format!("SELECT json_array(id, {}) FROM {table} ORDER BY id", cols.join(", "))).fetch_all(db).await.unwrap();
             more.extend(v);
         }
+        let runs_and_specs = "SELECT json_array(id, source, event, output, error, in_call, steps_log) FROM trigger_runs UNION ALL SELECT json_array(id, agent_spec) FROM chats WHERE agent_spec IS NOT NULL ORDER BY 1";
+        more.extend(sqlx::query_scalar::<_, String>(runs_and_specs).fetch_all(db).await.unwrap());
         let shots: Vec<Vec<u8>> = sqlx::query_scalar("SELECT image FROM browser_shots").fetch_all(db).await.unwrap();
         more.extend(shots.iter().map(|s| String::from_utf8_lossy(s).into()));
         format!("{more:?}\n{chats:?}\n{msgs:?}\n{atts:?}\n{files:?}\n{plans:?}\n{runs:?}\n{mems:?}\n{docs:?}\n{kept:?}\n{quotes:?}")
@@ -1953,6 +2008,26 @@ mod tests {
         let title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = 'enc-sub'").fetch_one(&db).await.unwrap();
         assert_eq!(title, format!("{SECRET_WORD} title enc-sub"));
         close_everywhere("enc-branch");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_locked_chat_that_a_full_disk_keeps_readable_is_told_and_encrypted_later() {
+        let (db, dir) = enc_pool("full").await;
+        set_app_password(&db, None, Some("app-pw".into())).await.unwrap();
+        lock_with_app_password(&db, "full").await.unwrap();
+        let plain = dump(&db, &dir).await;
+        let pages: i64 = sqlx::query_scalar("PRAGMA page_count").fetch_one(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('full-long', 'full', 'user', ?1, 0)").bind("x".repeat(40_000)).execute(&db).await.unwrap();
+        sqlx::query(&format!("PRAGMA max_page_count = {}", pages + 12)).execute(&db).await.unwrap();
+        assert_eq!(seal_closed_with(&db, async { HashSet::new() }).await.get("full"), Some(&true));
+        sqlx::query("PRAGMA max_page_count = 1000000").execute(&db).await.unwrap();
+        assert!(!seal_closed_with(&db, async { HashSet::new() }).await.contains_key("full"));
+        sqlx::query("DELETE FROM messages WHERE id = 'full-long'").execute(&db).await.unwrap();
+        sealed_everywhere(&db, &dir).await;
+        assert!(unlock_as(&db, &Holder::Window, "full", "app-pw").await.unwrap());
+        assert_eq!(dump(&db, &dir).await, plain, "nothing was lost on the way");
+        close_everywhere("full");
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -1,3 +1,4 @@
+import { GiveBack } from "@/components/SyncGiveBack";
 import { HelpLink } from "@/components/common/HelpModal";
 import { More } from "@/components/common/ClampText";
 import { useEffect, useState } from "react";
@@ -115,7 +116,7 @@ function PhoneSync() {
       <h3 className="mb-1 text-base font-medium">Sync with my computer</h3>
       <ToggleRow
         label="Sync chats"
-        description="Chats, tags, memories and plans copy both ways when your computer is reachable. Nothing goes through anyone else's servers. Providers and keys stay on each device."
+        description="Chats, tags, memories and plans copy both ways when your computer is reachable. Deleting something on one deletes it on the other too. Nothing goes through anyone else's servers. Providers and keys stay on each device."
         checked={enabled}
         onChange={(v) => void setAppSettings({ phoneSync: v })}
       />
@@ -131,6 +132,14 @@ function PhoneSync() {
           </button>
         </div>
       )}
+      {enabled && st && st.held.chats + st.held.boards + st.held.other > 0 && !st.give && (
+        <div className="mt-3 rounded border border-[var(--color-border)] p-3"><GiveBack st={st} onDone={setSt} /></div>
+      )}
+      {enabled && st && ([["here", "this phone"], ["there", "your computer"]] as const).map(([side, where]) => st.tooBig[side].length > 0 && (
+        <p key={side} data-testid={`sync-too-big-${side}`} className="mt-2 text-xs text-[var(--color-text-muted)]">
+          Too big to sync, so what you change stays on {where}: {st.tooBig[side].map((t) => `“${t}”`).join(", ")}.
+        </p>
+      ))}
     </section>
   );
 }

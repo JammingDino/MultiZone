@@ -668,7 +668,7 @@ fn close_up(app: &tauri::AppHandle) {
         if let Err(e) = tauri::async_runtime::block_on(commands::messages::partial::recover(&st.db)) {
             tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
         }
-        tauri::async_runtime::block_on(undelete::finish(app, None));
+        tauri::async_runtime::block_on(undelete::finish_quitting(app));
         tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
     }
     local_stt::shutdown();
@@ -723,6 +723,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         updater_access::updater_retry_authorization,
         sync::sync_now,
         wake::wake_computer,
+        sync::sync_give_back,
         sync::sync_status,
         commands::providers::list_providers,
         commands::providers::upsert_provider,

@@ -5,7 +5,7 @@ use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use crate::triggers::{self, Trigger, TriggerInput, TriggerRun};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 pub(super) async fn changed(app: &AppHandle) {
     triggers::folder::sync(app).await;
@@ -73,19 +73,23 @@ pub async fn list_trigger_runs(
 
 #[tauri::command(root = "crate")]
 pub async fn answer_trigger_approval(app: AppHandle, id: String, approve: bool, note: Option<String>, again: Option<bool>, step: Option<usize>) -> AppResult<TriggerRun> {
+    crate::chat_lock::results::ensure_run_open(&app.state::<AppState>().db, &id).await?;
     triggers::answer(&app, &id, approve, note, again.unwrap_or(false), step).await
 }
 
 /// Retry a failed run from the step that failed (Retry in the flow editor).
 #[tauri::command(root = "crate")]
 pub async fn retry_trigger_run(app: AppHandle, id: String) -> AppResult<TriggerRun> {
+    crate::chat_lock::results::ensure_run_open(&app.state::<AppState>().db, &id).await?;
     triggers::retry(&app, &id).await
 }
 
 /// Stop a run: what it is doing now, also when that is waiting for a step's next try.
 #[tauri::command(root = "crate")]
 pub async fn stop_trigger_run(app: AppHandle, id: String) -> AppResult<TriggerRun> {
-    triggers::stop(&app, &id).await
+    let mut run = triggers::stop(&app, &id).await?;
+    crate::chat_lock::results::hide_runs(&app.state::<AppState>().db, std::slice::from_mut(&mut run)).await?;
+    Ok(run)
 }
 
 #[tauri::command(root = "crate")]

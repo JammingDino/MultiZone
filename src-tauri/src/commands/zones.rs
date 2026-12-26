@@ -188,13 +188,14 @@ pub async fn delete_zone(state: State<'_, AppState>, id: String) -> AppResult<()
 
 /// A goal can't change its zones, so one still going keeps them.
 pub async fn delete_zone_in(db: &sqlx::SqlitePool, id: &str) -> AppResult<()> {
-    let goal: Option<String> = sqlx::query_scalar(
-        "SELECT title FROM goals WHERE (lead_zone_id = ?1 OR worker_zone_id = ?1) AND status IN ('planning', 'running', 'paused', 'capped') LIMIT 1",
+    let goal: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT title, lead_chat_id FROM goals WHERE (lead_zone_id = ?1 OR worker_zone_id = ?1) AND status IN ('planning', 'running', 'paused', 'capped') LIMIT 1",
     )
     .bind(id)
     .fetch_optional(db)
     .await?;
-    if let Some(title) = goal {
+    if let Some((title, lead)) = goal {
+        let title = crate::chat_lock::results::goal_title(db, title, lead.as_deref()).await;
         return Err(AppError::Invalid(format!("The goal \"{title}\" runs on this zone. Finish or cancel it first.")));
     }
     let gone = sqlx::query("DELETE FROM zones WHERE id = ?1")

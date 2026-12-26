@@ -210,6 +210,7 @@ pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<()> {
 
 /// `POST /api/goals/:id/template`: keep a goal's form and the plan's item titles (no results, branches or chats).
 pub async fn save_goal(db: &SqlitePool, goal_id: &str, name: &str, keep_folder: bool) -> AppResult<Template> {
+    crate::chat_lock::results::ensure_goal_open(db, goal_id).await?;
     let g = crate::goals::get(db, goal_id).await?;
     let items: Vec<Value> = crate::goals::items(db, goal_id).await?.iter().map(|i| json!({ "title": i.title, "detail": i.detail })).collect();
     let body = json!({

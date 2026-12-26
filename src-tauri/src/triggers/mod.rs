@@ -886,6 +886,9 @@ pub struct TriggerRun {
     /// Background jobs started during an ended run and still going now, by the chat whose terminals hold them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub background: Vec<BackgroundJobs>,
+    /// One of its chats is locked: what it did, and what set it off, is left out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -952,6 +955,7 @@ pub async fn runs(db: &SqlitePool, trigger_id: Option<&str>, status: Option<&str
     for r in out.iter_mut() {
         r.background = background(db, r).await;
     }
+    crate::chat_lock::results::hide_runs(db, &mut out).await?;
     Ok(out)
 }
 
@@ -961,7 +965,7 @@ fn as_run(row: RunRow, trigger_name: String) -> TriggerRun {
     let waiting: Vec<Value> = steps.iter().enumerate().filter(|(_, s)| row.status == "waiting" && flow::asking(s))
         .map(|(i, s)| json!({ "step": i + 1, "message": says(s), "cutOff": s["status"] == "cut_off", "canRepeat": s["canRepeat"] == true })).collect();
     let waiting_for = (row.status == "waiting").then(|| waiting.first().map_or_else(|| "Approve to carry on.".into(), says));
-    TriggerRun { event: serde_json::from_str(&row.event).unwrap_or_default(), steps, waiting_for, waiting, queued_for: None, background: vec![], trigger_name, row }
+    TriggerRun { event: serde_json::from_str(&row.event).unwrap_or_default(), steps, waiting_for, waiting, queued_for: None, background: vec![], locked: false, trigger_name, row }
 }
 
 async fn run_row(db: &SqlitePool, id: &str) -> AppResult<RunRow> {
@@ -1625,7 +1629,10 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
             return Ok(false);
         }
         let title = format!("\"{}\" is waiting for you", t.name);
-        let short: String = message.chars().take(200).collect();
+        let mut short: String = message.chars().take(200).collect();
+        if crate::chat_lock::results::ensure_run_unlocked(&db, &run.id).await.is_err() {
+            short = crate::chat_lock::results::RUN_LOCKED.into();
+        }
         changed(app, json!({ "id": t.id, "runId": run.id, "approval": { "title": title, "message": short, "chatId": run.chat_id } }));
         if let Some(chat) = &run.chat_id {
             crate::phone_notify::notify(app, &db, chat, crate::phone_notify::Kind::Waiting, &title, &short).await;
@@ -1808,7 +1815,8 @@ fn step_turn(run: &RunRow) -> TurnOverride {
 /// all of it, and that chat asks before what has an effect.
 async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, over: bool, n: usize, answer: &str) {
     let db = app.state::<AppState>().db.clone();
-    if answer.trim().is_empty() {
+    // A locked chat's words go into no other chat.
+    if answer.trim().is_empty() || crate::chat_lock::results::ensure_run_unlocked(&db, run_id).await.is_err() {
         return;
     }
     let steps = t.steps();

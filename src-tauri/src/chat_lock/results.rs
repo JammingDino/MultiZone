@@ -1,0 +1,500 @@
+//! What a locked chat leaves outside itself: the goal it leads, and what automations did in it. Both are shown only where
+//! the chat is open, and encrypted with it while nobody has it open.
+//!
+//! A goal's text sits in plain columns ([`super::seal::QUOTES`]). Here are the columns that hold JSON the app's own SQL
+//! reads: they stay JSON, with the words in them encrypted.
+
+use super::seal::{is_sealed, MEMBERS, PREFIX};
+use super::{ensure_open, is_unlocked, locked_chats, own_root, LOCKED_MESSAGE};
+use crate::error::{AppError, AppResult};
+use crate::goals::Goal;
+use crate::triggers::TriggerRun;
+use serde_json::{json, Value};
+use sqlx::{Row, SqlitePool};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+// ─── At rest ──────────────────────────────────────────────────────────────────
+
+/// Changes one text, or leaves it as it is (`None`).
+type Change<'a> = dyn FnMut(&str) -> AppResult<Option<String>> + Send + 'a;
+
+/// The words in a run's step log; the rest of an entry says how far the run is.
+const WORDS: [&str; 6] = ["output", "error", "message", "note", "text", "question"];
+
+fn words(v: &mut Value, f: &mut Change) -> AppResult<()> {
+    match v {
+        Value::Array(a) => a.iter_mut().try_for_each(|x| words(x, f)),
+        Value::Object(o) => o.iter_mut().try_for_each(|(k, x)| match x {
+            Value::String(s) if WORDS.contains(&k.as_str()) => {
+                if let Some(new) = f(s)? {
+                    *s = new;
+                }
+                Ok(())
+            }
+            _ => words(x, f),
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// Encrypted already, or only says that the chat was locked: why nothing ran is no secret, and the way out.
+fn as_it_is(s: &str) -> bool {
+    is_sealed(s) || s.contains(LOCKED_MESSAGE)
+}
+
+fn log_of(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or(Value::Null)
+}
+
+/// A whole JSON text put inside another: `{"sealed": …}`, with the id a webhook's call is known by left where SQL looks for it.
+fn wrap(text: &str, f: &mut Change) -> AppResult<Option<String>> {
+    let v = log_of(text);
+    if text == "{}" || v["sealed"].as_str().is_some_and(is_sealed) {
+        return Ok(None);
+    }
+    let Some(sealed) = f(text)? else { return Ok(None) };
+    let mut out = json!({ "sealed": sealed });
+    if !v["deliveryId"].is_null() {
+        out["deliveryId"] = v["deliveryId"].clone();
+    }
+    Ok(Some(out.to_string()))
+}
+
+fn unwrap(text: &str, f: &mut Change) -> AppResult<Option<String>> {
+    match log_of(text)["sealed"].as_str() {
+        Some(s) if is_sealed(s) => f(s),
+        _ => Ok(None),
+    }
+}
+
+/// A run some of whose steps worked in a member of `t`.
+const TOUCHES: &str = "(chat_id IN t OR EXISTS (SELECT 1 FROM t WHERE instr(steps_log, t.id) > 0))";
+
+fn plain_json(col: &str) -> String {
+    format!(
+        "({col} IS NOT NULL AND {col} != '{{}}' AND CASE WHEN json_valid({col}) THEN IFNULL(substr(json_extract({col}, '$.sealed'), 1, {n}), '') ELSE '' END != '{PREFIX}')",
+        n = PREFIX.len()
+    )
+}
+
+/// Runs with something in the clear. One still going is left until it is over: its next step reads it.
+fn plain_runs() -> String {
+    let plain = |c: &str| format!("({c} IS NOT NULL AND substr({c}, 1, {}) != '{PREFIX}' AND instr({c}, '{LOCKED_MESSAGE}') = 0)", PREFIX.len());
+    let keys = WORDS.map(|w| format!("'{w}'")).join(", ");
+    format!(
+        "status NOT IN ('running', 'waiting') AND {TOUCHES} AND ({} OR {} OR {} OR {} OR {} OR EXISTS (
+           SELECT 1 FROM json_tree(CASE WHEN json_valid(steps_log) THEN steps_log ELSE '[]' END) j
+            WHERE j.type = 'text' AND j.key IN ({keys}) AND {}))",
+        plain("source"), plain("output"), plain("error"), plain_json("event"), plain_json("in_call"), plain("j.atom")
+    )
+}
+
+fn sealed_runs() -> String {
+    format!("{TOUCHES} AND instr(source || event || steps_log || IFNULL(output, '') || IFNULL(error, '') || IFNULL(in_call, ''), '{PREFIX}') > 0")
+}
+
+fn specs(sealed: bool) -> String {
+    let plain = plain_json("agent_spec");
+    format!("id IN t AND agent_spec IS NOT NULL AND {}", if sealed { format!("NOT {plain} AND agent_spec != '{{}}'") } else { plain })
+}
+
+/// Is anything here of `?1` and what is under its lock in the clear (or, `sealed`, encrypted)?
+pub(super) fn any_sql(sealed: bool) -> String {
+    let runs = if sealed { sealed_runs() } else { plain_runs() };
+    format!("(EXISTS (SELECT 1 FROM trigger_runs WHERE {runs}) OR EXISTS (SELECT 1 FROM chats WHERE {}))", specs(sealed))
+}
+
+/// Encrypt (`seal`) or decrypt what is here of `root` with `f`, a row only if it still holds what was read. What another
+/// lock encrypted (a run that worked in two locked chats) stays as it is, for that one to open.
+pub(super) async fn pass(tx: &mut sqlx::SqliteConnection, root: &str, seal: bool, f: &mut Change<'_>) -> AppResult<()> {
+    const COLS: [&str; 6] = ["source", "output", "error", "event", "in_call", "steps_log"];
+    let which = if seal { plain_runs() } else { sealed_runs() };
+    let done = |s: &str| if seal { as_it_is(s) } else { !is_sealed(s) };
+    let rows = sqlx::query(&format!("{MEMBERS} SELECT id, {} FROM trigger_runs WHERE {which}", COLS.join(", "))).bind(root).fetch_all(&mut *tx).await?;
+    for row in rows {
+        let old = (1..=COLS.len()).map(|i| row.try_get::<Option<String>, _>(i)).collect::<Result<Vec<_>, _>>()?;
+        let mut new = old.clone();
+        for (i, v) in new.iter_mut().enumerate() {
+            let Some(text) = v.as_deref() else { continue };
+            let changed = match COLS[i] {
+                "steps_log" => {
+                    let mut log = log_of(text);
+                    words(&mut log, &mut |s: &str| if done(s) { Ok(None) } else { f(s) })?;
+                    (!log.is_null()).then(|| log.to_string())
+                }
+                "event" | "in_call" if seal => wrap(text, f)?,
+                "event" | "in_call" => unwrap(text, f)?,
+                _ if done(text) => None,
+                _ => f(text)?,
+            };
+            if changed.is_some() {
+                *v = changed;
+            }
+        }
+        let mut q = sqlx::query(
+            "UPDATE trigger_runs SET source = ?2, output = ?3, error = ?4, event = ?5, in_call = ?6, steps_log = ?7
+              WHERE id = ?1 AND source IS ?8 AND output IS ?9 AND error IS ?10 AND event IS ?11 AND in_call IS ?12 AND steps_log IS ?13",
+        )
+        .bind(row.try_get::<String, _>(0)?);
+        for v in new.into_iter().chain(old) {
+            q = q.bind(v);
+        }
+        q.execute(&mut *tx).await?;
+    }
+    // A sub-agent's instructions: a goal's worker has the goal's text in them.
+    let rows: Vec<(String, String)> = sqlx::query_as(&format!("{MEMBERS} SELECT id, agent_spec FROM chats WHERE {}", specs(!seal))).bind(root).fetch_all(&mut *tx).await?;
+    for (id, old) in rows {
+        if let Some(new) = if seal { wrap(&old, f)? } else { unwrap(&old, f)? } {
+            sqlx::query("UPDATE chats SET agent_spec = ?2 WHERE id = ?1 AND agent_spec IS ?3").bind(id).bind(new).bind(old).execute(&mut *tx).await?;
+        }
+    }
+    Ok(())
+}
+
+/// A locked chat that leads a goal is not deleted before the goal.
+pub async fn ensure_leads_no_goal(db: &SqlitePool, chat: &str) -> AppResult<()> {
+    let leads = sqlx::query_scalar::<_, i64>("SELECT 1 FROM goals WHERE lead_chat_id = ?1 LIMIT 1").bind(chat).fetch_optional(db).await?.is_some();
+    if leads && own_root(db, chat).await?.is_some() {
+        return Err(AppError::Invalid("This locked chat leads a goal, whose text is locked with it. Unlock the chat and delete the goal first, then delete the chat.".into()));
+    }
+    Ok(())
+}
+
+/// Before locked chat `chat` is deleted: what automations did in it goes with it, as its messages do. That they ran, when and
+/// for how much stays. A goal's record holds more than the chat (its plan, results and work), so that is deleted first.
+pub(super) async fn before_delete(db: &SqlitePool, chat: &str) -> AppResult<()> {
+    ensure_leads_no_goal(db, chat).await?;
+    let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT id, event, steps_log FROM trigger_runs WHERE chat_id = ?1 OR instr(steps_log, ?1) > 0").bind(chat).fetch_all(db).await?;
+    for (id, event, log) in rows {
+        let mut log = log_of(&log);
+        words(&mut log, &mut |_: &str| Ok(Some(String::new())))?;
+        let known = log_of(&event)["deliveryId"].clone();
+        let event = if known.is_null() { json!({}) } else { json!({ "deliveryId": known }) };
+        sqlx::query("UPDATE trigger_runs SET source = '', output = NULL, error = NULL, in_call = NULL, event = ?2, steps_log = ?3 WHERE id = ?1")
+            .bind(id).bind(event.to_string()).bind(if log.is_null() { "[]".into() } else { log.to_string() }).execute(db).await?;
+    }
+    Ok(())
+}
+
+// ─── In what is shown ─────────────────────────────────────────────────────────
+
+/// What stands where an automation's words would.
+pub const RUN_LOCKED: &str = "Unlock its chat to see this.";
+pub const GOAL_LOCKED: &str = "Locked goal";
+
+fn chats_in<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+    match v {
+        Value::Array(a) => a.iter().for_each(|x| chats_in(x, out)),
+        Value::Object(o) => {
+            for (k, x) in o {
+                match x {
+                    Value::String(s) if k == "chatId" => out.push(s),
+                    _ => chats_in(x, out),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Take out what these runs did, and what set them off, where one of their chats is closed to the caller.
+pub async fn hide_runs(db: &SqlitePool, runs: &mut [TriggerRun]) -> AppResult<()> {
+    let locked = locked_chats(db).await?;
+    for r in runs {
+        let mut steps = Value::Array(std::mem::take(&mut r.steps));
+        let mut chats: Vec<&str> = r.row.chat_id.as_deref().into_iter().collect();
+        chats_in(&steps, &mut chats);
+        let shut = chats.iter().any(|c| locked.get(*c).is_some_and(|root| !is_unlocked(root)))
+            // Its chat is gone, or another lock closed it.
+            || r.event["sealed"].as_str().is_some_and(is_sealed)
+            || [Some(&r.row.source), r.row.output.as_ref(), r.row.error.as_ref()].into_iter().flatten().any(|v| is_sealed(v));
+        if shut {
+            words(&mut steps, &mut |_: &str| Ok(Some(String::new())))?;
+            r.locked = true;
+            r.row.error = r.row.error.take().filter(|e| e.contains(LOCKED_MESSAGE));
+            (r.event, r.row.output, r.row.source) = (json!({}), None, String::new());
+            r.waiting_for = r.waiting_for.take().map(|_| RUN_LOCKED.into());
+            for w in &mut r.waiting {
+                w["message"] = json!(RUN_LOCKED);
+            }
+        }
+        if let Value::Array(s) = steps {
+            r.steps = s;
+        }
+    }
+    Ok(())
+}
+
+/// Refuse what goes on with run `id` (an answer, a retry) where one of its chats is closed: the next step would hand its
+/// words to another chat.
+pub async fn ensure_run_open(db: &SqlitePool, id: &str) -> AppResult<()> {
+    for c in run_chats(db, id).await? {
+        ensure_open(db, &c).await?;
+    }
+    Ok(())
+}
+
+/// The same while one is under a lock at all, open or not ([`under_lock`]).
+pub async fn ensure_run_unlocked(db: &SqlitePool, id: &str) -> AppResult<()> {
+    for c in run_chats(db, id).await? {
+        if under_lock(db, Some(&c)).await {
+            return Err(AppError::Invalid(LOCKED_MESSAGE.into()));
+        }
+    }
+    Ok(())
+}
+
+async fn run_chats(db: &SqlitePool, id: &str) -> AppResult<Vec<String>> {
+    let row: Option<(Option<String>, String)> = sqlx::query_as("SELECT chat_id, steps_log FROM trigger_runs WHERE id = ?1").bind(id).fetch_optional(db).await?;
+    let Some((chat, log)) = row else { return Ok(vec![]) }; // its reader says so
+    let log = log_of(&log);
+    let mut chats: Vec<&str> = chat.as_deref().into_iter().collect();
+    chats_in(&log, &mut chats);
+    Ok(chats.into_iter().map(String::from).collect())
+}
+
+/// Is `chat` under a lock that isn't open to the caller? One deleted a moment ago ([`crate::undelete`]) is asked by its own.
+async fn shut(db: &SqlitePool, chat: &str) -> bool {
+    own_root(db, chat).await.map_or(true, |r| r.is_some_and(|root| !is_unlocked(&root)))
+}
+
+/// An automation's last error, or a step's answer, that came out of `chat`: nothing where that is closed.
+pub async fn shown(db: &SqlitePool, chat: Option<&str>, text: Option<String>) -> Option<String> {
+    let text = text.filter(|t| !is_sealed(t))?;
+    match chat {
+        Some(c) if !text.contains(LOCKED_MESSAGE) && shut(db, c).await => None,
+        _ => Some(text),
+    }
+}
+
+/// Is `chat` under a lock, open or not? A notice goes to screens that never asked for a password, and a board is no part
+/// of the chat, so neither gets its words. Not known: as if it were.
+pub async fn under_lock(db: &SqlitePool, chat: Option<&str>) -> bool {
+    match chat {
+        Some(c) => own_root(db, c).await.map_or(true, |r| r.is_some()),
+        None => false,
+    }
+}
+
+/// Is goal `g` closed to the caller, with the chat that leads it?
+pub async fn goal_shut(db: &SqlitePool, g: &Goal) -> bool {
+    is_sealed(&g.title)
+        || match &g.lead_chat_id {
+            Some(c) => shut(db, c).await,
+            None => false,
+        }
+}
+
+/// Its text taken out; how it stands stays.
+pub fn blank(g: &mut Goal) {
+    g.title = GOAL_LOCKED.into();
+    for v in [&mut g.description, &mut g.folder, &mut g.base_branch, &mut g.goal_branch] {
+        v.clear();
+    }
+    (g.test_command, g.finish_line, g.note) = (None, None, None);
+}
+
+/// A goal's title for a message to the user.
+pub async fn goal_title(db: &SqlitePool, title: String, lead: Option<&str>) -> String {
+    shown(db, lead, Some(title)).await.unwrap_or_else(|| GOAL_LOCKED.into())
+}
+
+pub async fn ensure_goal_open(db: &SqlitePool, id: &str) -> AppResult<()> {
+    match goal_shut(db, &crate::goals::get(db, id).await?).await {
+        true => Err(AppError::Invalid(LOCKED_MESSAGE.into())),
+        false => Ok(()),
+    }
+}
+
+// ─── A goal at work ───────────────────────────────────────────────────────────
+
+/// Woken when a chat is unlocked: a goal that waited for it goes on.
+pub static OPENED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+fn held() -> &'static Mutex<HashMap<String, usize>> {
+    static H: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+/// The lead chats of goals with a step or a worker under way: they are encrypted once that is over.
+pub(super) fn held_chats() -> Vec<String> {
+    held().lock().unwrap_or_else(|p| p.into_inner()).keys().cloned().collect()
+}
+
+/// Keeps a goal's text readable for the step that reads and writes it.
+pub struct Held(String);
+
+impl Held {
+    pub fn new(lead: &str) -> Held {
+        *held().lock().unwrap_or_else(|p| p.into_inner()).entry(lead.into()).or_default() += 1;
+        Held(lead.into())
+    }
+    /// Nothing else of this goal is under way.
+    pub fn alone(&self) -> bool {
+        held().lock().unwrap_or_else(|p| p.into_inner()).get(&self.0) == Some(&1)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut h = held().lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(n) = h.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                h.remove(&self.0);
+            }
+        }
+    }
+}
+
+/// [`Held`] for goal `id`; `None` when its text is encrypted (or it is gone), so there is nothing to work from. Asked with
+/// nothing being encrypted meanwhile, so what is read next stays as it is.
+pub async fn hold_goal(db: &SqlitePool, id: &str) -> AppResult<Option<Held>> {
+    let _g = super::CRYPT.lock().await;
+    let row: Option<(Option<String>, String)> = sqlx::query_as("SELECT lead_chat_id, title FROM goals WHERE id = ?1").bind(id).fetch_optional(db).await?;
+    Ok(row.filter(|(_, title)| !is_sealed(title)).map(|(lead, _)| Held::new(lead.as_deref().unwrap_or(id))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat_lock::{self as lock, tests_support::open_session, KIND_CHAT};
+    use std::collections::HashSet;
+
+    /// Chat `root` under a lock that no one has open, leading goal `g`; automation `t` ran in it (`in`), in chat `free`
+    /// (`out`), first there and then in `root` (`both`), and waits in it (`waits`).
+    async fn pool(root: &str) -> SqlitePool {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for (id, kind) in [(root, Some(KIND_CHAT)), ("free", None)] {
+            sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES (?1, 'x', ?2, 0, 0)").bind(id).bind(kind).execute(&db).await.unwrap();
+        }
+        for sql in [
+            "INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_chat_id, note, status, created_at, updated_at) VALUES ('g', 'colorsteel', 'colorsteel', '/colorsteel', 'm', 'goal/colorsteel', ?1, 'colorsteel', 'running', 0, 0)",
+            "INSERT INTO goal_items (id, goal_id, position, title, detail, status, finished_at, cost_micros, created_at, updated_at) VALUES ('i', 'g', 1, 'colorsteel', 'colorsteel', 'done', ?2, 5, 0, 0)",
+            "INSERT INTO goal_cards (id, goal_id, item_id, kind, title, body, created_at) VALUES ('c', 'g', 'i', 'item', 'colorsteel', 'colorsteel', 0)",
+            "INSERT INTO triggers (id, name, kind, prompt, created_at, updated_at, chat_id, as_schedule) VALUES ('t', 'Nightly', 'schedule', 'p', 0, 0, ?1, 1)",
+        ] {
+            sqlx::query(sql).bind(root).bind(crate::commands::now_ts()).execute(&db).await.unwrap();
+        }
+        for (id, first, last, status) in [("in", root, root, "failed"), ("out", "free", "free", "failed"), ("both", "free", root, "done"), ("waits", root, root, "waiting")] {
+            let log = json!([
+                { "chatId": first, "status": "done", "output": "colorsteel", "type": "run" },
+                { "chatId": last, "status": if status == "waiting" { "waiting" } else { "done" }, "output": "colorsteel", "message": "colorsteel", "type": "run" }
+            ]);
+            sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, finished_at, source, event, status, chat_id, output, error, steps_log) VALUES (?1, 't', ?5, 1, 'colorsteel', '{\"a\":\"colorsteel\"}', ?2, ?3, 'colorsteel', 'colorsteel', ?4)")
+                .bind(id).bind(status).bind(first).bind(log.to_string()).bind(if id == "in" { 9 } else { 1 }).execute(&db).await.unwrap();
+        }
+        db
+    }
+
+    /// Everything that is said about goals and automations, as the window, the API and an agent's tools read it.
+    async fn said(db: &SqlitePool) -> String {
+        let g = crate::goals::get(db, "g").await.unwrap();
+        let mut runs = crate::triggers::runs(db, None, None, 50, true).await.unwrap();
+        runs.retain(|r| r.row.id != "out");
+        let board = match crate::commands::boards::show_goal(db, "g", Some("new"), &json!({})).await {
+            Ok((v, _)) => {
+                let id = v["board"]["id"].as_str().unwrap().to_string();
+                crate::commands::boards::reviews(db, &id, &[]).await.unwrap().to_string() + &v.to_string()
+            }
+            Err(e) => e.to_string(),
+        };
+        [
+            crate::goals::view(db, &g).await.unwrap().to_string(),
+            crate::goals::summary(db, &g).await.unwrap().to_string(),
+            crate::goals::items_with_spend(db, &g).await.map_or_else(|e| e.to_string(), |v| v.to_string()),
+            crate::goal_week::summary(db, None, None).await.unwrap().to_string(),
+            crate::goal_templates::save_goal(db, "g", "n", false).await.map_or_else(|e| e.to_string(), |t| t.description),
+            serde_json::to_string(&runs).unwrap(),
+            serde_json::to_string(&crate::schedule::list(db).await.unwrap()).unwrap(),
+            crate::handover::step_answer(db, "t", "s2").await.unwrap().unwrap_or_default(),
+            crate::commands::zones::delete_zone_in(db, "z").await.unwrap_err().to_string(),
+            board,
+        ]
+        .join("\n")
+    }
+
+    #[tokio::test]
+    async fn a_locked_chats_goal_and_automation_results_show_only_where_it_is_open() {
+        let db = pool("res-show").await;
+        sqlx::query("UPDATE goals SET lead_zone_id = 'z'").execute(&db).await.unwrap();
+        let shut = said(&db).await;
+        assert!(!shut.contains("colorsteel"), "{shut}");
+        assert!(shut.contains(GOAL_LOCKED) && shut.contains(r#""locked":true"#) && shut.contains(RUN_LOCKED), "{shut}");
+        let out = crate::triggers::runs(&db, None, None, 50, true).await.unwrap().into_iter().find(|r| r.row.id == "out").unwrap();
+        assert_eq!((out.locked, out.row.output.as_deref()), (false, Some("colorsteel")), "a run in another chat stays as it is");
+        assert!(ensure_run_open(&db, "waits").await.is_err() && ensure_run_open(&db, "out").await.is_ok());
+        assert!(crate::grid::fill(&db, &HashSet::new(), "none", &json!({ "rule": "goal", "id": "colorst" })).await.is_err(), "nor found by its words");
+
+        open_session("res-show");
+        let open = said(&db).await;
+        assert!(open.matches("colorsteel").count() > 20 && !open.contains(GOAL_LOCKED) && !open.contains(RUN_LOCKED), "{open}");
+        assert!(ensure_run_open(&db, "waits").await.is_ok());
+        let board = crate::commands::boards::show_goal(&db, "g", Some("new"), &json!({})).await.unwrap().0;
+        assert_eq!(board["board"]["title"], "Goal", "a new board isn't named after it");
+        // An agent's own call, and the notices: never, open or not.
+        let agent = lock::as_holder(lock::Holder::Nobody, said(&db)).await;
+        assert!(!agent.contains("colorsteel"), "{agent}");
+        assert!(ensure_run_unlocked(&db, "in").await.is_err() && under_lock(&db, Some("res-show")).await);
+    }
+
+    /// A run's log stays JSON that the app's own SQL reads, and a run that still goes keeps its words until it is over.
+    #[tokio::test]
+    async fn encrypted_runs_are_still_read_by_sql_and_come_back_as_they_were() {
+        let db = pool("res-seal").await;
+        let all = "SELECT group_concat(id || source || event || IFNULL(output, '') || IFNULL(error, '') || steps_log, '|') FROM trigger_runs ORDER BY id";
+        let was: String = sqlx::query_scalar(all).fetch_one(&db).await.unwrap();
+        lock::lock_as_asked(&db, "res-seal", Some("pw".into())).await.unwrap_err(); // no key yet, and closed
+        open_session("res-seal");
+        lock::lock_as_asked(&db, "res-seal", Some("pw".into())).await.unwrap();
+        let held = hold_goal(&db, "g").await.unwrap().unwrap();
+        assert!(held.alone());
+        lock::seal_closed(&db, &HashSet::new()).await;
+        let title = || sqlx::query_scalar::<_, String>("SELECT title FROM goals").fetch_one(&db);
+        assert_eq!(title().await.unwrap(), "colorsteel", "a worker's result is still being taken in");
+        drop(held);
+        lock::seal_closed(&db, &HashSet::new()).await;
+        assert!(is_sealed(&title().await.unwrap()));
+        assert!(hold_goal(&db, "g").await.unwrap().is_none(), "nothing to work from");
+        let words = |id: &'static str| sqlx::query_scalar::<_, String>("SELECT source || event || IFNULL(output, '') || IFNULL(error, '') || steps_log FROM trigger_runs WHERE id = ?1").bind(id).fetch_one(&db);
+        for (id, plain) in [("in", false), ("both", false), ("out", true), ("waits", true)] {
+            assert_eq!(words(id).await.unwrap().contains("colorsteel"), plain, "{id}");
+        }
+        let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM trigger_runs r, json_each(r.steps_log) s WHERE json_extract(s.value, '$.status') = 'done' AND json_valid(r.event)").fetch_one(&db).await.unwrap();
+        assert_eq!(done, 7);
+        assert!(!said_shut(&db).await.contains("mzenc"), "nor is what is encrypted shown");
+        assert!(!lock::unlock_as(&db, &lock::Holder::Window, "res-seal", "no").await.unwrap());
+        assert!(is_sealed(&title().await.unwrap()));
+        assert!(lock::remove_lock(&db, "res-seal", "pw").await.unwrap().is_some());
+        assert_eq!(sqlx::query_scalar::<_, String>(all).fetch_one(&db).await.unwrap(), was);
+        assert_eq!(title().await.unwrap(), "colorsteel");
+    }
+
+    async fn said_shut(db: &SqlitePool) -> String {
+        let runs = crate::triggers::runs(db, None, None, 50, true).await.unwrap();
+        serde_json::to_string(&runs).unwrap() + &serde_json::to_string(&crate::schedule::list(db).await.unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_locked_chats_goal_stays_on_this_device_until_it_is_unlocked() {
+        let db = pool("res-sync").await;
+        let goals = |v: Vec<crate::sync::Change>| v.into_iter().filter(|c| c.tbl.starts_with("goal") && c.row.is_some()).map(|c| c.tbl).collect::<HashSet<_>>();
+        assert_eq!(goals(crate::sync::changes(&db, 0, None, 1000).await.unwrap().changes), HashSet::new());
+        sqlx::query("UPDATE chats SET lock_kind = NULL").execute(&db).await.unwrap();
+        crate::sync::unlocked(&mut *db.acquire().await.unwrap(), "res-sync").await.unwrap();
+        assert_eq!(goals(crate::sync::changes(&db, 0, None, 1000).await.unwrap().changes).len(), 3);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_locked_chat_takes_its_results_along_and_waits_for_its_goal() {
+        let db = pool("res-del").await;
+        let e = lock::hand_down(&db, "res-del").await.unwrap_err().to_string();
+        assert!(e.contains("delete the goal first"), "{e}");
+        sqlx::query("DELETE FROM goals").execute(&db).await.unwrap();
+        lock::hand_down(&db, "res-del").await.unwrap();
+        let left: Vec<(String, String, String)> = sqlx::query_as("SELECT id, status, source || event || IFNULL(output, '') || IFNULL(error, '') || steps_log FROM trigger_runs ORDER BY id").fetch_all(&db).await.unwrap();
+        assert_eq!(left.iter().map(|r| (r.0.as_str(), r.1.as_str(), r.2.contains("colorsteel"))).collect::<Vec<_>>(), [("both", "done", false), ("in", "failed", false), ("out", "failed", true), ("waits", "waiting", false)]);
+    }
+}

@@ -24,6 +24,7 @@
 //! shell sandbox too (`TurnOverride::autonomous`, docs/SANDBOX.md): the zone's or app's setting
 //! decides, on by default; `goals.sandboxed = false` turns it off for that goal.
 
+use crate::chat_lock::results;
 use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
 use crate::commands::{new_id, now_ts};
 use crate::compete::{add_worktree, git};
@@ -513,6 +514,13 @@ pub async fn spend(db: &SqlitePool, goal: &Goal) -> (f64, i64) {
 
 /// The goal as the API and the window read it: the row plus its items, cards and spend.
 pub async fn view(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
+    if results::goal_shut(db, goal).await {
+        let mut v = summary(db, goal).await?;
+        for (k, none) in [("items", json!([])), ("cards", json!([])), ("estimate", Value::Null), ("tokens", json!(0)), ("leadSpentUsd", json!(0)), ("folderCopy", json!(false))] {
+            v[k] = none;
+        }
+        return Ok(v);
+    }
     let (spent, tokens) = spend(db, goal).await;
     let mut v = serde_json::to_value(goal)?;
     v["spentUsd"] = json!(spent);
@@ -533,6 +541,7 @@ async fn chat_spend(db: &SqlitePool, chat: &str) -> f64 {
 
 /// The plan's items, each with what its worker has cost (`spentUsd`): `GET /api/goals/:id/items`, and the goal's view.
 pub async fn items_with_spend(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
+    results::ensure_goal_open(db, &goal.id).await?;
     Ok(items_and_total(db, goal, spend(db, goal).await.0).await?.0)
 }
 
@@ -622,7 +631,15 @@ pub async fn summary(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
         .bind(&goal.id)
         .fetch_one(db)
         .await?;
+    let mut goal = goal.clone();
+    let shut = results::goal_shut(db, &goal).await;
+    if shut {
+        results::blank(&mut goal);
+    }
     let mut v = serde_json::to_value(goal)?;
+    if shut {
+        v["locked"] = json!(true);
+    }
     v["spentUsd"] = json!(spent);
     v["itemsTotal"] = json!(all.len());
     v["itemsMerged"] = json!(all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "done")).count());
@@ -875,6 +892,10 @@ fn changed(app: &AppHandle, id: &str) {
 /// Tell the windows; with a notice, also the phone (the paired phone and the window notify from the
 /// event; a standalone phone's backend says it itself).
 async fn announce(app: &AppHandle, db: &SqlitePool, goal: &Goal, notify: Option<(String, String)>) {
+    let notify = match notify {
+        Some(_) if results::under_lock(db, goal.lead_chat_id.as_deref()).await => Some(("News from a locked goal".into(), "Unlock its chat to see it.".into())),
+        n => n,
+    };
     let Some((title, body)) = &notify else { return changed(app, &goal.id) };
     if let Some(chat) = &goal.lead_chat_id {
         crate::phone_notify::notify(app, db, chat, crate::phone_notify::Kind::Waiting, title, body).await;
@@ -1298,8 +1319,10 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
     let lock = lock_for(id);
     let guard = lock.lock().await;
+    let Some(_held) = results::hold_goal(&db, id).await? else { return Ok(()) };
     let goal = get(&db, id).await?;
-    if !matches!(goal.status.as_str(), "planning" | "running") {
+    // No turn starts in a locked chat: it goes on when that is unlocked ([`start`]).
+    if !matches!(goal.status.as_str(), "planning" | "running") || results::goal_shut(&db, &goal).await {
         return Ok(());
     }
     let all = items(&db, id).await?;
@@ -1605,7 +1628,10 @@ fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, te
     // A worker is a sub-agent the goal drives (no `ask_user`), sandboxed as the goal's turns are.
     let ov = TurnOverride { agent_driven: true, ..goal_turn(goal) };
     let (app, goal_id, item_id, chat) = (app.clone(), goal.id.clone(), item_id.to_string(), chat.to_string());
+    // Until its work is taken in, also when the chat is locked meanwhile.
+    let held = results::Held::new(goal.lead_chat_id.as_deref().unwrap_or(&goal.id));
     tauri::async_runtime::spawn(async move {
+        let _held = held;
         let state = app.state::<AppState>();
         let (ctx, sink) = (EngineCtx::from_state(&state), StreamSink::tauri(app.clone()));
         let began = std::time::Instant::now();
@@ -1656,10 +1682,10 @@ async fn give_up(db: &SqlitePool, item_id: &str, why: &str) -> AppResult<Option<
     Ok(Some((get(db, &it.goal_id).await?, it.title)))
 }
 
-/// Is the spending limit reached, so that a worker isn't sent back? Its item then waits, and goes on in its chat and on its branch when the
-/// goal is resumed with a higher one.
+/// Is the spending limit reached or the goal's chat locked, so that a worker isn't sent back? Its item then waits, and goes on in its chat
+/// and on its branch when the goal is resumed with a higher one, or the chat is unlocked.
 async fn held_at_cap(db: &SqlitePool, goal: &Goal, it: &GoalItem, why: &str) -> AppResult<bool> {
-    if goal.status != "capped" && pace(spend(db, goal).await.0, goal.cap_usd, 0, None, 0) != Pace::Stop {
+    if goal.status != "capped" && !results::goal_shut(db, goal).await && pace(spend(db, goal).await.0, goal.cap_usd, 0, None, 0) != Pace::Stop {
         return Ok(false);
     }
     sqlx::query("UPDATE goal_items SET status = 'pending', note = ?2, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(why, 300)).bind(now_ts()).execute(db).await?;
@@ -1785,6 +1811,7 @@ async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: 
         announce(app, &db, goal, Some((format!("{}: an item needs you", goal.title), it.title.clone()))).await;
         return Ok(());
     }
+    let locked = results::under_lock(&db, goal.lead_chat_id.as_deref()).await;
     let files = files_note(&downloads(&db, &chat).await);
     let links = sources(reply);
     let note = match links.len() {
@@ -1795,10 +1822,12 @@ async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: 
     let now = now_ts();
     sqlx::query("UPDATE goal_items SET status = 'done', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(&note).bind(now).execute(&db).await?;
     snapshot(&db, &it.id).await;
-    if let Some(board) = &goal.board_id {
+    // A locked chat's words stay off the board, which anyone who opens the app sees: the card has them.
+    let board = goal.board_id.as_ref().filter(|_| !locked);
+    if let Some(board) = board {
         add_to_board(app, &db, board, &format!("{}. {}\n\n{}{}", it.position, it.title, reply, files), "#bfdbfe").await;
     }
-    add_card(&db, &goal.id, Some(&it.id), "item", &format!("Done: {}", it.title), &format!("{reply}{files}\n\n{note} · on the goal's board"), None).await?;
+    add_card(&db, &goal.id, Some(&it.id), "item", &format!("Done: {}", it.title), &format!("{reply}{files}\n\n{note}{}", if board.is_some() { " · on the goal's board" } else { "" }), None).await?;
     changed(app, &goal.id);
     Ok(())
 }
@@ -1914,11 +1943,12 @@ async fn finish_check(app: &AppHandle, goal: &Goal) -> AppResult<()> {
 async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
     let all = items(&db, &goal.id).await?;
+    let locked = results::under_lock(&db, goal.lead_chat_id.as_deref()).await;
     let merged = all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "done")).count();
     let why = if merged == 0 {
         format!("None of its {} could be finished{}", count(all.len() as i64, "item"), if goal.general() { "." } else { ", so there is nothing to merge." })
     } else if goal.general() {
-        format!("{merged} of {} items done. The results and their sources are on the goal's board.", all.len())
+        format!("{merged} of {} items done. The results and their sources are on {}.", all.len(), if locked { "their cards" } else { "the goal's board" })
     } else {
         format!(
             "{merged} of {} items merged into {}. When you're happy, press Merge into {} on the goal's page (or `git merge {}` in {}).",
@@ -1938,7 +1968,7 @@ async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> App
             remove_worktree(Path::new(&goal.folder), &root.join("goal")).await;
         }
     }
-    if let (Some(s), Some(board)) = (summary, &goal.board_id) {
+    if let (Some(s), Some(board)) = (summary, goal.board_id.as_ref().filter(|_| !locked)) {
         add_to_board(app, &db, board, &format!("Summary\n\n{s}"), "#fde68a").await;
     }
     let body = summary.map_or_else(|| why.clone(), |s| format!("{s}\n\n{why}"));
@@ -2134,9 +2164,10 @@ async fn fed_back(db: &SqlitePool, cards: &[GoalCard]) -> AppResult<()> {
 pub async fn check_in(app: &AppHandle, id: &str) -> AppResult<(String, Option<String>)> {
     let state = app.state::<AppState>();
     let db = state.db.clone();
+    let _held = results::hold_goal(&db, id).await?;
     let goal = get(&db, id).await?;
     let lead = goal.lead_chat_id.clone().ok_or_else(|| AppError::Invalid("the goal has no lead chat".into()))?;
-    if !matches!(goal.status.as_str(), "planning" | "running") {
+    if !matches!(goal.status.as_str(), "planning" | "running") || results::goal_shut(&db, &goal).await {
         return Ok((lead, None));
     }
     if items(&db, id).await?.is_empty() {
@@ -2176,7 +2207,11 @@ pub async fn pause(app: &AppHandle, id: &str) -> AppResult<Goal> {
     set_status(&db, id, "paused", Some("Paused: workers finish the item in hand; nothing new starts.")).await?;
     enable_schedule(app, &goal, false).await;
     changed(app, id);
-    get(&db, id).await
+    let mut goal = get(&db, id).await?;
+    if results::goal_shut(&db, &goal).await {
+        results::blank(&mut goal); // stopping what spends needs no password
+    }
+    Ok(goal)
 }
 
 /// Resume a paused goal, or one stopped at its cap (optionally with a new cap).
@@ -2268,6 +2303,7 @@ pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
 async fn cancel_now(app: &AppHandle, id: &str) -> AppResult<Goal> {
     let state = app.state::<AppState>();
     let db = state.db.clone();
+    let _held = results::hold_goal(&db, id).await?;
     let (goal, Some(_ending)) = to_end(&db, id).await? else { return get(&db, id).await };
     let kept = if goal.has_copy() { "its copy is" } else if goal.general() { "its files are" } else { "its branches are" };
     set_status(&db, id, "cancelled", Some(&format!("Cancelled: {kept} kept."))).await?;
@@ -2419,34 +2455,58 @@ pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let db = app.state::<AppState>().db.clone();
         crate::goal_week::ensure_schedule(&db).await;
-        for g in list(&db).await.unwrap_or_default() {
-            let all = items(&db, &g.id).await.unwrap_or_default();
-            clear_leftovers(&app, &g, &all).await;
-            if g.status == "cancelled" && all.iter().any(|i| i.status == "working") {
-                // The app closed before its cancel had saved the work.
-                if let Err(e) = cancel(&app, &g.id).await {
-                    tracing::warn!("goal {}: {e}", g.id);
+        let mut left: HashSet<String> = list(&db).await.unwrap_or_default().into_iter().map(|g| g.id).collect();
+        loop {
+            for g in list(&db).await.unwrap_or_default() {
+                let id = g.id.clone();
+                if left.contains(&id) || results::under_lock(&db, g.lead_chat_id.as_deref()).await {
+                    if wake(&app, &db, g).await { left.remove(&id); } else { left.insert(id); }
                 }
             }
-            for (it, left) in take_up(&db, &g, &all).await {
-                match left {
-                    // Its turn was cut off: carry it on, rather than doing the item from the top again.
-                    LeftAt::MidTurn(chat) => {
-                        add_active(&db, &it.id, lost_ms(&db, &chat).await).await;
-                        spawn_worker_turn(&app, &g, &it.id, &chat, None)
-                    }
-                    // Its turn had ended: only the merge (or the result) was left.
-                    LeftAt::TurnOver(error) => {
-                        let (app, goal, item) = (app.clone(), g.id.clone(), it.id.clone());
-                        tauri::async_runtime::spawn(async move { settle_item(&app, &goal, &item, error).await });
-                    }
-                }
-            }
-            if matches!(g.status.as_str(), "planning" | "running") {
-                kick(&app, &g.id);
-            }
+            results::OPENED.notified().await; // a chat was unlocked
         }
     });
+}
+
+/// One goal goes on from where it was left. Not (false) while its chat is locked.
+async fn wake(app: &AppHandle, db: &SqlitePool, g: Goal) -> bool {
+    if results::goal_shut(db, &g).await {
+        return false;
+    }
+    let Ok(Some(held)) = results::hold_goal(db, &g.id).await else { return false };
+    // Not one at work: its workers were not left.
+    if held.alone() {
+        let all = items(db, &g.id).await.unwrap_or_default();
+        clear_leftovers(app, &g, &all).await;
+        if g.status == "cancelled" && all.iter().any(|i| i.status == "working") {
+            // The app closed before its cancel had saved the work.
+            if let Err(e) = cancel(app, &g.id).await {
+                tracing::warn!("goal {}: {e}", g.id);
+            }
+        }
+        for (it, left) in take_up(db, &g, &all).await {
+            match left {
+                // Its turn was cut off: carry it on, rather than doing the item from the top again.
+                LeftAt::MidTurn(chat) => {
+                    add_active(db, &it.id, lost_ms(db, &chat).await).await;
+                    spawn_worker_turn(app, &g, &it.id, &chat, None)
+                }
+                // Its turn had ended: only the merge (or the result) was left.
+                LeftAt::TurnOver(error) => {
+                    let (app, goal, item) = (app.clone(), g.id.clone(), it.id.clone());
+                    let held = results::Held::new(g.lead_chat_id.as_deref().unwrap_or(&g.id));
+                    tauri::async_runtime::spawn(async move {
+                        settle_item(&app, &goal, &item, error).await;
+                        drop(held);
+                    });
+                }
+            }
+        }
+    }
+    if matches!(g.status.as_str(), "planning" | "running") {
+        kick(app, &g.id);
+    }
+    true
 }
 
 /// The items a closed app left at work in a goal that hasn't ended, to go on with now. The others wait for a worker again: one that

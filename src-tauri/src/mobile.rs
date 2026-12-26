@@ -231,7 +231,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 // A chat left unlocked must not stay decrypted on disk.
                 if let Some(st) = app.try_state::<AppState>() {
-                    tauri::async_runtime::block_on(crate::undelete::finish(app, None));
+                    tauri::async_runtime::block_on(crate::undelete::finish_quitting(app));
                     tauri::async_runtime::block_on(crate::chat_lock::seal_on_exit(&st.db));
                 }
             }

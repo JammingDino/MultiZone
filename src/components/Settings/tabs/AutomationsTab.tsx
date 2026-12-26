@@ -218,7 +218,7 @@ export function AutomationsTab() {
             {waiting.map((r) => (
               <li key={r.id} className="rounded border border-[var(--color-border)] p-2">
                 <div className="text-sm font-medium">{r.triggerName}</div>
-                <div className="text-2xs text-[var(--color-text-muted)]">{when(r.firedAt)} · {r.source}</div>
+                <div className="text-2xs text-[var(--color-text-muted)]">{when(r.firedAt)}{r.source && ` · ${r.source}`}</div>
                 <RunAsks run={r} openChat={(id) => void openChat(id)} />
               </li>
             ))}
@@ -465,7 +465,7 @@ export function AutomationsTab() {
                           <div className="flex items-start gap-2">
                             <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{STATUS(r.status)}</span>
                             <span className="min-w-0 flex-1">
-                              <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.source}
+                              <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.locked ? <span className="text-[var(--color-text-muted)]">Unlock its chat to see this</span> : r.source}
                               {r.costMicros > 0 && <span className="text-[var(--color-text-muted)]"> · ${(r.costMicros / 1e6).toFixed(2)}</span>}
                               {r.background?.map((b) => (
                                 <button key={b.chatId} className="block text-left text-[var(--color-accent)] hover:underline coarse:min-h-11" title="Opens the run's chat, where its terminal is" onClick={() => void openChat(b.chatId, "terminals")}>
@@ -475,7 +475,7 @@ export function AutomationsTab() {
                               {r.queuedFor && <span className="block text-amber-500">{r.queuedFor}</span>}
                               {r.error && <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`}>{r.error}</span>}
                             </span>
-                            {(r.status === "failed" || (r.status === "skipped" && !r.event.leftOut)) && (
+                            {!r.locked && (r.status === "failed" || (r.status === "skipped" && !r.event.leftOut)) && (
                               <button className="shrink-0 text-[var(--color-accent)] hover:underline" title={r.status === "failed" ? "Goes on from the step that failed" : "Starts it now"} onClick={(e) => e.detail < 2 && api.retryTriggerRun(r.id).catch(reportError("Couldn't start the run"))}>
                                 {r.status === "failed" ? "Try again" : "Run it"}
                               </button>

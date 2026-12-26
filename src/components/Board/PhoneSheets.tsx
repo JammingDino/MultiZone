@@ -5,7 +5,7 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { isNotFound } from "@/lib/goneIsDone";
 import { useBackDismiss } from "@/lib/useBackDismiss";
-import { cardOpen, readyWord, goalStatus, type GoalDetail } from "@/lib/goals";
+import { cardOpen, readyWord, goalStatus, noPlan, type GoalDetail } from "@/lib/goals";
 import { finishedStatus, subState, type ItemStatus } from "@/lib/gridCards";
 import { CardView } from "@/components/Goals/GoalTab";
 import { ReviewBody } from "./ReviewCards";
@@ -59,7 +59,7 @@ export function GoalSheet({ goal, rows, onOpen, onClose }: { goal: string; rows:
         {look && ready.map((c) => <div key={c.id} className="mz-sheet-card"><CardView card={c} onSaved={() => api.getGoal(goal).then(setG, () => {})} /></div>)}
         {g.leadChatId && line("lead", "Lead", g.leadChatId, null)}
         {g.items.map((it) => line(it.id, it.title, it.chatId, it.status, it.note ?? ""))}
-        {!g.items.length && <p className="mz-sheet-empty">No steps planned yet.</p>}
+        {!g.items.length && <p className="mz-sheet-empty">{noPlan(g)}.</p>}
       </>}
     </Sheet>
   );

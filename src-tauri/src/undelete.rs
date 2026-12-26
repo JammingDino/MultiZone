@@ -17,8 +17,8 @@ pub fn asked(seconds: Option<u32>) -> Option<u32> {
     seconds.filter(|s| *s > 0).map(|s| s.min(MOST))
 }
 
-/// Marks `table`'s row and what is deleted with it. The mark, and the chats now hidden.
-async fn mark(db: &SqlitePool, table: &str, id: &str) -> AppResult<(i64, Vec<String>)> {
+/// Marks `table`'s row and what is deleted with it (`sets`: also the study sets chat `id` made). The mark, and the chats now hidden.
+async fn mark(db: &SqlitePool, table: &str, id: &str, sets: bool) -> AppResult<(i64, Vec<String>)> {
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     // Its own even for two in one millisecond, since the rows of one deletion are found by it.
     let at: i64 = sqlx::query_scalar("SELECT MAX(?1, COALESCE((SELECT MAX(deleting_at) FROM chats), 0) + 1, COALESCE((SELECT MAX(deleting_at) FROM projects), 0) + 1)")
@@ -32,11 +32,11 @@ async fn mark(db: &SqlitePool, table: &str, id: &str) -> AppResult<(i64, Vec<Str
     }
     // A competition's candidates go with their chat (`compete::run::delete_chats_of`).
     let gone: Vec<String> = sqlx::query_scalar(&format!(
-        "UPDATE chats SET deleting_at = ?2 WHERE deleting_at IS NULL AND ({top} = ?1
+        "UPDATE chats SET deleting_at = ?2, deleting_sets = (?3 AND id = ?1) WHERE deleting_at IS NULL AND ({top} = ?1
             OR (work_dir IS NOT NULL AND initiated_by_zone_id IS NOT NULL AND parent_chat_id IN (SELECT id FROM chats WHERE {top} = ?1 AND deleting_at IS NULL)))
          RETURNING id"
     ))
-    .bind(id).bind(at).fetch_all(&mut *tx).await?;
+    .bind(id).bind(at).bind(sets).fetch_all(&mut *tx).await?;
     if table == "chats" && !gone.iter().any(|c| c == id) {
         return Err(AppError::NotFound(format!("chat {id}")));
     }
@@ -46,8 +46,8 @@ async fn mark(db: &SqlitePool, table: &str, id: &str) -> AppResult<(i64, Vec<Str
 
 /// Hides a chat, or (`table` "projects") a project and its chats, and deletes them in `seconds` unless brought back.
 /// Whether the caller may delete it was asked before.
-pub async fn hide(app: &AppHandle, state: &AppState, table: &str, id: &str, seconds: u32) -> AppResult<()> {
-    let (at, chats) = mark(&state.db, table, id).await?;
+pub async fn hide(app: &AppHandle, state: &AppState, table: &str, id: &str, sets: bool, seconds: u32) -> AppResult<()> {
+    let (at, chats) = mark(&state.db, table, id, sets).await?;
     for chat in &chats {
         crate::commands::messages::cancel_chat(app, &state.active_streams, &state.tool_approvals, chat).await;
         crate::chat_lock::close_everywhere(chat);
@@ -64,15 +64,27 @@ pub async fn hide(app: &AppHandle, state: &AppState, table: &str, id: &str, seco
     Ok(())
 }
 
+/// [`finish`] at quitting, which can't take long: what is left after a few seconds stays hidden, and the next start deletes it.
+pub async fn finish_quitting(app: &AppHandle) {
+    finish_by(app, None, Some(std::time::Instant::now() + std::time::Duration::from_secs(3))).await
+}
+
 /// Really deletes what is hidden: one deletion's, or (None) all of it.
 pub async fn finish(app: &AppHandle, at: Option<i64>) {
+    finish_by(app, at, None).await
+}
+
+async fn finish_by(app: &AppHandle, at: Option<i64>, end: Option<std::time::Instant>) {
     let _one = ONE.lock().await;
     let state = app.state::<AppState>();
-    let hidden = |table: &str| format!("SELECT id FROM {table} WHERE deleting_at IS NOT NULL AND (?1 IS NULL OR deleting_at = ?1)");
-    let chats: Vec<String> = sqlx::query_scalar(&hidden("chats")).bind(at).fetch_all(&state.db).await.unwrap_or_default();
-    let projects: Vec<String> = sqlx::query_scalar(&hidden("projects")).bind(at).fetch_all(&state.db).await.unwrap_or_default();
-    for id in &chats {
-        match crate::commands::chats::delete_now(app, &state, id).await {
+    let hidden = |what: &str| format!("SELECT {what} WHERE deleting_at IS NOT NULL AND (?1 IS NULL OR deleting_at = ?1)");
+    let chats: Vec<(String, bool)> = sqlx::query_as(&hidden("id, deleting_sets FROM chats")).bind(at).fetch_all(&state.db).await.unwrap_or_default();
+    let projects: Vec<String> = sqlx::query_scalar(&hidden("id FROM projects")).bind(at).fetch_all(&state.db).await.unwrap_or_default();
+    for (id, sets) in &chats {
+        if end.is_some_and(|end| std::time::Instant::now() > end) {
+            return;
+        }
+        match crate::commands::chats::delete_now(app, &state, id, *sets).await {
             // A competition's candidate went with its chat a moment ago.
             Ok(()) | Err(AppError::NotFound(_)) => {}
             Err(e) => tracing::warn!("a deleted chat stays hidden until the next start: {e}"),
@@ -94,7 +106,7 @@ async fn unmark(db: &SqlitePool, table: &str, id: &str) -> AppResult<Vec<String>
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     let at: Option<i64> = sqlx::query_scalar(&format!("SELECT deleting_at FROM {table} WHERE id = ?1")).bind(id).fetch_optional(&mut *tx).await?.flatten();
     let Some(at) = at else { return Err(AppError::NotFound(format!("a deleted {} {id}: the time for Undo is over", table.trim_end_matches('s')))) };
-    let chats: Vec<String> = sqlx::query_scalar("UPDATE chats SET deleting_at = NULL WHERE deleting_at = ?1 RETURNING id").bind(at).fetch_all(&mut *tx).await?;
+    let chats: Vec<String> = sqlx::query_scalar("UPDATE chats SET deleting_at = NULL, deleting_sets = 0 WHERE deleting_at = ?1 RETURNING id").bind(at).fetch_all(&mut *tx).await?;
     sqlx::query("UPDATE projects SET deleting_at = NULL WHERE deleting_at = ?1").bind(at).execute(&mut *tx).await?;
     for chat in &chats {
         crate::sync::unlocked(&mut tx, chat).await?; // what a sync passed over meanwhile
@@ -176,14 +188,14 @@ mod tests {
     async fn a_hidden_chat_is_gone_for_everyone_and_comes_back_whole() {
         let db = db().await;
         assert_eq!(found(&db).await, ["a", "b", "c"]);
-        let (_, chats) = mark(&db, "chats", "a").await.unwrap();
+        let (_, chats) = mark(&db, "chats", "a", false).await.unwrap();
         assert_eq!(chats, ["a"]);
         assert_eq!(found(&db).await, ["b", "c"]);
         assert!(!sent(&db, 0).await.contains(&"m-a".into()), "sync doesn't send it");
         for r in [chat_lock::ensure_open(&db, "a").await, chat_lock::ensure_reachable(&db, Some("b"), "a").await, chat_lock::ensure_may_delete(&db, "a", None).await] {
             assert!(matches!(r, Err(AppError::NotFound(_))), "{r:?}");
         }
-        assert!(matches!(mark(&db, "chats", "a").await, Err(AppError::NotFound(_))), "deleted twice");
+        assert!(matches!(mark(&db, "chats", "a", false).await, Err(AppError::NotFound(_))), "deleted twice");
         let head: i64 = sqlx::query_scalar("SELECT MAX(seq) FROM sync_log").fetch_one(&db).await.unwrap();
         assert_eq!(unmark(&db, "chats", "a").await.unwrap(), ["a"]);
         assert_eq!(found(&db).await, ["a", "b", "c"]);
@@ -194,8 +206,8 @@ mod tests {
     #[tokio::test]
     async fn a_project_comes_back_with_the_chats_that_went_with_it_and_no_others() {
         let db = db().await;
-        mark(&db, "chats", "b").await.unwrap();
-        let (_, chats) = mark(&db, "projects", "p").await.unwrap();
+        mark(&db, "chats", "b", false).await.unwrap();
+        let (_, chats) = mark(&db, "projects", "p", false).await.unwrap();
         assert_eq!(chats, ["c"], "b went before, on its own");
         assert_eq!(unmark(&db, "projects", "p").await.unwrap(), ["c"]);
         assert_eq!(found(&db).await, ["a", "c"]);
@@ -207,12 +219,39 @@ mod tests {
         let db = db().await;
         chat_lock::tests_support::open_session("l");
         assert!(chat_lock::ensure_open(&db, "l").await.is_ok());
-        mark(&db, "chats", "l").await.unwrap();
+        mark(&db, "chats", "l", false).await.unwrap();
         chat_lock::close_everywhere("l");
         assert!(chat_lock::ensure_open(&db, "l").await.is_err());
         assert_eq!(chat_lock::lock_root(&db, "l-branch").await.unwrap().as_deref(), Some("l"));
         assert_eq!(chat_lock::own_root(&db, "l").await.unwrap().as_deref(), Some("l"), "what the real delete hands down");
         unmark(&db, "chats", "l").await.unwrap();
         assert!(matches!(chat_lock::ensure_open(&db, "l").await, Err(AppError::Invalid(_))), "its password is asked for again");
+    }
+
+    /// What was said about a locked chat's study sets is still known when the time for Undo is over, and not after an Undo.
+    #[tokio::test]
+    async fn the_answer_about_study_sets_waits_with_the_chat() {
+        let db = db().await;
+        let set = crate::study::create_cheatsheet(&db, "p", Some("l"), "S", "words").await.unwrap().set.id;
+        let with = |db: SqlitePool| async move { sqlx::query_scalar::<_, bool>("SELECT deleting_sets FROM chats WHERE id = 'l'").fetch_one(&db).await.unwrap() };
+        mark(&db, "chats", "l", true).await.unwrap();
+        assert!(with(db.clone()).await);
+        assert_eq!(crate::study::sets_to_delete(&db, "l", Some("delete"), None).await.unwrap(), [set]);
+        unmark(&db, "chats", "l").await.unwrap();
+        assert!(!with(db.clone()).await);
+    }
+
+    /// The goal an open chat leads keeps its words while that chat can still come back, as it does once it is gone.
+    #[tokio::test]
+    async fn a_deleted_chats_goal_does_not_turn_locked() {
+        let db = db().await;
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_chat_id, created_at, updated_at) VALUES ('g', 'Shed', '', '', '', '', 'a', 0, 0)").execute(&db).await.unwrap();
+        mark(&db, "chats", "a", false).await.unwrap();
+        let g = crate::goals::get(&db, "g").await.unwrap();
+        assert!(!chat_lock::results::goal_shut(&db, &g).await && !chat_lock::results::under_lock(&db, Some("a")).await);
+        // A locked one is refused before it is hidden, not when nobody is there to be told.
+        sqlx::query("UPDATE goals SET lead_chat_id = 'l'").execute(&db).await.unwrap();
+        assert!(chat_lock::results::ensure_leads_no_goal(&db, "l").await.is_err());
+        assert!(chat_lock::results::ensure_leads_no_goal(&db, "a").await.is_ok());
     }
 }

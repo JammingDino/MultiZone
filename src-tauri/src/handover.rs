@@ -192,13 +192,14 @@ fn is_step(pin: &str) -> bool {
 /// The answer of the step with the lasting id `step` ("s3" for the third one, from before steps had one) in automation
 /// `trigger`'s newest run where it finished.
 pub async fn step_answer(db: &SqlitePool, trigger: &str, step: &str) -> AppResult<Option<String>> {
-    let out: Option<Option<String>> = sqlx::query_scalar(
-        "SELECT json_extract(s.value, '$.output') FROM trigger_runs r, json_each(r.steps_log) s
+    let out: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT json_extract(s.value, '$.output'), json_extract(s.value, '$.chatId') FROM trigger_runs r, json_each(r.steps_log) s
           WHERE r.trigger_id = ?1 AND COALESCE(json_extract(s.value, '$.id'), 's' || (s.key + 1)) = ?2
             AND json_extract(s.value, '$.status') = 'done' AND json_extract(s.value, '$.type') IS NOT 'split'
           ORDER BY r.fired_at DESC LIMIT 1",
     ).bind(trigger).bind(step).fetch_optional(db).await?;
-    Ok(out.flatten().filter(|t| !t.trim().is_empty()))
+    let Some((text, chat)) = out else { return Ok(None) };
+    Ok(crate::chat_lock::results::shown(db, chat.as_deref(), text).await.filter(|t| !t.trim().is_empty()))
 }
 
 /// Where a finished step's answer goes on its own while the automation is on (The Grid, step 8): each chat a connected

@@ -82,11 +82,11 @@ async function bringAllBack(all: typeof deletions) {
 }
 
 /** Delete a chat, with Undo. `password`: for one under a closed lock. */
-export async function deleteChat(chatId: string, password?: string) {
+export async function deleteChat(chatId: string, password?: string, studySets?: "delete" | "keep") {
   const { chats } = useApp.getState(), at = Date.now();
   const name = lockRoot(chats, chatId) ? "a locked chat" : title(chats.find((c) => c.id === chatId)?.title);
   holdDeleted([chatId], UNDO_SECONDS);
-  try { await api.deleteChat(chatId, password, UNDO_SECONDS); } catch (e) { letGo([chatId]); throw e; }
+  try { await api.deleteChat(chatId, password, UNDO_SECONDS, studySets); } catch (e) { letGo([chatId]); throw e; }
   await deleted({ chats: [chatId], name, at, back: () => api.restoreChat(chatId) });
 }
 

@@ -44,7 +44,7 @@ import { HEAD as FLOW_HEAD, NODE, anchor, fromTrigger, nameOf, places } from "./
 import { didOf } from "./flow/run";
 import { APPROVAL_ATTR } from "@/lib/approvalHere";
 import { leftOf } from "@/lib/approvalClock";
-import { cardOpen, goalStatus, nothingDone, readyWord, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
+import { cardOpen, goalStatus, noPlan, nothingDone, readyWord, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
 import { zoneById } from "@/lib/zoneById";
@@ -1196,7 +1196,7 @@ export class ChatCards {
       if (wants) e.dataset.tone = "needs";
       const tone: CardState = working ? "working" : g.status === "capped" || g.status === "paused" ? "needs" : g.status === "done" && inn ? "finished" : "idle";
       drawFar(e, { icon: WINDOW_ICON.goal!, title: g.title, tone, word: state, big: n ? String(inn) : undefined, of: `of ${n} done`, steps: { done: inn, working, of: n }, need: wants,
-        now: working ? `Now: ${g.items.filter((i) => i.status === "working").map((i) => i.title).join(", ")}` : n ? undefined : "No steps planned yet", sub: `${spent} spent`,
+        now: working ? `Now: ${g.items.filter((i) => i.status === "working").map((i) => i.title).join(", ")}` : n ? undefined : noPlan(g), sub: `${spent} spent`,
         rows: g.items.map((i) => ({ title: i.title, ...stepState(i.status) })) }, ...size);
       return;
     }
@@ -1204,12 +1204,12 @@ export class ChatCards {
     const chip = el("span", "mz-gc-chip mz-goal-chip"), tone: CardState = working ? "working" : g.status === "capped" || g.status === "paused" ? "needs" : g.status === "done" && inn ? "finished" : "idle";
     chip.dataset.tone = tone; drawChip(chip, tone, state);
     const meta = (t: string) => el("span", "mz-goal-meta", t), far = el("b", "mz-goal-far", n ? `${inn} ` : ""); if (n) far.append(el("small", "", `of ${n}`));
-    if (look === "chat") head.append(chip, meta(`${n ? `${inn} of ${n} done` : "No plan yet"}, ${spent}`));
+    if (look === "chat") head.append(chip, meta(`${n ? `${inn} of ${n} done` : g.locked ? noPlan(g) : "No plan yet"}, ${spent}`));
     else if (look === "ledger") {
       const facts = el("dl", "mz-goal-facts");
       for (const [k, v] of [...(n ? [["Done", `${inn} / ${n}`]] : []), ...(working ? [["Working", String(working)]] : [["", state]]), ["Spent", spent.replace(" of ", " / ")]] as [string, string][]) { const d = el("div", ""); if (k) d.append(el("dt", "", k)); d.append(el("dd", "", v)); facts.append(d); }
       head.append(facts);
-    } else head.append(meta(`${n ? "" : "No plan yet, "}${state}, ${spent}`), far);
+    } else head.append(meta(`${n || g.locked ? "" : "No plan yet, "}${state}, ${spent}`), far);
     const open = el("button", "mz-gc-open mz-goal-open"); open.type = "button"; open.title = "Open goal"; open.setAttribute("aria-label", "Open goal"); open.innerHTML = OPEN_ICON;
     open.addEventListener("click", (ev) => { ev.stopPropagation(); openGoals(f.goal); });
     head.append(open);
@@ -1256,7 +1256,7 @@ export class ChatCards {
     Object.assign(endN.style, { left: `${(s.end[0] - f.x) * z}px`, top: `${(s.trunkY - f.y) * z + Math.max(8, 14 * k)}px`, fontSize: `${Math.max(smallest(), Math.min(15, 15 * z * 1.2)).toFixed(1)}px` });
     if (z * 30 >= 8) e.append(endN);
     if (!n && f.w * z >= 120) { // no plan yet: say so, at a size that reads at any zoom (screen px, like the line's width)
-      const none = el("div", "mz-goal-none", "No steps planned yet");
+      const none = el("div", "mz-goal-none", noPlan(g));
       Object.assign(none.style, { left: `${f.w * z * 0.62}px`, top: `${(s.trunkY - f.y) * z + 16}px` });
       e.append(none);
     }
@@ -1545,7 +1545,7 @@ export class ChatCards {
             face.items = g.items.slice(from, from + room).map((i, k) => ({ n: from + k + 1, title: i.title, ...stepState(i.status) }));
             if (busy.length) face.sub = look2; else if (!look2) face.sub = goalStatus(g);
           } else if (busy.length && look2) lines.push(look2);
-        } else { face.big = "No plan yet"; face.sub = look2 || goalStatus(g); }
+        } else { face.big = g.locked ? "Locked" : "No plan yet"; face.sub = g.locked ? noPlan(g) : look2 || goalStatus(g); }
         if (!plain) lines.push(spent);
       }
     } else empty = "This widget needs a newer app";
