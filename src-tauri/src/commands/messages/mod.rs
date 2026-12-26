@@ -4898,7 +4898,10 @@ async fn run_participant_turn_inner(
             let refused = match refused {
                 None => {
                     let args: Value = serde_json::from_str(&tc.function.arguments).unwrap_or(Value::Null);
-                    crate::key_guard::elsewhere(&tc.function.name, &args, &zone_config, project_dir.as_deref(), &ctx.db).await
+                    match crate::key_guard::elsewhere(&tc.function.name, &args, &zone_config, project_dir.as_deref(), &ctx.db).await {
+                        None => tools::filesystem::never(&tc.function.name, &args, &zone_config, project_dir.as_deref()).await,
+                        refused => refused,
+                    }
                 }
                 refused => refused,
             };

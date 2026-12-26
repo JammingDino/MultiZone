@@ -608,14 +608,15 @@ pub fn manage_definitions(_project_dir: Option<&str>) -> Vec<Tool> {
                 description: format!(
                     "Move or rename a file or folder. To rename in place, keep the parent \
                      directory and change only the last path segment. Missing destination parents \
-                     are created; an existing destination fails unless `overwrite`."
+                     are created; an existing file there fails unless `overwrite`, an existing folder always. \
+                     A folder with a project's git history is not moved."
                 ),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "from": { "type": "string", "description": "Existing path." },
                         "to":   { "type": "string", "description": "Destination path, including the new filename when renaming." },
-                        "overwrite": { "type": "boolean", "description": "Replace the destination if it exists.", "default": false }
+                        "overwrite": { "type": "boolean", "description": "Replace the file at the destination if there is one.", "default": false }
                     },
                     "required": ["from", "to"]
                 }),
@@ -646,7 +647,7 @@ pub fn manage_definitions(_project_dir: Option<&str>) -> Vec<Tool> {
                 name: "delete_file".into(),
                 description: format!(
                     "Delete a file. Destructive and not undoable — the user approves every call. A \
-                     directory path is refused unless `recursive` is set."
+                     directory path is refused unless `recursive` is set, or if it holds a project's git history."
                 ),
                 parameters: json!({
                     "type": "object",
@@ -1626,6 +1627,61 @@ pub(crate) fn opens(tool: &str, path: &str, zone_config: &Value, project_dir: Op
     checked_path(path, zone_config, project_dir).ok()
 }
 
+/// The git history in a folder (a `.git` folder, or a repository without a checkout), its own or that of one inside. Not a
+/// link's, nor that of a linked copy: its `.git` is a file, and the history is elsewhere.
+fn git_history(dir: &Path) -> Option<PathBuf> {
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        if d.is_symlink() {
+            continue;
+        }
+        let named = d.file_name().is_some_and(|n| n.eq_ignore_ascii_case(".git"));
+        if d.is_dir() && (named || d.join("HEAD").is_file() && d.join("objects").is_dir() && d.join("refs").is_dir()) {
+            return Some(d);
+        }
+        dirs.extend(std::fs::read_dir(&d).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()));
+    }
+    None
+}
+
+/// Why a folder may not be deleted or moved: a project's git history would go with it.
+async fn keeps_history(dir: &Path) -> Option<String> {
+    let d = dir.to_path_buf();
+    let found = tokio::task::spawn_blocking(move || git_history(&d)).await.ok()??;
+    Some(json!({ "error": format!(
+        "{} holds a project's git history ({}), so it is not deleted or moved. Nothing was changed. If it should go, tell the user, who can do it themselves; don't do it with a command instead.",
+        dir.to_string_lossy(), found.to_string_lossy()
+    ) }).to_string())
+}
+
+/// Two names of one place ("Docs" and "docs" where the disk ignores case).
+fn same_place(a: &Path, b: &Path) -> bool {
+    a.canonicalize().ok().is_some_and(|a| b.canonicalize().is_ok_and(|b| a == b))
+}
+
+/// Why a move may not go there: a folder is in the way, and one is never replaced.
+fn replaces_folder(src: &Path, dst: &Path) -> Option<String> {
+    (dst.is_dir() && !same_place(src, dst)).then(|| {
+        json!({ "error": format!("{} is a folder, and a move never replaces a folder. Nothing was moved. To put it inside, name the new path in that folder", dst.to_string_lossy()) }).to_string()
+    })
+}
+
+/// What `move_file` or `delete_file` would refuse whatever the user answers, for before they are asked.
+pub async fn never(name: &str, args: &Value, zone_config: &Value, project_dir: Option<&str>) -> Option<String> {
+    let at = |key: &str| checked_path(args.get(key)?.as_str()?, zone_config, project_dir).ok();
+    match name {
+        "delete_file" => keeps_history(&at("path")?).await,
+        "move_file" => {
+            let (src, dst) = (at("from")?, at("to")?);
+            match replaces_folder(&src, &dst) {
+                None => keeps_history(&src).await,
+                why => why,
+            }
+        }
+        _ => None,
+    }
+}
+
 /// [`checked_path`] for a call that moves or deletes whatever is at the path, a whole folder included.
 fn checked_tree(path: &str, zone_config: &Value, project_dir: Option<&str>) -> Result<PathBuf, String> {
     let p = checked_path(path, zone_config, project_dir)?;
@@ -1657,6 +1713,13 @@ pub async fn move_file(
     if !src.exists() {
         return Ok(json!({ "error": format!("source does not exist: {}", src.to_string_lossy()) }).to_string());
     }
+    if let Some(why) = replaces_folder(&src, &dst) {
+        return Ok(why);
+    }
+    if let Some(why) = keeps_history(&src).await {
+        return Ok(why);
+    }
+    let same = same_place(&src, &dst);
     // A link whose target is missing is there too: a rename would replace it without a word.
     let taken = dst.symlink_metadata().is_ok();
     if taken && !overwrite {
@@ -1670,26 +1733,17 @@ pub async fn move_file(
             return Ok(json!({ "error": format!("failed to create destination directory: {e}") }).to_string());
         }
     }
-    // Onto itself ("Docs" to "docs" where the disk ignores case) nothing is in the way; into or over a folder that holds
-    // the other end, clearing the destination would take the source with it.
-    let (real_src, real_dst) = (src.canonicalize().ok(), dst.canonicalize().ok());
-    let same = real_src.is_some() && real_src == real_dst;
     if same && src.is_symlink() {
         return Ok(json!({ "error": "that is a link to the destination itself. Nothing was moved." }).to_string());
     }
     if same && dst.is_symlink() && src.is_dir() {
         return Ok(json!({ "error": "the destination is a link to that folder. Nothing was moved." }).to_string());
     }
-    if let (Some(s), Some(d), false) = (&real_src, &real_dst, same) {
-        if s.starts_with(d) || d.starts_with(s) {
-            return Ok(json!({ "error": "one of these folders is inside the other, so one can't replace the other. Nothing was moved." }).to_string());
-        }
-    }
-    // A rename replaces a file atomically (on Windows too), so only a folder on
-    // either end has to go first: put aside, not deleted, until the move is made,
+    // A rename replaces a file atomically (on Windows too), so only a folder taking a
+    // file's place needs it gone first: put aside, not deleted, until the move is made,
     // or a move that then failed (a folder to another volume) had already lost it.
     let mut aside = None;
-    if taken && overwrite && !same && (dst.is_dir() || src.is_dir()) {
+    if taken && !same && src.is_dir() {
         let name = dst.file_name().unwrap_or_default().to_string_lossy();
         // A name the user can find and read: a crash before the move is made leaves it.
         let old = dst.with_file_name(format!("{name} (replaced by MultiZone {})", &crate::commands::new_id()[..8]));
@@ -1713,8 +1767,7 @@ pub async fn move_file(
                 return Ok(json!({ "error": format!("the move failed, and what was at the destination is now at {}: {e}", old.to_string_lossy()) }).to_string());
             }
         } else {
-            let gone = if old.is_dir() { tokio::fs::remove_dir_all(&old).await } else { tokio::fs::remove_file(&old).await };
-            left = gone.err().map(|e| format!("what was at the destination could not be deleted ({e}); what is left of it is now at {}", old.to_string_lossy()));
+            left = tokio::fs::remove_file(&old).await.err().map(|e| format!("what was at the destination could not be deleted ({e}); it is now at {}", old.to_string_lossy()));
         }
     }
     match moved {
@@ -1814,6 +1867,9 @@ pub async fn delete_file(
                 "error": "path is a directory — pass recursive: true to delete it and all of its contents"
             })
             .to_string());
+        }
+        if let Some(why) = keeps_history(&p).await {
+            return Ok(why);
         }
         return match tokio::fs::remove_dir_all(&p).await {
             Ok(_) => Ok(json!({ "ok": true, "deleted": p.to_string_lossy(), "kind": "directory" }).to_string()),
@@ -3390,36 +3446,68 @@ mod tests {
         assert_eq!(std::fs::read_dir(sb.dir().unwrap()).unwrap().count(), 1, "nothing left beside it");
     }
 
+    /// A folder is never replaced by a move, whatever goes there, also an empty one.
+    #[tokio::test]
+    async fn move_file_never_replaces_a_folder() {
+        let sb = Sandbox::new("mv_folder");
+        sb.write("a.txt", "a");
+        sb.write("new/n.txt", "new");
+        sb.write("old/o.txt", "old");
+        std::fs::create_dir(sb.root.join("empty")).unwrap();
+        for (from, to) in [("a.txt", "old"), ("new", "old"), ("new", "empty")] {
+            let out = move_file(&json!({ "from": from, "to": to, "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
+            assert!(out.contains("is a folder"), "{from} -> {to}: {out}");
+        }
+        assert_eq!(std::fs::read_to_string(sb.root.join("old/o.txt")).unwrap(), "old");
+        assert!(sb.root.join("a.txt").exists() && sb.root.join("new/n.txt").exists() && sb.root.join("empty").is_dir());
+        // Into it is a move like any other.
+        let out = move_file(&json!({ "from": "new", "to": "old/new" }), &sb.zone_config(), sb.dir()).await.unwrap();
+        assert!(out.contains("\"ok\":true") && sb.root.join("old/new/n.txt").exists(), "{out}");
+    }
+
+    /// A project's git history goes with its folder, or with one above it: neither is deleted or moved.
+    #[tokio::test]
+    async fn a_folder_with_git_history_is_neither_deleted_nor_moved() {
+        let sb = Sandbox::new("git_kept");
+        sb.write("code/app/.git/HEAD", "ref: refs/heads/main");
+        sb.write("code/app/src/main.rs", "fn main() {}");
+        sb.write("bare.git/HEAD", "ref: refs/heads/main");
+        for d in ["objects", "refs"] {
+            std::fs::create_dir(sb.root.join("bare.git").join(d)).unwrap();
+        }
+        for path in ["code/app/.git", "code/app", "code", "bare.git"] {
+            let (gone, moved) = (json!({ "path": path, "recursive": true }), json!({ "from": path, "to": "elsewhere" }));
+            for out in [delete_file(&gone, &sb.zone_config(), sb.dir()).await.unwrap(), move_file(&moved, &sb.zone_config(), sb.dir()).await.unwrap()] {
+                assert!(out.contains("git history"), "{path}: {out}");
+            }
+            // The user is not asked first.
+            assert!(never("delete_file", &gone, &sb.zone_config(), sb.dir()).await.is_some() && never("move_file", &moved, &sb.zone_config(), sb.dir()).await.is_some());
+        }
+        assert!(sb.root.join("code/app/.git/HEAD").exists() && sb.root.join("bare.git/HEAD").exists());
+        // What is in the project, and a linked copy whose history is elsewhere, may go.
+        sb.write("copy/.git", "gitdir: /somewhere/.git/worktrees/copy");
+        for path in ["code/app/src", "copy"] {
+            let out = delete_file(&json!({ "path": path, "recursive": true }), &sb.zone_config(), sb.dir()).await.unwrap();
+            assert!(out.contains("\"ok\":true"), "{path}: {out}");
+        }
+        sb.write("a.txt", "a");
+        assert!(never("delete_file", &json!({ "path": "a.txt" }), &sb.zone_config(), sb.dir()).await.is_none());
+        assert!(never("move_file", &json!({ "from": "a.txt", "to": "b.txt" }), &sb.zone_config(), sb.dir()).await.is_none());
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn move_file_puts_the_destination_back_when_the_move_fails() {
         use std::os::unix::fs::PermissionsExt;
         let sb = Sandbox::new("mv_back");
         sb.write("shut/new/n.txt", "new");
-        sb.write("old/o.txt", "old");
+        sb.write("old", "old");
         let shut = sb.root.join("shut");
         std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o555)).unwrap(); // nothing can be moved out of it
         let out = move_file(&json!({ "from": "shut/new", "to": "old", "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
         std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(out.contains("error"), "{out}");
-        assert_eq!(std::fs::read_to_string(sb.root.join("old/o.txt")).unwrap(), "old");
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn move_file_says_where_a_replaced_folder_is_when_it_cannot_be_deleted() {
-        use std::os::unix::fs::PermissionsExt;
-        let sb = Sandbox::new("mv_left");
-        sb.write("new/n.txt", "new");
-        sb.write("old/shut/o.txt", "old");
-        std::fs::set_permissions(sb.root.join("old/shut"), std::fs::Permissions::from_mode(0o555)).unwrap(); // nothing in it can be deleted
-        let out = move_file(&json!({ "from": "new", "to": "old", "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
-        let left = std::fs::read_dir(&sb.root).unwrap().flatten().map(|e| e.path()).find(|p| p.join("shut").exists()).unwrap();
-        std::fs::set_permissions(left.join("shut"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(sb.root.join("old/n.txt").exists());
-        let name = left.file_name().unwrap().to_string_lossy().into_owned();
-        assert!(name.starts_with("old (replaced by MultiZone "), "a name the user can find and read: {name}");
-        assert!(out.contains("\"ok\":true") && out.contains(&name), "{out}");
+        assert_eq!(std::fs::read_to_string(sb.root.join("old")).unwrap(), "old");
     }
 
     #[cfg(unix)]
