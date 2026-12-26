@@ -248,9 +248,14 @@ pub fn pace(spent: f64, cap: Option<f64>, start: i64, deadline: Option<i64>, now
 
 /// "Waiting: ...", with when the line reaches what is spent.
 fn pace_note(spent: f64, goal: &Goal) -> String {
+    let (cap, at) = (goal.cap_usd.unwrap_or_default(), line_reaches(spent, goal));
+    format!("Waiting: it is spending the ${cap:.2} evenly up to the deadline, and is ahead (${spent:.2} so far). The next item starts by itself at {}.", goal_wait::clock(at))
+}
+
+/// When a goal that spends evenly up to its deadline may have spent this much.
+fn line_reaches(spent: f64, goal: &Goal) -> i64 {
     let (cap, end) = (goal.cap_usd.unwrap_or_default(), goal.deadline_at.unwrap_or_default());
-    let at = goal.created_at + (spent / cap.max(0.01) * (end - goal.created_at) as f64) as i64;
-    format!("Waiting: it is spending the ${cap:.2} evenly up to the deadline, and is ahead (${spent:.2} so far). The next item starts by itself after {}.", goal_wait::clock(at))
+    goal.created_at + (spent / cap.max(0.01) * (end - goal.created_at) as f64).ceil() as i64
 }
 
 /// How many workers a goal may run at once: what it asked for (default 1), within the app's ceiling
@@ -745,7 +750,8 @@ pub async fn apply_plan(db: &SqlitePool, goal_id: &str, raw: &[Value]) -> AppRes
     items(db, goal_id).await
 }
 
-/// Whether this chat belongs to a goal (its lead or a worker): its approval prompts are answered yes.
+/// Whether this chat belongs to a goal (its lead or a worker): its approval prompts are answered yes, and the goal itself goes on
+/// with a turn that was cut off. A Try again beside that would do the work twice.
 pub async fn is_goal_chat(db: &SqlitePool, chat_id: &str) -> bool {
     sqlx::query_scalar::<_, i64>(
         "SELECT EXISTS(SELECT 1 FROM goals WHERE lead_chat_id = ?1 AND status NOT IN ('done', 'cancelled'))
@@ -1258,6 +1264,9 @@ pub enum Merge {
     TestsFailed(String),
 }
 
+/// Starts [`merge_item`]'s error when the check never ran, which is no verdict on the item's work.
+const CANT_CHECK: &str = "the project's check can't be run: ";
+
 /// Merge `branch` into the branch checked out in `goal_dir`, gated by `test_command`.
 /// The goal worktree is the engine's: anything left in it is discarded first.
 pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str>, limit: Duration, zone_config: &Value) -> AppResult<Merge> {
@@ -1290,6 +1299,9 @@ pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str
         let run = crate::compete::run_tests(goal_dir, cmd, limit, zone_config).await;
         if !run.passed() {
             git(goal_dir, &["reset", "-q", "--hard"]).await?;
+            if run.not_run {
+                return Err(AppError::Other(format!("{CANT_CHECK}{}", run.tail)));
+            }
             return Ok(Merge::TestsFailed(run.tail));
         }
     }
@@ -1437,7 +1449,7 @@ fn plain_stat(stat: &str) -> String {
     }
 }
 
-fn count(n: i64, one: &str) -> String {
+pub(crate) fn count(n: i64, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
@@ -1677,6 +1689,7 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
     match pace(spent, goal.cap_usd, goal.created_at, goal.deadline_at, now_ts()) {
         Pace::Stop => return stop_at_cap(app, &goal).await,
         Pace::Wait => {
+            goal_wait::wake(id, line_reaches(spent, &goal)); // not only at the next check-in
             set_note(&db, id, Some(&pace_note(spent, &goal))).await;
             changed(app, id, None);
             return Ok(());
@@ -1725,6 +1738,13 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
 fn disk_refused(goal: &Goal, e: &AppError) -> (String, String) {
     tracing::warn!("goal {}: the disk refused a write: {e}", goal.id);
     ("the disk is full, or can't be written to".into(), format!("Free some space on the disk, or make {} writable again. The goal then goes on by itself.", if goal.folder.is_empty() { "it" } else { &goal.folder }))
+}
+
+/// The same for a check that couldn't be started.
+fn cant_check(e: &AppError) -> (String, String) {
+    let e = e.to_string();
+    let why = e.split_once(CANT_CHECK).map_or("", |(_, why)| why).replace("Ask the user to delete", "Delete");
+    ("the project's check can't be run".into(), format!("{}. The goal then goes on by itself.", upper_first(why.trim_end_matches('.'))))
 }
 
 async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
@@ -2033,6 +2053,7 @@ async fn take_in(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: Opti
             Some(why) => (why, PUT_BACK.to_string()),
             None => match finish_item(app, goal_id, item_id, turn_error.clone()).await {
                 Err(e) if goal_wait::cannot_write(&e.to_string()) => disk_refused(&goal, &e),
+                Err(e) if e.to_string().contains(CANT_CHECK) => cant_check(&e),
                 other => {
                     if waited {
                         went_on(&db, goal_id).await;
@@ -2058,7 +2079,7 @@ async fn set_aside(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: Op
     let deleted = !chat_exists(&db, &chat).await;
     if deleted || crate::events::cancelled_since(&db, &chat, it.updated_at).await? {
         let why = if deleted { "You deleted its worker's chat, so it isn't finished." } else { "You stopped its worker, so it isn't finished." };
-        fail_item(app, &goal, &it, why, "", "Press Try again on the item to go on with it, or tell the lead what to do.", false).await?;
+        fail_item(app, &goal, &it, why, "", "Press Try again to go on with it, or tell the lead what to do.", false).await?;
         return Ok(None);
     }
     match way_on(app, &goal, &chat, it.updated_at, turn_error.clone()).await? {
@@ -2124,7 +2145,7 @@ fn leftovers(it: &GoalItem) -> String {
     format!("goal: {} (left uncommitted by the worker)", it.title)
 }
 
-const WHAT_NOW: &str = "Press Try again on the item, or tell the lead what to do: another way, drop it, or leave it to you.";
+const WHAT_NOW: &str = "Press Try again, or tell the lead what to do: another way, drop it, or leave it to you.";
 
 /// An item whose work couldn't be taken in: failed, with a card. What it made stays where it is, for Try again.
 async fn give_up(db: &SqlitePool, item_id: &str, why: &str) -> AppResult<Option<(Goal, String)>> {
@@ -3506,7 +3527,7 @@ mod tests {
         let start = now_ts();
         let g = Goal { cap_usd: Some(10.0), created_at: start, deadline_at: Some(start + 100 * 3_600_000), ..goal() };
         let note = pace_note(2.0, &g);
-        assert!(note.contains("$10.00 evenly") && note.ends_with(&format!("after {}.", goal_wait::clock(start + 20 * 3_600_000))), "{note}");
+        assert!(note.contains("$10.00 evenly") && note.ends_with(&format!("at {}.", goal_wait::clock(start + 20 * 3_600_000))), "{note}");
     }
 
     #[test]
@@ -3778,6 +3799,13 @@ mod tests {
         assert!(matches!(merge_item(&gdir, "breaks", check, limit, &Value::Null).await.unwrap(), Merge::TestsFailed(_)));
         assert_eq!(head(&gdir), before, "a failed check undoes the merge");
         assert_eq!(std::fs::read_to_string(gdir.join("a.txt")).unwrap(), "ok\n");
+
+        // A check that never ran isn't one that failed: nothing merged, and the user reads why.
+        sh(&repo, "git checkout -q -b unchecked goal/x && printf 'x\\n' > u.txt && git add u.txt && git commit -qm unchecked && git checkout -q main");
+        let e = merge_item(&gdir, "unchecked", Some("a\0b"), limit, &Value::Null).await.unwrap_err();
+        assert!(e.to_string().contains(CANT_CHECK), "{e}");
+        assert_eq!(head(&gdir), before);
+        assert_eq!(cant_check(&AppError::Other(format!("{CANT_CHECK}it is off. Ask the user to delete x"))).1, "It is off. Delete x. The goal then goes on by itself.");
 
         // The check sees the merge before the goal branch does, so a crash during it leaves the branch alone, …
         item("slow", "c.txt", "c\\n");

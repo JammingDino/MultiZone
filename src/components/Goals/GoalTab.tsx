@@ -76,8 +76,8 @@ function GoalsHome() {
           {goals.map((g) => (
             <li key={g.id}>
               <button type="button" onClick={() => openGoals(g.id)}
-                className="flex w-full items-center gap-3 rounded-lg border border-[var(--color-border)] px-3 py-2 text-left hover:border-[var(--color-accent)]">
-                <span className="min-w-0 flex-1">
+                className="flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-[var(--color-border)] px-3 py-2 text-left hover:border-[var(--color-accent)]">
+                <span className="min-w-0 flex-[1_1_15rem]">
                   <span className="block truncate text-sm font-medium">{g.title}</span>
                   <span className="block text-xs text-[var(--color-text-muted)]">
                     {goalStatus(g)} · {g.itemsMerged}/{g.itemsTotal} {g.kind === "general" ? "done" : "merged"} · {money(g.spentUsd)}{g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}
@@ -378,6 +378,7 @@ function GoalView({ id }: { id: string }) {
   const [allGood, setAllGood] = useState<string[]>([]); // what "Looks good to all" just marked, for Undo
   const [menu, setMenu] = useState<"more" | "board" | null>(null);
   const [templating, setTemplating] = useState(false);
+  const [showDone, setShowDone] = useState(false);
   const moreBtn = useRef<HTMLButtonElement>(null);
   // "Show on a board": the goal in detail on a board (its lead and each sub-agent a card), then that board opened.
   const showOn = (board: string | null) => {
@@ -405,6 +406,9 @@ function GoalView({ id }: { id: string }) {
   const live = goal.status === "planning" || goal.status === "running", stopped = goal.status === "paused" || goal.status === "capped";
   const openChat = (chatId: string) => void useApp.getState().setActiveChat(chatId, "tab");
   const questions = goal.cards.filter((c) => c.kind === "question" && cardOpen(c));
+  // The plan of a long goal is mostly finished items: they fold away, so what is left and the review are near.
+  const finished = goal.items.filter((i) => i.status === "merged" || i.status === "done"), fold = finished.length > 5;
+  const latest = ended ? undefined : goal.cards.find((c) => c.kind === "checkin"); // newest first
   const planned = goal.items.filter((i) => i.status !== "skipped").length;
   const results = goal.cards.filter((c) => c.kind === "item" && cardOpen(c));
   const answerAll = (ids: string[], a: { ticked?: boolean; waiting?: boolean }) => Promise.all(ids.map((c) => api.answerGoalCard(c, a))).then(reload, reportError("Couldn't save your answer"));
@@ -428,13 +432,6 @@ function GoalView({ id }: { id: string }) {
           {goal.testCommand && <> · must pass <code>{goal.testCommand}</code></>}
         </p>
         {goal.note && <Markdown source={goal.note} className="text-sm" />}
-        <GoalWeek goal={id} />
-        {!review && ((goal.estimate && estimateText(goal.estimate)) || capWarning(goal.estimate, goal.capUsd)) && (
-          <div className="space-y-1 rounded-lg bg-[var(--color-panel)] px-3 py-2 text-xs">
-            {goal.estimate && estimateText(goal.estimate) && <p className="text-[var(--color-text-muted)]" data-testid="goal-estimate">Still to do: {estimateText(goal.estimate)!.replace(/^About /, "likely ")}{totalNote(goal.estimate)}</p>}
-            {capWarning(goal.estimate, goal.capUsd) && <p role="status" className="flex items-start gap-1.5 text-[var(--color-warning,#b7791f)]" data-testid="goal-cap-warning"><TriangleAlert size={13} className="mt-0.5 shrink-0" />{capWarning(goal.estimate, goal.capUsd)}</p>}
-          </div>
-        )}
         {!review && <div className="flex flex-wrap gap-1.5">
           {live && <button type="button" className={BTN} onClick={act(() => api.checkInGoal(id), "Couldn't check in")}><RefreshCw size={13} /> Check in now</button>}
           {live && <button type="button" className={BTN} onClick={act(() => api.pauseGoal(id), "Couldn't pause")}><Pause size={13} /> Pause</button>}
@@ -498,9 +495,27 @@ function GoalView({ id }: { id: string }) {
       {questions.length > 0 && (
         <section aria-labelledby="goal-questions" className="space-y-2">
           <h2 id="goal-questions" className="text-sm font-semibold">{readyWord(questions)}</h2>
-          {questions.map((c) => <CardView key={c.id} card={c} ended={ended} onSaved={reload} />)}
+          {questions.map((c) => <CardView key={c.id} card={c} ended={ended} onSaved={reload} dated
+            onRetry={!review && goal.status !== "cancelled" && goal.items.some((i) => i.id === c.itemId && i.status === "failed") ? tryAgain(c.itemId!) : undefined} />)}
         </section>
       )}
+
+      {latest?.body && (
+        <section aria-labelledby="goal-latest" className="rounded-lg bg-[var(--color-panel)] px-3 py-2">
+          <h2 id="goal-latest" className="text-xs text-[var(--color-text-muted)]">From the lead, {new Date(latest.createdAt).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}</h2>
+          <Markdown source={latest.body} className="mt-0.5 text-sm" />
+        </section>
+      )}
+
+      <div className="space-y-2">
+        <GoalWeek goal={id} />
+        {!review && ((goal.estimate && estimateText(goal.estimate)) || capWarning(goal.estimate, goal.capUsd)) && (
+          <div className="space-y-1 rounded-lg bg-[var(--color-panel)] px-3 py-2 text-xs">
+            {goal.estimate && estimateText(goal.estimate) && <p className="text-[var(--color-text-muted)]" data-testid="goal-estimate">Still to do: {estimateText(goal.estimate)!.replace(/^About /, "likely ")}{totalNote(goal.estimate)}</p>}
+            {capWarning(goal.estimate, goal.capUsd) && <p role="status" className="flex items-start gap-1.5 text-[var(--color-warning,#b7791f)]" data-testid="goal-cap-warning"><TriangleAlert size={13} className="mt-0.5 shrink-0" />{capWarning(goal.estimate, goal.capUsd)}</p>}
+          </div>
+        )}
+      </div>
 
       <section aria-labelledby="goal-plan">
         <h2 id="goal-plan" className="mb-2 text-sm font-semibold">Plan</h2>
@@ -508,7 +523,10 @@ function GoalView({ id }: { id: string }) {
           <p className="text-sm text-[var(--color-text-muted)]">{goal.status === "planning" ? "The lead is writing the plan." : "No items."}</p>
         ) : (
           <ol className="space-y-1.5">
-            {goal.items.map((it) => (
+            {fold && (
+              <li><button type="button" className={BTN} aria-expanded={showDone} onClick={() => setShowDone((v) => !v)}><Check size={13} /> {showDone ? "Hide" : "Show"} the {finished.length} finished items</button></li>
+            )}
+            {goal.items.filter((i) => !fold || showDone || !finished.includes(i)).map((it) => (
               <li key={it.id} className="rounded-md border border-[var(--color-border)] px-3 py-2">
                 <div className="flex items-start gap-2">
                   <span className="mt-0.5 w-5 shrink-0 text-xs text-[var(--color-text-muted)]">{it.position}.</span>
@@ -533,6 +551,7 @@ function GoalView({ id }: { id: string }) {
                   <div className="mt-1 pl-7 text-2xs text-[var(--color-text-muted)]">Model <span className="text-[var(--color-text)]" data-testid={`item-model-${it.position}`}>{it.modelUsed || it.model || goal.workerModel || "the worker zone's"}</span></div>
                 )}
                 {!review && estimateText(it.estimate) && <div className="mt-1 pl-7 text-2xs text-[var(--color-text-muted)]" data-testid={`item-estimate-${it.position}`}>{estimateText(it.estimate)}</div>}
+                {it.status === "working" && <div className="mt-1 pl-7 text-2xs text-[var(--color-text-muted)]">Since {new Date(it.updatedAt).toLocaleString(undefined, { ...(Date.now() - it.updatedAt > 43_200_000 && { weekday: "short" }), hour: "2-digit", minute: "2-digit" })}{it.attempts > 1 && `, try ${it.attempts}`}</div>}
                 {(it.note || it.chatId || it.status === "failed") && (
                   <div className="mt-1 flex flex-wrap items-center gap-2 pl-7 text-2xs text-[var(--color-text-muted)]">
                     {it.note && <span className="min-w-0 break-words">{it.note}</span>}
@@ -568,7 +587,7 @@ function GoalView({ id }: { id: string }) {
 const unsent = new Map<string, string>();
 
 /** One review card of a goal's: on the goal's page, and beside its frame on a board (The Grid, step 5). */
-export function CardView({ card, ended, onSaved }: { card: GoalCard; ended?: boolean; onSaved: () => void }) {
+export function CardView({ card, ended, onSaved, dated, onRetry }: { card: GoalCard; ended?: boolean; onSaved: () => void; /** Not under a day's heading. */ dated?: boolean; onRetry?: () => void }) {
   // Kept while unsent: a look at the worker's chat takes this page down.
   const [typed, setTyped] = useState(unsent.get(card.id));
   const comment = typed ?? card.comment ?? "";
@@ -580,7 +599,7 @@ export function CardView({ card, ended, onSaved }: { card: GoalCard; ended?: boo
     <article className={`rounded-lg border p-3 ${cardOpen(card) ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`}>
       <div className="flex items-baseline gap-2">
         <h4 className="min-w-0 flex-1 text-sm font-medium">{card.title}</h4>
-        <time className="shrink-0 text-2xs text-[var(--color-text-muted)]">{new Date(card.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
+        <time className="shrink-0 text-2xs text-[var(--color-text-muted)]">{new Date(card.createdAt).toLocaleString([], { ...(dated && { weekday: "short" }), hour: "2-digit", minute: "2-digit" })}</time>
       </div>
       {card.body && <Markdown source={card.body} className="mt-1 text-sm" />}
       {card.question && <p className="mt-2 text-sm font-medium">Your call: {card.question}</p>}
@@ -598,10 +617,11 @@ export function CardView({ card, ended, onSaved }: { card: GoalCard; ended?: boo
             <button type="button" aria-pressed={card.ticked} onClick={() => answer({ ticked: !card.ticked })}
               className={`${BTN} ${card.ticked ? "border-[var(--color-accent)] text-[var(--color-accent)]" : ""}`}><Check size={13} /> Looks good</button>
           </div>}
-          <div className="flex gap-1.5">
-            <textarea className={`${INPUT} min-h-[2.25rem]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder={card.kind === "question" ? "Your answer for the lead" : "A comment for the lead"} aria-label="Comment"
+          <div className="flex flex-wrap gap-1.5">
+            <textarea className={`${INPUT} min-h-[2.25rem] flex-[1_1_12rem]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder={card.kind === "question" ? "Your answer for the lead" : "A comment for the lead"} aria-label="Comment"
               onKeyDown={(e) => { if (isModEnter(e)) { e.preventDefault(); if (comment !== (card.comment ?? "")) answer({ comment }); } }} />
             <button type="button" className={BTN} disabled={comment === (card.comment ?? "")} onClick={() => answer({ comment })}>Send</button>
+            {onRetry && <button type="button" className={`${BTN} whitespace-nowrap`} onClick={onRetry}><RefreshCw size={13} /> Try again</button>}
           </div>
           {card.answeredAt && (card.comment || card.rating || card.ticked) && <p className="text-2xs text-[var(--color-text-muted)]">{card.fedBackAt ? "The lead has read this." : ended ? "Kept here. The goal has ended, so the lead won't read it." : "The lead reads this at the next check-in."}</p>}
         </div>

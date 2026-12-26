@@ -141,6 +141,7 @@ test("a goal that stands still says why on its row, and a question of its own fi
   const row = (o) => { const r = homeRows({ chats: [], homeChats: [], locked: () => false, approvals: {}, questions: {}, stopped: {}, goals: [goal(o)], boards: [], projectName: () => undefined }); return r.needs[0]?.need ?? r.rest[0].detail; };
   assert.equal(row({ note: "Waiting: the plan's usage limit is reached. It tries again" }), "Waiting: the plan's usage limit is reached · 3 of 8 merged");
   assert.deepEqual(row({ note: "Waiting for your answer: Blue or red? Everything", openCards: 4, openQuestions: 1 }), { what: "review", text: "Waiting for your answer: Blue or red?", action: "Answer" });
+  assert.equal(row({ note: "Waiting: the plan's usage limit is reached. It", openCards: 4, openQuestions: 1 }).text, "1 question for you · Waiting: the plan's usage limit is reached");
   assert.equal(row({ openCards: 4, openQuestions: 1 }).text, "1 question for you, 3 to look over");
   assert.equal(row({ openCards: 4, openQuestions: 0 }).text, "4 waiting for you");
 });

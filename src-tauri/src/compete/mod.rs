@@ -373,9 +373,18 @@ pub struct TestRun {
     pub failing: BTreeSet<String>,
     /// The output's last lines, for the lead to read.
     pub tail: String,
+    /// It never ran, for a reason that is no fault of the code's (`tail` says it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_run: bool,
 }
 
 impl TestRun {
+    fn could_not_run(why: String) -> Self {
+        // The sandbox answers as a tool does, in JSON.
+        let why = serde_json::from_str::<Value>(&why).ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or(why);
+        TestRun { exit_code: Some(-1), tail: why, not_run: true, ..Default::default() }
+    }
+
     pub fn passed(&self) -> bool {
         self.exit_code == Some(0) && self.failing.is_empty()
     }
@@ -389,7 +398,7 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
     if crate::sandbox::active(zone_config) && crate::sandbox::AVAILABLE {
         match crate::sandbox::profile_for(Some(&dir.to_string_lossy()), zone_config) {
             Ok(profile) => (prog, args) = crate::sandbox::wrap(&prog, &args, &profile),
-            Err(why) => return TestRun { exit_code: Some(-1), tail: why, ..Default::default() },
+            Err(why) => return TestRun::could_not_run(why),
         }
     }
     let mut cmd = crate::util::program::quiet(&prog);
@@ -403,7 +412,7 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
     cmd.process_group(0);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return TestRun { exit_code: Some(-1), tail: format!("could not start: {e}"), ..Default::default() },
+        Err(e) => return TestRun::could_not_run(format!("could not start: {e}")),
     };
     let pid = child.id();
     let (out, err) = (child.stdout.take(), child.stderr.take());
@@ -438,7 +447,7 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
                     said = format!("{why}\n\n{said}");
                 }
             }
-            TestRun { exit_code: Some(code), failing, tail: said }
+            TestRun { exit_code: Some(code), failing, tail: said, not_run: false }
         }
         Ok((Err(e), _)) => TestRun { exit_code: Some(-1), tail: e.to_string(), ..Default::default() },
         Err(_) => TestRun { exit_code: None, tail: format!("stopped after {} s", limit.as_secs()), ..Default::default() },
@@ -939,6 +948,10 @@ collected 12 items";
         assert_eq!(r.exit_code, None);
         let ok = run_tests(t.path(), fails, Duration::from_secs(10), &Value::Null).await;
         assert_eq!((ok.exit_code, ok.failing.into_iter().collect::<Vec<_>>()), (Some(1), vec!["TestX".to_string()]));
+        // One that never ran says so, in words: it says nothing about the code.
+        let never = run_tests(&t.path().join("gone"), fails, Duration::from_secs(10), &Value::Null).await;
+        assert!(never.not_run && !never.passed() && !ok.not_run, "{never:?}");
+        assert_eq!(TestRun::could_not_run(r#"{"error":"commands are off","error_kind":"denied"}"#.into()).tail, "commands are off");
     }
 
     /// The tests are code agents wrote: a sandboxed run's are kept to its folder and out of the places with saved keys.

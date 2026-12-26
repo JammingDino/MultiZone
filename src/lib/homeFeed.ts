@@ -129,7 +129,7 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
       key: `goal:${g.id}`, kind: "goal", id: g.id, title: g.title, at: g.updatedAt, progress: [g.itemsMerged, g.itemsTotal],
       detail: `${stuck ?? goalStatus(g)}${g.itemsTotal ? ` · ${g.itemsMerged} of ${g.itemsTotal} ${g.kind === "general" ? "done" : "merged"}` : ""}`,
     };
-    if (g.openCards > 0) row.need = { what: "review", text: (g.openQuestions && stuck) || waitWord(g.openCards, g.openQuestions), action: g.openQuestions ? "Answer" : "Review" };
+    if (g.openCards > 0) row.need = { what: "review", text: g.openQuestions && stuck ? (stuck.startsWith("Waiting: ") ? `${waitWord(g.openQuestions, g.openQuestions)} · ${stuck}` : stuck) : waitWord(g.openCards, g.openQuestions), action: g.openQuestions ? "Answer" : "Review" };
     else if (g.status === "capped") row.need = { what: "capped", text: "Stopped at its spending limit", action: "Open" };
     rows.push(row);
   }

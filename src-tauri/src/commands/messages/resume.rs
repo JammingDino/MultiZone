@@ -406,7 +406,7 @@ pub async fn list_interrupted(ctx: &EngineCtx) -> Vec<Interrupted> {
     let running = ctx.active_streams.read().await;
     let mut out = Vec::new();
     for id in chats.into_iter().filter(|id| !running.contains_key(id)) {
-        if crate::limit_resume::get(&ctx.db, &id).await.ok().flatten().is_some() || crate::triggers::restart::owns(&ctx.db, &id).await {
+        if crate::limit_resume::get(&ctx.db, &id).await.ok().flatten().is_some() || crate::triggers::restart::owns(&ctx.db, &id).await || crate::goals::is_goal_chat(&ctx.db, &id).await {
             continue;
         }
         if let Some(i) = interrupted_turn(&ctx.db, &id).await.filter(|i| i.reason != "stopped") {
@@ -449,6 +449,13 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
     };
     let asks_first = crate::triggers::restart::asks_how(&ctx.db, chat_id).await;
     let (spend_stop, stop_note) = if running { (None, None) } else { limit_stop(&ctx.db, chat_id).await };
+    // A goal goes on with its own chats: a button here would do the work a second time.
+    let (interrupted, failed, stop_note) = match interrupted.as_ref().or(failed.as_ref()).map(|i| i.at) {
+        Some(at) if crate::goals::is_goal_chat(&ctx.db, chat_id).await => {
+            (None, None, stop_note.or(Some(StopNote { text: "Stopped: this turn was cut short. Its goal sees to that; look at the goal's page".into(), at })))
+        }
+        _ => (interrupted, failed, stop_note),
+    };
     let answering = running && !answered(&ctx.db, chat_id).await;
     TurnState { running, answering, interrupted, failed, runaway, spend_stop, stop_note, limit_resume, queued_for, asks_first }
 }
@@ -1069,6 +1076,28 @@ mod tests {
             assert!(note.contains(has), "{has}: {note}");
         }
         assert!(!note.contains("B says") && !note.contains("An older answer"), "{note}");
+    }
+
+    #[tokio::test]
+    async fn a_goals_own_chat_offers_no_second_go() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('w', 't', 0, 0)",
+            "INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'w', 'user', '[]', 1)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        crate::events::record(&db, "w", Some("t1"), None, "turn_start", "x", None).await;
+        crate::events::record(&db, "w", Some("t1"), None, "turn_error", "x", Some(serde_json::json!({ "error": "503", "transient": true }))).await;
+        let ctx = EngineCtx { db: db.clone(), http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
+        assert_eq!(list_interrupted(&ctx).await.len(), 1);
+        assert!(turn_state(&ctx, "w").await.interrupted.is_some());
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, created_at, updated_at) VALUES ('g', 't', 'd', '', '', '', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO goal_items (id, goal_id, position, title, chat_id, created_at, updated_at) VALUES ('i', 'g', 1, 'A', 'w', 0, 0)").execute(&db).await.unwrap();
+        assert!(list_interrupted(&ctx).await.is_empty());
+        let st = turn_state(&ctx, "w").await;
+        assert!(st.interrupted.is_none() && st.failed.is_none() && st.stop_note.is_some());
     }
 
     #[tokio::test]

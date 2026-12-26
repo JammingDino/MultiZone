@@ -130,9 +130,28 @@ pub fn over(goal: &str) -> Option<Wait> {
     waits().lock().unwrap().remove(goal)
 }
 
-/// The goals whose next try is due.
+fn wakes() -> &'static Mutex<HashMap<String, i64>> {
+    static MAP: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+    MAP.get_or_init(Default::default)
+}
+
+/// Look at this goal again then. It goes on with what it is doing meanwhile, check-ins too.
+pub fn wake(goal: &str, at: i64) {
+    wakes().lock().unwrap().insert(goal.into(), at);
+}
+
+/// The goals whose next try is due, or that asked to be looked at now.
 pub fn due_now() -> Vec<String> {
-    due(&mut waits().lock().unwrap(), now_ts())
+    let now = now_ts();
+    let mut ids = due(&mut waits().lock().unwrap(), now);
+    wakes().lock().unwrap().retain(|id, at| {
+        let later = *at > now;
+        if !later {
+            ids.push(id.clone());
+        }
+        later
+    });
+    ids
 }
 
 #[cfg(test)]
@@ -169,6 +188,13 @@ mod tests {
         }
         assert_eq!(m["g"].since, 0);
         assert!(m["g"].until - m["g"].since > WORTH_TELLING);
+    }
+
+    #[test]
+    fn a_goal_is_looked_at_again_once() {
+        wake("wake-test", 0);
+        assert!(due_now().contains(&"wake-test".to_string()));
+        assert!(!due_now().contains(&"wake-test".to_string()));
     }
 
     #[test]

@@ -9,10 +9,10 @@ Give MultiZone a goal that takes days. You pick the kind per goal: **code** (on 
 1. **The lead plans.** A chat on the lead zone (titled "Goal: ...") reads the project and writes a plan of items with its `goal_plan` tool.
 2. **Workers build.** Each item runs as a sub-agent chat ("Goal item N: ...", nested under the lead) in its own `git worktree`, on its own branch `goal/<name>--<n>-<item>`, made from the goal branch. One or two at a time.
 3. **The app merges, with your tests as the gate.** When a worker's turn ends, anything it left uncommitted is committed, and its branch is merged (`--no-ff`) into the goal branch `goal/<name>-<id>`. Then the test command runs. A conflict or a failed check undoes the merge and goes back to the same worker as a fix round; after two fix rounds the item is "Not merged" and you get a card.
-4. **Check-ins on a clock.** A scheduled run (one per goal, in Settings, Schedules) wakes the lead every N minutes. It reads the board (each item's state, the spend) and your new card answers, may re-plan (`goal_plan`) or ask you something (`goal_card`), and writes 2-4 lines that become a check-in card and a phone notice.
+4. **Check-ins on a clock.** A scheduled run (one per goal, in Settings, Schedules) wakes the lead every N minutes. It reads the board (the goal in your words, each item's state, the spend, what you decided on cards before) and your new card answers, may re-plan (`goal_plan`) or ask you something (`goal_card`), and writes 2-4 lines that become a check-in card and a phone notice. A check-in on the clock with nothing new since the last one (no item moved, no answer from you) is skipped: no turn is paid for and no notice sent. **Check in now** always runs.
 5. **A review page.** Dated cards, newest first: one per merged item, each failed item, each check-in and each question. Rate 1-10, tick "Looks good", or comment. Your answers reach the lead at the next check-in.
-6. **Pacing.** Spend is the reported cost of the lead and every worker. With a cap, no new worker starts, and none is sent back for a fix round, once spend reaches 95% of it (the goal stops and says so on a card); with a deadline too, no new worker starts while spend is ahead of the straight line from the start to the deadline. A Claude Code or Codex plan's weekly limit is paced by the existing setting that holds scheduled runs above a share of the week (`planUsagePauseAt`).
-7. **The end.** When every item is merged or skipped, and the lead has seen the cards of any that failed, the goal is done: its worktree is removed so you can check the goal branch out, and a card says how to merge it. A goal never pushes and never touches your current branch.
+6. **Pacing.** Spend is the reported cost of the lead and every worker. With a cap, the goal stops once spend reaches 95% of it, and says so on a card: no new worker starts, none is sent back for a fix round, and a turn under way stops before its next step (sooner if that step, taken to cost as much as the last one, would pass the cap). Its work is kept, and goes on from there when you raise the cap. With a deadline too, no new worker starts while spend is ahead of the straight line from the start to the deadline; the page says when the next one will. A Claude Code or Codex plan's weekly limit is paced by the existing setting that holds scheduled runs above a share of the week (`planUsagePauseAt`).
+7. **The end.** When every item is merged or skipped, the lead has seen the cards of any that failed, and you have answered what the lead asked, the goal is done: its worktree is removed so you can check the goal branch out, and a card says how to merge it, what wasn't done and why, what it cost and how long it took. A goal never pushes and never touches your current branch.
 
 Goals run autonomously (your call): in a goal's chats, anything that would ask for approval is answered yes. Deny rules and the `.git` guard still refuse. An MCP tool whose server changed what it says it does or takes is refused too: the goal is told so and goes on without it, until you agree to the change in Settings → MCP. The goal's turns (the lead's plan and check-ins, and every worker) are autonomous for the [shell sandbox](SANDBOX.md) too: the zone's or app's `shellSandbox` setting decides, and its default (`unattended`) fences them, so on macOS a worker can write only in its worktree (plus the temp folders and tool caches) and the lead only in the project folder. `sandboxed: false` on a goal turns the sandbox off for its turns; a zone or app set to `off` does too. Off macOS nothing is fenced and each command's result says so.
 
@@ -44,13 +44,32 @@ A goal that isn't code may also be given a `folder` (a folder of notes, drafts o
 
 - **Open Goals** from the sidebar (above Zones), the command palette ("New goal…"), the home screen (the **Goal** start: describe it in the box, set a folder, check and spending cap, **Plan it**) or a pane's menu ("Goals").
 - **Start one:** pick "Code" (a git folder) or "Research, writing or planning". For code: what should be true when it's done, the git folder, a test command (the merge gate; strongly suggested), a cap in dollars (suggested at $10; empty means no cap), the lead and worker zones, the check-in interval and one or two workers. It starts from the folder's current branch. With no lead zone picked, the project's own zone leads, else the first zone that has file tools. Its chats are filed in the project you start it from, or in the project that works in that folder, and follow that project's instructions when the project shares them. For the other kind: the goal, an optional finish line, the cap, the zones (the worker zone's tools are what the workers use), the interval and up to three workers.
-- **Watch it:** the goal page shows the status, spend against the cap, the goal branch (or the finish line and a "Results" button), the plan with each item's state and a link to its worker's chat, and the cards. "Lead's chat" opens the lead's conversation.
+- **Watch it:** the goal page shows, in this order: the status, how many items are done, spend against the cap, the goal branch (or the finish line and a "Results" button) and why it waits if it does; the questions it has for you; the lead's latest update; the plan with each item's state and a link to its worker's chat (more than five finished items fold away); and the cards. The list and the home screen say the same in a line, questions first. "Lead's chat" opens the lead's conversation.
 - **Steer it:** answer cards; press "Check in now" to have the lead read them at once; Pause (workers finish the item in hand; nothing new starts; check-ins stop), Resume (a goal stopped at its cap asks for a new cap), Cancel (see below), Delete (the goal's record, and for a general goal its copy or scratch folders, with anything not applied; the results board is kept unless you say to delete it too).
 - **What Cancel keeps.** Workers' turns are stopped and end before any file is touched. Code goals: work a worker had not committed is committed on its item's own branch (no hooks; ignored files are left out), then the worktree is removed. If that commit fails, or the worktree is not on a branch or holds a repository of its own, the folder stays and the "Goal cancelled" card says where. The goal's own worktree is the engine's and is removed. A goal with a copy of your folder, or with scratch folders, keeps everything until you delete it.
 - **Finish it:** **Merge into <branch>** on the finished goal's page merges `goal/<name>-<id>` into the branch it started from, after a confirmation that says how many files change. It refuses, leaving your folder as it was, when another branch is checked out, uncommitted changes are in the way or the merge conflicts. It never pushes. `git merge` by hand works too.
 - **A part that failed:** **Try again** works on a finished goal too: it reopens with the same limits. If the spending limit is in the way, it asks for a new one.
 
 Where things live: worktrees under the app's data folder, `goals/<goal id>/goal` (the goal branch) and `goals/<goal id>/item-<n>`. An item's worktree is removed when it is merged or fails; its branch stays.
+
+## When something is in the way
+
+Whatever stops a goal, its page (and its row in the list and on the home screen) says why, and what to press if anything. One notice each, never one per item.
+
+| What | What the goal does |
+| --- | --- |
+| The provider is down or turns requests away | Waits and tries again by itself after 2, 5, 10, then every 15 minutes. No item loses a try. A card and a notice once it has lasted half an hour. |
+| The plan's usage limit | Waits until it resets (half an hour at a time if the time isn't known). A fallback zone takes over if there is one. |
+| The key, the account or the model is refused | Pauses with one card: put it right in Settings, then Resume. |
+| The project folder is gone, or the disk is full or can't be written to | Waits, with one card that says what to do, and goes on by itself when it is back. Finished work waits to be merged. |
+| The project's check can't be started at all | Waits in the same way, with the reason on the card. That says nothing about the work, so no item loses a try. |
+| A worker says nothing, stops short, goes round in circles or clashes with merged work | Sent back, three tries in all, then "Couldn't finish" with **Try again**. Work of a turn that failed is never merged as done. |
+| Three items fail one after another | Pauses, before the rest is paid for. |
+| You stop a worker, or delete its chat | The item is "Couldn't finish", its branch kept. **Try again** goes on with it. |
+| You delete the lead's chat | It is made again at the next check-in, with all it needs to know. |
+| The lead gives no plan, or fails at its check-ins | Tried again at the next check-in; after three times it pauses and asks you. Your answers wait for a check-in that works. |
+
+**Check in now** and **Resume** cut a wait short. Waits are kept in memory: after a restart the first try finds out again.
 
 ## If the app closes or crashes (0.23.9)
 
@@ -64,7 +83,7 @@ All routes take the session token like every other route. Changes emit `goals-ch
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/goals` | Every goal, newest first, with `itemsTotal`, `itemsMerged` (merged or done), `openCards`, `spentUsd` |
+| `GET /api/goals` | Every goal, newest first, with `itemsTotal`, `itemsMerged` (merged or done), `openCards`, `openQuestions` (of them, the ones that ask you something), `spentUsd` |
 | `POST /api/goals` | Start one: `{description, kind? ("code" with a folder, else "general"), folder (code), title?, finishLine? (general), baseBranch?, projectId?, leadZoneId?, workerZoneId?, workerModel?, testCommand? (code), capUsd?, deadlineAt?, checkinMinutes? (60, 5 to 10080), maxWorkers? (1-2 for code, 1-3 for general), sandboxed? (true)}` → the goal as below |
 | `GET /api/goals/:id` | The goal: `kind`, `status` (planning, running, paused, done, capped, cancelled), `note`, `goalBranch` (empty for general), `boardId` (general: the results board, `GET /api/boards/:id`), `finishLine`, `finishChecks`, `leadChatId`, `scheduleId`, `spentUsd`, `tokens`; `items` (the plan and its workers: `status` pending, working, merged (code), done (general), failed or skipped, `branch`, `workDir`, `chatId`, `attempts`, `note`); `cards` (newest first: `kind` item, question, checkin or note, `title`, `body`, `question`, `rating`, `ticked`, `comment`, `answeredAt`, `fedBackAt`) |
 | `GET /api/goals/:id/changes` | A copy goal's changes not yet applied: `{folder, files, added, removed, patch, tree}`. A general goal without a folder: the files in its scratch folders (`scratch: true`) |
@@ -72,7 +91,7 @@ All routes take the session token like every other route. Changes emit `goals-ch
 | `POST /api/goals/:id/resume` | Resume a paused or capped goal; `{capUsd?}` raises the cap |
 | `POST /api/goals/:id/cancel` | Cancel. Keeps the work (see "What Cancel keeps") |
 | `POST /api/goals/:id/checkin` | Check in now (204; the turn runs on) |
-| `POST /api/goals/:id/items` | Replace the items not yet started: `{items: [{title or step, detail?, acceptance?}]}`; merged, failed and working ones stay, and one named again is not added twice |
+| `POST /api/goals/:id/items` | Replace the items not yet started: `{items: [{title or step, detail?, acceptance?}]}`; merged, failed and working ones stay, and one named again is not added twice. One that waits part-way done keeps its chat and branch when named again, and becomes `skipped` when it isn't |
 | `POST /api/goal-cards/:id` | Answer a card: `{rating? 1-10, ticked?, comment?}` (an empty comment clears it) |
 | `DELETE /api/goals/:id` | Cancel if live, then delete the record, once the workers have stopped and their work is saved. Branches and chats stay. **A general goal's copy or scratch folders are deleted, with changes never applied** (read `GET /api/goals/:id/changes` first). `?deleteBoard=true` also deletes the results board, default keep |
 

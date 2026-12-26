@@ -136,7 +136,7 @@ pub fn words(s: &Value) -> (String, String) {
     }
     body.push_str(&format!(", ${:.2} spent", s["spentUsd"].as_f64().unwrap_or(0.0)));
     if n("cardsWaiting") > 0 {
-        body.push_str(&format!(". {} card(s) waiting for you", n("cardsWaiting")));
+        body.push_str(&format!(". {} waiting for you", crate::goals::count(n("cardsWaiting"), "card")));
     }
     ("Goals last week".into(), body)
 }

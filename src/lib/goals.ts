@@ -194,10 +194,10 @@ export function weekLines(s: WeekSummary): string[] {
   if (s.spentUsd > 0 || s.activeMs > 0) out.push(`$${s.spentUsd.toFixed(2)}${s.leadUsd ? ` ($${s.leadUsd.toFixed(2)} of it the lead)` : ""} spent over ${s.activeMs >= 5_400_000 ? `${(s.activeMs / 3_600_000).toFixed(1)} h` : `${Math.max(1, Math.round(s.activeMs / 60_000))} min`} of work`);
   if (s.estimate.scored > 0) {
     const o = s.estimate.timeOverPct;
-    out.push(`${s.estimate.inRange} of ${s.estimate.scored} landed in their range${o != null && o !== 0 ? `; time ran ${Math.abs(o)}% ${o > 0 ? "over" : "under"} on average` : ""}`);
+    out.push(`The estimate held for ${s.estimate.inRange} of ${s.estimate.scored}${o != null && o !== 0 ? `; they took ${Math.abs(o)}% ${o > 0 ? "longer" : "less time"} on average` : ""}`);
   }
-  if (s.fixRounds || s.hitTryLimit) out.push(`${s.fixRounds} fix round${s.fixRounds === 1 ? "" : "s"}${s.hitTryLimit ? `, ${s.hitTryLimit} hit the try limit` : ""}`);
-  if (s.priciest) out.push(`Dearest: ${s.priciest.title} ($${s.priciest.usd.toFixed(2)})`);
+  if (s.fixRounds || s.hitTryLimit) out.push(`Sent back to be fixed ${s.fixRounds === 1 ? "once" : `${s.fixRounds} times`}${s.hitTryLimit ? `, ${s.hitTryLimit} given up after three tries` : ""}`);
+  if (s.priciest) out.push(`Cost the most: ${s.priciest.title} ($${s.priciest.usd.toFixed(2)})`);
   if (s.cardsWaiting) out.push(`${s.cardsWaiting} waiting for you`);
   return out;
 }
