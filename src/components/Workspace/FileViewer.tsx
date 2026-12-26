@@ -5,6 +5,7 @@ import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { AlertCircle, ChevronDown, ChevronUp, Code2, Eye, Search, X, FileText as FileTextIcon, Loader2, Minus, Plus, RefreshCw, Save } from "lucide-react";
 import { useCloseGuard, useViewBadge } from "@danfessler/trellis-react";
 import * as api from "@/lib/tauri";
+import { filesElsewhere } from "@/lib/tauri";
 import { isLocalBrowser } from "@/lib/remote/transport";
 import { useApp } from "@/store/app";
 import { formatBytes } from "@/lib/format";
@@ -363,7 +364,7 @@ function Preview({
   );
   // The served file, re-fetched after each save: the frame shows what is on
   // disk, which is what the report's own relative references see too.
-  const url = usePreviewUrl(path, version);
+  const { url } = usePreviewUrl(path, version);
   // A page runs what it likes, so one that could reach the web waits while pictures from the web are held.
   const rules = usePictureRules();
   const key = `${path}\n${content}`;
@@ -412,8 +413,7 @@ function Preview({
  * fits is unreadable and one at full size needs scrolling; which of those is
  * wanted is not something the viewer can know.
  *
- * A remote window has no such scheme, so it says so rather than showing a
- * broken image.
+ * A page on another device has no such scheme and gets the bytes themselves.
  */
 /**
  * An image that zoom actually scales, fitted to the pane at 100%.
@@ -450,7 +450,9 @@ function ZoomableImage({
 }) {
   const paneRef = useRef<HTMLDivElement>(null);
   const [pane, setPane] = useState<{ w: number; h: number } | null>(null);
-  const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
+  // With the picture it is the size of: one can load before an effect here would have run.
+  const [size, setSize] = useState<{ src: string; w: number; h: number } | null>(null);
+  const natural = size?.src === src ? size : null;
 
   useEffect(() => {
     const el = paneRef.current;
@@ -463,8 +465,6 @@ function ZoomableImage({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-
-  useEffect(() => setNatural(null), [src]);
 
   const fit =
     natural && pane && natural.w > 0 && natural.h > 0
@@ -490,7 +490,7 @@ function ZoomableImage({
             src={src}
             alt={alt}
             onLoad={(e) =>
-              setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
+              setSize({ src, w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
             }
             onError={onError}
             className="block"
@@ -530,18 +530,13 @@ function ImagePreview({
   zoom: number;
 }) {
   const [failed, setFailed] = useState(false);
-  const url = usePreviewUrl(path, version);
+  const { url, error } = usePreviewUrl(path, version);
 
   useEffect(() => setFailed(false), [path, version]);
 
-  if (url === undefined) return null;
-  if (!url) {
-    return (
-      <Notice icon={<AlertCircle size={12} />}>
-        Pictures open on the computer only. Use the arrow above to open it in its own app.
-      </Notice>
-    );
-  }
+  if (error) return <Notice icon={<AlertCircle size={12} />} danger><ErrorNote error={error} context={`Couldn't open ${name}`} className="" /></Notice>;
+  if (url === undefined) return filesElsewhere() ? <Opening name={name} /> : null;
+  if (!url) return <NotHere what="Pictures" />;
   if (failed) {
     return <Notice icon={<AlertCircle size={12} />} danger>Couldn't show {name}.</Notice>;
   }
@@ -549,13 +544,29 @@ function ImagePreview({
   return <ZoomableImage src={url} alt={name} zoom={zoom} checker onError={() => setFailed(true)} />;
 }
 
+const Opening = ({ name }: { name: string }) => (
+  <Notice icon={<Loader2 size={12} className="animate-spin text-[var(--color-accent)]" />}>
+    Opening {name}…
+  </Notice>
+);
+
+/** No link to load the file by. On another device that means the computer's MultiZone is too old to send it. */
+const NotHere = ({ what }: { what: string }) => (
+  <Notice icon={<AlertCircle size={12} />}>
+    {filesElsewhere()
+      ? `${what} open here once MultiZone on the computer is updated.`
+      : `${what} open on the computer only. Use the arrow above to open it in its own app.`}
+  </Notice>
+);
+
 /**
  * The `mzfile` URL the viewer loads `path` from, once the backend has been told
  * the window opened it (it serves nothing else to anybody): undefined until
- * then, null on a remote window. `version` busts the cache after a save or a re-read.
+ * then, null when there is none. `version` busts the cache after a save or a re-read.
+ * A page on another device gets a picture or PDF whole, as a data URL.
  */
-function usePreviewUrl(path: string, version: number): string | null | undefined {
-  const [url, setUrl] = useState<string | null | undefined>(undefined);
+function usePreviewUrl(path: string, version: number): { url?: string | null; error?: unknown } {
+  const [got, setGot] = useState<{ url?: string | null; error?: unknown }>({});
   // The project the file is in: a page there may load from the whole project folder.
   const project = useApp((s) => {
     const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -569,10 +580,13 @@ function usePreviewUrl(path: string, version: number): string | null | undefined
   });
   useEffect(() => {
     let live = true;
-    void api.previewUrl(path, project).then((x) => { if (live) setUrl(x && `${x}?v=${version}`); });
+    const link = filesElsewhere()
+      ? viewOnlyKind(path) ? api.readFileData(path).then((x) => x ?? null) : Promise.resolve(null)
+      : api.previewUrl(path, project).then((x) => x && `${x}?v=${version}`);
+    link.then((url) => { if (live) setGot({ url }); }, (error) => { if (live) setGot({ error }); });
     return () => { live = false; };
   }, [path, version, project]);
-  return url;
+  return got;
 }
 
 /**
@@ -590,7 +604,7 @@ const MAX_PAGES = 60;
 function PdfPreview({ path, name, version, zoom }: { path: string; name: string; version: number; zoom: number }) {
   const [doc, setDoc] = useState<PdfDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const url = usePreviewUrl(path, version);
+  const { url, error: unread } = usePreviewUrl(path, version);
   // Find in the document (Mod+F with the viewer focused): hits on the pages drawn.
   const [find, setFind] = useState<string | null>(null); // null = closed
   const [hits, setHits] = useState<PdfMatch[]>([]);
@@ -641,21 +655,9 @@ function PdfPreview({ path, name, version, zoom }: { path: string; name: string;
     };
   }, [url]);
 
-  if (url === null) {
-    return (
-      <Notice icon={<AlertCircle size={12} />}>
-        PDFs open on the computer only. Use the arrow above to open it in its own app.
-      </Notice>
-    );
-  }
-  if (error) return <Notice icon={<AlertCircle size={12} />} danger><ErrorNote error={error} context={`Couldn't open ${name}`} className="" /></Notice>;
-  if (!doc) {
-    return (
-      <Notice icon={<Loader2 size={12} className="animate-spin text-[var(--color-accent)]" />}>
-        Opening {name}…
-      </Notice>
-    );
-  }
+  if (url === null) return <NotHere what="PDFs" />;
+  if (error || unread) return <Notice icon={<AlertCircle size={12} />} danger><ErrorNote error={error ?? unread} context={`Couldn't open ${name}`} className="" /></Notice>;
+  if (!doc) return <Opening name={name} />;
 
   const shown = Math.min(doc.numPages, MAX_PAGES);
   return (

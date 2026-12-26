@@ -360,6 +360,28 @@ pub async fn read_workspace_file(path: String) -> AppResult<FileText> {
     })
 }
 
+/// The largest picture or PDF sent whole to a page on another device.
+const MAX_SENT_BYTES: u64 = 25 * 1024 * 1024;
+
+/// A picture or PDF as a data URL, for a page on another device: it has no `mzfile` links to load one by.
+pub async fn read_file_data(path: &str) -> AppResult<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let p = Path::new(path);
+    let mime = crate::preview::content_type(p);
+    if !mime.starts_with("image/") && mime != "application/pdf" {
+        return Err(AppError::Invalid(format!("{path} is not a picture or a PDF")));
+    }
+    let meta = tokio::fs::metadata(p).await.map_err(|e| AppError::Other(format!("{path}: {e}")))?;
+    if !meta.is_file() {
+        return Err(AppError::Invalid(format!("{path} is not a file")));
+    }
+    if meta.len() > MAX_SENT_BYTES {
+        return Err(AppError::Invalid(format!("It is {} MB. Up to {} MB opens on another device.", meta.len() / 1024 / 1024, MAX_SENT_BYTES / 1024 / 1024)));
+    }
+    let bytes = tokio::fs::read(p).await.map_err(|e| AppError::Other(format!("{path}: {e}")))?;
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
 fn saved_at(meta: &std::fs::Metadata) -> Option<u64> {
     let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
     Some(since.as_millis() as u64)
@@ -437,6 +459,22 @@ mod tests {
         // A deleted folder is a 404, which the Files pane words as "no longer exists".
         let gone = list_dir(d.path().join("gone").to_string_lossy().into_owned()).await;
         assert!(matches!(gone, Err(AppError::NotFound(_))), "{gone:?}");
+    }
+
+    #[tokio::test]
+    async fn only_a_picture_or_a_pdf_is_sent_whole() {
+        let d = tempfile::tempdir().unwrap();
+        let at = |n: &str| d.path().join(n).to_string_lossy().into_owned();
+        for n in ["a.PNG", "a.pdf", "a.env", "key"] {
+            std::fs::write(at(n), b"abc").unwrap();
+        }
+        assert_eq!(read_file_data(&at("a.PNG")).await.unwrap(), "data:image/png;base64,YWJj");
+        assert_eq!(read_file_data(&at("a.pdf")).await.unwrap(), "data:application/pdf;base64,YWJj");
+        for n in ["a.env", "key", "none.png"] {
+            assert!(read_file_data(&at(n)).await.is_err(), "{n}");
+        }
+        std::fs::File::create(at("big.png")).unwrap().set_len(MAX_SENT_BYTES + 1).unwrap();
+        assert!(read_file_data(&at("big.png")).await.unwrap_err().to_string().contains("Up to 25 MB"));
     }
 
     /// The editor read UTF-16, a byte-order mark and Windows line ends, then wrote plain UTF-8 back over them.
