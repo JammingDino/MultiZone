@@ -9,7 +9,7 @@ import { useInFront } from "@/lib/paneChat";
 import { usePoll } from "@/lib/usePoll";
 import { flowRows, type FlowHost } from "../chatCards";
 import { Adder, Asks, FlowBar, Gone } from "./bar";
-import { LinkLayer, flowKeys, follow, nodeEl, pressPort, openAdd, spotAt, stepKeys, useOpenFocus } from "./link";
+import { LinkLayer, flowKeys, follow, keyInside, nodeEl, pressPort, openAdd, spotAt, stepKeys, useOpenFocus } from "./link";
 import { isFar } from "@/lib/gridCards";
 import { HEAD, NODE, into, landing, nameOf, needs, outOf, outY, places, portsOf, spotAfter, spotKey, spotOf, stepOf, type Port, type Step, TOKEN } from "./model";
 import { Acts, Badges, Chip, Pills, StepEditor, asking, iconOf, plain, sayStep, toneOf, useStepDid, useZoneColour } from "./parts";
@@ -191,7 +191,7 @@ export function BoardFlow({ host, board, openChat, renewed, made }: { host: Flow
   if (!t) return <FlowCtx.Provider value={F}>{!!rows && <div className="fe" data-flow={host.it.trigger}><Gone /></div>}{over && createPortal(<div className="fe fe-over"><Asks /></div>, document.body)}</FlowCtx.Provider>;
   return (
     <FlowCtx.Provider value={F}>
-      <div className="fe" data-flow={host.it.trigger} onKeyDown={(e) => { flowKeys(F, e); if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); F.board!.leave(); } }}>
+      <div className="fe" data-flow={host.it.trigger} onKeyDown={(e) => { flowKeys(F, e); if (e.key === "Escape" && !e.defaultPrevented && keyInside(e)) { e.preventDefault(); e.stopPropagation(); F.board!.leave(); } }}>
         <Canvas host={host} />
         {!!rows && <FlowBar rows={rows as 1 | 2} tidy={() => F.change((x) => ({ ...x, at: {} }))} />}
         {over && createPortal(<div className="fe fe-over"><LinkLayer /><Adder /><Asks /></div>, document.body)}
