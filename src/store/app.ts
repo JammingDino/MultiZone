@@ -1788,6 +1788,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       dropStaged((box) => over.has(box) || over.has(box.split(":")[1]));
       pruneDrafts((id) => over.has(id));
     });
+    // Nor are the side panes about it any longer: with a board in front they stood empty, without a word.
+    if (deleted.has(get().activeChatId ?? "")) set({ activeChatId: null });
     // And so does its tab, wherever it was.
     // A chat's plan tab and its saved command output too.
     get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t) ?? planOf(t) ?? keptOutputOf(t); return c !== null && !ids.has(c); }));
@@ -3330,8 +3332,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   openProjectsPanel: (projectId?: string) => set({ projectsPanelOpen: true, projectsPanelInitId: projectId ?? null }),
   closeProjectsPanel: () => set({ projectsPanelOpen: false, projectsPanelInitId: null }),
   triggerNewChat: (projectId, opts) => {
-    // A zone or a prompt is for a chat, whatever the home screen started last.
+    // A zone or a prompt is for a chat, whatever the home screen started last; and New chat never makes a board, a goal or a recording.
     if (opts?.zoneId || opts?.draft?.trim()) { set({ researchArmed: false }); setUi("home.start", "chat"); }
+    else if (["board", "goal", "meeting"].includes(getUi("home.start") as string)) setUi("home.start", "chat");
     stage("home", opts?.attachments ?? []);
     set((s) => ({
       newChatProjectId: projectId ?? null,

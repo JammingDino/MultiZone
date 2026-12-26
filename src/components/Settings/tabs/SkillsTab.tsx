@@ -13,7 +13,7 @@ import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { saveTextFile } from "@/lib/saveFile";
 import { fileSlug } from "@/lib/exportText";
-import { type SkillSeed, serializeSkill, parseSkill } from "@/lib/skillFile";
+import { type SkillSeed, serializeSkill, skillNeeds, parseSkill } from "@/lib/skillFile";
 import type { Skill, SkillPack } from "@/lib/types";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { ErrorNote } from "@/components/common/ErrorNote";
@@ -423,8 +423,9 @@ function SkillEditor({
 
   const skills = useApp((s) => s.skills);
   const make = useMaker(skill ? null : form, (f, id) => api.upsertSkill({ ...f, id }), makes, skills, onDone);
+  const needs = skillNeeds({ name, description, content });
   async function onCreate() {
-    if (!name.trim()) return;
+    if (needs) return;
     setSaving(true);
     try {
       await make();
@@ -507,9 +508,10 @@ function SkillEditor({
           </>
         ) : (
           <>
-            {saveError ? <ErrorNote error={saveError} context="Not created" className="text-2xs text-[var(--color-danger-ink)]" /> : null}
+            {saveError ? <ErrorNote error={saveError} context="Not created" className="text-2xs text-[var(--color-danger-ink)]" />
+              : needs && <span role="status" className="text-2xs text-[var(--color-text-muted)]">{needs}</span>}
             <button onClick={onCancel} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
-            <button onClick={onCreate} disabled={saving || !name.trim()} className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}>
+            <button onClick={onCreate} disabled={saving || !!needs} className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}>
               Create skill
             </button>
           </>

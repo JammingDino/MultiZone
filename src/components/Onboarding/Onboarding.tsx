@@ -81,7 +81,7 @@ export function Onboarding() {
   const [own, setOwn] = useState(!!saved && !presetForBaseUrl(saved.baseUrl));
   const [error, setError] = useState<string | null>(null);
   /** Why the last Connect didn't work, as the server or the network said it. */
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{ raw: string; noKey: boolean } | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const dragDepth = useRef(0);
 
@@ -157,7 +157,7 @@ export function Onboarding() {
           return;
         }
       } catch (e: any) {
-        setProblem(rawError(e));
+        setProblem({ raw: rawError(e), noKey: !apiKey.trim() });
         return;
       }
       setStep("model");
@@ -391,7 +391,7 @@ export function Onboarding() {
             </FieldRow>}
             {problem && (
               <div>
-                <ProblemNote raw={problem} />
+                <ProblemNote {...problem} />
                 <button type="button" onClick={() => { setProblem(null); setStep("model"); }} className="text-xs text-[var(--color-accent)] hover:underline coarse:min-h-10">
                   Go on anyway and type a model's name
                 </button>

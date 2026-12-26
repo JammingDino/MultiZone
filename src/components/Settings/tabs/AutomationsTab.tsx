@@ -286,7 +286,10 @@ export function AutomationsTab() {
           ) : (
             <>
               {(!!draft.prompt || !draft.steps?.length) && <Field label={<span className="font-medium text-[var(--color-text)]">What it should do</span>}>
-                <textarea className={AREA} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
+                {/* A new one starts with an example: picked whole on the way in, so typing takes its place. */}
+                <textarea className={AREA} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })}
+                  onFocus={(e) => { if (!draft.id && draft.prompt === kind.example) e.currentTarget.select(); }}
+                  onMouseDown={(e) => { if (!draft.id && draft.prompt === kind.example && document.activeElement !== e.currentTarget) { e.preventDefault(); e.currentTarget.focus(); } }} />
               </Field>}
               {kind.fields && <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Fields: {`${kind.fields} `}{"{{time}}"} {"{{event}}"}. The run also sees the whole event.</p>}
 

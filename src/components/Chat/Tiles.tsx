@@ -205,6 +205,7 @@ export function Tiles({ renderTab, renderBar }: {
     change((l) => revealSection(l, "study"));
   }, [studyId, narrow, change, rowRead]);
   const shown = useMemo(() => (narrow ? withoutPanels(layout) : layout), [narrow, layout]);
+  const nothing = shown.root.kind === "group" && !shown.root.tabs.length;
   const narrowRef = useRef(narrow);
   narrowRef.current = narrow;
   // The phone's drawer runs its own (WorkspacePanel).
@@ -439,11 +440,14 @@ export function Tiles({ renderTab, renderBar }: {
         }}
       >
         {kinds}
-        <Workspace.Empty>
-          <div className="flex h-full min-h-0 flex-col">{renderTab(HOME_TAB)}</div>
-        </Workspace.Empty>
+        {/* Only while nothing is open: Trellis keeps it in the page all the time, so a second home screen, hidden, read all its lists too. */}
+        {nothing && !shown.floating?.length ? (
+          <Workspace.Empty>
+            <div className="flex h-full min-h-0 flex-col">{renderTab(HOME_TAB)}</div>
+          </Workspace.Empty>
+        ) : null}
         {/* Only windows open: the new-chat screen behind them, not a blank column. */}
-        {shown.root.kind === "group" && shown.root.tabs.length === 0 && shown.floating?.length ? (
+        {nothing && shown.floating?.length ? (
           <Workspace.Backdrop>
             <div className="flex h-full min-h-0 flex-col">{renderTab(HOME_TAB)}</div>
           </Workspace.Backdrop>

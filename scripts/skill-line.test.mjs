@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { nameRank, skillLine } from "../src/lib/skillFile.ts";
+import { nameRank, skillLine, skillNeeds } from "../src/lib/skillFile.ts";
 
 test("a skill's model-facing description reads as one short line", () => {
   for (const [from, to] of [
@@ -12,6 +12,12 @@ test("a skill's model-facing description reads as one short line", () => {
     ["Version 2.0 notes", "Version 2.0 notes"],
     ["", ""],
   ]) assert.equal(skillLine(from), to);
+});
+
+test("a new skill needs a name, when to use it, and what to do", () => {
+  const s = { name: "notes", description: "Use for release notes", content: "List what changed." };
+  assert.equal(skillNeeds(s), null);
+  assert.deepEqual(["name", "description", "content"].map((k) => skillNeeds({ ...s, [k]: " " })), ["Give it a name.", "Say when an agent should use it.", "Write its instructions."]);
 });
 
 test("typing / puts the names that start with the words first", () => {

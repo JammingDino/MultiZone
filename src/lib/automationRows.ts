@@ -81,8 +81,16 @@ export const needsNewTime = (t: Pick<Trigger, "kind" | "config" | "enabled">, no
 /** The most runs an hour until the form says otherwise: a clock may tick every minute. */
 export const newMaxPerHour = (kind: string) => (kind === "schedule" ? 60 : 20);
 
-/** What the form still needs before it can be saved. */
-export const formNeeds = (d: Pick<TriggerInput, "kind" | "config" | "prompt" | "steps">): string | null =>
-  !d.prompt.trim() && !d.steps?.length ? "Say what it should do."
-    : d.kind === "schedule" && d.config.repeat === "weekly" && !d.config.weekdays?.length ? "Pick at least one day."
-    : null;
+/** What the form still needs before it can be saved: what `check_config` and `upsert` (triggers/mod.rs) turn down. */
+export const formNeeds = (d: Pick<TriggerInput, "id" | "kind" | "config" | "prompt" | "steps" | "password">): string | null => {
+  const c = d.config, empty = (k: string) => !String(c[k] ?? "").trim();
+  if (d.kind === "schedule" && c.repeat === "weekly" && !c.weekdays?.length) return "Pick at least one day.";
+  if (d.kind === "folder" && empty("path")) return "Say which folder to watch.";
+  if (d.kind === "imap" && empty("host")) return "Fill in the mail server.";
+  if (d.kind === "imap" && empty("username")) return "Fill in the email address.";
+  if (d.kind === "github" && empty("repo")) return "Fill in the repository.";
+  if (d.kind === "github" && c.event === "label" && empty("label")) return "Fill in the label.";
+  if (d.kind === "github" && c.event === "comment" && empty("word")) return "Fill in the word to look for.";
+  if ((d.kind === "imap" || d.kind === "github") && !d.id && !d.password) return d.kind === "imap" ? "Fill in the app password." : "Fill in the token.";
+  return !d.prompt.trim() && !d.steps?.length ? "Say what it should do." : null;
+};

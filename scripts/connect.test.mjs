@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { serverPrefix, toolsOn, withTools } from "../src/lib/zoneTools.ts";
+import { serverPrefix, toolsOn, withTools, zonesWith } from "../src/lib/zoneTools.ts";
 import { missingConnection, problemOf, recognise, samePlace, splitCommand, withScheme } from "../src/lib/connect.ts";
 
 const k = (t) => recognise(t);
@@ -84,6 +84,9 @@ test("a failure reads as words and a fix, never a code", () => {
   }
   assert.match(problemOf("failed to start `npx`: No such file or directory (os error 2)").fix, /Node\.js/);
   assert.match(problemOf("IMAP: a1 NO [AUTHENTICATIONFAILED] Invalid credentials").fix, /app password/);
+  assert.equal(problemOf("models endpoint 401 Unauthorized: x", true).text, "It wants a key");
+  assert.equal(problemOf("models endpoint 401 Unauthorized: x").text, "It didn't accept the key");
+  assert.equal(problemOf("connection refused", true).text, problemOf("connection refused").text);
 });
 
 test("localhost and 127.0.0.1 are one place", () => {
@@ -111,6 +114,8 @@ test("giving a server's tools to a zone adds and takes only those", () => {
   assert.equal(on, '["read","mcp__0123abcd__a","mcp__0123abcd__b"]');
   assert.equal(toolsOn(on, ids), "all");
   assert.equal(toolsOn('["mcp__0123abcd__a"]', ids), "some");
+  const zones = [{ toolsEnabled: on }, { toolsEnabled: '["mcp__ffffffff__a","plan"]' }, { toolsEnabled: "" }];
+  assert.deepEqual(zonesWith(zones, "0123abcd-1111-2222-3333-444455556666"), [zones[0]]);
   assert.equal(withTools(on, ids, false), '["read"]');
   assert.equal(withTools("not json", ids, false), "[]");
   assert.ok(ids[0].startsWith(serverPrefix("0123abcd-1111-2222-3333-444455556666")));

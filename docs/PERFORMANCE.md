@@ -38,7 +38,7 @@ Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit 
 | `GET /api/chats`, 10,000 chats, not compressed | 190-202 | 206-209 |
 | The same list as a phone gets it | 5.4 MB | **204 KB** |
 | The page's files, not compressed (a browser on this computer), first and again | 4.62 MB, 4.62 MB | 4.73 MB, **1.5 KB** |
-| App's memory, 30 to 180 s after start | 121-124 MB | 77-96 MB (but about 180 MB in the first seconds, against 121) |
+| App's memory, 30 to 180 s after start | 121-124 MB | 77-96 MB (it first took about 180 MB in the first seconds, against 121; on 27 December that went: 5 s after a start 147 MB became 96, 0.23.13 has 99) |
 | After 60 rounds of 7 pages: app, page's own memory | 105 MB, 60 MB | 105 MB, 61 MB; neither still growing |
 
 **Open and idle** (2 rounds of 30 s: home, a long chat, a Grid, Settings, hidden, a goal waiting, a helper waiting for a limit, Undo pending): 0 frames (home about 2 a second), page 0 to 1% of a core, app 0.1 to 0.9%, and 4 to 10 timers a minute, the same in both. Both versions sometimes wake about 90 times a second in any state; which state it lands in changes from run to run. Not traced. 0.23.13 has no waiting goal (its item just fails) and no Undo, so those two have nothing to compare with.
@@ -46,6 +46,31 @@ Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit 
 **Also looked at.** The new SQL (`EXPLAIN QUERY PLAN`): no new full read of messages or attachments; finding what is locked or being deleted reads `chats` once (12 ms at 10,000). Chat search for Japanese, Chinese, Thai, Arabic or emoji reads every message's text: 11 ms for 43,000 messages of 11 MB, about 170 ms at 127 MB. Its full-name-on-hover check took 0.1 ms on the long chat. Over a plain HTTP connection the new compression costs a debug build 50 ms on the 5.4 MB list; a release build compresses optimised, and this was not timed on one.
 
 **Not measured:** a release build, Windows, a real phone, an hour on a fast clock (repeated actions instead), 4K, the real window's processor use (Chromium stands in).
+
+## Idle wakes, lists read twice, memory at the start (T367, 27 December)
+
+Three things T359 had seen and not traced. Same library (10,000 chats, a board of 13 MB), debug builds, before and after in turns, 4 rounds or more; median (range).
+
+| | Before | After |
+|---|---|---|
+| Opening the page in a browser: requests, of them repeats | 60 (60-62), 28 | **37** (37-38), 5 |
+| What it reads | 10.7 MB | **5.4 MB** |
+| The app's work for it, million instructions | 7,908 (7,678-8,024) | **4,033** (3,993-4,193) |
+| The page's main thread busy | 288 ms (268-1,136) | **216 ms** (205-695) |
+| App's memory 3 s after launch, a page open | 169 MB (165-174) | **116 MB** (112-118) |
+| App's memory 5 s after launch, no browser page (0.23.13: 99, 96-102) | 147 MB (141-148) | **96 MB** (95-98) |
+
+**Lists read twice.** The page asked for its lists, then its event stream came up, which counted as coming back after a drop, and it read them all again. The computer now says with the stream's first line how long ago it last sent an event (`quietMs`). Only if that is since the page began, or an event came before the app listened, or a read failed, or the stream had dropped, or the computer is an older one, are they read again. A chat renamed at 13 moments from 0 to 600 ms after opening the page was shown each time, and one changed while the stream was away was shown when it came back. The app's own window never read twice.
+The other repeats came from a second home screen: Trellis keeps `Workspace.Empty` in the page always, hidden, and ours was a whole home screen that read and redrew with the first. It is now there only while nothing is open. This one was in the app's window too. Left: the version (asked by two notices), MCP servers and questions (small), and goals (36 KB; home and the sidebar each keep their own).
+
+**Memory at the start.** Not the page's files being compressed. `sync::kick` runs at each start **and at the end of every answer**, also on a computer that syncs with nothing, and worked out a status nobody read: which boards are too big for a phone, by reading each big one whole, several times its size. One weighing of this library's board is 430 ms of processor and 5,300 million instructions (debug build). The background sync no longer does it; the settings page still does.
+
+**90 wakes a second: macOS's web view, not ours; left as it is.** `sample` shows, in the app's process, only WebKit's `DisplayLink` thread ticking with the screen and its memory scavenger, while the page's own process sleeps the whole time. It starts when the page of a window that can't be seen (browser mode's hidden window, or one that is covered) changes something, and stops, or not, at the next change: that is why it moved from state to state and run to run. A 10-line Mac program with a bare `WKWebView` and one changed word does it too (101 wakes a second in one of 13 tries, 12 to 21 in the rest). It costs 0.4 to 0.8% of one core. Windows uses another web view, so nothing here says anything about it.
+In browser mode the hidden window still runs the whole app, about 100 MB. It can't simply go: it is what turns PDF pages into pictures for agents.
+
+**No sooner on screen.** First paint 341 ms (334-366) before, 347 (334-354) after; chats and composer in the page 294 (290-320) and 289 (283-296); 10 loads each, with other work running on the Mac.
+
+**Not measured:** Windows, a release build, the end of a real answer (it makes the same call as a start), a window in plain sight (this Mac's screen has system dialogs over it).
 
 ## Switching chats (16 December)
 

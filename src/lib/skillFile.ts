@@ -11,6 +11,10 @@ import { fold } from "./foldText.ts";
 
 export type SkillSeed = { name: string; description: string; content: string };
 
+/** What a new skill still needs: an agent picks it by its description and then reads its instructions, so without them it does nothing. */
+export const skillNeeds = (s: SkillSeed): string | null =>
+  !s.name.trim() ? "Give it a name." : !s.description.trim() ? "Say when an agent should use it." : !s.content.trim() ? "Write its instructions." : null;
+
 /** Quote a scalar so colons/newlines in a description can't break the block. */
 function yamlScalar(v: string): string {
   return JSON.stringify(v.replace(/\r?\n/g, " ").trim());

@@ -65,8 +65,16 @@ test("a clock made here may run every minute, and Save says what is missing", ()
   assert.deepEqual([newMaxPerHour("schedule"), newMaxPerHour("folder")], [60, 20]);
   const d = { kind: "schedule", config: { repeat: "weekly", weekdays: [] }, prompt: "x", steps: [] };
   assert.equal(formNeeds(d), "Pick at least one day.");
-  assert.equal(formNeeds({ ...d, prompt: " " }), "Say what it should do.");
+  assert.equal(formNeeds({ ...d, prompt: " ", config: {} }), "Say what it should do.");
   assert.equal(formNeeds({ ...d, prompt: "", steps: [{ type: "approval" }], config: { repeat: "daily" } }), null);
+  const needs = (kind, config, more) => formNeeds({ kind, config, prompt: "x", ...more });
+  assert.equal(needs("folder", { path: " " }), "Say which folder to watch.");
+  assert.equal(needs("folder", { path: "/scans" }), null);
+  const mail = { host: "imap.example.com", username: "me@example.com" };
+  assert.deepEqual([needs("imap", { host: "" }), needs("imap", { host: "h" }), needs("imap", mail)], ["Fill in the mail server.", "Fill in the email address.", "Fill in the app password."]);
+  assert.deepEqual([needs("imap", mail, { password: "p" }), needs("imap", mail, { id: "saved" })], [null, null], "a saved one keeps its password");
+  assert.deepEqual([needs("github", {}), needs("github", { repo: "o/r", event: "label" }), needs("github", { repo: "o/r", event: "comment" }), needs("github", { repo: "o/r", event: "issue" })],
+    ["Fill in the repository.", "Fill in the label.", "Fill in the word to look for.", "Fill in the token."]);
 });
 
 test("the old name schedules opens Automations", () => {
