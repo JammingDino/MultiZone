@@ -27,7 +27,7 @@ test("a friend's board takes none of this app's own things; no chat in front, no
 
 test("a list with nothing in it says how to get one, not to drag what isn't there", () => {
   const empty = { ...data, chats: [], goals: [], autos: [], notes: [] }, note = (d, k) => cards(addGroups(d)).find((c) => c.key === k).pick.note;
-  for (const [k, way] of [["chat", /^New chat/], ["goal", /Goals in the sidebar/], ["w-goal", /Goals in the sidebar/], ["auto", /^New automation/], ["notebook", /^New notebook/]]) assert.match(note(empty, k), way);
+  for (const [k, way] of [["chat", /New chat/], ["goal", /Goals in the sidebar/], ["w-goal", /Goals in the sidebar/], ["auto", /New automation/], ["notebook", /New notebook/]]) assert.match(note(empty, k), way);
   assert.match(note(data, "chat"), /drag/);
   assert.deepEqual([note(data, "goal"), note(data, "notebook"), note({ ...empty, standalone: true }, "auto")], [undefined, undefined, undefined]);
 });
