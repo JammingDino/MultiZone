@@ -124,7 +124,7 @@ export function ActivityRail({
         {/* The issue count already names the total, so a second "N steps" here
             would just repeat it. */}
         {issues === 0 && stopped > 0 && <span className="flex-shrink-0 text-xs text-[var(--color-text-muted)]">stopped</span>}
-        {issues === 0 && stopped === 0 && steps.length > 1 && (
+        {active && issues === 0 && stopped === 0 && steps.length > 1 && ( // done, the label itself counts them
           <span className="flex-shrink-0 rounded-full bg-[var(--color-panel-hover)] px-2 py-0.5 text-xs tabular-nums text-[var(--color-text-muted)]">{steps.length} steps</span>
         )}
         <span className="flex-shrink-0 text-[var(--color-text-muted)]">
