@@ -717,6 +717,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         updater_access::updater_retry_authorization,
         sync::sync_now,
         wake::wake_computer,
+        sync::sync_give_back,
         sync::sync_status,
         commands::providers::list_providers,
         commands::providers::upsert_provider,

@@ -283,7 +283,10 @@ pub async fn tell(app: &AppHandle, t: &Row, run_id: &str) {
     let Ok(run) = super::run_row(db, run_id).await else { return };
     let log: Vec<Value> = serde_json::from_str(&run.steps_log).unwrap_or_default();
     let title = format!("\"{}\" was cut off and needs you", t.name);
-    let short: String = log.iter().find(|s| s["status"] == "cut_off").and_then(|s| s["message"].as_str()).unwrap_or("").chars().take(200).collect();
+    let mut short: String = log.iter().find(|s| s["status"] == "cut_off").and_then(|s| s["message"].as_str()).unwrap_or("").chars().take(200).collect();
+    if crate::chat_lock::results::ensure_run_unlocked(db, run_id).await.is_err() {
+        short = crate::chat_lock::results::RUN_LOCKED.into();
+    }
     changed(app, json!({ "id": t.id, "runId": run_id, "approval": { "title": title, "message": short } }));
     if let Some(chat) = &run.chat_id {
         crate::phone_notify::notify(app, db, chat, crate::phone_notify::Kind::Waiting, &title, &short).await;

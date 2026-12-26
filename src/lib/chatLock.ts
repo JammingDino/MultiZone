@@ -52,6 +52,8 @@ interface ChatLocks {
   appPasswordSet: boolean;
   /** Open lock roots holding values that could not be decrypted, and how many. */
   unreadable?: Record<string, number>;
+  /** Closed lock roots that could not be encrypted yet; true when the disk is full. */
+  notEncrypted?: Record<string, boolean>;
 }
 
 export const useChatLocks = create<ChatLocks>(() => ({ unlocked: [], appPasswordSet: false }));

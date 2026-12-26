@@ -308,7 +308,7 @@ function ConflictList({ plan }: { plan: ImportPlan }) {
         )}
         {skippedMemories > 0 && (
           <div className="text-xs text-[var(--color-text-muted)]">
-            {skippedMemories} memor{skippedMemories === 1 ? "y" : "ies"} you already have
+            {skippedMemories} memor{skippedMemories === 1 ? "y" : "ies"} you already have, the same or newer
           </div>
         )}
       </div>

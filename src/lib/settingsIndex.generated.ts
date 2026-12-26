@@ -1863,11 +1863,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Sync with my computer",
-    "description": "",
+    "description": "Too big to sync, so what you change stays on:.",
     "keywords": [
       "Sync chats",
-      "Chats, tags, memories and plans copy both ways when your computer is reachable. Nothing goes through anyone else's servers. Providers and keys stay on each device.",
-      "Sync now"
+      "Chats, tags, memories and plans copy both ways when your computer is reachable. Deleting something on one deletes it on the other too. Nothing goes through anyone else's servers. Providers and keys stay on each device.",
+      "Sync now",
+      "this phone",
+      "your computer"
     ]
   },
   {
@@ -2288,7 +2290,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Include keys and tokens",
       "The file holds your keys and MCP tokens in plain text. Keep it safe.",
-      "Provider keys and MCP values are left out.",
+      "Provider keys and MCP values are left out. A MultiZone older than 0.23.8 that opens this file can write “[removed]” over a key it already has, so update that one first.",
       "Choose what to include",
       "Preferences",
       "send key, tool approval, layout and voice (not API or window settings)",
@@ -2347,7 +2349,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Import chats",
-    "description": "From ChatGPT or Claude.ai exports (the zip or conversations.json), or a Claude Code or Codex session file. Importing twice adds nothing.",
+    "description": "From ChatGPT or Claude.ai exports (the zip or conversations.json), or a Claude Code or Codex session file. A newer export adds only what is new.",
     "keywords": [
       "Zone",
       "None",

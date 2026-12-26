@@ -218,10 +218,10 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/study/questions/:id/answer", "Answer a quiz question ({chosenIndex}) and record the attempt"),
     r("POST", "/api/runs/:id/render", "Fill a run's template. Body: { \"values\"? }. 400 naming any required parameter left empty"),
     r("POST", "/api/chats", "Create a chat ({zoneId?, projectId?, title?}): it takes the project's default zone and context and the knowledge default (app_settings knowledgeDefaultEnabled, or the project's), as a chat made in the window does; without title it is \"New Chat\" until it is named. Not through app_control where the rules are looser (it asks the user less, refuses less, isn't read-only, or may use more saved secrets or write longer answers), or the token limit higher, than in the chat the agent is in"),
-    r("DELETE", "/api/chats/:id", "Delete a chat (a locked one needs {password} in the body). Its compete candidates and compete reviewer go with it; its other sub-agents stay. Not through app_control while those share a lower token limit of this chat's own"),
+    r("DELETE", "/api/chats/:id", "Delete a chat (a locked one needs {password} in the body, and studySets: \"delete\" or \"keep\" when study sets came from it: kept ones are no longer locked; 400 while it leads a goal: delete that first). Its compete candidates and compete reviewer go with it; its other sub-agents stay. Not through app_control while those share a lower token limit of this chat's own"),
     r("POST", "/api/chats/:id/lock", "Lock a chat behind the app password, or re-lock it now if already locked (no body). Closes it everywhere it is open. Removing a lock and setting passwords are the user's, in the window. Every other /api/chats/:id/… route answers 423 for a locked chat, except to the paired device or browser tab that unlocked it"),
     r("POST", "/api/chats/:id/unlock", "Unlock a locked chat (or the lock covering a sub-chat) for this paired device or browser tab only: {\"password\"} → true, or false for a wrong one. Never the window's or anyone else's unlock, and not for the API token or app_control, which are refused. It closes again after the idle time (app setting chatLockIdleMinutes), with POST /api/chat-locks/activity {\"idle\":true}, on Lock now from anywhere, when the app restarts, and, for a browser tab on this machine, when the OS screen locks (macOS, Windows; not with chatLockIdleMinutes 0). Wrong passwords back off: 5 tries per device, then waits from 30 s doubling to 16 min"),
-    r("GET", "/api/chat-locks", "Chat locks as the caller sees them: {appPasswordSet, unlocked: the lock roots this caller has open — always [] for the API token, unreadable: how many parts of a chat its key did not open, by lock root}"),
+    r("GET", "/api/chat-locks", "Chat locks as the caller sees them: {appPasswordSet, unlocked: the lock roots this caller has open — always [] for the API token, unreadable: how many parts of a chat its key did not open, by lock root, notEncrypted: closed lock roots that could not be encrypted yet, true when the disk is full (tried again every minute; always {} for the API token)}"),
     r("POST", "/api/chat-locks/activity", "Report the person's activity on this device ({} keeps its unlocks open; the phone sends it at most every 30 s while one is open), or {\"idle\":true} to close them all now. Only ever the caller's own unlocks"),
     r("GET", "/api/chats/:id/messages", "Every message in a chat, oldest first; ?last=N gives only the newest N. An answer that had memories recalled for it has `recalledMemories`, a JSON list of their ids (pinned ones are not counted; GET /api/memories has their text)"),
     r("POST", "/api/chats/:id/messages", "Send a message ({text|parts}, optional overrideZoneId/overrideModel for this turn only; optional clientId: a repeat of an id whose message that chat took in the last 40 days is not run again, and one still being taken in answers 409: ask again; optional replaces: a message id, for an edit sent again: that message and all after it are deleted as this one is saved, and kept if this one is refused; 409 while the chat is answering); streams SSE unless ?wait=true. The answer comes once the message is saved or queued: one that is refused answers an error status with {error}, not 200 with an error event, and stores nothing. `/agents` in the text (taken out before saving) lets a zone set to use sub-agents only when asked use them for this turn. With ?wait=true the answer has `largeParts` [{index, chars, estTokens}] for any text part over ~100k tokens (chars/4, the estimate the window's chip warns at); nothing is refused. A turn that fails answers 502 (the provider failed) or 500 with {error, messages}. {board: {id, page?, items?}} attaches a drawing board: the chat shows a board card (title, page) and the model gets a hidden note, pointing at board_read when the chat's zone has the boards tools, else carrying the board's text (page is 1-based; items are item ids you point at; the picture itself is sent by the window only, so over the API the model reads the board as text). Alone it is a whole message; an unknown board is 404, a page off the board 400. Optional `sandbox`: true or false runs this turn's bash and execute_code in the shell sandbox or not, beating the zone's `shell_sandbox` and app_settings `shellSandbox` (macOS only; elsewhere a tool result says \"sandbox\": \"unavailable\")"),
@@ -423,7 +423,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/sync/apply", "Phone sync: write {origin, changes} as they are (upsert by id, deletes as tombstones), logged as made by origin so they are not sent back to it"),
     r("POST", "/api/wake", "Send a Wake-on-LAN magic packet (UDP broadcast, port 9) from this device ({mac: \"aa:bb:cc:dd:ee:ff\"}). Same network only, and the target needs Wake-on-LAN enabled. A phone stores the computer's MAC from GET /api/health (`mac`, with a valid token) and POST /api/pair (`mac`)"),
     r("POST", "/api/sync/now", "On a phone on its own with a paired computer: sync chats with it now and return the status (as GET /api/sync/status). Turn sync off with PATCH /api/settings/app_settings {\"phoneSync\": false}; the computer comes from the setting sync_peer ({baseUrl, token, id}), which the phone's window writes from its saved connection (an agent can't)"),
-    r("GET", "/api/sync/status", "Phone sync status: {lastOk, lastAttempt, lastError, pulled, pushed, branched, running, blocked} — blocked says why this device does not sync (off, connected to the computer, no paired computer)"),
+    r("GET", "/api/sync/status", "Phone sync status: {lastOk, lastAttempt, lastError, pulled, pushed, branched, running, blocked} — blocked says why this device does not sync (off, connected to the computer, no paired computer). tooBig: {here, there}: the titles of the boards on this phone and on the computer that are too big to sync. held: {chats, boards, other, names}: what only this phone still has after the computer went back to an earlier copy of its data; it stays out of the sync, and ask is true until the user answers with POST /api/sync/give-back"),
+    r("POST", "/api/sync/give-back", "On a phone, only by the user (an agent is refused): {give: true} gives the computer back what it lost when its data went back to an earlier copy, keeping both sides where both wrote; {give: false} keeps it only on the phone. The status, as GET /api/sync/status"),
     r("GET", "/api/quick", "The quick assistant: {enabled, shortcut, registered, error, visible} — registered is false when another app owns the shortcut. Turn it on/off and change the shortcut with PATCH /api/settings/app_settings {\"quickAssistant\": bool, \"quickShortcut\": \"CmdOrCtrl+Shift+Space\"}"),
     r("POST", "/api/quick/window", "Show, hide or toggle the quick assistant window ({action: show|hide|toggle})"),
     r("POST", "/api/quick/chat", "The chat the quick window types into: the newest empty Quick-tagged chat, or a new zone-less one (runs on the base zone) tagged Quick. Through app_control only where its token limit is no higher than in the chat the agent is in"),
@@ -559,7 +560,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/theme", "The appearance settings in force, with every field's type, range, default and meaning — and the CSS variables custom CSS should target"),
     r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, the gap between panes and their corner radius (paneGap 0–24, paneRadius 0–20, px), the start-up animation (startupAnimation), and custom CSS (app_control saves a sheet switched off; the user switches it on, in Settings → Appearance, under Advanced). Validated, and says what is wrong with a patch it rejects. On macOS with windowBlur none, windowOpacity is raised to at least 0.72 (here and in the slider), so muted text stays at 4.5:1 over any desktop"),
     r("POST", "/api/mirror", "Re-write every chat to the markdown mirror folder. Switching the mirror on (markdownMirrorEnabled) and choosing its folder (markdownMirrorDir) are the user's, in Settings → Data; app_control may switch it off"),
-    r("POST", "/api/import/chats", "Import conversations from another app as chats: {path (a ChatGPT or Claude.ai export .zip or its conversations.json, or a Claude Code / Codex session .jsonl on this machine), zoneId?, projectId?, dryRun?}. Pictures in the export come along; a conversation already imported is skipped, so the same file twice adds nothing. → {found, imported, skipped, source, chatIds}. Not through app_control into a project (or outside one) where the rules are looser, or the token limit higher, than in the chat the agent is in"),
+    r("POST", "/api/import/chats", "Import conversations from another app as chats: {path (a ChatGPT or Claude.ai export .zip or its conversations.json, or a Claude Code / Codex session .jsonl on this machine), zoneId?, projectId?, dryRun?}. Pictures in the export come along; a conversation already imported gets only its new messages, after what is in the chat (an agent adds none), so the same file twice adds nothing. → {found, imported, updated (chats that got new messages), added (how many), skipped, locked (of the skipped: chats that are locked, so nothing was added), source, chatIds}. Not through app_control into a project (or outside one) where the rules are looser, or the token limit higher, than in the chat the agent is in"),
     r("POST", "/api/import/chats/upload", "The same, for a file you hold rather than one on this machine: {name (the file name, so .zip/.json/.jsonl is known), data (its bytes, base64), zoneId?, projectId?, dryRun?}. Up to 256 MB. Not through app_control where POST /api/import/chats is not"),
     r("POST", "/api/mirror/import", "Import a markdown chat file on this machine as a new chat ({path}), in the project the file names. Not through app_control where POST /api/import/chats is not"),
     r("GET", "/api/chats/:id/kept-edits", "Count your own versions of the chat's file kept in the mirror folder ({count}): locking or deleting the chat removes them (?branches=true counts its branches' too, as a lock does)"),
@@ -822,6 +823,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("layout::show_tab", Route("POST /api/layout/show")),
     ("sync::sync_now", Route("POST /api/sync/now")),
     ("wake::wake_computer", Route("POST /api/wake -> sent")),
+    ("sync::sync_give_back", Route("POST /api/sync/give-back")),
     ("sync::sync_status", Route("GET /api/sync/status")),
     ("layout::open_window", Route("POST /api/layout/windows -> window")),
     ("layout::move_tab", Route("POST /api/layout/move -> window")),
@@ -1660,9 +1662,10 @@ pub async fn delete_chat(
     if agent.is_some() {
         crate::api::credentials::chat_deleted(&st.db, &id).await?;
     }
-    // A locked chat needs its password: `{"password": "…"}` in the body.
-    let password = body.as_ref().and_then(|b| b.get("password")).and_then(Value::as_str).map(String::from);
-    commands::chats::delete_chat(st.app.clone(), app_state(&st), id, password).await?;
+    // A locked chat needs its password: `{"password": "…"}` in the body, and what becomes of its study sets.
+    let said = |k: &str| body.as_ref().and_then(|b| b.get(k)).and_then(Value::as_str).map(String::from);
+    let (password, study_sets) = (said("password"), said("studySets"));
+    commands::chats::delete_chat(st.app.clone(), app_state(&st), id, password, study_sets).await?;
     Ok(NO_CONTENT)
 }
 
@@ -1748,16 +1751,20 @@ pub async fn unlock_chat(
 ) -> ApiResult<Response> {
     let password = required(&body, "password")?;
     let holder = crate::chat_lock::current_holder();
-    Ok(Json(crate::chat_lock::unlock_as(&st.db, &holder, &id, &password).await?).into_response())
+    let open = crate::chat_lock::unlock_as(&st.db, &holder, &id, &password).await?;
+    if open {
+        crate::chat_lock::notify(&st.app);
+    }
+    Ok(Json(open).into_response())
 }
 
 pub async fn chat_lock_status(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(crate::chat_lock::chat_lock_status(app_state(&st)).await?).into_response())
 }
 
-pub async fn chat_lock_activity(body: Option<Json<Value>>) -> ApiResult<StatusCode> {
+pub async fn chat_lock_activity(State(st): State<ApiState>, body: Option<Json<Value>>) -> ApiResult<StatusCode> {
     let idle = body.as_ref().and_then(|b| b.get("idle")).and_then(Value::as_bool);
-    crate::chat_lock::chat_lock_activity(idle).await?;
+    crate::chat_lock::chat_lock_activity(st.app.clone(), idle).await?;
     Ok(NO_CONTENT)
 }
 
@@ -5208,7 +5215,7 @@ pub async fn import_chats(State(st): State<ApiState>, agent: Option<axum::Extens
         agent_brings_chats(&st, &agent, s(&body, "projectId").as_deref(), s(&body, "zoneId").as_deref()).await?;
     }
     let rep = commands::chat_import::import_file(&st.db, &required(&body, "path")?, s(&body, "zoneId"), s(&body, "projectId"), dry).await?;
-    if rep.imported > 0 && !dry {
+    if rep.imported + rep.updated > 0 && !dry {
         use tauri::Emitter;
         let _ = st.app.emit("chats-changed", json!({}));
     }
@@ -5227,7 +5234,7 @@ pub async fn import_chats_upload(State(st): State<ApiState>, agent: Option<axum:
         agent_brings_chats(&st, &agent, s(&body, "projectId").as_deref(), s(&body, "zoneId").as_deref()).await?;
     }
     let rep = commands::chat_import::import_upload(&st.db, &name, data, s(&body, "zoneId"), s(&body, "projectId"), dry).await?;
-    if rep.imported > 0 && !dry {
+    if rep.imported + rep.updated > 0 && !dry {
         use tauri::Emitter;
         let _ = st.app.emit("chats-changed", json!({}));
     }
@@ -6403,13 +6410,13 @@ pub async fn sync_changes(
 ) -> ApiResult<Response> {
     if let Some(chat) = q.get("chat") {
         let changes = crate::sync::chat_rows(&st.db, chat).await?;
-        return Ok(Json(crate::sync::Page { changes, next: 0, more: false, now: commands::now_ts(), schema: 0 }).into_response());
+        return Ok(Json(crate::sync::Page { changes, next: 0, more: false, now: commands::now_ts(), schema: 0, mark: None, too_big: vec![] }).into_response());
     }
     if q.contains_key("marks") {
         return Ok(Json(crate::sync::marks(&st.db).await?).into_response());
     }
     let num = |k: &str, d: i64| q.get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
-    let page = crate::sync::changes(&st.db, num("since", 0), q.get("exclude").map(String::as_str), num("limit", 500).clamp(1, 5000)).await?;
+    let page = crate::sync::page_for(&st.db, num("since", 0), q.get("exclude").map(String::as_str), num("limit", 500).clamp(1, 5000), q.get("phone").map(String::as_str)).await?;
     Ok(Json(page).into_response())
 }
 
@@ -6422,6 +6429,9 @@ pub struct SyncApply {
     since: Option<i64>,
     #[serde(default, rename = "skewMs")]
     skew_ms: i64,
+    /// With the last push of a sync: what the phone leaves here to know this data by.
+    #[serde(default)]
+    mark: Option<String>,
 }
 
 pub async fn sync_apply(State(st): State<ApiState>, Json(body): Json<SyncApply>) -> ApiResult<Response> {
@@ -6431,6 +6441,9 @@ pub async fn sync_apply(State(st): State<ApiState>, Json(body): Json<SyncApply>)
     let goals: std::collections::HashSet<String> = body.changes.iter().filter(|c| c.tbl == "goal_cards").filter_map(crate::sync::goal_of).collect();
     let boards: Vec<(String, bool)> = body.changes.iter().filter(|c| c.tbl == "boards").map(|c| (c.id.clone(), c.deleted)).collect();
     let n = crate::sync::apply_push(&st.db, body.changes, &body.origin, body.since, body.skew_ms).await?;
+    if let Some(mark) = &body.mark {
+        crate::sync::set_mark(&st.db, &body.origin, mark).await?;
+    }
     // Open boards read them again; this also brings a copy kept beside one into the list.
     for (id, deleted) in boards {
         let _ = st.app.emit("boards-changed", json!({ "id": id, "deleted": deleted }));
@@ -6452,6 +6465,11 @@ pub async fn wake(Json(body): Json<Value>) -> ApiResult<Response> {
 
 pub async fn sync_now(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(crate::sync::run_now(&st.app).await).into_response())
+}
+
+pub async fn sync_give_back(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let give = body.get("give").and_then(Value::as_bool).ok_or_else(|| invalid("'give' is true (give it back) or false (keep it only on the phone)".into()))?;
+    Ok(Json(crate::sync::sync_give_back(st.app.clone(), app_state(&st), give).await?).into_response())
 }
 
 pub async fn sync_status(State(st): State<ApiState>) -> ApiResult<Response> {

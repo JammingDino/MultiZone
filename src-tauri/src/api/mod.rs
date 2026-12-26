@@ -862,6 +862,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/sync/apply", post(h::sync_apply).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
         .route("/api/sync/now", post(h::sync_now))
         .route("/api/wake", post(h::wake))
+        .route("/api/sync/give-back", post(h::sync_give_back))
         .route("/api/sync/status", get(h::sync_status))
         .route("/api/layout/windows", post(h::open_window))
         .route("/api/layout/windows/:window", axum::routing::delete(h::close_window))

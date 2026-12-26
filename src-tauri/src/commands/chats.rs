@@ -1126,12 +1126,16 @@ pub async fn remove_answer(db: &sqlx::SqlitePool, chat_id: &str, zone_id: Option
 }
 
 #[tauri::command(root = "crate")]
-pub async fn delete_chat(app: AppHandle, state: State<'_, AppState>, id: String, password: Option<String>) -> AppResult<()> {
+pub async fn delete_chat(app: AppHandle, state: State<'_, AppState>, id: String, password: Option<String>, study_sets: Option<String>) -> AppResult<()> {
     crate::chat_lock::ensure_may_delete(&state.db, &id, password.as_deref()).await?;
+    let sets = crate::study::sets_to_delete(&state.db, &id, study_sets.as_deref(), None).await?;
     crate::chat_lock::hand_down(&state.db, &id).await?;
     crate::archive::hand_down(&state.db, &id).await?;
     // A running turn would otherwise keep waiting on an approval no window can show any more.
     stop_before_delete(&app, &state, &id).await;
+    for set in sets {
+        crate::study::delete_set(&state.db, &set).await?; // first: they would show without the chat
+    }
     let gone = delete_row(&state.db, &id).await?;
     after_delete(&state.db, &id).await;
     crate::db::empty_log(&state.db).await;
@@ -1148,36 +1152,18 @@ pub(crate) async fn delete_row(db: &sqlx::SqlitePool, id: &str) -> AppResult<boo
 
 /// [`delete_row`] for every chat whose `column` (`id` or `project_id`) is `value`; the ids of those deleted.
 pub(crate) async fn delete_rows(db: &sqlx::SqlitePool, column: &str, value: &str) -> AppResult<Vec<String>> {
-    // A locked chat's files go with it: they are in the clear if it is open now. One another chat still uses stays.
-    let locked: Vec<String> = crate::chat_lock::locked_chats(db).await?.into_keys().collect();
-    let files: Vec<String> = sqlx::query_scalar(&format!(
-        "SELECT DISTINCT a.storage_path FROM attachments a JOIN chats c ON c.id = COALESCE(a.chat_id, (SELECT chat_id FROM messages WHERE id = a.message_id))
-          WHERE c.{column} = ?1 AND c.id IN (SELECT value FROM json_each(?2))"
-    ))
-    .bind(value)
-    .bind(serde_json::to_string(&locked)?)
-    .fetch_all(db)
-    .await?;
     let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let files = crate::commands::attachments::files_of(&mut tx, column, value).await?;
     crate::db::wipe_search_words(&mut tx, true).await?;
     sqlx::query(&format!("DELETE FROM kb_documents WHERE project_id = ?1 AND kind = 'chat' AND source_id IN (SELECT id FROM chats WHERE {column} = ?2)"))
         .bind(crate::brain::BRAIN_ID)
         .bind(value)
         .execute(&mut *tx)
         .await?;
-    let gone = sqlx::query_scalar(&format!("DELETE FROM chats WHERE {column} = ?1 RETURNING id")).bind(value).fetch_all(&mut *tx).await?;
+    let gone: Vec<String> = sqlx::query_scalar(&format!("DELETE FROM chats WHERE {column} = ?1 RETURNING id")).bind(value).fetch_all(&mut *tx).await?;
     crate::db::wipe_search_words(&mut tx, false).await?;
     tx.commit().await?;
-    for path in files {
-        let p = std::path::Path::new(&path);
-        if !matches!(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM attachments WHERE storage_path = ?1)").bind(&path).fetch_one(db).await, Ok(false)) {
-            continue;
-        }
-        let done = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
-        if let Err(e) = done.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
-            tracing::warn!("could not remove a deleted chat's file {path}: {e}");
-        }
-    }
+    crate::commands::attachments::remove_unused(db, files, &gone).await;
     Ok(gone)
 }
 

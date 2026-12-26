@@ -40,13 +40,18 @@ export function ImportChatsSection() {
       const opts = { zoneId: zoneId || null, projectId: projectId || null };
       const peek = await api.importChatsUpload(f.name, data, { ...opts, dryRun: true });
       if (peek.found === 0) return setMsg("No conversations found in that file.");
-      if (peek.imported === 0) return setMsg(peek.found === 1 ? "That conversation was already imported." : `All ${peek.found} conversations were already imported.`);
+      const shut = (n: number) => (n === 0 ? "" : ` ${n === 1 ? "One is locked: unlock it" : `${n} are locked: unlock them`} and import again to add what is new.`);
+      if (peek.locked === peek.found) return setMsg(shut(peek.locked).trim());
+      if (peek.imported + peek.updated === 0) return setMsg((peek.found === 1 ? "That conversation was already imported, and has nothing new." : `All ${peek.found} conversations were already imported, and have nothing new.`) + shut(peek.locked));
       const done = await api.importChatsUpload(f.name, data, opts);
       await refreshChats();
-      setMsg(
-        `Imported ${done.imported} ${SOURCES[done.source ?? ""] ?? ""} chat${done.imported === 1 ? "" : "s"}` +
-          (done.skipped ? `, skipped ${done.skipped} already here.` : "."),
-      );
+      const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+      const did = [
+        done.imported > 0 && `imported ${count(done.imported, `${SOURCES[done.source ?? ""] ?? ""} chat`.trim())}`,
+        done.updated > 0 && `added ${count(done.added, "new message")} to ${count(done.updated, "chat")}`,
+        done.skipped > 0 && `skipped ${done.skipped} with nothing new`,
+      ].filter(Boolean).join(", ");
+      setMsg(did[0].toUpperCase() + did.slice(1) + "." + shut(done.locked));
     } catch (e) {
       console.error(e);
       setMsg(errorText(e));
@@ -59,7 +64,7 @@ export function ImportChatsSection() {
     <section id="import-chats">
       <h3 className="mb-1 text-sm font-medium">Import chats</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-        From ChatGPT or Claude.ai exports (the zip or conversations.json), or a Claude Code or Codex session file. Importing twice adds nothing.
+        From ChatGPT or Claude.ai exports (the zip or conversations.json), or a Claude Code or Codex session file. A newer export adds only what is new.
       </p>
       <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
         <label className="flex items-center gap-2">

@@ -89,6 +89,8 @@ export type Goal = {
   lastCheckinAt: number | null; createdAt: number; updatedAt: number; spentUsd: number;
   /** `code` (a git folder) or `general` (research, writing, planning: results on `boardId`). */
   kind: GoalKind; finishLine: string | null; boardId: string | null; finishChecks: number;
+  /** Its lead's chat is locked and not open here: how it stands, without its words, plan or cards. */
+  locked?: boolean;
 };
 
 /** What a folder-copy goal's workers changed in the copy, against the folder as it was copied. */
@@ -162,8 +164,10 @@ export const STATUS_LABEL: Record<GoalStatus, string> = {
 export const finishedItems = (g: { itemsMerged?: number; items?: { status: string }[] }) => g.itemsMerged ?? g.items?.filter((i) => i.status === "merged" || i.status === "done").length ?? 0;
 /** Over, with nothing merged or done. The stored status stays "done". */
 export const nothingDone = (g: { status: string; itemsMerged?: number; items?: { status: string }[] }) => g.status === "done" && !finishedItems(g);
+/** What stands where the plan would, when there is none to show. */
+export const noPlan = (g: { locked?: boolean }) => (g.locked ? "Unlock its chat to see it" : "No steps planned yet");
 /** A goal's status as the app says it. */
-export const goalStatus = (g: { status: string; itemsMerged?: number; items?: { status: string }[] }): string => (nothingDone(g) ? "Nothing finished" : STATUS_LABEL[g.status as GoalStatus] ?? g.status);
+export const goalStatus = (g: { status: string; locked?: boolean; itemsMerged?: number; items?: { status: string }[] }): string => (g.locked ? "Locked" : nothingDone(g) ? "Nothing finished" : STATUS_LABEL[g.status as GoalStatus] ?? g.status);
 
 /** `GET /api/goals/summary`: one week (Monday to Sunday, local time) of finished work, numbers only. */
 export type WeekSummary = {

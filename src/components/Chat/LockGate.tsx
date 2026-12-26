@@ -5,6 +5,8 @@ import { useApp } from "@/store/app";
 import { useTts } from "@/store/tts";
 import { REREAD_ON_OPEN, pruneChatMaps } from "@/lib/chatMaps";
 import { byId } from "@/lib/byId";
+import { reportError } from "@/lib/reportError";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { idleExpired, idleMinutes, lockRoot, setUnlocked, useChatLocks } from "@/lib/chatLock";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { Modal, ModalTitle } from "@/components/common/Modal";
@@ -26,6 +28,10 @@ const INPUT =
 const SECONDARY =
   "rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
 
+const notEncryptedText = (full: boolean) => full
+  ? "There is no room left on this computer's disk, so what's in it can still be read there. Free up some space; MultiZone then encrypts it by itself."
+  : "What's in it can still be read on this computer's disk. MultiZone tries again every minute.";
+
 /**
  * Sync with Rust's session state — on start, after a reload, and whenever
  * chats change (a lock closed elsewhere: "Lock now" on another device, the
@@ -35,8 +41,11 @@ export function refreshLockStatus() {
   api
     .chatLockStatus()
     .then((s) => {
-      const gone = useChatLocks.getState().unlocked.filter((r) => !s.unlocked.includes(r));
+      const { unlocked, notEncrypted } = useChatLocks.getState();
+      const gone = unlocked.filter((r) => !s.unlocked.includes(r));
+      const stuck = Object.keys(s.notEncrypted ?? {}).find((r) => !(r in (notEncrypted ?? {})));
       useChatLocks.setState(s);
+      if (stuck) reportError("A locked chat isn't encrypted yet")(notEncryptedText(!!s.notEncrypted?.[stuck]));
       for (const root of gone) dropTranscripts(root);
     })
     .catch(console.error);
@@ -130,6 +139,7 @@ function UnlockScreen({ root, chatId }: { root: string; chatId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const perChat = rootChat?.lockKind === "chat";
+  const full = useChatLocks((s) => s.notEncrypted?.[root]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -179,6 +189,7 @@ function UnlockScreen({ root, chatId }: { root: string; chatId: string }) {
             : "A forgotten password can't be recovered; the chat can still be deleted."}
           {" "}It locks again when you lock it, after idling, or on restart.
         </p>
+        {full !== undefined && <p role="status" className="text-xs text-[var(--color-danger-ink)]">Not encrypted yet. {notEncryptedText(full)}</p>}
       </form>
     </div>
   );
@@ -260,6 +271,7 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
           )}
           <p className="text-xs text-[var(--color-text-muted)]">
             {ENCRYPTION}
+            {phoneStandalone() ? " If your computer has a copy of this chat, it stays readable there." : " If your phone has a copy of this chat, it stays readable there."}
             {mode === "chat"
               ? " Forget it and only the app password (if set before locking) can open this."
               : " Forget the app password and the chat is lost: nobody can decrypt it."}
@@ -325,24 +337,34 @@ export function RemoveLockDialog({ chatId, onClose }: { chatId: string; onClose:
   );
 }
 
-/** Deleting a chat under a closed lock asks for its password first (decided 30 Nov). */
-export function DeleteLockedDialog({ chatId, onClose }: { chatId: string; onClose: () => void }) {
+/** How many study sets deleting a locked chat asks about, from the refusal that asks. */
+export const setsAsked = (err: unknown) => Number(errorText(err).match(/(\d+) study sets? came from this locked chat/)?.[1] ?? 0);
+
+/** Deleting a chat under a closed lock asks for its password first (decided 30 Nov), and what becomes of its study sets.
+ *  `sets`: it is open, and only that is left to ask. */
+export function DeleteLockedDialog({ chatId, sets: known = 0, onClose }: { chatId: string; sets?: number; onClose: () => void }) {
+  const [sets, setSets] = useState(known);
+  const [fate, setFate] = useState<"delete" | "keep">();
   const refreshChats = useApp((s) => s.refreshChats);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const ready = (!!password || known > 0) && (!sets || !!fate);
+
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!password || busy) return;
+    if (!ready || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await api.deleteChat(chatId, password);
+      await api.deleteChat(chatId, password || undefined, fate);
       await refreshChats();
       onClose();
     } catch (err) {
-      setError(errorText(err));
+      const asked = setsAsked(err);
+      if (asked) setSets(asked);
+      else setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -353,15 +375,26 @@ export function DeleteLockedDialog({ chatId, onClose }: { chatId: string; onClos
       <form onSubmit={submit}>
         <div className="flex flex-col gap-3 px-5 py-4">
           <p className="text-xs text-[var(--color-text-muted)]">
-            Locked. Enter its password or the app password to delete it and its branches. What it saved to memory goes too. This can't be undone.
+            {known ? "What this locked chat saved to memory goes too." : "Locked. Enter its password or the app password to delete it and its branches. What it saved to memory goes too."} This can't be undone.
           </p>
-          <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
-            placeholder="Its password, or the app password" aria-label="Password" className={INPUT} />
+          {!known && <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
+            placeholder="Its password, or the app password" aria-label="Password" className={INPUT} />}
+          {sets > 0 && (
+            <fieldset className="flex flex-col gap-2 text-sm" data-testid="locked-study-sets">
+              <legend className="mb-2">{sets === 1 ? "A study set came from this chat." : `${sets} study sets came from this chat.`}</legend>
+              {([["delete", sets === 1 ? "Delete it too" : "Delete them too"], ["keep", sets === 1 ? "Keep it. Anyone who opens the app can see it" : "Keep them. Anyone who opens the app can see them"]] as const).map(([v, label]) => (
+                <label key={v} className="flex cursor-pointer items-center gap-2">
+                  <input type="radio" name="study-sets" checked={fate === v} onChange={() => setFate(v)} />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+          )}
           {error && <div className="text-xs text-[var(--color-danger-ink)]">{error}</div>}
         </div>
         <div className="flex justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
           <button type="button" onClick={onClose} className={SECONDARY}>Cancel</button>
-          <button type="submit" disabled={!password || busy}
+          <button type="submit" disabled={!ready || busy}
             className="rounded bg-[var(--color-danger)] px-3 py-1.5 text-xs text-white disabled:opacity-50">
             Delete
           </button>

@@ -408,6 +408,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   study_overview: { method: "GET", path: "/api/projects/:id/study" },
   study_probe: { method: "GET", path: "/api/study/sets/:id/probe" },
   summarize_for_speech: { method: "POST", path: "/api/voice/speech/summary", unwrap: "text" },
+  sync_give_back: { method: "POST", path: "/api/sync/give-back" },
   sync_now: { method: "POST", path: "/api/sync/now" },
   sync_status: { method: "GET", path: "/api/sync/status" },
   synthesize_speech: { method: "POST", path: "/api/voice/speech" },

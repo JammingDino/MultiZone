@@ -229,6 +229,7 @@ pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Option<ScheduledRun>> {
     let mut run: Option<ScheduledRun> = sqlx::query_as(&format!("SELECT {COLS} FROM scheduled_runs WHERE id = ?1")).bind(id).fetch_optional(db).await?;
     if let Some(r) = &mut run {
         r.counts_towards = crate::triggers::counts_towards(db, id).await;
+        r.last_error = crate::chat_lock::results::shown(db, r.last_chat_id.as_deref(), r.last_error.take()).await;
     }
     Ok(run)
 }
@@ -241,6 +242,7 @@ pub async fn list(db: &SqlitePool) -> AppResult<Vec<ScheduledRun>> {
     .await?;
     for r in &mut runs {
         r.counts_towards = crate::triggers::counts_towards(db, &r.id).await;
+        r.last_error = crate::chat_lock::results::shown(db, r.last_chat_id.as_deref(), r.last_error.take()).await;
     }
     Ok(runs)
 }

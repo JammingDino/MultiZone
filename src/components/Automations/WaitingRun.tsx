@@ -18,7 +18,8 @@ export function RunAsks({ run: r, chatId, openChat }: { run: TriggerRun; chatId?
       <div key={w.step} data-waiting-step={w.step}>
         <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs">{w.message}</div>
         <div className="mt-2 flex flex-wrap gap-2">
-          {w.cutOff ? (
+          {/* locked: opened first, then answered */}
+          {r.locked ? null : w.cutOff ? (
             <>
               <button className={YES} onClick={answer(true, false, "Couldn't carry on")}><Play size={14} /> {w.canRepeat ? "Carry on without repeating it" : "Carry on"}</button>
               {w.canRepeat && <button className={BTN} onClick={answer(true, true, "Couldn't run it again")}><RotateCcw size={14} /> Run it again</button>}
@@ -26,7 +27,7 @@ export function RunAsks({ run: r, chatId, openChat }: { run: TriggerRun; chatId?
           ) : (
             <button className={YES} onClick={answer(true, false, "Couldn't approve")}><Check size={14} /> Approve</button>
           )}
-          <button className={BTN} onClick={answer(false, false, "Couldn't stop the run")}><X size={14} /> Stop here</button>
+          {!r.locked && <button className={BTN} onClick={answer(false, false, "Couldn't stop the run")}><X size={14} /> Stop here</button>}
           {openChat && waitingChat(r, w.step) && <button className={BTN} onClick={() => openChat(waitingChat(r, w.step))}><ExternalLink size={14} /> Open the chat</button>}
         </div>
       </div>

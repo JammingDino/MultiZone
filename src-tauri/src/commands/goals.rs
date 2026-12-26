@@ -4,7 +4,12 @@ use crate::error::AppResult;
 use crate::goals::{self, GoalCard, GoalInput, GoalItem};
 use crate::state::AppState;
 use serde_json::Value;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
+
+/// What shows a goal's work or goes on with it needs the chat it leads open, as that chat does. Pausing it doesn't.
+async fn ensure_open(app: &AppHandle, goal: &str) -> AppResult<()> {
+    crate::chat_lock::results::ensure_goal_open(&app.state::<AppState>().db, goal).await
+}
 
 /// Every goal, newest first, with item and open-card counts and the spend.
 #[tauri::command(root = "crate")]
@@ -87,22 +92,26 @@ pub async fn pause_goal(app: AppHandle, id: String) -> AppResult<goals::Goal> {
 
 #[tauri::command(root = "crate")]
 pub async fn resume_goal(app: AppHandle, id: String, cap_usd: Option<f64>) -> AppResult<goals::Goal> {
+    ensure_open(&app, &id).await?;
     goals::resume(&app, &id, cap_usd).await
 }
 
 #[tauri::command(root = "crate")]
 pub async fn cancel_goal(app: AppHandle, id: String) -> AppResult<goals::Goal> {
+    ensure_open(&app, &id).await?;
     goals::cancel(&app, &id).await
 }
 
 #[tauri::command(root = "crate")]
 pub async fn delete_goal(app: AppHandle, id: String, delete_board: Option<bool>) -> AppResult<()> {
+    ensure_open(&app, &id).await?;
     goals::delete(&app, &id, delete_board.unwrap_or(false)).await
 }
 
 /// Check in now, outside the clock. Returns once it has started.
 #[tauri::command(root = "crate")]
 pub async fn check_in_goal(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
+    ensure_open(&app, &id).await?;
     goals::get(&state.db, &id).await?;
     tauri::async_runtime::spawn(async move {
         if let Err(e) = goals::check_in(&app, &id).await {
@@ -115,41 +124,50 @@ pub async fn check_in_goal(app: AppHandle, state: State<'_, AppState>, id: Strin
 /// Replace the items not yet started (the user's edit of the plan).
 #[tauri::command(root = "crate")]
 pub async fn set_goal_items(app: AppHandle, id: String, items: Vec<Value>) -> AppResult<Vec<GoalItem>> {
+    ensure_open(&app, &id).await?;
     goals::set_items(&app, &id, &items).await
 }
 
 /// Rate (1-10), tick or comment on a card; it reaches the lead at the next check-in.
 #[tauri::command(root = "crate")]
 pub async fn answer_goal_card(app: AppHandle, id: String, rating: Option<i64>, ticked: Option<bool>, comment: Option<String>, waiting: Option<bool>) -> AppResult<GoalCard> {
+    if let Some(goal) = sqlx::query_scalar::<_, String>("SELECT goal_id FROM goal_cards WHERE id = ?1").bind(&id).fetch_optional(&app.state::<AppState>().db).await? {
+        ensure_open(&app, &goal).await?;
+    }
     goals::answer_card(&app, &id, rating, ticked, comment, waiting.unwrap_or(false)).await
 }
 
 /// A failed item back to pending, to start again when a worker is free (Retry on its card).
 #[tauri::command(root = "crate")]
 pub async fn retry_goal_item(app: AppHandle, id: String, item_id: String, cap_usd: Option<f64>) -> AppResult<GoalItem> {
+    ensure_open(&app, &id).await?;
     goals::retry_item(&app, &id, &item_id, cap_usd).await
 }
 
 /// What a goal's workers changed in its copy of the user's folder (files, lines, the patch).
 #[tauri::command(root = "crate")]
 pub async fn goal_changes(app: AppHandle, id: String) -> AppResult<Value> {
+    ensure_open(&app, &id).await?;
     goals::changes(&app, &id).await
 }
 
 /// Apply those changes to the user's folder: the user's own yes. `tree`: the one `goal_changes` gave, refused when the copy changed since.
 #[tauri::command(root = "crate")]
 pub async fn apply_goal_changes(app: AppHandle, id: String, tree: Option<String>) -> AppResult<Value> {
+    ensure_open(&app, &id).await?;
     goals::apply_changes(&app, &id, tree.as_deref()).await
 }
 
 /// What Merge would do for a finished code goal: `{into, from, files, merged}`.
 #[tauri::command(root = "crate")]
 pub async fn goal_merge_preview(app: AppHandle, id: String) -> AppResult<Value> {
+    ensure_open(&app, &id).await?;
     goals::merge_preview(&app, &id).await
 }
 
 /// Merge a finished code goal's branch into the branch it started from, in the user's folder: the user's own yes.
 #[tauri::command(root = "crate")]
 pub async fn merge_goal(app: AppHandle, id: String) -> AppResult<Value> {
+    ensure_open(&app, &id).await?;
     goals::merge_goal(&app, &id).await
 }

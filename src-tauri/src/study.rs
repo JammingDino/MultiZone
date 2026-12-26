@@ -1579,6 +1579,22 @@ pub async fn write_scratchpad(
     }
 }
 
+/// Before chat `chat_id` is deleted: the study sets made in it are hidden with it only while it is there to be locked, so
+/// whoever deletes a locked one says what becomes of them, `answer` "delete" or "keep". Gives those to delete with it.
+/// `but`: a project whose sets go anyway.
+pub async fn sets_to_delete(db: &SqlitePool, chat_id: &str, answer: Option<&str>, but: Option<&str>) -> AppResult<Vec<String>> {
+    if crate::chat_lock::lock_root(db, chat_id).await?.is_none() {
+        return Ok(vec![]);
+    }
+    let sets: Vec<String> = sqlx::query_scalar("SELECT id FROM study_sets WHERE chat_id = ?1 AND kind != 'scratchpad' AND project_id IS NOT ?2").bind(chat_id).bind(but).fetch_all(db).await?;
+    match (sets.len(), answer) {
+        (0, _) | (_, Some("keep")) => Ok(vec![]),
+        (_, Some("delete")) => Ok(sets),
+        (n, None) => Err(AppError::Invalid(format!("{n} study set{} came from this locked chat. Delete {} too, or keep {} for anyone to see? (studySets: \"delete\" or \"keep\")", if n == 1 { "" } else { "s" }, if n == 1 { "it" } else { "them" }, if n == 1 { "it" } else { "them" }))),
+        _ => Err(AppError::Invalid("studySets is \"delete\" or \"keep\"".into())),
+    }
+}
+
 pub async fn delete_set(db: &SqlitePool, set_id: &str) -> AppResult<()> {
     if sqlx::query("DELETE FROM study_sets WHERE id = ?1").bind(set_id).execute(db).await?.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("study set {set_id}")));

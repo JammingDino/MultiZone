@@ -48,6 +48,7 @@ impl AppState {
 
         let attachments_dir = app_data_dir.join("attachments");
         std::fs::create_dir_all(&attachments_dir)?;
+        crate::commands::attachments::set_dir(attachments_dir.clone());
 
         // Where OCR fallback (0.4.0) looks for its pure-Rust model files. Created
         // eagerly so the location is discoverable; OCR degrades gracefully when

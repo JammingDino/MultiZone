@@ -4,8 +4,91 @@ use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use base64::Engine;
 use image::ImageReader;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 use tauri::State;
+
+static DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn set_dir(dir: PathBuf) {
+    let _ = DIR.set(dir);
+}
+
+/// In the app's own folder for them (unit tests: in the temporary folder). A database copied from elsewhere names files
+/// that aren't its to delete.
+fn ours(path: &Path) -> bool {
+    #[cfg(test)]
+    let dir = DIR.get_or_init(std::env::temp_dir);
+    #[cfg(not(test))]
+    let Some(dir) = DIR.get() else { return false };
+    path != dir && path.starts_with(dir) && !path.components().any(|c| c == Component::ParentDir)
+}
+
+/// The files of the chats whose `column` (`id` or `project_id`) is `value`, each with whether such a chat is locked.
+/// Asked before the chats are deleted.
+pub(crate) async fn files_of(db: &mut sqlx::SqliteConnection, column: &str, value: &str) -> Result<Vec<(String, bool)>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "{} SELECT a.storage_path, MAX(c.id IN (SELECT id FROM locked)) FROM attachments a
+           JOIN chats c ON c.id = COALESCE(a.chat_id, (SELECT chat_id FROM messages WHERE id = a.message_id))
+          WHERE c.{column} = ?1 GROUP BY a.storage_path",
+        crate::chat_lock::LOCKED_CTE
+    ))
+    .bind(value)
+    .fetch_all(db)
+    .await
+}
+
+/// Delete what [`files_of`] found, now that the chats `gone` are deleted. A file that anything still points at stays,
+/// and so does one that can't be told.
+pub(crate) async fn remove_unused(db: &sqlx::SqlitePool, files: Vec<(String, bool)>, gone: &[String]) {
+    for (path, locked) in files {
+        let p = Path::new(&path);
+        let shared = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM attachments WHERE storage_path = ?1)").bind(&path).fetch_one(db).await;
+        let used = match shared {
+            // A locked chat's own file doesn't outlive it because a text names it: it may be in the clear.
+            Ok(false) => !locked && named(db, p, gone).await.unwrap_or(true),
+            _ => true,
+        };
+        if used || !ours(p) {
+            continue;
+        }
+        let done = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+        if let Err(e) = done.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
+            tracing::warn!("could not remove a deleted chat's file {path}: {e}");
+        }
+    }
+}
+
+/// Is the file's name (an id) in any text the database holds: a goal's note, a board, a memory, another chat? What still
+/// hangs on the chats `gone` doesn't count: `after_delete` clears it next.
+async fn named(db: &sqlx::SqlitePool, path: &Path, gone: &[String]) -> AppResult<bool> {
+    let Some(name) = path.file_stem().and_then(|n| n.to_str()).filter(|n| !n.is_empty()) else { return Ok(true) };
+    let columns: Vec<(String, String)> = sqlx::query_as(
+        "SELECT t.name, c.name FROM pragma_table_list t JOIN pragma_table_info(t.name) c
+          WHERE t.schema = 'main' AND t.type = 'table' AND t.name NOT LIKE 'sqlite_%' AND c.type LIKE '%TEXT%'",
+    )
+    .fetch_all(db)
+    .await?;
+    let mut tables: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for (table, column) in columns {
+        tables.entry(table).or_default().push(column);
+    }
+    let gone = serde_json::to_string(gone)?;
+    for (table, columns) in tables {
+        let any = columns.iter().map(|c| format!("instr(\"{c}\", ?1)")).collect::<Vec<_>>().join(" OR ");
+        let others = match table.as_str() {
+            "session_events" | "plans" | "staged_edits" | "pending_messages" | "checkpoints" => "chat_id",
+            "work_notes" => "session_id",
+            "memories" => "scope_id",
+            _ => "NULL",
+        };
+        let sql = format!("SELECT EXISTS (SELECT 1 FROM \"{table}\" WHERE ({any}) AND IFNULL({others}, '') NOT IN (SELECT value FROM json_each(?2)))");
+        if sqlx::query_scalar::<_, bool>(&sql).bind(name).bind(&gone).fetch_one(db).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 fn classify(ext: &str) -> &'static str {
     match ext.to_ascii_lowercase().as_str() {
@@ -356,5 +439,58 @@ mod tests {
         assert_eq!(export_target(p.to_str().unwrap(), false).unwrap(), ExportTarget::File(p));
         assert!(export_target(dir.join("no such folder/a.md").to_str().unwrap(), false).is_err());
         assert!(export_target("content://downloads/document/1", false).is_err());
+    }
+
+    /// Every way a chat goes. What a branch, a goal's note, a board or a queued message of another chat still names stays.
+    #[tokio::test]
+    async fn a_deleted_chat_takes_the_files_only_it_uses() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for id in ["one", "two", "three", "stays"] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 't', 0, 0)").bind(id).execute(&db).await.unwrap();
+        }
+        let file = |n: &str| dir.path().join(format!("{n}.bin"));
+        let names = ["own", "own2", "own3", "branch", "goal", "board", "queued", "memory", "outside"];
+        for (n, chat) in names.iter().map(|n| (*n, if *n == "own2" { "two" } else if *n == "own3" { "three" } else { "one" })).chain([("branch", "stays")]) {
+            std::fs::write(file(n), n).unwrap();
+            sqlx::query("INSERT INTO attachments (id, chat_id, file_name, file_type, storage_path, created_at) VALUES (?1, ?2, 'f', 'other', ?3, 0)")
+                .bind(new_id()).bind(chat).bind(if n == "outside" { "/usr/bin/../outside.bin".into() } else { file(n).display().to_string() })
+                .execute(&db).await.unwrap();
+        }
+        std::fs::create_dir(dir.path().join("pdf")).unwrap();
+        std::fs::write(dir.path().join("pdf/page_0001.jpg"), "p").unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'one', 'user', '[]', 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO attachments (id, message_id, file_name, file_type, storage_path, created_at) VALUES ('pdf', 'm', 'f', 'pdf', ?1, 0)")
+            .bind(dir.path().join("pdf").display().to_string()).execute(&db).await.unwrap();
+        for (sql, n) in [
+            ("INSERT INTO goals (id, title, created_at, updated_at) VALUES ('g', ?1, 0, 0)", "x"),
+            ("INSERT INTO goal_items (id, goal_id, title, position, chat_id, note, created_at, updated_at) VALUES ('i', 'g', 't', 0, 'one', ?1, 0, 0)", "goal"),
+            ("INSERT INTO boards (id, title, items, created_at, updated_at) VALUES ('b', 't', ?1, 0, 0)", "board"),
+            ("INSERT INTO pending_messages (id, chat_id, text) VALUES ('q', 'stays', ?1)", "queued"),
+            ("INSERT INTO memories (id, scope, content, created_at, updated_at) VALUES ('mem', 'global', ?1, 0, 0)", "memory"),
+            ("INSERT INTO pending_messages (id, chat_id, text) VALUES ('mine', 'one', ?1)", "own"),
+        ] {
+            sqlx::query(sql).bind(format!("- f: {}", file(n).display())).execute(&db).await.unwrap();
+        }
+
+        crate::commands::chats::delete_row(&db, "one").await.unwrap();
+        for n in ["branch", "goal", "board", "queued", "memory"] {
+            assert!(file(n).exists(), "{n}");
+        }
+        assert!(!file("own").exists() && !dir.path().join("pdf").exists(), "nothing else uses them");
+        // Deleted on the other device.
+        let gone = crate::sync::Change { seq: 1, tbl: "chats".into(), id: "two".into(), chat_id: None, deleted: true, row: None };
+        crate::sync::apply(&db, &[gone], Some("phone")).await.unwrap();
+        assert!(!file("own2").exists() && file("own3").exists());
+    }
+
+    #[test]
+    fn only_files_in_the_apps_own_folder_are_its_to_delete() {
+        let dir = std::env::temp_dir();
+        assert!(ours(&dir.join("a.bin")));
+        for not in [dir.clone(), dir.join("../a.bin"), PathBuf::from("/usr/bin/true"), PathBuf::from("a.bin")] {
+            assert!(!ours(&not), "{}", not.display());
+        }
     }
 }

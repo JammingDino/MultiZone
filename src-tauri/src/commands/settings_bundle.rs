@@ -297,7 +297,7 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
             .await?
             .into_iter()
             .filter(|m| m.scope == "global" && m.title.is_none() && !m.content.trim().is_empty())
-            .map(|m| json!({ "id": m.id, "content": m.content }))
+            .map(|m| json!({ "id": m.id, "content": m.content, "updatedAt": m.updated_at }))
             .collect()
     } else {
         Vec::new()
@@ -397,6 +397,7 @@ pub fn parse(raw: Value) -> AppResult<Value> {
         "kind": BUNDLE_KIND,
         "version": version,
         "appVersion": app_version,
+        "exportedAt": b.get("exportedAt"),
         "includesSecrets": b.get("includesSecrets") == Some(&json!(true)),
         "appSettings": app_settings,
         "knowledge": b.get("knowledge").filter(|k| k.is_object()).cloned(),
@@ -420,6 +421,8 @@ pub struct Local {
     pub skills: Vec<(String, String)>,
     pub mcp_servers: Vec<(String, String)>,
     pub memories: Vec<String>,
+    /// When each memory here, of any scope, was last changed.
+    pub memory_times: HashMap<String, i64>,
 }
 
 pub(crate) async fn read_local(db: &SqlitePool) -> AppResult<Local> {
@@ -435,6 +438,15 @@ pub(crate) async fn read_local(db: &SqlitePool) -> AppResult<Local> {
             .filter(|m| m.scope == "global")
             .map(|m| m.content)
             .collect(),
+        memory_times: sqlx::query_as::<_, (String, i64)>("SELECT id, updated_at FROM memories").fetch_all(db).await?.into_iter().collect(),
+    })
+}
+
+/// When the file's copy of a memory was last changed; from an older app, when the file was made. 0: it doesn't say.
+fn memory_time(bundle: &Value, m: &Value) -> i64 {
+    m.get("updatedAt").and_then(Value::as_i64).unwrap_or_else(|| {
+        let made = str_in(bundle, "exportedAt").and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+        made.map_or(0, |t| t.timestamp_millis())
     })
 }
 
@@ -511,7 +523,7 @@ pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
     let (skills, _) = plan_section(&list("skills"), &local.skills);
     let (mcp_servers, _) = plan_section(&list("mcpServers"), &local.mcp_servers);
 
-    // Memories have no name, so content is the identity.
+    // Memories have no name, so content is the identity. One changed here since the file's copy of it stays as it is.
     let mut seen: HashSet<String> = local.memories.iter().map(|c| norm(c)).collect();
     let memories = list("memories")
         .into_iter()
@@ -521,8 +533,11 @@ pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
             // A blank fact (an older file, or one saved before blanks were refused) can't be saved: skipped, not a failure.
             if content.is_empty() {
                 PlanRow { item: m, disposition: "skip", target_id: id, conflict_with: Some("an empty memory".into()) }
+            } else if local.memory_times.get(&id).is_some_and(|here| *here >= memory_time(bundle, &m)) {
+                PlanRow { item: m, disposition: "skip", target_id: id, conflict_with: Some("your newer version of this memory".into()) }
             } else if seen.insert(content) {
-                PlanRow { item: m, disposition: "create", target_id: id, conflict_with: None }
+                let disposition = if local.memory_times.contains_key(&id) { "update" } else { "create" };
+                PlanRow { item: m, disposition, target_id: id, conflict_with: None }
             } else {
                 PlanRow { item: m, disposition: "skip", target_id: id, conflict_with: Some("an identical memory".into()) }
             }
@@ -777,7 +792,14 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
             label: None,
         };
         match crate::commands::memory::upsert(&db, input).await {
-            Ok(_) => r.memories += 1,
+            Ok(m) => {
+                r.memories += 1;
+                // As old as it is in the file, so a later file knows which is newer.
+                let at = memory_time(bundle, &row.item);
+                if at > 0 {
+                    sqlx::query("UPDATE memories SET updated_at = MIN(updated_at, ?1) WHERE id = ?2").bind(at).bind(&m.id).execute(&db).await.ok();
+                }
+            }
             Err(e) => r.failures.push(format!("memory: {e}")),
         }
     }
@@ -974,6 +996,23 @@ mod tests {
     }
 
     #[test]
+    fn a_memory_changed_here_since_the_file_stays() {
+        let day = |d: u32| chrono::DateTime::parse_from_rfc3339(&format!("2026-12-{d:02}T00:00:00Z")).unwrap().timestamp_millis();
+        let local = Local { memories: vec!["mine".into()], memory_times: [("m".to_string(), day(10))].into(), ..Default::default() };
+        let plan = |made: Option<&str>, at: Option<i64>| {
+            let file = json!({ "kind": BUNDLE_KIND, "version": 2, "exportedAt": made, "memories": [{ "id": "m", "content": "theirs", "updatedAt": at }, { "id": "new", "content": "new" }] });
+            let p = plan_against(&parse(file).unwrap(), &local);
+            assert_eq!(p.memories[1].disposition, "create");
+            p.memories[0].disposition
+        };
+        assert_eq!(plan(Some("2026-12-20T00:00:00Z"), Some(day(9))), "skip", "exported later, but changed earlier");
+        assert_eq!(plan(Some("2026-12-20T00:00:00Z"), Some(day(11))), "update");
+        assert_eq!(plan(Some("2026-12-09T00:00:00Z"), None), "skip", "from an older app: by when the file was made");
+        assert_eq!(plan(Some("2026-12-11T00:00:00Z"), None), "update");
+        assert_eq!(plan(None, None), "skip", "it can't be told: the one here stays");
+    }
+
+    #[test]
     fn the_plan_updates_by_id_skips_by_name_creates_the_rest_and_resolves_providers_by_name() {
         let bundle = parse(json!({
             "kind": BUNDLE_KIND, "version": 2,
@@ -987,6 +1026,7 @@ mod tests {
         let local = Local {
             providers: vec![("p1".into(), "OpenAI".into()), ("pl".into(), "Local LLM".into())],
             memories: vec!["Likes tea".into()],
+            memory_times: [("a".to_string(), 5)].into(),
             ..Default::default()
         };
         let plan = plan_against(&bundle, &local);

@@ -41,7 +41,7 @@ export type BundleProvider = Pick<Provider, "id" | "name" | "baseUrl" | "apiKey"
 export type BundleZone = Omit<Zone, "createdAt" | "updatedAt">;
 export type BundleSkill = Pick<Skill, "id" | "name" | "description" | "content" | "enabled">;
 /** Only global memories travel — project/chat-scoped ones point at content that isn't in the bundle. */
-export type BundleMemory = Pick<Memory, "id" | "content">;
+export type BundleMemory = Pick<Memory, "id" | "content"> & Partial<Pick<Memory, "updatedAt">>;
 export interface BundleMcpServer {
   id: string;
   name: string;

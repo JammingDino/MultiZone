@@ -3,7 +3,8 @@
 //! and Codex session files (`.jsonl`). Each conversation becomes a chat with its
 //! messages, timestamps and title; pictures that the export carries (ChatGPT's
 //! zip) ride along. Importing the same file again adds nothing: a conversation is
-//! remembered by its id in `imported_chats`.
+//! remembered by its id in `imported_chats`. A newer export of one adds its new
+//! messages at the end of the chat ([`add_new`]) and changes nothing else in it.
 use crate::commands::{new_id, now_ts};
 use crate::error::{AppError, AppResult};
 use crate::llm::types::{ContentPart, ImageUrl};
@@ -11,8 +12,8 @@ use crate::state::AppState;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::SqlitePool;
-use std::collections::HashMap;
+use sqlx::{SqliteConnection, SqlitePool};
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::LazyLock;
 use tauri::State;
@@ -23,6 +24,8 @@ const MAX_IMAGES_TOTAL: u64 = 256 * 1024 * 1024;
 pub struct ImpMsg {
     pub role: &'static str,
     pub parts: Vec<ContentPart>,
+    /// The message's id in the export, where it has one.
+    pub id: Option<String>,
     /// Milliseconds since the epoch; 0 when the export has none.
     pub ts: i64,
 }
@@ -53,6 +56,10 @@ impl Images {
         let url = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
         Some(ContentPart::ImageUrl { image_url: ImageUrl { url, detail: None } })
     }
+}
+
+fn str_of(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from)
 }
 
 fn text(t: impl Into<String>) -> ContentPart {
@@ -150,7 +157,7 @@ pub fn parse_chatgpt(v: &Value, images: &Images) -> Vec<ImpChat> {
             if parts.is_empty() {
                 continue;
             }
-            messages.push(ImpMsg { role, parts, ts: ms_from_secs(m.get("create_time")) });
+            messages.push(ImpMsg { role, parts, id: str_of(m, "id").or_else(|| str_of(node, "id")), ts: ms_from_secs(m.get("create_time")) });
         }
         if messages.is_empty() {
             continue;
@@ -213,7 +220,7 @@ pub fn parse_claude_ai(v: &Value) -> Vec<ImpChat> {
             if parts.is_empty() {
                 continue;
             }
-            messages.push(ImpMsg { role, parts, ts: ms_from_iso(m.get("created_at")) });
+            messages.push(ImpMsg { role, parts, id: str_of(m, "uuid"), ts: ms_from_iso(m.get("created_at")) });
         }
         let Some(id) = c.get("uuid").and_then(Value::as_str) else { continue };
         if messages.is_empty() {
@@ -289,7 +296,7 @@ pub fn parse_claude_code(lines: &str, fallback_id: &str) -> Vec<ImpChat> {
         if body.trim().is_empty() {
             continue;
         }
-        messages.push(ImpMsg { role, parts: vec![text(body)], ts: ms_from_iso(v.get("timestamp")) });
+        messages.push(ImpMsg { role, parts: vec![text(body)], id: None, ts: ms_from_iso(v.get("timestamp")) });
     }
     session_chat("claude_code", if session.is_empty() { fallback_id.to_string() } else { session }, messages)
 }
@@ -322,7 +329,7 @@ pub fn parse_codex(lines: &str, fallback_id: &str) -> Vec<ImpChat> {
         if body.trim().is_empty() {
             continue;
         }
-        messages.push(ImpMsg { role, parts: vec![text(body)], ts: ms_from_iso(v.get("timestamp")) });
+        messages.push(ImpMsg { role, parts: vec![text(body)], id: None, ts: ms_from_iso(v.get("timestamp")) });
     }
     session_chat("codex", if session.is_empty() { fallback_id.to_string() } else { session }, messages)
 }
@@ -427,8 +434,13 @@ pub struct ImportReport {
     /// Conversations found in the file.
     pub found: usize,
     pub imported: usize,
-    /// Already imported before.
+    /// Already imported before, and nothing new in it.
     pub skipped: usize,
+    /// Already imported before, with new messages; and how many those are.
+    pub updated: usize,
+    pub added: usize,
+    /// Of the skipped ones, those whose chat is locked now: whether they have anything new can't be told.
+    pub locked: usize,
     pub source: Option<String>,
     pub chat_ids: Vec<String>,
 }
@@ -444,8 +456,18 @@ pub async fn import_parsed(db: &SqlitePool, chats: Vec<ImpChat>, zone_id: Option
         .bind(&c.external_id)
         .fetch_optional(db)
         .await?;
-        if known.is_some() {
-            rep.skipped += 1;
+        if let Some(chat) = known {
+            match add_new(db, &chat, &c, dry_run).await? {
+                Some(0) => rep.skipped += 1,
+                None => (rep.skipped, rep.locked) = (rep.skipped + 1, rep.locked + 1),
+                Some(n) => {
+                    (rep.updated, rep.added) = (rep.updated + 1, rep.added + n);
+                    if !dry_run {
+                        crate::commands::mirror::mirror_chat_best_effort(db, &chat).await;
+                        rep.chat_ids.push(chat);
+                    }
+                }
+            }
             continue;
         }
         rep.imported += 1;
@@ -468,25 +490,10 @@ pub async fn import_parsed(db: &SqlitePool, chats: Vec<ImpChat>, zone_id: Option
         .bind(updated)
         .execute(&mut *tx)
         .await?;
-        let mut prev = created - 1;
-        for m in &c.messages {
-            // Strictly increasing, so a tie in the export cannot reorder the chat.
-            let ts = if m.ts > prev { m.ts } else { prev + 1 };
-            prev = ts;
-            let active_zone = if m.role == "assistant" { zone_id } else { None };
-            sqlx::query(
-                "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at)
-                 VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL, NULL, ?5, ?6)",
-            )
-            .bind(new_id())
-            .bind(&chat_id)
-            .bind(m.role)
-            .bind(serde_json::to_string(&m.parts)?)
-            .bind(active_zone)
-            .bind(ts)
-            .execute(&mut *tx)
-            .await?;
+        for (m, ts) in c.messages.iter().zip(times(&c.messages, created - 1)) {
+            insert_message(&mut tx, &chat_id, m, zone_id, ts).await?;
         }
+        remember(&mut tx, &chat_id, &c).await?;
         // The claim is made inside the transaction: two imports of one file at once (a double click, a retry over the
         // API) both pass the check above, and the second would add every chat again. Whoever's insert lands first
         // keeps the chat; the other rolls back. A deleted chat's row went with it (ON DELETE CASCADE), so it can come back.
@@ -508,6 +515,130 @@ pub async fn import_parsed(db: &SqlitePool, chats: Vec<ImpChat>, zone_id: Option
         rep.chat_ids.push(chat_id);
     }
     Ok(rep)
+}
+
+/// When each message goes in a chat, after `prev`: strictly increasing, so a tie in the export cannot reorder the chat.
+fn times<'a>(messages: impl IntoIterator<Item = &'a ImpMsg>, mut prev: i64) -> Vec<i64> {
+    messages
+        .into_iter()
+        .map(|m| {
+            prev = m.ts.max(prev + 1);
+            prev
+        })
+        .collect()
+}
+
+async fn insert_message(tx: &mut SqliteConnection, chat_id: &str, m: &ImpMsg, zone_id: Option<&str>, ts: i64) -> AppResult<()> {
+    let active_zone = if m.role == "assistant" { zone_id } else { None };
+    sqlx::query(
+        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at)
+         VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL, NULL, ?5, ?6)",
+    )
+    .bind(new_id())
+    .bind(chat_id)
+    .bind(m.role)
+    .bind(serde_json::to_string(&m.parts)?)
+    .bind(active_zone)
+    .bind(ts)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// All the export has of this chat is in it now, or was.
+async fn remember(tx: &mut SqliteConnection, chat_id: &str, c: &ImpChat) -> AppResult<()> {
+    let ids: Vec<&String> = c.messages.iter().filter_map(|m| m.id.as_ref()).collect();
+    sqlx::query("INSERT OR IGNORE INTO imported_messages (chat_id, external_id) SELECT ?1, value FROM json_each(?2)")
+        .bind(chat_id)
+        .bind(serde_json::to_string(&ids)?)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Add what `c` has that an earlier import of it did not, at the end of the chat: after what the user wrote in it since.
+/// How many messages; None: the chat is locked.
+async fn add_new(db: &SqlitePool, chat: &str, c: &ImpChat, dry_run: bool) -> AppResult<Option<usize>> {
+    if crate::chat_lock::by_agent() {
+        return Ok(Some(0)); // a file it made would put words in any chat
+    }
+    if crate::chat_lock::ensure_open(db, chat).await.is_err() {
+        return Ok(None);
+    }
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let known: HashSet<String> = sqlx::query_scalar("SELECT external_id FROM imported_messages WHERE chat_id = ?1").bind(chat).fetch_all(&mut *tx).await?.into_iter().collect();
+    let new: Vec<&ImpMsg> = if !known.is_empty() && c.messages.iter().all(|m| m.id.is_some()) {
+        c.messages.iter().filter(|m| m.id.as_ref().is_some_and(|id| !known.contains(id))).collect()
+    } else {
+        let here: Vec<Here> = sqlx::query_as("SELECT role, content, created_at FROM messages WHERE chat_id = ?1 ORDER BY created_at, id").bind(chat).fetch_all(&mut *tx).await?;
+        if here.iter().any(|h| crate::chat_lock::seal::is_sealed(&h.1)) {
+            return Ok(None);
+        }
+        let imported_at: i64 = sqlx::query_scalar("SELECT imported_at FROM imported_chats WHERE chat_id = ?1").bind(chat).fetch_one(&mut *tx).await?;
+        let removed: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT IFNULL(json_extract(detail, '$.from'), 0), IFNULL(json_extract(detail, '$.count'), 0) FROM session_events
+              WHERE chat_id = ?1 AND kind = 'messages_removed' AND json_valid(detail) ORDER BY created_at",
+        )
+        .bind(chat)
+        .fetch_all(&mut *tx)
+        .await?;
+        new_by_content(&here, c, imported_at, &removed)?
+    };
+    let n = new.len();
+    if dry_run {
+        return Ok(Some(n));
+    }
+    if n > 0 {
+        let (last, zone): (Option<i64>, Option<String>) =
+            sqlx::query_as("SELECT (SELECT MAX(created_at) FROM messages WHERE chat_id = ?1), zone_id FROM chats WHERE id = ?1").bind(chat).fetch_one(&mut *tx).await?;
+        let at = times(new.iter().copied(), last.unwrap_or(0));
+        for (m, ts) in new.iter().zip(&at) {
+            insert_message(&mut tx, chat, m, zone.as_deref(), *ts).await?;
+        }
+        sqlx::query("UPDATE chats SET updated_at = MAX(updated_at, ?1) WHERE id = ?2").bind(at.last()).bind(chat).execute(&mut *tx).await?;
+    }
+    remember(&mut tx, chat, c).await?;
+    tx.commit().await?;
+    Ok(Some(n))
+}
+
+/// A message of the chat here: role, content, when.
+type Here = (String, String, i64);
+
+/// The messages of `c` its first import didn't have, for a chat from before their ids were kept (or an export with none).
+/// Each keeps its place and its time, so what comes after the last one that is still here is new; the ones between that
+/// are gone from here were deleted by the user. `removed`: each time the user deleted
+/// the end of the chat, from when, and how many messages.
+fn new_by_content<'a>(here: &[Here], c: &'a ImpChat, imported_at: i64, removed: &[(i64, i64)]) -> AppResult<Vec<&'a ImpMsg>> {
+    let at = times(&c.messages, c.created - 1);
+    let (mut next, mut last) = (0, None);
+    for (i, m) in c.messages.iter().enumerate() {
+        let content = serde_json::to_string(&m.parts)?;
+        let rest = || here.iter().enumerate().skip(next).filter(|(_, h)| h.0 == m.role);
+        // What the user typed here since may read the same: that is not the export's.
+        let same = rest().find(|(_, h)| m.ts > 0 && h.2 == at[i]).or_else(|| rest().find(|(_, h)| h.1 == content && (h.2 < imported_at || m.ts == 0)));
+        if let Some((j, _)) = same {
+            (next, last) = (j + 1, Some(i));
+        }
+    }
+    let mut new: Vec<(usize, &ImpMsg)> = c.messages.iter().enumerate().skip(last.map_or(0, |i| i + 1)).collect();
+    if last.is_none() {
+        new.retain(|(i, _)| at[*i] > imported_at); // nothing to go by: only what can't have been there
+    }
+    // Its last answer was made again here: the export's own is the one it replaced.
+    if last.is_some_and(|i| c.messages[i].role == "user") && here.get(next).is_some_and(|h| h.0 == "assistant" && h.2 >= imported_at) {
+        let answers = new.iter().take_while(|(_, m)| m.role == "assistant").count();
+        new.drain(..answers);
+    }
+    for (from, count) in removed {
+        let mut left = *count;
+        new.retain(|(i, _)| {
+            let gone = left > 0 && at[*i] >= *from && at[*i] < imported_at;
+            left -= i64::from(gone);
+            !gone
+        });
+    }
+    Ok(new.into_iter().map(|(_, m)| m).collect())
 }
 
 /// The largest export read in one go: it is held in memory twice over (the bytes, then the parsed JSON).
@@ -550,7 +681,7 @@ pub async fn import_upload(db: &SqlitePool, name: &str, data: String, zone_id: O
 pub async fn import_chats(app: tauri::AppHandle, state: State<'_, AppState>, path: String, zone_id: Option<String>, project_id: Option<String>, dry_run: Option<bool>) -> AppResult<ImportReport> {
     let dry = dry_run.unwrap_or(false);
     let rep = import_file(&state.db, &path, zone_id, project_id, dry).await?;
-    if rep.imported > 0 && !dry {
+    if rep.imported + rep.updated > 0 && !dry {
         use tauri::Emitter;
         let _ = app.emit("chats-changed", serde_json::json!({}));
     }
@@ -561,7 +692,7 @@ pub async fn import_chats(app: tauri::AppHandle, state: State<'_, AppState>, pat
 pub async fn import_chats_upload(app: tauri::AppHandle, state: State<'_, AppState>, name: String, data: String, zone_id: Option<String>, project_id: Option<String>, dry_run: Option<bool>) -> AppResult<ImportReport> {
     let dry = dry_run.unwrap_or(false);
     let rep = import_upload(&state.db, &name, data, zone_id, project_id, dry).await?;
-    if rep.imported > 0 && !dry {
+    if rep.imported + rep.updated > 0 && !dry {
         use tauri::Emitter;
         let _ = app.emit("chats-changed", serde_json::json!({}));
     }
@@ -742,6 +873,117 @@ mod tests {
         assert!(ts[0] < ts[1] && ts[0] > 1_714_000_000_000);
         sqlx::query("DELETE FROM chats").execute(&pool).await.unwrap();
         assert_eq!(go(&pool).await.imported, 1);
+    }
+
+    async fn db() -> SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&pool).await.unwrap();
+        pool
+    }
+
+    /// Both kinds of export with `words` as its messages: "u:…" the user's, "a:…" the answers, an hour apart.
+    fn exports(words: &[&str]) -> [Vec<ImpChat>; 2] {
+        let day = 1_700_000_000i64;
+        let role = |w: &str| w.starts_with("u:");
+        let id = |w: &str| format!("id {w}");
+        let mut map = json!({ "root": { "id": "root", "message": null, "parent": null } });
+        let mut parent = "root".to_string();
+        for (i, w) in words.iter().enumerate() {
+            map[id(w)] = json!({ "id": id(w), "parent": parent, "message": { "id": id(w), "author": { "role": if role(w) { "user" } else { "assistant" } }, "create_time": day + 3600 * i as i64,
+                "content": { "content_type": "text", "parts": [w] }, "metadata": {} } });
+            parent = id(w);
+        }
+        let gpt = json!([{ "title": "T", "create_time": day, "update_time": day, "conversation_id": "conv", "current_node": parent, "mapping": map }]);
+        let iso = |s: i64| chrono::DateTime::from_timestamp(s, 0).unwrap().to_rfc3339();
+        let msgs: Vec<Value> = words
+            .iter()
+            .enumerate()
+            .map(|(i, w)| json!({ "uuid": id(w), "sender": if role(w) { "human" } else { "assistant" }, "text": w, "content": [{ "type": "text", "text": w }], "created_at": iso(day + 3600 * i as i64) }))
+            .collect();
+        let claude = json!([{ "uuid": "conv", "name": "T", "created_at": iso(day), "updated_at": iso(day), "chat_messages": msgs }]);
+        [parse_chatgpt(&gpt, &Images::default()), parse_claude_ai(&claude)]
+    }
+
+    async fn words(db: &SqlitePool) -> Vec<String> {
+        let rows: Vec<String> = sqlx::query_scalar("SELECT content FROM messages ORDER BY created_at").fetch_all(db).await.unwrap();
+        rows.iter().map(|c| serde_json::from_str::<Value>(c).unwrap()[0]["text"].as_str().unwrap().to_string()).collect()
+    }
+
+    async fn write(db: &SqlitePool, role: &str, word: &str) {
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) SELECT ?1, id, ?2, ?3, ?4 FROM chats")
+            .bind(new_id()).bind(role).bind(json!([{ "type": "text", "text": word }]).to_string()).bind(now_ts() + 1000).execute(db).await.unwrap();
+    }
+
+    /// `legacy`: imported by an app that didn't keep the messages' ids.
+    #[tokio::test]
+    async fn a_newer_export_adds_its_new_messages_after_what_was_written_here() {
+        for (kind, legacy) in [(0, false), (1, false), (0, true), (1, true)] {
+            let db = db().await;
+            let take = |w: &[&str]| exports(w)[kind].drain(..).collect::<Vec<_>>();
+            import_parsed(&db, take(&["u:hi", "a:hello", "u:yes", "a:good", "a:gone"]), None, None, false).await.unwrap();
+            if legacy {
+                sqlx::query("DELETE FROM imported_messages").execute(&db).await.unwrap();
+            }
+            // Since then the user edited one, deleted one and went on here, with words the export has too.
+            sqlx::raw_sql("UPDATE messages SET content = replace(content, 'a:hello', 'edited') WHERE content LIKE '%a:hello%'; DELETE FROM messages WHERE content LIKE '%a:good%'").execute(&db).await.unwrap();
+            write(&db, "user", "u:thanks").await;
+            write(&db, "assistant", "mine").await;
+            let newer = ["u:hi", "a:hello", "u:yes", "a:good", "a:gone", "u:thanks", "a:welcome"];
+            let dry = import_parsed(&db, take(&newer), None, None, true).await.unwrap();
+            assert_eq!((dry.imported, dry.updated, dry.added, dry.skipped), (0, 1, 2, 0), "{kind} {legacy}");
+            assert_eq!(words(&db).await.len(), 6);
+            let done = import_parsed(&db, take(&newer), None, None, false).await.unwrap();
+            assert_eq!((done.updated, done.added, done.chat_ids.len()), (1, 2, 1));
+            let want = ["u:hi", "edited", "u:yes", "a:gone", "u:thanks", "mine", "u:thanks", "a:welcome"];
+            assert_eq!(words(&db).await, want, "{kind} {legacy}");
+            for w in [&newer[..], &newer[..5]] {
+                let again = import_parsed(&db, take(w), None, None, false).await.unwrap();
+                assert_eq!((again.imported, again.updated, again.added, again.skipped), (0, 0, 0, 1), "{kind} {legacy}");
+            }
+            assert_eq!(words(&db).await, want);
+            // One the user deletes doesn't come back with the next.
+            sqlx::query("DELETE FROM messages WHERE content LIKE '%a:welcome%'").execute(&db).await.unwrap();
+            let next = [&newer[..], &["u:more"]].concat();
+            assert_eq!(import_parsed(&db, take(&next), None, None, false).await.unwrap().added, 1);
+            assert_eq!(words(&db).await.last().unwrap(), "u:more");
+            assert!(!words(&db).await.contains(&"a:welcome".to_string()));
+        }
+    }
+
+    /// Before the ids were kept: what the user deleted at the end, or had answered again, isn't taken for new.
+    #[tokio::test]
+    async fn what_was_deleted_or_answered_again_here_does_not_come_back() {
+        for again in [false, true] {
+            let db = db().await;
+            let take = |w: &[&str]| exports(w)[0].drain(..).collect::<Vec<_>>();
+            import_parsed(&db, take(&["u:hi", "a:hello", "u:yes", "a:good"]), None, None, false).await.unwrap();
+            sqlx::query("DELETE FROM imported_messages").execute(&db).await.unwrap();
+            let chat: String = sqlx::query_scalar("SELECT id FROM chats").fetch_one(&db).await.unwrap();
+            if again {
+                crate::commands::chats::remove_answer(&db, &chat, None).await.unwrap();
+                write(&db, "assistant", "better").await;
+            } else {
+                let from: String = sqlx::query_scalar("SELECT id FROM messages WHERE content LIKE '%u:yes%'").fetch_one(&db).await.unwrap();
+                crate::commands::chats::delete_from(&db, &chat, &from).await.unwrap();
+            }
+            let done = import_parsed(&db, take(&["u:hi", "a:hello", "u:yes", "a:good", "u:more"]), None, None, false).await.unwrap();
+            assert_eq!(done.added, 1);
+            assert_eq!(words(&db).await, if again { vec!["u:hi", "a:hello", "u:yes", "better", "u:more"] } else { vec!["u:hi", "a:hello", "u:more"] });
+        }
+    }
+
+    /// A locked chat is left alone and said so; an agent's file adds nothing to a chat that is here.
+    #[tokio::test]
+    async fn a_locked_chat_takes_nothing_and_an_agent_writes_in_none() {
+        let db = db().await;
+        let take = |w: &[&str]| exports(w)[1].drain(..).collect::<Vec<_>>();
+        import_parsed(&db, take(&["u:hi"]), None, None, false).await.unwrap();
+        let by_agent = crate::chat_lock::as_agent(import_parsed(&db, take(&["u:hi", "a:planted"]), None, None, false)).await.unwrap();
+        assert_eq!((by_agent.updated, by_agent.skipped), (0, 1));
+        sqlx::query("UPDATE chats SET lock_kind = 'app'").execute(&db).await.unwrap();
+        let shut = import_parsed(&db, take(&["u:hi", "a:hello"]), None, None, false).await.unwrap();
+        assert_eq!((shut.updated, shut.skipped, shut.locked), (0, 1, 1));
+        assert_eq!(words(&db).await, ["u:hi"]);
     }
 
     #[test]

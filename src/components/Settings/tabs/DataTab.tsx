@@ -606,7 +606,7 @@ function SettingsTransferSection() {
         description={
           sel.includeSecrets
             ? "The file holds your keys and MCP tokens in plain text. Keep it safe."
-            : "Provider keys and MCP values are left out."
+            : "Provider keys and MCP values are left out. A MultiZone older than 0.23.8 that opens this file can write “[removed]” over a key it already has, so update that one first."
         }
         checked={sel.includeSecrets}
         onChange={(v) => setSel((s) => ({ ...s, includeSecrets: v }))}

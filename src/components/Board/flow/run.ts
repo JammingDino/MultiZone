@@ -23,7 +23,7 @@ export function didOf(r: TriggerRun): Record<string, Did> {
   const out: Record<string, Did> = { on: { state: "done", word: "Done", n: 0, out: event, cost: 0, tries: 0 } };
   r.steps.forEach((e, i) => {
     const w = WORD[e.status]; if (!w) return;
-    const tries = e.attempts?.length ?? 0, yes = e.type === "split" && e.status === "done" ? e.output === "yes" : undefined, ask = r.waiting?.find((x) => x.step === i + 1);
+    const tries = e.attempts?.length ?? 0, yes = e.type === "split" && e.status === "done" && !r.locked ? e.output === "yes" : undefined, ask = r.waiting?.find((x) => x.step === i + 1);
     out[e.id ?? `s${i + 1}`] = {
       state: w[0], word: yes === undefined ? (e.status === "retrying" ? `Trying again (${tries + 1})` : w[1]) : yes ? "Yes" : "No", n: i + 1, cost: (e.costMicros ?? 0) / 1e6, tries, yes,
       ...(e.output && e.type !== "split" ? { out: e.output } : {}), ...(e.error ? { error: e.error } : {}),
