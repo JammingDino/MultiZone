@@ -601,24 +601,50 @@ pub fn run() {
             }
             if let tauri::RunEvent::Exit = event {
                 util::children::quitting();
-                tauri::async_runtime::block_on(tools::terminal::shutdown_all());
-                // The agent's browsers go too, and their throwaway profiles with them.
-                tauri::async_runtime::block_on(browser::close_all());
-                // A chat left unlocked must not stay decrypted on disk after quitting.
-                if let Some(st) = _app.try_state::<AppState>() {
-                    if let Err(e) = tauri::async_runtime::block_on(commands::messages::partial::recover(&st.db)) {
-                        tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
+                serving_the_page(|| {
+                    tauri::async_runtime::block_on(tools::terminal::shutdown_all());
+                    // The agent's browsers go too, and their throwaway profiles with them.
+                    tauri::async_runtime::block_on(browser::close_all());
+                    // A chat left unlocked must not stay decrypted on disk after quitting.
+                    if let Some(st) = _app.try_state::<AppState>() {
+                        if let Err(e) = tauri::async_runtime::block_on(commands::messages::partial::recover(&st.db)) {
+                            tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
+                        }
+                        tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
                     }
-                    tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
-                }
-                local_stt::shutdown();
-                util::children::stop_all();
-                // A public link must not outlive the app.
-                remote::funnel::off_on_exit();
-                // Nor the web app's tailnet address: only the serve config the app added.
-                remote::tailnet::off_on_exit();
+                    local_stt::shutdown();
+                    util::children::stop_all();
+                    // A public link must not outlive the app.
+                    remote::funnel::off_on_exit();
+                    // Nor the web app's tailnet address: only the serve config the app added.
+                    remote::tailnet::off_on_exit();
+                });
             }
         });
+}
+
+/// Does what quitting has left to do. On a Mac an answer to the page waits for the main thread, so a quit that kept that thread
+/// for itself while the page was still loading left every worker waiting for it, and the app never ended: there it goes on
+/// serving the page meanwhile.
+#[cfg(target_os = "macos")]
+fn serving_the_page(work: impl FnOnce() + Send) {
+    use std::ffi::c_void;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFRunLoopDefaultMode: *const c_void;
+        fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, return_after_source: u8) -> i32;
+    }
+    std::thread::scope(|s| {
+        let work = s.spawn(work);
+        while !work.is_finished() {
+            // SAFETY: on the main thread, where the app's `run` calls this; the mode is CoreFoundation's own.
+            unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, 0) };
+        }
+    });
+}
+#[cfg(not(target_os = "macos"))]
+fn serving_the_page(work: impl FnOnce()) {
+    work()
 }
 
 /// Every command the window can invoke, on the computer and on the phone (the
