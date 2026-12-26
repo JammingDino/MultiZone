@@ -90,8 +90,8 @@ export function treeOf(memories: Memory[]): MemoryTree {
   const topicIds = new Set(memories.filter(isTopic).map((m) => m.id));
   const under = new Map<string, Memory[]>();
   for (const m of memories) {
-    const key = m.parentId && m.parentId !== m.id && topicIds.has(m.parentId) ? m.parentId : "";
-    under.set(key, [...(under.get(key) ?? []), m]);
+    const key = m.parentId && m.parentId !== m.id && topicIds.has(m.parentId) ? m.parentId : "", l = under.get(key);
+    if (l) l.push(m); else under.set(key, [m]);
   }
   const build = (key: string, path: Set<string>): MemoryTree => {
     const here = under.get(key) ?? [];
@@ -112,9 +112,21 @@ export function treeOf(memories: Memory[]): MemoryTree {
   return build("", new Set());
 }
 
+/** By id, and the topics of each place: made once for a list, since every row asks. */
+const indexed = new WeakMap<Memory[], { byId: Map<string, Memory>; topics: Map<string, Memory[]> }>();
+function indexOf(all: Memory[]) {
+  let i = indexed.get(all);
+  if (!i) {
+    i = { byId: new Map(all.map((x) => [x.id, x])), topics: new Map() };
+    for (const t of all.filter(isTopic)) { const key = scopeKey(t.scope, t.scopeId), l = i.topics.get(key); if (l) l.push(t); else i.topics.set(key, [t]); }
+    indexed.set(all, i);
+  }
+  return i;
+}
+
 /** "Release › Signing": the topics `m` sits under, among `all`. */
 export function breadcrumb(m: Memory, all: Memory[]): string {
-  const byId = new Map(all.map((x) => [x.id, x]));
+  const { byId } = indexOf(all);
   const names: string[] = [];
   let p = m.parentId ? byId.get(m.parentId) : undefined;
   while (p && isTopic(p) && names.length < all.length) {
@@ -124,19 +136,25 @@ export function breadcrumb(m: Memory, all: Memory[]): string {
   return names.join(" › ");
 }
 
-/** Topics in `m`'s scope it may be filed under, by path: not itself, nor a
- *  topic of its own. */
-export function topicOptions(m: Memory, all: Memory[]): { id: string; label: string }[] {
-  const here = all.filter((x) => isTopic(x) && x.scope === m.scope && (x.scopeId ?? null) === (m.scopeId ?? null));
-  const byId = new Map(all.map((x) => [x.id, x]));
+/** Topics in `m`'s scope it may be filed under: not itself, nor a topic of its own. */
+function topicsFor(m: Memory, all: Memory[]): Memory[] {
+  const { byId, topics } = indexOf(all);
   const inside = (t: Memory) => {
     for (let p: Memory | undefined = t, i = 0; p && i <= all.length; p = p.parentId ? byId.get(p.parentId) : undefined, i++) {
       if (p.id === m.id) return true;
     }
     return false;
   };
-  return here
-    .filter((t) => !inside(t))
+  const here = topics.get(scopeKey(m.scope, m.scopeId)) ?? [];
+  return isTopic(m) ? here.filter((t) => !inside(t)) : here;
+}
+
+/** Whether there is any, without naming them all. */
+export const canBeFiled = (m: Memory, all: Memory[]) => topicsFor(m, all).length > 0;
+
+/** Those topics by path. */
+export function topicOptions(m: Memory, all: Memory[]): { id: string; label: string }[] {
+  return topicsFor(m, all)
     .map((t) => ({ id: t.id, label: [breadcrumb(t, all), t.title].filter(Boolean).join(" › ") }))
     .sort((a, b) => a.label.localeCompare(b.label));
 }

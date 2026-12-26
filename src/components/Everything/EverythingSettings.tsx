@@ -121,7 +121,7 @@ export function EverythingSettings() {
           <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Projects included</div>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {projects.map((p) => (
-              <label key={p.id} className="flex items-center gap-1.5 text-xs">
+              <label key={p.id} className="flex items-center gap-1.5 text-xs coarse:min-h-10">
                 <input type="checkbox" checked={!optedOut.projects.has(p.id)}
                   onChange={(e) => void setOptout("project", p.id, !e.target.checked).then(() => redraw((n) => n + 1)).catch(reportError("Couldn't change it"))} />
                 {p.name}

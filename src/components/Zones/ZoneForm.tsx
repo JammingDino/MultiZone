@@ -852,7 +852,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
 
   return (
     <>
-      <div data-zone-form-scroll="" className="mz-fields mz-fields-zone min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+      <div data-zone-form-scroll="" className="mz-fields mz-fields-zone mz-fade-start min-h-0 flex-1 overflow-y-auto px-4 py-6 [--mz-fade-top:1.5rem] sm:px-8">
         {/* Identity: the icon tile (icon and colour in one popover) and the name as the title. */}
         <div className="mb-7 flex items-center gap-4 narrow:gap-2">
           {back}
@@ -1490,7 +1490,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
             type="button"
             onClick={() => setMoreOpen((v) => !v)}
             aria-expanded={moreOpen}
-            className="flex w-full min-w-0 items-center gap-1.5 text-left"
+            className="mz-hit flex w-full min-w-0 items-center gap-1.5 text-left"
           >
             <ChevronRight size={14} className={`shrink-0 text-[var(--color-text-muted)] transition-transform ${moreOpen ? "rotate-90" : ""}`} />
             <span className="shrink-0 text-sm font-medium">More options</span>
@@ -1595,7 +1595,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                   />
                 )}
                 {rawOpen && rawBad && (
-                  <p role="status" className="mt-1 text-2xs text-[var(--color-danger-ink)]">Not saved: this isn't valid JSON yet. The zone keeps the settings it had.</p>
+                  <p role="status" className="mt-1.5 text-xs text-[var(--color-danger-ink)]">Not saved: this isn't valid JSON yet. The zone keeps the settings it had.</p>
                 )}
               </div>
             </div>
@@ -1627,7 +1627,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
           <button
             onClick={onCreate}
             disabled={saving || !name.trim()}
-            className="rounded px-3 py-1.5 text-xs text-white disabled:opacity-50"
+            className="rounded px-3 py-1.5 text-xs text-white disabled:opacity-50 coarse:min-h-11 coarse:px-4"
             style={{ background: activeColor }}
           >
             Create zone

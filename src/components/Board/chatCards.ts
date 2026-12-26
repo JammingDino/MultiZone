@@ -21,7 +21,7 @@
 import { readAskedBefore } from "@/lib/askedBefore";
 import { goneChats, liveProjects } from "@/lib/archive";
 import { cardScale, useApp, type StreamingState, type ThemePrefs } from "@/store/app";
-import { phoneNow } from "@/lib/mobileLayout";
+import { BOARD_PHONE_QUERY, phoneNow } from "@/lib/mobileLayout";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
@@ -643,7 +643,7 @@ export class ChatCards {
     return c ? askReach(c.it, [...this.revs.values()].filter((r) => r.chat === c.it.chat), this.W, this.H) : null;
   }
   private under: { of: BoardItem[]; room: number } | null = null;
-  private phone = window.matchMedia("(max-width: 640px)");
+  private phone = window.matchMedia(BOARD_PHONE_QUERY);
   /** How tall something `w` by `h` px on screen at zoom `z` is drawn: far out on a phone as tall as its summary needs, as far as the board is empty under it. (Elsewhere things are picked and sized by hand, and their handles are on their own place.) */
   private tall(w: number, h: number, z: number): number {
     const want = farTall(w);

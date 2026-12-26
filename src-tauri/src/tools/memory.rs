@@ -380,8 +380,8 @@ pub fn lift(rows: &mut [Memory], parents: &HashMap<String, Option<String>>, visi
 }
 
 pub async fn lifted(db: &SqlitePool, mut rows: Vec<Memory>) -> AppResult<Vec<Memory>> {
-    if rows.iter().any(|m| m.parent_id.is_some()) {
-        let visible: HashSet<String> = rows.iter().map(|m| m.id.clone()).collect();
+    let visible: HashSet<String> = rows.iter().map(|m| m.id.clone()).collect();
+    if rows.iter().any(|m| m.parent_id.as_ref().is_some_and(|p| !visible.contains(p))) {
         lift(&mut rows, &parents(db).await?, &visible);
     }
     Ok(rows)
@@ -826,18 +826,25 @@ const PINNED_HEADER: &str =
 
 const MAP_HEADER: &str = "# Memory topics (read_memory {topic} opens one)";
 
-/// Each candidate's breadcrumb and the words of its topic path (titles and
-/// summaries).
-fn paths(cands: &[Memory]) -> Vec<(String, HashSet<String>)> {
+/// The words of `text` that the message `q` has too.
+fn shared(text: &str, q: &HashSet<String>) -> HashSet<String> {
+    words(text).into_iter().filter(|w| q.contains(w)).collect()
+}
+
+/// By topic id: the breadcrumb of what sits in it, and the words its path (titles and summaries) shares with `q`.
+/// Worked out once for each topic, not for each fact: there can be thousands of those.
+fn paths<'a>(cands: &'a [Memory], q: &HashSet<String>) -> HashMap<&'a str, (String, HashSet<String>)> {
     let by = index(cands);
-    cands
-        .iter()
-        .map(|m| {
+    let mut out = HashMap::new();
+    for m in cands {
+        let Some(p) = m.parent_id.as_deref() else { continue };
+        out.entry(p).or_insert_with(|| {
             let chain = ancestors(&by, m);
-            let words = chain.iter().flat_map(|t| word_set(&format!("{} {}", title(t), t.content))).collect();
+            let words = chain.iter().flat_map(|t| shared(&format!("{} {}", title(t), t.content), q)).collect();
             (crumb(&chain), words)
-        })
-        .collect()
+        });
+    }
+    out
 }
 
 /// The header a group of recalled facts under one topic costs.
@@ -861,8 +868,10 @@ pub fn rank(cands: &[Memory], query: &str, budget: i64) -> (Vec<usize>, i64) {
 
 fn rank_with(cands: &[Memory], query: &str, budget: i64, chat_rides_along: bool) -> (Vec<usize>, i64) {
     let q = word_set(query);
-    let sets: Vec<HashSet<String>> = cands.iter().map(|m| word_set(&m.content)).collect();
-    let paths = paths(cands);
+    let sets: Vec<HashSet<String>> = cands.iter().map(|m| shared(&m.content, &q)).collect();
+    let paths = paths(cands, &q);
+    let top = (String::new(), HashSet::new());
+    let path_of = |m: &Memory| m.parent_id.as_deref().and_then(|p| paths.get(p)).unwrap_or(&top);
     let mut df: HashMap<&str, f64> = HashMap::new();
     let mut n = 0.0;
     for (i, m) in cands.iter().enumerate() {
@@ -870,7 +879,7 @@ fn rank_with(cands: &[Memory], query: &str, budget: i64, chat_rides_along: bool)
             continue;
         }
         n += 1.0;
-        for w in sets[i].union(&paths[i].1) {
+        for w in sets[i].union(&path_of(m).1) {
             *df.entry(w.as_str()).or_default() += 1.0;
         }
     }
@@ -880,9 +889,8 @@ fn rank_with(cands: &[Memory], query: &str, budget: i64, chat_rides_along: bool)
         .enumerate()
         .filter(|(_, m)| !m.pinned && !is_topic(m))
         .filter_map(|(i, m)| {
-            let own: f64 = sets[i].iter().filter(|w| q.contains(*w)).map(|w| idf(w)).sum();
-            let path: f64 =
-                paths[i].1.iter().filter(|w| q.contains(*w) && !sets[i].contains(*w)).map(|w| idf(w)).sum();
+            let own: f64 = sets[i].iter().map(|w| idf(w)).sum();
+            let path: f64 = path_of(m).1.difference(&sets[i]).map(|w| idf(w)).sum();
             let hit = own + 0.5 * path;
             let base = if hit > 0.0 {
                 hit
@@ -905,7 +913,7 @@ fn rank_with(cands: &[Memory], query: &str, budget: i64, chat_rides_along: bool)
     let mut picked = Vec::new();
     let mut groups: HashSet<&str> = HashSet::new();
     for (i, _) in scored {
-        let c = paths[i].0.as_str();
+        let c = path_of(&cands[i]).0.as_str();
         let cost = line_tokens(&cands[i])
             + if picked.is_empty() { header } else { 0 }
             + if groups.contains(c) { 0 } else { crumb_tokens(c) };
@@ -947,13 +955,13 @@ pub async fn recall(db: &SqlitePool, chat_id: &str, query: &str) -> AppResult<Re
         estimate_tokens(PINNED_HEADER.chars().count() as i64) + pinned.iter().map(|(_, t)| t).sum::<i64>()
     };
     let (picked, recalled_tokens) = rank(&all, query, (budget - pinned_tokens).max(0));
-    let paths = paths(&all);
+    let by = index(&all);
     let recalled: Vec<(Memory, i64)> =
         picked.iter().map(|&i| (all[i].clone(), line_tokens(&all[i]))).collect();
     let facts = all.iter().filter(|m| !is_topic(m)).count();
     Ok(Recall {
         left_out: facts - pinned.len() - recalled.len(),
-        crumbs: picked.iter().map(|&i| paths[i].0.clone()).collect(),
+        crumbs: picked.iter().map(|&i| crumb(&ancestors(&by, &all[i]))).collect(),
         pinned,
         recalled,
         pinned_tokens,

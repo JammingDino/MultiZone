@@ -708,7 +708,7 @@ export function ReviewSession({
       if (!card || busy) return;
       setBusy(true);
       try {
-        const next = await api.reviewStudyCard(card.id, g);
+        const next = await api.reviewStudyCard(card.id, g, card.setId);
         setReviewed((n) => n + 1);
         setQueue((q) => {
           const rest = (q ?? []).filter((c) => c.id !== card.id); // by id: the news of this very grade may have taken it out already
@@ -759,8 +759,9 @@ export function ReviewSession({
             style={{ width: `${pct}%` }}
           />
         </div>
-        <button type="button" onClick={onDone} className="text-2xs hover:text-[var(--color-text)]">
+        <button type="button" onClick={onDone} className={`mz-hit px-2 -mr-2 ${large ? "text-xs" : "text-2xs"} hover:text-[var(--color-text)]`}>
           {card ? "Stop" : "Back"}
+          {large && card && <span className="ml-1.5 text-2xs coarse:hidden">Esc</span>}
         </button>
       </div>
       {card ? (
@@ -775,9 +776,10 @@ export function ReviewSession({
             busy={busy}
             large={large}
           />
-          <div className="text-center text-2xs text-[var(--color-text-muted)] coarse:hidden">
+          {/* At full size each button names its own key. */}
+          {!large && <div className="text-center text-2xs text-[var(--color-text-muted)] coarse:hidden">
             Space flips · 1 Again · 2 Hard · 3 Good · 4 Easy · Esc stops
-          </div>
+          </div>}
         </>
       ) : (
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 text-center">

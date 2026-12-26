@@ -2,8 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { askedOf, callText, onePress, plainly, variablesOf, wantsTo } from "../src/components/Message/visuals/families.ts";
-import { approvalsHere, queueForBar, reachableApprovals } from "../src/lib/approvalHere.ts";
+import { askedOf, callText, onePress, plainly, sentFields, variablesOf, wantsTo, wordLines } from "../src/components/Message/visuals/families.ts";
+import { approvalsHere, chatsInBar, onChatsInBar, queueForBar, reachableApprovals, setChatsInBar } from "../src/lib/approvalHere.ts";
 import { soonest } from "../src/lib/approvalClock.ts";
 
 const q = [{ key: "a" }, { key: "b::z" }, { key: "c" }];
@@ -123,6 +123,12 @@ test("the bar, its list and the card show the reason and the real call together"
   assert.match(src("Chat/ChatPanel.tsx"), /\{asked\.said\}/);
 });
 
+test("Approve comes before Deny in the bar as in the chat", () => {
+  const src = (f) => readFileSync(new URL(`../src/components/${f}`, import.meta.url), "utf8");
+  for (const f of ["Remote/ApprovalQueue.tsx", "Chat/ChatPanel.tsx"]) assert.match(src(f), /Approve(?:"\})?\s*<\/button>[\s\S]*?Deny\s*<\/button>/, f);
+  for (const f of ["Remote/ApprovalQueue.tsx", "Chat/ChatPanel.tsx"]) assert.doesNotMatch(src(f), /Deny\s*<\/button>[\s\S]*Approve(?:"\})?\s*<\/button>/, f);
+});
+
 test("a rule is offered for the command, not for the variables set before it, and the card says which of those ask every time", () => {
   for (const [cmd, rest, ask, env] of [
     ["git fetch", "git fetch", []],
@@ -148,7 +154,7 @@ test("a change to the app reads in the app's plain words on every surface, and n
   const call = { method: "PATCH", path: "/api/projects/p", body: { directory: "/x", review: {} } };
   const raw = (words, more = {}) => JSON.stringify({ ...call, ...more, "in plain words": { title: "Change the folder of project “Garden” to “/x”", line: "", left: [], whole: false, ...words } });
   assert.equal(wantsTo("app_control", raw()), "change the folder of project “Garden” to “/x”");
-  assert.equal(askedOf("app_control", raw()).call, 'PATCH /api/projects/p {"directory":"/x","review":{}}', "the call itself, without our words in it");
+  assert.deepEqual(askedOf("app_control", raw()).sent, { to: "PATCH /api/projects/p", fields: [{ name: "Directory", value: "/x", code: false }, { name: "Review", value: "{}", code: true }] }, "the call itself, a field to a row, without our words in it");
   // One press only where nothing is left to read.
   assert.ok(onePress("app_control", raw()));
   for (const r of [raw({ left: ["review"] }), raw({}, { submits: "Gives agents a key" }), raw({}, { "other fields": { a: 1 } })]) assert.ok(!onePress("app_control", r), r);
@@ -164,6 +170,59 @@ test("a change to the app reads in the app's plain words on every surface, and n
   assert.match(src("src/store/app.ts"), /askedOf\(event\.name, event\.arguments\)\.does\?\.title/);
   for (const f of ["Remote/ApprovalQueue.tsx", "Chat/ChatPanel.tsx"]) assert.match(src(`src/components/${f}`), /<PlainWords words=/, f);
   const words = src("src/components/Message/visuals/PlainWords.tsx");
-  assert.match(words, /words\.left\.join/);
+  assert.match(words, /words\.left\.map\(.*\.join/);
   assert.match(words, /const shown = open \|\| words\.whole/);
+});
+
+test("a question the agent wants to ask is shown as the question and its answers, not as JSON", () => {
+  const does = (args) => askedOf("ask_user", JSON.stringify(args)).does;
+  assert.deepEqual(does({ questions: [{ question: "Which colour?", options: ["Teal", "Amber"], recommended: "Teal" }] }),
+    { title: "Ask you a question", line: "“Which colour?” Answers to pick from: “Teal” (recommended), “Amber”.", left: [], whole: false });
+  assert.deepEqual([does({ question: "Go on?", timeout_secs: 60 }).line, does({ question: "Go on?", timeout_secs: 60 }).left], ["“Go on?”", ["timeout secs"]]);
+  assert.equal(does({ questions: [{ question: "One?" }, { question: "Two?" }] }).title, "Ask you 2 questions");
+  assert.equal(wantsTo("ask_user", '{"question":"Go on?"}'), "ask you a question");
+  for (const odd of [{}, { questions: [] }, { questions: "?" }, { questions: [null] }, { questions: [{ question: "x", options: [{ label: "y" }] }] }]) assert.equal(does(odd), undefined, "anything else shows the call itself");
+  assert.equal(askedOf("ask_user", '{"question":"Go on?","in plain words":{"title":"Nothing"}}').does.title, "Ask you a question", "words the model sent don't stand in for ours");
+});
+
+test("everything a call sends is a list a person can read, with nothing left out, cut or passed off as something else", () => {
+  const of = (o) => Object.fromEntries(sentFields(o).map((f) => [f.name, f.value]));
+  assert.deepEqual(of({ systemPrompt: "One.\nTwo.", providerId: "p", config: { icsUrl: "u", minutesBefore: 15 }, tags: ["a"], enabled: false, gone: null, list: [] }),
+    { "System prompt": "One.\nTwo.", "Provider ID": "p", "Config › Ics URL": "u", "Config › Minutes before": "15", Tags: '[\n  "a"\n]', Enabled: "false", Gone: "null", List: "[]" });
+  const long = "x".repeat(5000);
+  assert.deepEqual(sentFields({ prompt: long, name: "n" }).map((f) => f.value), ["n", long], "whole, the short ones first");
+  // Text that would read as a value of another kind, or as nothing, keeps its quotes; a name that isn't a plain one, or reads like its neighbour, is as it was sent.
+  assert.deepEqual(of({ a: "true", b: "", c: "Helper ", d: "12" }), { A: '"true"', B: '""', C: '"Helper "', D: '"12"' });
+  assert.deepEqual(Object.keys(of({ providerId: 1, provider_id: 2, "Provider ID": 3, "x › y": 4, "n\u200Be": 5 })), ['"providerId"', '"provider_id"', '"Provider ID"', '"x › y"', '"n<U+200B>e"']);
+  // Where it goes, and a body that isn't fields, or fields beside it.
+  const sent = (o) => askedOf("app_control", JSON.stringify({ ...o, "in plain words": { title: "T", line: "", left: [], whole: true } })).sent;
+  assert.deepEqual(sent({ method: "delete", path: "/api/x?force=1" }), { to: "DELETE /api/x?force=1", fields: [] });
+  assert.deepEqual(sent({ method: "PUT", path: "/x", body: "text" }).fields, [{ name: "Body", value: "text", code: false }]);
+  assert.deepEqual(sent({ method: "PUT", path: "/x", body: { a: 1 }, wait: true }).fields.map((f) => f.name), ["Wait", "Body › A"]);
+});
+
+test("the app's words are lines, never cut inside what the call says", () => {
+  const line = "Called “Before. Each”. It watches “https://calendar.example.com/team/garden-club/basic.ics”. Each time, it sends: “Get my notes ready. What was said? Say it.” On zone “Helper”. Its runs may cost up to $2.50 a day. It is turned off.";
+  assert.deepEqual(wordLines(line), ["Called “Before. Each”.", "It watches “https://calendar.example.com/team/garden-club/basic.ics”.", "Each time, it sends: “Get my notes ready. What was said? Say it.”", "On zone “Helper”. Its runs may cost up to $2.50 a day. It is turned off."]);
+  assert.equal(wordLines(line).join(" "), line);
+});
+
+test("two approvals opened: each says its own time left, once, and one left is not shown twice", () => {
+  const bar = readFileSync(new URL("../src/components/Remote/ApprovalQueue.tsx", import.meta.url), "utf8");
+  assert.match(bar, /const open = expanded && queue\.length > 1;/);
+  assert.match(bar, /first\.expiresInSecs !== null && !open &&/);
+  assert.match(bar, /\{open && \(/);
+  assert.match(readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8"), /narrow:has-\[\[data-approval-queue=open\]\]:absolute/, "over the page, which keeps its place");
+});
+
+test("a chat says an approval waits elsewhere only when the bar doesn't", () => {
+  let told = 0;
+  const off = onChatsInBar(() => told++);
+  setChatsInBar(["a", "b"]); setChatsInBar(["a", "b"]);
+  assert.deepEqual([chatsInBar(), told], [["a", "b"], 1]);
+  off(); setChatsInBar([]);
+  assert.deepEqual([chatsInBar(), told], [[], 1]);
+  const src = (f) => readFileSync(new URL(`../src/components/${f}`, import.meta.url), "utf8");
+  assert.match(src("Chat/ChatPanel.tsx"), /inBar\.includes\(cid\)/);
+  assert.match(src("Remote/ApprovalQueue.tsx"), /setChatsInBar\(inBar/);
 });

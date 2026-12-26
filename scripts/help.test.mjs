@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 // help.ts imports the markdown with Vite's ?raw; here the same text is read from disk and run through its logic.
 const md = readFileSync(new URL("../src/help/help.md", import.meta.url), "utf8");
 const src = readFileSync(new URL("../src/lib/help.ts", import.meta.url), "utf8").replace(/^import .*\n/, `const helpMd = ${JSON.stringify(md)};\n`).replace(/export (interface [^\n]*)\n/, "").replace(/export /g, "");
-const { HELP_TOPICS, searchHelp } = new Function(src.replace(/: HelpTopic\[\]/g, "").replace(/\((t): string\)/g, "($1)").replace(/: string/g, "").replace(/: HelpTopic\[\] = HELP_TOPICS/g, " = HELP_TOPICS") + "\nreturn { HELP_TOPICS, searchHelp };")();
+const { HELP_TOPICS, helpLine, searchHelp } = new Function(src.replace(/: HelpTopic\[\]/g, "").replace(/\((t): string\)/g, "($1)").replace(/: string(\[\])?/g, "").replace(/: HelpTopic\b/g, "").replace(/: HelpTopic\[\] = HELP_TOPICS/g, " = HELP_TOPICS") + "\nreturn { HELP_TOPICS, helpLine, searchHelp };")();
 
 test("every topic has a title, an id and text", () => {
   assert.ok(HELP_TOPICS.length >= 9);
@@ -17,4 +17,10 @@ test("search needs every word and ignores case", () => {
   assert.deepEqual(searchHelp("TAILSCALE pairing").map((t) => t.id), ["phone-and-pairing"]);
   assert.equal(searchHelp("").length, HELP_TOPICS.length);
   assert.equal(searchHelp("zzzz-nothing").length, 0);
+});
+test("a match shows its topic from the sentence that says it, with the words cut out", () => {
+  const t = { id: "a", title: "A", body: "First one. **Undo** puts it (back). Undo twice.\n\nLast." };
+  assert.deepEqual(helpLine(t, "undo (BACK)"), ["", "Undo", " puts it ", "(back)", ". ", "Undo", " twice. Last."]);
+  assert.deepEqual(helpLine(t, "zebra"), ["First one. Undo puts it (back). Undo twice. Last."]); // only its title says it: from the start
+  for (const x of HELP_TOPICS) assert.ok(helpLine(x, "the").join("").length > 3, x.title);
 });

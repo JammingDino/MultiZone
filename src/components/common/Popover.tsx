@@ -82,7 +82,9 @@ export function placeMenu(
     side = side === "bottom" ? "top" : "bottom";
   }
   const room = side === "bottom" ? roomBelow : roomAbove;
-  const maxHeight = Math.max(MIN_HEIGHT, Math.min(size.height, room));
+  // A menu at a point (a right-click) too tall for either side slides over the point, whole, as the system's own menus do.
+  const over = anchor.height === 0 && size.height > room && size.height <= viewport.height - 2 * MARGIN;
+  const maxHeight = over ? size.height : Math.max(MIN_HEIGHT, Math.min(size.height, room));
   const top =
     side === "bottom"
       ? Math.min(anchor.bottom + OFFSET, viewport.height - MARGIN - maxHeight)
@@ -125,6 +127,30 @@ export function menuPoint(e: MouseEvent): { x: number; y: number } {
   if (e.type !== "click" || e.detail > 0) return { x: e.clientX, y: e.clientY };
   const r = e.currentTarget.getBoundingClientRect();
   return { x: r.left, y: r.bottom };
+}
+
+/** The last press: where it went down, and when it was let go. */
+let press = { x: 0, y: 0, up: 0 };
+window.addEventListener("pointerdown", (e) => { press = { x: e.clientX, y: e.clientY, up: 0 }; }, true);
+window.addEventListener("pointerup", () => { press.up = performance.now(); }, true);
+
+/** How long a second tap may take, and how far it lands from the first. The middle of a menu's nearest line is further off than that. */
+const AGAIN_MS = 500, AGAIN_PX = 20;
+
+/** Is this click only the press that opened the menu, tapped twice or just being let go? Then it chose nothing: the menu may have come up
+ *  under the finger. A quick press anywhere else is a choice, and so is a key's (`detail` 0). */
+export function openedByIt(click: { clientX: number; clientY: number; detail: number }, from: { x: number; y: number; up: number }, openedAt: number, now: number): boolean {
+  return click.detail > 0 && now - Math.max(openedAt, from.up) < AGAIN_MS && Math.hypot(click.clientX - from.x, click.clientY - from.y) < AGAIN_PX;
+}
+
+/** A menu's `onClickCapture`: the press that opened it, or that brought up the lines it now `shows`, chooses nothing. */
+export function useDropOpeningPress(shows: unknown) {
+  const opening = useRef({ from: press, at: 0 });
+  useLayoutEffect(() => { opening.current = { from: press, at: performance.now() }; }, [shows]);
+  return (e: MouseEvent) => {
+    // Where the finger went down, not the click's own place: Chromium moves that up to 10 px or so, towards what it hit.
+    if (openedByIt({ clientX: press.x, clientY: press.y, detail: e.detail }, opening.current.from, opening.current.at, performance.now())) { e.preventDefault(); e.stopPropagation(); }
+  };
 }
 
 interface PopoverProps {
@@ -181,6 +207,7 @@ export function Popover({
 }: PopoverProps) {
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<PlacementResult | null>(null);
+  const dropIfOpening = useDropOpeningPress(open);
 
   useDismissOnEscape(open, onClose);
 
@@ -244,11 +271,11 @@ export function Popover({
     if (opener?.matches("input, textarea, [contenteditable='true']")) return;
     // A dialog opened from a row of this menu hands the focus back here, the row being gone by then.
     if (surfaceRef.current && opener) menuOpeners.set(surfaceRef.current, opener);
-    // A picker opens on what is picked, so the arrows start from there.
+    // A picker opens on what is picked, so the arrows start from there. A menu's on/off line is not that: Enter would switch it.
     const raf = requestAnimationFrame(() => {
       const s = surfaceRef.current;
       const items = s ? [...s.querySelectorAll<HTMLElement>(FOCUSABLE)] : [];
-      const el = items.find((x) => x.matches("[aria-checked='true'], [aria-selected='true']")) ?? items[0];
+      const el = items.find((x) => x.matches("[aria-checked='true']:not([role='menuitemcheckbox']), [aria-selected='true']")) ?? items[0];
       el?.focus({ preventScroll: true });
       el?.scrollIntoView({ block: "nearest" });
     });
@@ -272,6 +299,7 @@ export function Popover({
         <div
           className="fixed inset-0"
           style={{ zIndex }}
+          onClickCapture={dropIfOpening}
           onClick={onClose}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -285,6 +313,7 @@ export function Popover({
         // portalled contents are not inside the trigger's subtree, so a plain
         // `contains` test reads a click on a menu row as a click outside.
         data-mz-popover=""
+        onClickCapture={dropIfOpening}
         onKeyDown={(e) => { wrapTab(e, e.currentTarget); moveFocus(e); }}
         className={`fixed overflow-y-auto overscroll-contain ${className}`}
         style={{

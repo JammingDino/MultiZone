@@ -191,7 +191,10 @@ export const keptGoes = (n: number) => `${n === 1 ? "Your edited copy" : `Your $
 export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () => void }) {
   const appPasswordSet = useChatLocks((s) => s.appPasswordSet);
   const refreshChats = useApp((s) => s.refreshChats);
-  const [mode, setMode] = useState<"app" | "chat">("app");
+  // The first app password is made in the app's own window only (`set_app_lock_password`): said here, not after two typings.
+  const atComputer = !appPasswordSet && isRemote();
+  const [picked, setMode] = useState<"app" | "chat" | null>(null);
+  const mode = atComputer ? "chat" : picked ?? "app";
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -234,8 +237,16 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
     <Modal onClose={onClose} header={<ModalTitle>Lock chat</ModalTitle>} size="dialog" className="w-[26.25rem]">
       <form onSubmit={submit}>
         <div className="flex flex-col gap-3 px-5 py-4">
-          {choice("app", appPasswordSet ? "Use the app password" : "Create an app password for all locked chats")}
-          {choice("chat", "Give this chat its own password")}
+          {atComputer ? (
+            <p className="text-sm" data-testid="lock-at-computer">
+              There is no app password for locked chats yet. It has to be set at the computer: Settings → Data, in the app's own window. Until then you can give this chat its own password.
+            </p>
+          ) : (
+            <>
+              {choice("app", appPasswordSet ? "Use the app password" : "Create an app password for all locked chats")}
+              {choice("chat", "Give this chat its own password")}
+            </>
+          )}
           {making && (
             <>
               <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}

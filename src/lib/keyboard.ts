@@ -168,6 +168,18 @@ export function acceleratorOf(e: { key: string; code: string; altKey: boolean; c
 export const imeEnter = (e: { key: string; isComposing?: boolean; keyCode?: number }): boolean =>
   e.key === "Enter" && (e.isComposing === true || e.keyCode === 229);
 
+/** The keyboard is most likely the one on the screen: a phone or tablet, not a computer that can also be touched. */
+export const onScreenKeyboard = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+
+/**
+ * Whether this key sends what is in a message box. Enter does, Shift+Enter makes a line. An on-screen keyboard has no
+ * Shift+Enter, so there Enter makes the line and the button sends. The "Ctrl+Enter" send key holds everywhere.
+ */
+export function sendsMessage(e: { key: string; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }, sendKey: "enter" | "ctrl_enter", onScreen = onScreenKeyboard()): boolean {
+  if (e.key !== "Enter") return false;
+  return sendKey === "ctrl_enter" || onScreen ? e.ctrlKey || e.metaKey : !e.shiftKey;
+}
+
 /** Whether the last thing pressed was a key, not a mouse, pen or finger (`keepFocus` keeps it). */
 export const lastPress = { key: false };
 

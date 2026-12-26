@@ -127,6 +127,8 @@ export function ContextMenu({
     icon?: React.ReactNode;
     onClick: () => void;
     danger?: boolean;
+    /** On or off, for a line that switches something. */
+    checked?: boolean;
     submenu?: { label: string; icon?: React.ReactNode; onClick: () => void }[];
   }[];
   moveRef?: React.RefObject<HTMLDivElement | null>;
@@ -146,7 +148,8 @@ export function ContextMenu({
         {items.map((item, i) => (
           <div key={i} role="none">
             <button
-              role="menuitem"
+              role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+              aria-checked={item.checked}
               onClick={item.onClick}
               className={`flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)] ${
                 item.danger ? "text-[var(--color-danger-ink)]" : ""

@@ -36,6 +36,10 @@ export function phoneNow(): boolean {
   return isPhone(window.innerWidth, window.innerHeight, (coarse ??= window.matchMedia("(pointer: coarse)")).matches);
 }
 
+/** The board's own line is lower: a narrow window on a computer keeps the tools; a phone, upright or on its side, has the one bar. */
+export const BOARD_PHONE_QUERY = `(max-width: 640px), (max-height: ${PHONE_MAX_HEIGHT}px) and (pointer: coarse)`;
+export const boardPhone = () => phoneNow() && (window.innerWidth <= 640 || (coarse!.matches && window.innerHeight <= PHONE_MAX_HEIGHT));
+
 /**
  * What a phone shows: every open tab but the panels, in order, and the one
  * on screen — the focused pane's tab, so a phone opens where the window was.

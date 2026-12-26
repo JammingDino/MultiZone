@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useEditForm } from "@/lib/useEditForm";
 import { useKept } from "@/lib/kept";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
@@ -9,7 +9,7 @@ import * as api from "@/lib/tauri";
 import { liveProjects } from "@/lib/archive";
 import type { Memory } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
-import { breadcrumb, groupMemories, isTopic, moveTargets, scopeKey, topicOptions, treeOf, type TopicNode } from "@/lib/memoryScopes";
+import { breadcrumb, canBeFiled, groupMemories, isTopic, moveTargets, scopeKey, scopeLabel, topicOptions, treeOf, type TopicNode } from "@/lib/memoryScopes";
 import { More } from "@/components/common/ClampText";
 import { ToggleRow } from "@/components/common/Toggle";
 import { ChangedNote, GoneNote, NumberField } from "../controls";
@@ -18,6 +18,19 @@ import { oneAtATime } from "@/lib/oneAtATime";
 const selectCls =
   "min-w-0 max-w-[16rem] truncate rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-2xs font-medium text-[var(--color-text-muted)] outline-none focus:border-[var(--color-accent)]";
 const textBtn = "rounded px-2 py-0.5 text-2xs hover:bg-[var(--color-panel-hover)]";
+
+/** Rows drawn at once; Show more draws as many again. */
+const ROWS = 200;
+
+/** A row's list of places or topics, which can be hundreds long: only what is picked, until it is used. */
+function PickOne({ picked, options, ...rest }: { picked: { value: string; label: string }; options: () => { value: string; label: string }[] } & React.SelectHTMLAttributes<HTMLSelectElement>) {
+  const [used, setUsed] = useState(false);
+  return (
+    <select {...rest} value={picked.value} onPointerDown={() => setUsed(true)} onFocus={() => setUsed(true)} className={selectCls}>
+      {(used ? options() : [picked]).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+    </select>
+  );
+}
 
 /** A memory as its form holds it. */
 const asInput = (m: Memory) => ({ id: m.id, scope: m.scope, scopeId: m.scopeId, topic: isTopic(m), content: m.content, title: (isTopic(m) ? m.title : m.label) ?? "" });
@@ -115,8 +128,12 @@ export function MemoryTab() {
   const budget = typeof appSettings.memoryBudgetTokens === "number" ? appSettings.memoryBudgetTokens : 400;
   const topicLimit = typeof appSettings.memoryTopicLimit === "number" ? appSettings.memoryTopicLimit : 20;
   const shown = found ?? memories;
-  const groups = groupMemories(shown, projects, chats);
+  const groups = useMemo(() => groupMemories(shown, projects, chats), [shown, projects, chats]);
   const facts = memories.filter((m) => !isTopic(m)).length;
+  const [rows, setRows] = useState(ROWS);
+  let left = rows, cut = false;
+  /** Whether one more row is drawn; the one being edited always is. */
+  const room = (id?: string) => (left > 0 ? (left--, true) : ((cut = true), !!id && draft?.id === id));
 
   const editButtons = (m: Memory) =>
     draft?.id === m.id ? (
@@ -140,37 +157,30 @@ export function MemoryTab() {
   );
 
   const topicSelect = (m: Memory) => {
-    const options = topicOptions(m, memories);
-    if (options.length === 0) return null;
+    if (!canBeFiled(m, memories)) return null;
+    const under = m.parentId ? memories.find((t) => t.id === m.parentId && isTopic(t)) : undefined;
     return (
-      <select
-        value={m.parentId && options.some((o) => o.id === m.parentId) ? m.parentId : ""}
+      <PickOne
+        picked={under ? { value: under.id, label: [breadcrumb(under, memories), under.title].filter(Boolean).join(" › ") } : { value: "", label: "No topic" }}
+        options={() => [{ value: "", label: "No topic" }, ...topicOptions(m, memories).map((o) => ({ value: o.id, label: o.label }))]}
         onChange={(e) => file(m, e.target.value).catch(reportError("Couldn't file the memory"))}
         aria-label="Topic"
         title="File under a topic"
-        className={selectCls}
-      >
-        <option value="">No topic</option>
-        {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-      </select>
+      />
     );
   };
 
-  const factRow = (m: Memory, crumb?: string) => (
+  const factRow = (m: Memory, crumb?: string) => room(m.id) && (
     <div key={m.id} data-memory-id={m.id} className="mz-fold rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
       <div className="mb-1 flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <select
-            value={scopeKey(m.scope, m.scopeId)}
+          <PickOne
+            picked={{ value: scopeKey(m.scope, m.scopeId), label: scopeLabel(m, projects, chats) }}
+            options={() => moveTargets(m, liveProjects(projects, m.scope === "project" ? m.scopeId : null), chats)}
             onChange={(e) => move(m, e.target.value).catch(reportError("Couldn't move the memory"))}
             aria-label="Who sees this memory"
             title="Move: who sees this memory"
-            className={selectCls}
-          >
-            {moveTargets(m, liveProjects(projects, m.scope === "project" ? m.scopeId : null), chats).map((t) => (
-              <option key={t.value} value={t.value}>{t.label}</option>
-            ))}
-          </select>
+          />
           {topicSelect(m)}
           {m.pinned && <span className="shrink-0 text-2xs font-medium text-[var(--color-accent)]">Pinned</span>}
           {m.source === "user" && (
@@ -228,6 +238,7 @@ export function MemoryTab() {
 
   const topicRow = (n: TopicNode) => {
     const t = n.topic;
+    if (!room(t.id)) return null;
     const open = !collapsed.has(t.id);
     return (
       <div key={t.id} data-memory-topic={t.id} className="mz-fold flex flex-col gap-2">
@@ -379,6 +390,7 @@ export function MemoryTab() {
         ) : (
           <div className="flex flex-col gap-4">
             {groups.map((g) => {
+              if (left <= 0) { cut = true; return null; }
               const tree = found ? null : treeOf(g.memories);
               return (
                 <div key={g.key} data-memory-scope={g.key} className="flex flex-col gap-2">
@@ -402,6 +414,7 @@ export function MemoryTab() {
                 </div>
               );
             })}
+            {cut && <button onClick={() => setRows((n) => n + ROWS)} className={`${textBtn} self-start text-[var(--color-text-muted)] coarse:min-h-11`}>Show more</button>}
           </div>
         )}
       </section>

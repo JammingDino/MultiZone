@@ -10,6 +10,17 @@
  *  A board's "N need you" carries those of all its waiting cards, one a line: it takes you to each; an ask on its needs-you widget, its own. */
 export const APPROVAL_ATTR = "data-approval-key";
 
+/** The chats whose approvals the bar shows now: another chat says "waiting in …" itself only for the rest. */
+let inBar: readonly string[] = [];
+const watching = new Set<() => void>();
+export const chatsInBar = () => inBar;
+export function setChatsInBar(chats: string[]) {
+  if (chats.join() === inBar.join()) return;
+  inBar = chats;
+  for (const f of watching) f();
+}
+export const onChatsInBar = (f: () => void) => { watching.add(f); return () => void watching.delete(f); };
+
 /** The queue minus the approvals whose in-chat card is reachable right now. */
 export function queueForBar<T extends { key: string }>(queue: T[], reachable: ReadonlySet<string>): T[] {
   return queue.filter((i) => !reachable.has(i.key));

@@ -773,3 +773,113 @@ Also fixed: a layout set over the API while a phone page was open could save the
 - With approvals set to ask for everything, a question from the agent first needs an approval, shown as raw data. Let questions through?
 
 **Limits.** Stills only: no motion, hover, pen, 4K or 1000 px window. Chromium on a Mac, a mock model, made-up data; failures were made by refusing the page's request. The Automations and Schedules pages, start-up and the Grid's card looks were left out as decided. The "same to the pixel" count leaves out the top bar.
+
+## Round 38: did the phone and touch fixes make a screen worse? (26 Dec)
+
+0.23.13 (d99d414d) against the joined page after T323, T326 and T328, the same made-up data and mock model, 390 px with touch and 1600×1067 at 1.5×, dark and light. At laptop size 25 of 57 screens were the same to the pixel in dark, and most of the rest differed in a few words. 79 pairs that did change were marked by two fresh markers, six criteria. **Scores compare only inside each marking.**
+
+| First marking | Pairs | 0.23.13 | Joined | Newer / older / same better |
+|---|---|---|---|---|
+| All | 79 | 6.64 | 6.98 | 39 / 10 / 30 |
+| Phone | 62 | 6.72 | 6.90 | 26 / 10 / 26 |
+| Laptop | 17 | 6.36 | 7.29 | 13 / 0 / 4 |
+
+A check marker had 14 of them with the sides swapped: the same verdict in 13, the opposite in 1.
+
+**Older judged better, 10 pairs, one cause:** buttons drawn 44 px high where only the press had to be. A table's header was nearly two rows high (chat table 2, message actions 1, study sheet 2); the picked button in a study set ran over the edges of its 36 px bar (deck 2, quiz 1, and the sheet); the zone library's chips and page numbers filled the screen (2). Each now keeps its old size, or near it, and takes the press around it (`.mz-hit`). Measured with a finger's reach: header 45 px, study buttons 44, page numbers 44, chips 38 (they were 44).
+
+**The five weakest phone screens, and the chat menu.** Marked by fresh markers against the page before this round; the approval cards and tables a second time, after a second fix.
+
+| Phone screen (2 pairs each) | Before | Now | Newer / older / same | What changed |
+|---|---|---|---|---|
+| Sidebar at 150% text | 5.50 | 7.00 | 2 / 0 / 0 | the drawer is a little wider with large text (at the normal size nothing changes on a 390 px phone; a 360 px one gets 14 px more), and the three tab names fit |
+| Two approvals, opened | 5.83 | 6.50 | 2 / 0 / 0 | shorter cards, the time left in one place |
+| The agent wants to ask something | 5.00 | 7.33 | 2 / 0 / 0 | the question and its answers in words, not JSON |
+| Automations | 6.17 | 6.67 | 2 / 0 / 0 | actions in line, the address quieter |
+| An approval opened to all it sends | 6.33 | 6.50 | 2 / 0 / 0 | a field to a line |
+| A chat's menu | 6.83 | 7.83 | 2 / 0 / 0 | whole on the screen, Archive and Delete too |
+
+Every changed phone screen, last marking of each: against before, 26 pairs, 6.29 to 6.93, newer better 20, older 2, same 4; against 0.23.13, 25 pairs, 5.93 to 6.63, newer better 15, older 0, same 10. The 2 are the zone library, where one marker liked the taller chips for touch at the same score (6.67); against 0.23.13 another preferred the new in both. On a laptop, 4 pairs, 5.92 to 6.71, 3 / 1 / 0; the 1 (two approvals, opened) was the time left standing in two places, fixed since and not marked again. A check of 10 with the sides swapped agreed in 7, the opposite in 2.
+
+A first try made the words of every approval smaller and lost four pairs, so only the bar's are. Tables with a 36 px header lost to 0.23.13 in 5 of 6, so the header is a row high.
+
+**Weakest now, phone:** an approval opened to all it sends 6.50, an approval with no plain words 6.50, two approvals opened 6.50, Automations 6.67, the zone library 6.67.
+
+**Left.** At 175% text on a 390 px phone the tab names are still 3 or 4 px short. The two decisions of round 37 stand; a question that needs an approval first now at least reads as one.
+
+**Limits.** Stills only, Chromium, a mock model, made-up data. No real phone, no 4K, no motion.
+
+## Round 39: the weakest approval screens, and the menu under the finger (26 Dec)
+
+Seven approval screens (T334), 390 px with touch and 1600×1067 at 1.5×, dark and light, the same made-up data and mock model. The new page against the page before this round (230d2d74), and against 0.23.13 (d99d414d), each by a fresh marker, six criteria. **Scores compare only inside each marking.**
+
+| Marking | Pairs | Older | New | Newer / older / same better |
+|---|---|---|---|---|
+| Against 230d2d74 | 28 | 5.95 | 6.77 | 28 / 0 / 0 |
+| Phone | 14 | 5.85 | 6.76 | 14 / 0 / 0 |
+| Laptop | 14 | 6.05 | 6.79 | 14 / 0 / 0 |
+| Against 0.23.13 | 28 | 5.32 | 6.96 | 28 / 0 / 0 |
+
+A check marker had 12 of the first 28 with the sides swapped: the same verdict in all 12.
+
+| Screen (2 pairs each) | 230d2d74 | New | 0.23.13 | New | What changed |
+|---|---|---|---|---|---|
+| Phone: an approval opened to all it sends | 5.17 | 6.50 | 3.83 | 6.17 | a named field to a row instead of JSON, an id with its name, more of the page while it is open |
+| Phone: an approval with no plain words | 5.50 | 6.83 | 5.00 | 7.00 | the same list |
+| Phone: two approvals, opened | 5.00 | 7.00 | 4.67 | 7.33 | the whole page, each card with its own time and nothing above repeating it |
+| Laptop: two approvals, opened | 5.83 | 6.83 | 4.83 | 7.00 | the time left stands once a card; the words in lines |
+
+The list leaves nothing out: every value is whole, text that would read as something else (a number, nothing, a space at its end) keeps its quotes, and two names that would read alike stay as they were sent.
+
+**The menu under the finger.** Round 38 slid a tall menu over the point it opened from. A second tap 120 ms after the first on a chat's "⋯" at 390 px then pressed a line of the menu in 9 of 13 rows (Delete in 3, Archive and Lock among the rest), and in 4 of 13 in 0.23.13, which had the fault too. Now 0 of 13, and the menu stays open. The shared menu (`Popover.tsx`) drops a press within half a second and 20 px of the one that opened it; a quick press on any other line still counts. Boards, and a mouse double click at laptop size, pressed nothing before or after. By keyboard a chat's menu began on "Include in Everything", so two Enters switched it; it begins on the first line now.
+
+**Weakest now, phone, in this marking:** a calendar approval 6.33 (one of its two pictures had reminders over the chat, on both sides), an approval opened to all it sends 6.50.
+
+**Left.** A second tap more than half a second later counts as meant, wherever the menu is. The board's own right-click menu is another part and was not changed. The order of Approve and Deny and the amber strip wait for the user.
+
+**Limits.** Stills only, Chromium, a mock model, made-up data. No real phone, no 4K, no motion.
+
+## Round 40: the board's menu under the finger, and the six weakest screens (26 Dec)
+
+T338. 390 px with touch and 1600×1067 at 1.5×, dark and light, the same made-up data and mock model. The new page against the page before this round (0a3b053a), and against 0.23.13 (d99d414d), each by a fresh marker, six criteria. **Scores compare only inside each marking.**
+
+| Marking | Pairs | Older | New | Newer / older / same better |
+|---|---|---|---|---|
+| Against 0a3b053a | 29 | 6.05 | 6.79 | 26 / 2 / 1 |
+| Phone | 15 | 6.00 | 6.77 | 12 / 2 / 1 |
+| Laptop | 14 | 6.11 | 6.81 | 14 / 0 / 0 |
+| Against 0.23.13 | 29 | 5.78 | 6.97 | 25 / 2 / 2 |
+
+A check marker had 12 of the first 29 with the sides swapped: the same verdict in all 12.
+
+| Screen (2 pairs each) | 0a3b053a | New | 0.23.13 | New | What changed |
+|---|---|---|---|---|---|
+| Phone: Help, searched | 5.17 | 7.67 | 4.50 | 7.67 | two lines of each topic with the words marked, not every topic opened whole |
+| Laptop: Help, searched | 5.33 | 7.67 | 4.67 | 7.50 | the same |
+| Phone: two notices | 5.67 | 6.50 | 4.67 | 6.50 | a one-line notice is one line tall, and both stand below the chat's head |
+| Laptop: a zone's More options, JSON refused | 6.17 | 6.67 | 5.83 | 7.08 | code in the code font, a red edge on refused text, a fade under the header |
+| Laptop: the Goals window opened on the Grid | 6.17 | 6.50 | 6.33 | 6.67 | a fade at its foot, not a control cut in half |
+| Laptop: study review, the question | 6.00 | 6.67 | 6.33 | 7.00 | the question in the middle, the keys said once |
+| Laptop: study review, the answer | 6.00 | 6.67 | 6.17 | 7.00 | the same |
+| Laptop: an approval opened to all it sends | 6.50 | 6.67 | 4.00 | 7.33 | a taller box on a tall window; nothing left out |
+| Phone: reminders with an approval waiting | 5.33 | 6.50 | 4.67 | 6.00 | below the approval bar |
+
+**The loss.** Adding an MCP server on a phone was marked worse than both (6.67 to 6.50, and 7.33 to 6.67): the code font made the example command too long for its field. Hints in code fields are in the app's font again, and only what is typed is in the code font. Marked again by two fresh markers, 3 pairs each: level with 0a3b053a in all 3; against 0.23.13, 2 better and 1 level.
+
+**The board's menu under the finger.** A long press or right click near an edge moves the menu to stay inside the board, so it can come up under the finger. Real touch and pen events, a second tap 120 ms after the first, 10 places on a laptop and 11 on a phone, in ring and list form. Places where a line nobody chose was pressed:
+
+| | Before | Now |
+|---|---|---|
+| Touch, laptop, on paper / over notes | 5 / 5 | 0 / 0 |
+| Pen, laptop, on paper / over notes | 2 / 3 | 0 / 0 |
+| Touch, phone, on paper / over notes | 6 / 7 | 0 / 0 |
+| Pen's barrel button, over notes | 1 | 0 |
+| Mouse, right click then click, over notes | 1 | 0 |
+
+Letting go of the long press, the sub-menus and the way back pressed nothing wrong before or after. It uses the shared menu's rule (`useDropOpeningPress` in `Popover.tsx`). That rule had a fault of its own: by touch the browser reports a click nearer to what it hit than the finger was, so a quick press on the next line, 26 px away, could be dropped. It is measured from where the finger went down now, in chat menus too.
+
+**Weakest now, in this marking:** reminders and notices on a phone, a zone's page on a phone, and the Goals window on the Grid, all 6.50.
+
+**Left.** Three reminders at once still cover much of a phone's chat. The Goals window opens shorter than its form. Four panes, a meeting's board and a notebook over its board wait for the user.
+
+**Limits.** Stills only, Chromium, a mock model, made-up data. No real phone or pen, no 4K, no motion.

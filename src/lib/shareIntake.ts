@@ -38,3 +38,6 @@ export function planIntake(p: ShareIntake | null | undefined): IntakePlan {
   if (!words && files.length === 0 && skipped === 0) return { kind: "none" };
   return { kind: "share", text: words, files, note: skipped ? `${skipped} shared ${skipped === 1 ? "file was" : "files were"} too big or unreadable.` : "" };
 }
+
+/** What was shared, under the words already in the box. */
+export const withShared = (written: string, shared: string) => (written.trim() && shared ? `${written.trimEnd()}\n\n${shared}` : shared || written);

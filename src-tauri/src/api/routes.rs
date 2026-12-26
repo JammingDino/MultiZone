@@ -203,7 +203,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/icons/:id", "Delete a drawn icon; anything wearing it goes back to the default"),
 
     // Study mode
-    r("GET", "/api/projects/:id/study", "A study project's decks and quizzes, cards due, and whether its sources are indexed; reviews: level checks with known topics due for a spaced review, most overdue first ([{setId, chatId, topics, step}], step being the review turn to send, as POST /api/chats/:id/study-teach would), and nextReviewAt"),
+    r("GET", "/api/projects/:id/study", "A study project's decks and quizzes, cards due, and whether its sources are indexed (?sources=false leaves out how far each source was studied: quicker); reviews: level checks with known topics due for a spaced review, most overdue first ([{setId, chatId, topics, step}], step being the review turn to send, as POST /api/chats/:id/study-teach would), and nextReviewAt"),
     r("GET", "/api/projects/:id/study/due", "Flashcards due for review now, most overdue first (?limit=)"),
     r("GET", "/api/study/tools", "The study tools: [{kind: probe|mind_map|study_guide|briefing|faq|timeline, label, ask, instructions}]. `ask` is the message shown (with {topic}); `instructions` hold the model to the project's sources, citing each point and saying where they don't cover it"),
     r("POST", "/api/chats/:id/study-tools", "Run a study tool in a chat ({kind, topic?, send?}): sends `ask` (topic filled, default \"these sources\") as the message with the grounding instructions as a hidden part, unless send is false (app_control must pass false). 201 with {kind, text, instructions}; 400 for an unknown kind"),
@@ -312,7 +312,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/fs/recent-folders", "Folders handed to chats lately, newest first, that still exist (`limit`?, default 6)"),
     r("GET", "/api/fs/list", "One directory's children (`path`), folders first"),
     r("POST", "/api/fs/watch", "Send `files-changed` events for a folder (`root`, under the caller's own `id`; `null` stops). Lasts 150 s unless asked again"),
-    r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer. An agent gets it only inside a folder a chat was given or a project's, and a file in a place with saved keys only with the user's yes"),
+    r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer. `as=data`: a picture or PDF of up to 25 MB instead, as a data URL (a JSON string). An agent gets it only inside a folder a chat was given or a project's, and a file in a place with saved keys only with the user's yes"),
     r("GET", "/api/claude-code/scan", "What Claude Code has set up on this machine that could be brought over: its sub-agents (home folder and each project's `.claude/agents`) and MCP servers (`~/.claude.json`, each project's `.mcp.json`), as {agents, mcpServers}. Env and header values are blank; only their names show"),
     r("POST", "/api/claude-code/import", "Import from Claude Code as the window's Settings import does ({agents?, mcpServers?}: names from the scan; naming neither brings everything): agents become zones, MCP servers are added without their env and header values → {zones, mcpServers, skipped (a name already here), toFill (server → the env/header names to fill in), failed, notFound (a name asked for that the scan has not)}; a non-list agents or mcpServers is a 400"),
     r("POST", "/api/fs/reveal", "Show a path in the file manager (Finder, Explorer, …) ({path}): a file selected in its folder, a folder opened (through app_control: selected in its own folder); nothing is launched. Only inside a folder or file granted to a chat (a locked chat's once opened) or a project's directory: 403 otherwise, 400 for a path that doesn't exist"),
@@ -2113,8 +2113,10 @@ pub async fn list_study_tools() -> ApiResult<Response> {
 pub async fn study_overview(
     State(st): State<ApiState>,
     Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    Ok(Json(commands::study::study_overview(app_state(&st), id).await?).into_response())
+    let sources = q.get("sources").and_then(|v| v.parse().ok());
+    Ok(Json(commands::study::study_overview(app_state(&st), id, sources).await?).into_response())
 }
 
 pub async fn due_study_cards(
@@ -2918,6 +2920,9 @@ pub async fn read_workspace_file(
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
     agent_place_check(&st.db, &agent, &path).await?;
+    if q.get("as").is_some_and(|a| a == "data") {
+        return Ok(Json(commands::workspace::read_file_data(&path).await?).into_response());
+    }
     Ok(Json(commands::workspace::read_workspace_file(path).await?).into_response())
 }
 

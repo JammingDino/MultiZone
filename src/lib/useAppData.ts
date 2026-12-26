@@ -5,7 +5,9 @@ import { openPacks } from "@/lib/packs";
 import { loadUiRow } from "@/lib/uiState";
 import { coalesce } from "@/lib/coalesce";
 import { createResumeGate } from "@/lib/resumeGate";
-import { planIntake, type ShareIntake } from "@/lib/shareIntake";
+import { planIntake, withShared, type ShareIntake } from "@/lib/shareIntake";
+import { setUi } from "@/lib/uiState";
+import { stagedOf } from "@/lib/stagedFiles";
 import { browserRemoteOrigin, isLocalBrowser } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
 import { newBoard } from "@/components/Sidebar/BoardList";
@@ -83,8 +85,10 @@ export function useAppData() {
       const s = useApp.getState();
       if (plan.kind === "chat" || plan.kind === "share") {
         if (plan.kind === "share") {
-          s.triggerNewChat(null, { draft: plan.text });
-          useApp.setState({ incomingFiles: plan.files });
+          setUi("home.start", "chat"); // a picture alone landed under Board or Goal, which don't take it
+          // Added to a message half written there, never in its place.
+          s.triggerNewChat(null, { draft: withShared(s.homeScreenDraft, plan.text), attachments: stagedOf("home") });
+          useApp.setState((now) => ({ researchArmed: false, incomingFiles: [...now.incomingFiles, ...plan.files] }));
           if (plan.note) reportError("Share to MultiZone")(new Error(plan.note));
         } else s.triggerNewChat(null);
         void s.setActiveChat(null);

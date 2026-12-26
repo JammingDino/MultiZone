@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Chat, ChatTagLink } from "@/lib/types";
-import { AlertCircle, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ShieldAlert, Pin, PinOff, CircleHelp, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard, Archive } from "lucide-react";
+import { AlertCircle, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ShieldAlert, Pin, PinOff, CircleHelp, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard, Archive, Check } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { liveProjects } from "@/lib/archive";
@@ -11,6 +11,8 @@ import { byId } from "@/lib/byId";
 import { usePersistentSet } from "@/lib/uiState";
 import { useChatExport } from "@/lib/useChatExport";
 import { reportError } from "@/lib/reportError";
+import { loadOptouts, optedOut, setOptout } from "@/lib/everything";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { dragIntoTiles } from "@/components/Chat/Tiles";
 import { boardOf, boardTab, chatTab, focusedGroup, openTab } from "@/lib/tabLayout";
 import { shortTime, type SideRow } from "@/lib/sideList";
@@ -76,6 +78,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
   const [movingTo, setMovingTo] = useState(false);
   const [boarding, setBoarding] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [, optoutsRead] = useState(0);
   // The lock dialogs outlive the menu that opened them.
   const [askDelete, deleteDialog] = useConfirmDelete();
   const [lockDialog, setLockDialog] = useState<{ chatId: string; remove: boolean } | null>(null);
@@ -115,6 +118,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
     setMovingTo(false);
     setBoarding(false);
     setExporting(false);
+    if (!phoneStandalone()) void loadOptouts().then(() => optoutsRead((n) => n + 1)); // what the "Include in Everything" tick reads
     // From the "..." button the menu hangs off the button, not off wherever the finger landed.
     const r = anchor?.getBoundingClientRect();
     setMenu({ chatId, x: r ? r.right : e.clientX, y: r ? r.bottom : e.clientY });
@@ -402,6 +406,15 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
                       : undefined,
                   },
                 ]
+              : []),
+            // A chat with a lock is never in Everything, and a phone by itself has none.
+            ...(menuLockRoot === null && !phoneStandalone()
+              ? [{
+                  label: "Include in Everything",
+                  checked: !optedOut.chats.has(menu.chatId),
+                  icon: <Check size={14} className={optedOut.chats.has(menu.chatId) ? "invisible" : ""} />,
+                  onClick: () => { const id = menu.chatId; setMenu(null); void setOptout("chat", id, !optedOut.chats.has(id)).catch(reportError("Couldn't change it")); },
+                }]
               : []),
             // A chat under its parent's lock is locked and opened with it, so
             // only the chat that holds the lock offers these.

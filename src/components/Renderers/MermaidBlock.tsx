@@ -823,7 +823,8 @@ function MermaidViewport({ svg, source }: { svg: string; source: string }) {
           framed ? "items-center" : "items-start"
         } ${fullscreen ? "min-h-0 flex-1" : ""}`}
         style={{
-          touchAction: "none",
+          // In the thread a finger going up or down scrolls the chat; sideways and two fingers move the diagram.
+          touchAction: fullscreen ? "none" : "pan-y",
           cursor: dragRef.current ? "grabbing" : "grab",
           // Taller is an explicit height, not a larger cap. A cap does nothing
           // at all for a diagram that is already shorter than it — which is
@@ -851,11 +852,11 @@ function MermaidViewport({ svg, source }: { svg: string; source: string }) {
           dangerouslySetInnerHTML={html}
         />
       </div>
-      <div className="absolute right-2 top-2 flex items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)]/90 p-0.5 text-[var(--color-text-muted)] backdrop-blur">
+      <div className="absolute right-2 top-2 flex max-w-[calc(100%-1rem)] items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)]/90 p-0.5 text-[var(--color-text-muted)] backdrop-blur">
         <ZoomButton title="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>
           <ZoomOut size={12} />
         </ZoomButton>
-        <span className="px-1 font-mono text-2xs tabular-nums">
+        <span className={`px-1 font-mono text-2xs tabular-nums ${fullscreen ? "" : "coarse:hidden"}`}>
           {Math.round(zoom * ratio * 100)}%
         </span>
         <ZoomButton title="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>
@@ -889,8 +890,8 @@ function MermaidViewport({ svg, source }: { svg: string; source: string }) {
       </div>
       {edges && <EdgeSegments {...edges} onPan={panToward} />}
       <div className="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 text-2xs text-[var(--color-text-muted)]">
-        <Move size={10} /> drag to pan · ctrl+wheel or pinch to zoom
-        {fullscreen && " · esc to exit"}
+        <Move size={10} /> drag to pan · <span className="coarse:hidden">ctrl+wheel or </span>pinch to zoom
+        {fullscreen && <span className="coarse:hidden"> · esc to exit</span>}
       </div>
     </div>
   );
@@ -995,7 +996,7 @@ function ZoomButton({
       type="button"
       title={title}
       onClick={onClick}
-      className={`flex h-5 w-5 items-center justify-center rounded ${CHROME_QUIET}`}
+      className={`flex h-5 w-5 items-center justify-center rounded coarse:min-w-0! coarse:w-11 coarse:shrink ${CHROME_QUIET}`}
     >
       {children}
     </button>

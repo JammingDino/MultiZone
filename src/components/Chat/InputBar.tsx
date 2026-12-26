@@ -8,8 +8,10 @@ import * as api from "@/lib/tauri";
 import { draftOf, holdDraft, keepDraft, returnDraft, watchDraft } from "@/lib/drafts";
 import { keepable } from "@/lib/chatLock";
 import { useApp } from "@/store/app";
+import { sendsMessage } from "@/lib/keyboard";
 import { byId } from "@/lib/byId";
 import { classifyUnreachable } from "@/lib/unreachable";
+import { connection } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
 import { useTts } from "@/store/tts";
 import { ModelCombobox } from "@/components/common/ModelCombobox";
@@ -437,6 +439,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
     // wait for the transcript, and send that. `explicitText` is conversation
     // mode, which is already sending a transcript and must not stop the loop.
     const dictated = explicitText === undefined ? await dictation.finishForSend() : null;
+    if (dictated === false) return;
     if (dictated !== null) setText(dictated); // the recording is gone: a send that stops below keeps the words
     const typed = explicitText ?? dictated ?? text;
     // `/plan` switches the mode first, then anything else typed goes as the
@@ -562,6 +565,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
   async function queue(done: () => void) {
     if (pending.length > 0) return;
     const dictated = await dictation.finishForSend();
+    if (dictated === false) return;
     if (dictated !== null) setText(dictated);
     let body = (dictated ?? text).trim();
     // Mid-turn too: the running turn re-reads the mode after each tool step.
@@ -588,6 +592,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
     setSending(true);
     setText("");
     if (research) setResearchArmed(false);
+    const cut = connection() !== "live"; // known before it is tried: it can't have arrived without us hearing
     try {
       // A `/skill` in a queued message loads like one sent directly.
       const skills = await skillParts(commandsIn(body, tokens.skillNames), chatId);
@@ -601,6 +606,14 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
       setOvAgents(false); // it went with this one
       setOvCompete(false);
     } catch (e) {
+      // Away from the computer: kept here like any other, and it goes when the link is back and the answer is done.
+      // Research stays in the box: only the computer's own queue arms it.
+      if (cut && !research && classifyUnreachable(e)?.kind === "computer") {
+        useApp.getState().holdUnsent(chatId, { parts: [{ type: "text", text: body }], opts: { clientId: crypto.randomUUID() }, text: words, at: Date.now() });
+        setOvAgents(false); // it went with this one
+        setOvCompete(false);
+        return;
+      }
       reportError("Couldn't hold the message for later. Try again")(e);
       setText((cur) => (cur.trim() ? cur : body));
     } finally {
@@ -818,10 +831,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
             onKeyDown={(e) => {
               // The slash menu took this key (a pick), so it is not a send.
               if (e.defaultPrevented) return;
-              const trigger = sendKey === "ctrl_enter"
-                ? e.key === "Enter" && (e.ctrlKey || e.metaKey)
-                : e.key === "Enter" && !e.shiftKey;
-              if (trigger) {
+              if (sendsMessage(e, sendKey)) {
                 e.preventDefault();
                 if (isStreaming) onQueue();
                 else onSend();
@@ -998,7 +1008,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
               </button>
               <button
                 onClick={() => useApp.getState().stopChat(chatId).catch(reportError("Couldn't stop the answer"))}
-                className="flex items-center gap-1 rounded bg-[var(--color-panel-hover)] p-1.5 coarse:min-h-10 coarse:min-w-10 coarse:justify-center text-[var(--color-text)] hover:bg-[var(--color-border)]"
+                className="flex items-center gap-1 rounded bg-[var(--color-panel-hover)] p-1.5 coarse:min-h-11 coarse:min-w-11 coarse:justify-center text-[var(--color-text)] hover:bg-[var(--color-border)]"
                 title="Stop the answer"
               >
                 <Loader2 size={14} className="animate-spin text-[var(--color-accent)]" />

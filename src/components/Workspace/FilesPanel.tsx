@@ -135,7 +135,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
                   </span>
                   {!g.exists && <span className="shrink-0 text-2xs text-[var(--color-danger-ink)]">stale</span>}
                 </button>
-                {g.exists && (
+                {g.exists && !api.filesElsewhere() && (
                   <IconButton title="Show in the file manager" onClick={() => api.revealPath(g.path).catch(reportError("Couldn't show it"))}>
                     <ExternalLink size={11} />
                   </IconButton>
@@ -162,9 +162,9 @@ export function FilesPanel({ chatId }: { chatId: string }) {
             <IconButton title="Look for changes" onClick={() => refresh("all")}>
               <RefreshCw size={11} />
             </IconButton>
-            <IconButton title="Open in the file manager" onClick={() => api.openPath(treeRoot).catch(reportError("Couldn't open the folder"))}>
+            {!api.filesElsewhere() && <IconButton title="Open in the file manager" onClick={() => api.openPath(treeRoot).catch(reportError("Couldn't open the folder"))}>
               <ExternalLink size={11} />
-            </IconButton>
+            </IconButton>}
           </div>
           <div data-files-tree className="min-h-0 flex-1 overflow-auto overscroll-contain py-1">
             {/* Keyed by chat and root too: a `Dir` reads its folder once, so without
@@ -434,9 +434,9 @@ function FileMenu({ path, x, y, onClose }: { path: string; x: number; y: number;
         <button role="menuitem" className={item} onClick={act(() => navigator.clipboard.writeText(path), "Couldn't copy the path")}>
           <Copy size={14} /> Copy path
         </button>
-        <button role="menuitem" className={item} onClick={act(() => api.revealPath(path), "Couldn't show it")}>
+        {!api.filesElsewhere() && <button role="menuitem" className={item} onClick={act(() => api.revealPath(path), "Couldn't show it")}>
           <ExternalLink size={14} /> {`Show in ${FILE_MANAGER}`}
-        </button>
+        </button>}
         <button role="menuitem" className={item} aria-expanded={giving} onClick={() => setGiving((v) => !v)} disabled={recent.length === 0}>
           <MessageSquareShare size={14} /> Give to another chat
           <ChevronRight size={12} className={`ml-auto transition-transform ${giving ? "rotate-90" : ""}`} />

@@ -198,7 +198,7 @@ function LiveSharing() {
       <p className="mb-1 text-xs text-[var(--color-text-muted)]">A shared chat gets only these: never files, commands, the browser, MCP, memories or settings.</p>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {GUEST_SAFE.map((t) => (
-          <label key={t.id} className="flex items-center gap-1.5 text-xs">
+          <label key={t.id} className="flex items-center gap-1.5 text-xs coarse:min-h-10">
             <input type="checkbox" checked={tools.includes(t.id)}
               onChange={(e) => { const on = e.target.checked; void setAppSettings((s) => ({ guestTools: [...s.guestTools.filter((x) => x !== t.id), ...(on ? [t.id] : [])] })); }} />
             {t.label}

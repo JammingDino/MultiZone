@@ -375,6 +375,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "",
     "keywords": [
       "Enter",
+      "On a phone's keyboard it starts a new line; the button sends",
       "Ctrl+Enter",
       "⌘+Enter on Mac"
     ]
@@ -1908,7 +1909,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "No memory mentions that",
       "No memories yet",
       "Try another word.",
-      "Zones that remember things save them here, for you to read, pin or delete. You can add your own too."
+      "Zones that remember things save them here, for you to read, pin or delete. You can add your own too.",
+      "Show more"
     ]
   },
   {

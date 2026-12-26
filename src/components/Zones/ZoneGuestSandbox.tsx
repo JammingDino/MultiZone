@@ -28,7 +28,7 @@ export function ZoneGuestTools({ toolConfig, setToolConfig }: Props) {
       </div>
       <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
         {GUEST_SAFE.map((t) => (
-          <label key={t.id} className="flex items-center gap-1.5 text-xs">
+          <label key={t.id} className="flex items-center gap-1.5 text-xs coarse:min-h-10">
             <input type="checkbox" data-testid={`zone-guest-${t.id}`} checked={shown.includes(t.id)} onChange={(e) => toggle(t.id, e.target.checked)} />
             {t.label}
           </label>

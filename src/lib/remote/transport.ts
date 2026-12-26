@@ -473,7 +473,7 @@ export async function signOutThisBrowser(): Promise<void> {
   clearUnsent();
   dropStaged(() => true);
   forgetConnection(session.deviceId);
-  useConnection(null);
+  location.reload(); // to the pairing screen, on a fresh page
 }
 
 /** Rename this device on the desktop it is paired with. */
@@ -582,12 +582,14 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
 
   const guiOnly = GUI_ONLY[command];
   if (guiOnly && localBrowser) {
-    throw new Error(`That only works in the app window: open it from the tray icon (${command}: ${guiOnly}).`);
+    console.warn(`${command}: ${guiOnly}`);
+    throw new Error("That only works in the app window: open it from the tray icon.");
   }
   if (guiOnly) {
     // A better answer than a 404: the reason is already written down, and it is
     // always "this needs the machine the app is running on".
-    throw new Error(`That only works on the computer itself (${command}: ${guiOnly}).`);
+    console.warn(`${command}: ${guiOnly}`);
+    throw new Error("That only works on the computer itself.");
   }
 
   const binding = ROUTE_MAP[command];

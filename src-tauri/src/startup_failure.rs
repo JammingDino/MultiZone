@@ -26,6 +26,7 @@ pub fn handle(app: &AppHandle, err: AppError) {
     }
     let newer_data = matches!(err, AppError::DatabaseFromNewerBuild { .. });
     let back = crate::util::data_dir(app).ok().and_then(|d| crate::db::upgrade_copy::how_to_go_back(&d));
+    let err = no_room(&err.to_string()).unwrap_or(err.to_string());
     let text = format!(
         "MultiZone couldn't start.\n\n{err}\n\n{}Details were written to:\n{}",
         back.map(|b| b + "\n\n").unwrap_or_default(),
@@ -168,6 +169,11 @@ fn say(app: &AppHandle, kind: MessageDialogKind, text: &str) {
         .blocking_show();
 }
 
+/// SQLite's "disk is full" with what to do about it. Each step of an upgrade is done whole or not at all.
+fn no_room(raw: &str) -> Option<String> {
+    raw.contains("disk is full").then(|| "There is no room left on the disk. Make some room, then open MultiZone again. Your data has not been lost.".into())
+}
+
 /// Why this build cannot update itself, or `None` when it can.
 ///
 /// A dev build's updater would replace the installed app, not the dev binary.
@@ -207,6 +213,12 @@ mod tests {
     fn only_installed_builds_can_update() {
         assert!(cannot_update(true).unwrap().contains("installed builds"));
         assert_eq!(cannot_update(false), None);
+    }
+
+    #[test]
+    fn a_full_disk_says_what_to_do() {
+        assert!(no_room("migration error: while executing migrations: error returned from database: (code: 13) database or disk is full").unwrap().contains("Make some room"));
+        assert!(no_room("migration error: something else").is_none());
     }
 
     #[test]

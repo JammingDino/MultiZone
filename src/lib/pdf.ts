@@ -38,7 +38,9 @@ const JPEG_QUALITY = 0.95;
  * the top of this file stays the one place pdf.js is set up.
  */
 export async function openPdf(url: string) {
-  return (await pdfjs()).getDocument({ url }).promise;
+  // A page on another device holds the whole file as a data URL, which its CSP won't let pdf.js fetch.
+  const src = url.startsWith("data:") ? { data: Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (c) => c.charCodeAt(0)) } : { url };
+  return (await pdfjs()).getDocument(src).promise;
 }
 
 /**

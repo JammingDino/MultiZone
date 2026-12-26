@@ -48,6 +48,7 @@ export function SavedFileChip({ output }: { output: SavedOutput }) {
         >
           <PanelRightOpen size={11} /> {showing ? "Showing" : "View"}
         </button>
+        {!api.filesElsewhere() && <>
         <button
           onClick={() => api.openPath(output.path).catch(reportError("Couldn't open it"))}
           className={`flex items-center gap-1 rounded px-2 py-0.5 ${CHROME_OUTLINED}`}
@@ -62,6 +63,7 @@ export function SavedFileChip({ output }: { output: SavedOutput }) {
         >
           <FolderOpen size={11} /> Show
         </button>
+        </>}
       </div>
     </div>
   );

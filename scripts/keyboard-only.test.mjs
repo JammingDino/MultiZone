@@ -38,7 +38,7 @@ test("a sidebar row says its state by name, not only by an icon", () => {
 test("the waiting bar: named buttons, and answering one keeps the focus", () => {
   const s = src("components/Remote/ApprovalQueue.tsx");
   assert.match(s, /aria-expanded=\{expanded\}/);
-  assert.match(s, /focusBack\("\[data-approval-queue\] button, textarea\[data-composer\]"\)/);
+  assert.match(s, /focusBack\('\[data-approval-queue\] button:not\(\[aria-label\^="Approve"\]\), textarea\[data-composer\]'\)/);
 });
 
 test("a board item picked with . or , is said by kind and words", async () => {

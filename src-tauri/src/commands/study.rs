@@ -16,7 +16,10 @@ pub async fn list_study_tools() -> AppResult<Vec<study::StudyTool>> {
 }
 
 #[tauri::command(root = "crate")]
-pub async fn study_overview(state: State<'_, AppState>, project_id: String) -> AppResult<StudyOverview> {
+pub async fn study_overview(state: State<'_, AppState>, project_id: String, sources: Option<bool>) -> AppResult<StudyOverview> {
+    if sources == Some(false) {
+        return study::overview_without_sources(&state.db, &project_id).await;
+    }
     study::overview(&state.db, &project_id).await
 }
 

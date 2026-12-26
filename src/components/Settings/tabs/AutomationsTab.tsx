@@ -224,7 +224,7 @@ export function AutomationsTab() {
                   title={k.label}
                   disabled={!!draft.id && draft.kind !== k.id}
                   onClick={() => !draft.id && edit((d) => switchSource(d, blank(k.id), kind.example))}
-                  className={`rounded-full border px-3 py-1 text-sm disabled:opacity-40 ${draft.kind === k.id ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 font-medium text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"}`}
+                  className={`rounded-full border px-3 py-1 text-sm disabled:opacity-40 coarse:min-h-11 ${draft.kind === k.id ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 font-medium text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"}`}
                 >
                   {CHIP[k.id]}
                 </button>
@@ -328,8 +328,8 @@ export function AutomationsTab() {
                       {t.projectId && projects.some((p) => p.id === t.projectId) ? `In ${projects.find((p) => p.id === t.projectId)!.name} · ` : ""}{describe(t)}{t.nextRunAt ? ` · next ${when(t.nextRunAt)}` : ""}{t.lastFiredAt ? ` · last ran ${when(t.lastFiredAt)}` : ""}{t.dailyCapUsd ? ` · $${t.spentTodayUsd.toFixed(2)} of $${t.dailyCapUsd.toFixed(2)} today` : ""}
                     </div>
                     {t.kind === "webhook" && (
-                      <div className="mt-1 break-all font-mono text-2xs" title="Send events here">
-                        {hookUrl(t, settings)}{!settings.apiEnabled && <span className="ml-1 font-sans text-amber-500">(turn the API on in Settings → API)</span>}
+                      <div className="mt-1 break-all font-mono text-2xs text-[var(--color-text-muted)]" title="Send events here">
+                        {hookUrl(t, settings)}{!settings.apiEnabled && <span className="block font-sans text-amber-500">Turn the API on in Settings → API</span>}
                       </div>
                     )}
                     <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{t.prompt || t.steps.map((s) => s.name || (s.type === "run" ? s.prompt : s.type === "split" ? "Yes or no?" : "Ask you")).join(", ")}</div>

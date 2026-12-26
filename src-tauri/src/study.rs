@@ -887,10 +887,15 @@ pub async fn get_set_as(db: &SqlitePool, set_id: &str, viewer: Option<&str>) -> 
 }
 
 pub async fn overview(db: &SqlitePool, project_id: &str) -> AppResult<StudyOverview> {
-    overview_as(db, project_id, None).await
+    overview_as(db, project_id, None, true).await
 }
 
-async fn overview_as(db: &SqlitePool, project_id: &str, viewer: Option<&str>) -> AppResult<StudyOverview> {
+/// Without `sources`, for a count of what is due: those read all the project's chats.
+pub async fn overview_without_sources(db: &SqlitePool, project_id: &str) -> AppResult<StudyOverview> {
+    overview_as(db, project_id, None, false).await
+}
+
+async fn overview_as(db: &SqlitePool, project_id: &str, viewer: Option<&str>, with_sources: bool) -> AppResult<StudyOverview> {
     let now = now_ts();
     let hidden = hidden_for(db, viewer).await?;
     let sets = sqlx::query_as::<_, StudySet>(&format!(
@@ -939,7 +944,7 @@ async fn overview_as(db: &SqlitePool, project_id: &str, viewer: Option<&str>) ->
         card_count,
         next_due_at,
         sets,
-        sources: coverage(db, project_id, viewer).await?,
+        sources: if with_sources { coverage(db, project_id, viewer).await? } else { Vec::new() },
         reviews,
         next_review_at,
     })
@@ -1730,7 +1735,7 @@ pub async fn answer_question(db: &SqlitePool, question_id: &str, chosen: i64) ->
 /// `chat_id` is the chat the model is answering in: no other chat's lock is
 /// opened to it, even one the user has open in the window.
 pub async fn progress_report(db: &SqlitePool, project_id: &str, chat_id: &str) -> AppResult<serde_json::Value> {
-    let ov = overview_as(db, project_id, Some(chat_id)).await?;
+    let ov = overview_as(db, project_id, Some(chat_id), true).await?;
     let hidden = hidden_for(db, Some(chat_id)).await?;
     let missed: Vec<(String, String, i64, i64)> = sqlx::query_as(
         "SELECT q.question, s.title,
@@ -1962,6 +1967,8 @@ mod tests {
         assert_eq!(ov.sets.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Open deck"]);
         assert_eq!((ov.card_count, ov.due_count), (1, 1));
         assert_eq!(ov.sources[0].items, 1, "only the open deck's card counts");
+        let brief = overview_without_sources(&db, "p").await.unwrap();
+        assert_eq!((brief.card_count, brief.due_count, brief.sources.len()), (1, 1, 0));
         assert_eq!(due_cards(&db, "p", 50).await.unwrap().len(), 1);
         assert!(get_set(&db, &deck.set.id).await.is_err(), "not handed out by its id either");
 

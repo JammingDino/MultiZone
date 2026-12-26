@@ -468,7 +468,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
                 isDefault={!!editorZone && defaultZoneId === editorZone.id}
                 onToggleDefault={() => { if (editorZone) setDefaultZone(defaultZoneId === editorZone.id ? null : editorZone.id); }}
                 onBack={showLibrary}
-                onSaved={afterEditor}
+                onSaved={(z) => { void afterEditor(); flash(`Created “${z.name}”. Pick it with a chat's zone button.`); }}
                 onDeleted={afterEditor}
               />
             ) : view === "detail" && selected ? (
@@ -760,7 +760,7 @@ function LibraryView(props: {
             <button
               key={i}
               onClick={() => p.onPage(i)}
-              className={`flex h-7 min-w-[1.75rem] coarse:h-11 coarse:min-w-11 items-center justify-center rounded-md px-2 text-[0.78125rem] font-semibold transition ${
+              className={`mz-hit flex h-7 min-w-[1.75rem] coarse:h-9 coarse:min-w-10 items-center justify-center rounded-md px-2 text-[0.78125rem] font-semibold transition ${
                 i === p.page ? "bg-[var(--color-text)] text-[var(--color-bg)]" : "border border-[var(--color-border)] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
               }`}
             >
@@ -780,7 +780,7 @@ function PageBtn({ disabled, onClick, children, label }: { disabled: boolean; on
       aria-label={label}
       onClick={onClick}
       disabled={disabled}
-      className="flex h-7 w-7 coarse:h-11 coarse:w-11 items-center justify-center rounded-md border border-[var(--color-border)] text-[var(--color-text-muted)] transition hover:bg-[var(--color-panel-hover)] disabled:cursor-default disabled:opacity-40"
+      className="mz-hit flex h-7 w-7 coarse:h-9 coarse:w-10 items-center justify-center rounded-md border border-[var(--color-border)] text-[var(--color-text-muted)] transition hover:bg-[var(--color-panel-hover)] disabled:cursor-default disabled:opacity-40"
     >
       {children}
     </button>
@@ -857,7 +857,7 @@ function TeamCard({
               key={m.id}
               onClick={() => onOpenMember(m)}
               title={m.description ?? m.name}
-              className={`flex items-center gap-1.5 rounded-full border px-2 py-1 coarse:min-h-11 text-2xs transition hover:border-[var(--color-accent)] ${
+              className={`mz-hit flex items-center gap-1.5 rounded-full border px-2 py-1 coarse:min-h-8 text-2xs transition hover:border-[var(--color-accent)] ${
                 on ? "border-green-600/40 bg-green-600/5" : "border-[var(--color-border)]"
               }`}
             >
@@ -978,7 +978,7 @@ function EditorView({
         onSaved={onSaved}
         onDeleted={onDeleted}
         back={
-          <button onClick={onBack} aria-label="Back to the library" title="Back to the library" className="-ml-2 -mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:h-10 coarse:w-10">
+          <button onClick={onBack} aria-label="Back to the library" title="Back to the library" className="-ml-2 -mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:h-11 coarse:w-11">
             <ChevronLeft size={18} />
           </button>
         }

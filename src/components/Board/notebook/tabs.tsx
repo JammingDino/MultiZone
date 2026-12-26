@@ -179,6 +179,8 @@ export function Checks({ nb, did }: { nb: Notebook; did: Did }) {
 export function Readings({ nb, did, bench, stuck, sound, onPick }: { nb: Notebook; did: Did; bench: ReturnType<typeof useBench>; stuck: boolean; sound: boolean; onPick: (ms: number) => void }) {
   const [editing, setEditing] = useKept<{ id: string; time: string; label: string; value: string; unit: string } | null>(`reading ${nb.id}`, null);
   const all = nb.entries.filter((e) => e.state === "ok" && e.value !== null).sort((a, b) => (a.ms ?? Infinity) - (b.ms ?? Infinity) || a.at - b.at);
+  // The table is in the order of the recording, so what was just typed lands out of sight: it is said under the box.
+  const before = useRef(new Set(nb.entries.map((e) => e.id))), added = nb.entries.filter((e) => e.state === "ok" && !before.current.has(e.id)).sort((a, b) => a.at - b.at).at(-1);
   const save = useCallback(() => {
     if (!editing) return;
     const ms = parseClock(editing.time), value = Number(editing.value.replace(",", "."));
@@ -192,6 +194,7 @@ export function Readings({ nb, did, bench, stuck, sound, onPick }: { nb: Noteboo
       {bench.box()}
       <div className="nb-acts"><button type="button" className="nb-btn" onClick={bench.pickPhoto} title="Take or choose a photo; you check the number read"><Camera size={13} />Photo</button>
         {all.length > 0 && <button type="button" className="nb-btn" disabled={stuck || busy(nb.status)} onClick={() => void api.processNotebook(nb.id, true).then(did.set).catch(did.fail)} title="Write it up with these readings"><FileText size={13} />{nb.summary ? "Write up again" : "Write up"}</button>}</div>
+      <p role="status" className="nb-quiet empty:hidden">{added && (isNote(added) ? `Note: ${added.text}` : `${reading(added) || "Photo"}, added`)}</p>
       <Checks nb={nb} did={did} />
       {!all.length && !nb.entries.some((e) => e.state !== "ok") && <p className="nb-quiet">Type a reading, like pH 7.2, or photograph a meter. Each is kept at its moment in the recording.</p>}
       {all.map((e) => editing?.id === e.id ? (

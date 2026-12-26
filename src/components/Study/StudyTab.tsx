@@ -132,7 +132,7 @@ function ToolButton({
       title={title}
       aria-pressed={active}
       disabled={disabled}
-      className={`flex h-7 items-center gap-1 rounded px-2 text-2xs coarse:h-11 transition-colors disabled:opacity-40 ${
+      className={`mz-hit flex h-7 items-center gap-1 rounded px-2 text-2xs transition-colors disabled:opacity-40 ${
         active
           ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]"
           : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
@@ -229,11 +229,16 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
   // The questions in this sitting, in order: all of them, shuffled, or only
   // the ones missed last time round.
   const [order, setOrder] = useState<string[]>(() => all.map((q) => q.id));
-  const [pos, setPos] = useState(0);
+  // Come back halfway, and it opens on the first one not answered.
+  const [pos, setPos] = useState(() => Math.max(0, detail.questions.findIndex((q) => q.lastChoice === null)));
   const [started, setStarted] = useState<number | null>(null);
   const [finishedAt, setFinishedAt] = useState<number | null>(null);
   // The record from before this tab opened, for "missed 2 of 3 times".
-  const history = useRef(new Map(detail.questions.map((q) => [q.id, { attempts: q.attempts, wrong: q.wrong }])));
+  const history = useRef(new Map(detail.questions.map((q) => {
+    // An answer still on screen is this sitting's, not one from before.
+    const now = q.lastChoice === null ? 0 : 1;
+    return [q.id, { attempts: q.attempts - now, wrong: q.wrong - (now && q.lastChoice !== q.answerIndex ? 1 : 0) }];
+  })));
 
   const byId = useMemo(() => new Map(all.map((q) => [q.id, q])), [all]);
   const questions = order.map((id) => byId.get(id)).filter((q): q is QuizQuestion => !!q);
@@ -264,10 +269,11 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
 
   const historyOf = (q: QuizQuestion) => {
     const h = history.current.get(q.id);
-    if (!h || h.attempts === 0) return null;
+    if (!h || h.attempts <= 0) return null;
+    if (h.attempts === 1) return h.wrong ? "Missed last time" : "Right last time";
     return h.wrong === 0
-      ? `Right all ${h.attempts} time${h.attempts === 1 ? "" : "s"} before`
-      : `Missed ${h.wrong} of ${h.attempts} time${h.attempts === 1 ? "" : "s"} before`;
+      ? `Right all ${h.attempts} times before`
+      : `Missed ${h.wrong} of ${h.attempts} times before`;
   };
   const askAbout = (q: QuizQuestion) => ask(askAboutQuestion(set.title, q, all.indexOf(q) + 1, choices[q.id]));
 
@@ -332,7 +338,7 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
                 if (mode === "list") document.getElementById(`q-${q.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
               }}
               title={`Question ${i + 1}`}
-              className={`h-2 flex-1 basis-3 rounded-full ${tone} ${mode === "focus" && i === pos ? "ring-2 ring-[var(--color-accent)] ring-offset-1 ring-offset-[var(--color-bg)]" : ""}`}
+              className={`mz-hit h-2 flex-1 basis-3 rounded-full ${tone} ${mode === "focus" && i === pos ? "ring-2 ring-[var(--color-accent)] ring-offset-1 ring-offset-[var(--color-bg)]" : ""}`}
             />
           );
         })}
@@ -433,7 +439,7 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
               type="button"
               onClick={() => setPos((p) => Math.min(questions.length - 1, p + 1))}
               disabled={pos >= questions.length - 1}
-              className={`flex items-center gap-0.5 rounded px-2 py-1 disabled:opacity-40 ${
+              className={`flex items-center gap-0.5 rounded px-2 py-1 coarse:min-h-11 disabled:opacity-40 ${
                 choices[current.id] !== undefined ? "text-[var(--color-accent)]" : "hover:text-[var(--color-text)]"
               }`}
             >
@@ -505,7 +511,7 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
       if (!card || busy) return;
       setBusy(true);
       try {
-        const next = await api.reviewStudyCard(card.id, g);
+        const next = await api.reviewStudyCard(card.id, g, set.id);
         setNotes((n) => ({ ...n, [card.id]: `Next review in ${formatInterval(next.dueAt - Date.now())}` }));
         if (pos < deck.length - 1) go(pos + 1);
         else setFlipped(false);
@@ -698,6 +704,11 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
     setError(null);
     try {
       await api.updateStudyCheatsheet(set.id, draft, draftTitle, base.current);
+      base.current = draft;
+      // Typed on while it was being saved: that is still to save.
+      const now = unsaved.get(set.id);
+      if (now && (now.draft !== draft || now.title !== draftTitle)) return void (now.base = draft);
+      unsaved.delete(set.id);
       setEditing(false);
     } catch (e) {
       setError(String(e));

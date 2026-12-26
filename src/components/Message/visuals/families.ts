@@ -243,6 +243,31 @@ export function callText(tool: string, args: Record<string, unknown>): string {
   return plainly(JSON.stringify(rest));
 }
 
+/** One thing a call sends: its name, its value whole, and whether the value is not text (a number, a list). */
+export interface SentField { name: string; value: string; code: boolean }
+
+/** "systemPrompt" reads as "System prompt". A name that isn't a plain one stays as it was sent, in quotes. */
+export const fieldName = (k: string) => {
+  if (!/^[a-z]\w*$/.test(k)) return JSON.stringify(k);
+  const said = k.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/_+/g, " ").trim().toLowerCase().replace(/\b(api|id|url|usd)\b/g, (w) => w.toUpperCase());
+  return said.charAt(0).toUpperCase() + said.slice(1);
+};
+const isJson = (text: string) => { try { JSON.parse(text); return true; } catch { return false; } };
+
+/** Every field a call sends, whole, for a list a person can read: one inside another by both names, the short ones first. Text that would
+ *  read as something else (nothing, a number, spaces at an end) keeps its quotes. */
+export function sentFields(args: Record<string, unknown>, above = ""): SentField[] {
+  const names = Object.keys(args).map(fieldName);
+  return Object.entries(args).flatMap(([k, v], i): SentField[] => {
+    const name = above + plainly(names.indexOf(names[i]!) === names.lastIndexOf(names[i]!) ? names[i]! : JSON.stringify(k)); // two that would read alike: as sent
+    if (v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length) return sentFields(v as Record<string, unknown>, `${name} › `);
+    const text = typeof v === "string";
+    return [{ name, value: plainly(text && v.trim() && (v === v.trim() || v.length > 60) && !isJson(v) ? v : JSON.stringify(v, null, 2)), code: !text }];
+  }).sort((a, b) => Number(isLong(a)) - Number(isLong(b)));
+}
+/** Too long to stand beside its name. */
+export const isLong = (f: SentField) => f.value.length > 28 || f.value.includes("\n");
+
 /** Tools that act in the user's name (Rust `tools::ALWAYS_ASK`): approved only where their whole text is shown, the chat's card. */
 export const OUTWARD = ["gmail_create_draft", "github_comment", "github_add_label"];
 
@@ -250,19 +275,49 @@ export const OUTWARD = ["gmail_create_draft", "github_comment", "github_add_labe
  *  words don't say. `whole`: there are no words for it, so the call itself is shown. */
 export interface AppWords { title: string; line: string; left: string[]; whole: boolean }
 
+/** The same for a question the agent wants to ask: the question and its answers. Undefined when it isn't shaped as one, so the call itself shows. */
+function questionWords(args: Record<string, unknown>): AppWords | undefined {
+  const { questions = [args], ...top } = args;
+  if (!Array.isArray(questions) || !questions.length) return;
+  const left = new Set(Object.keys(questions[0] === args ? {} : top)), lines: string[] = [];
+  for (const q of questions as Array<Record<string, unknown> | null>) {
+    const { question, options = [], recommended, ...rest } = q ?? {};
+    if (typeof question !== "string" || !question.trim() || !Array.isArray(options) || !options.every((o) => typeof o === "string")) return;
+    lines.push(`“${plainly(question.trim())}”${options.length ? ` Answers to pick from: ${options.map((o) => `“${plainly(o)}”${o === recommended ? " (recommended)" : ""}`).join(", ")}.` : ""}`);
+    if (recommended !== undefined && !options.includes(recommended as string)) left.add("recommended");
+    for (const k of Object.keys(rest)) left.add(k);
+  }
+  return { title: lines.length === 1 ? "Ask you a question" : `Ask you ${lines.length} questions`, line: lines.join(" "), left: [...left].map((k) => plainly(k.replace(/_/g, " "))), whole: false };
+}
+
 /** What to show for a call waiting for a yes: the app's own reason for asking, the call itself, and what the model wrote that its tool
  *  doesn't take (Rust `shown_arguments` sorts the three). The last is the model's words, never to be shown as the app's. */
-export function askedOf(tool: string, raw: string): { said: string; call: string; extra: string; does?: AppWords } {
+export function askedOf(tool: string, raw: string): { said: string; call: string; extra: string; does?: AppWords; sent?: { to: string; fields: SentField[] } } {
   let args: Record<string, unknown>;
   try {
     args = Object(readJson(raw));
   } catch {
     return { said: "", call: plainly(raw), extra: "" };
   }
-  const { "other fields": other, "submits (from the agent)": theirs, "in plain words": does, "in plain words (from the agent)": claimed, ...own } = args;
+  const { "other fields": other, "submits (from the agent)": theirs, "in plain words": given, "in plain words (from the agent)": claimed, ...own } = args;
+  const does = tool === "ask_user" ? questionWords(own) : (given as AppWords | undefined);
   const extra = [other, theirs, claimed].filter((x) => x !== undefined).map((x) => JSON.stringify(x)).join(" ");
-  return { said: typeof args.submits === "string" ? plainly(args.submits) : "", call: callText(tool, own), extra: plainly(extra), ...(does ? { does: does as AppWords } : {}) };
+  return { said: typeof args.submits === "string" ? plainly(args.submits) : "", call: callText(tool, own), extra: plainly(extra), ...(does ? { does, sent: sentOf(tool, own) } : {}) };
 }
+
+/** A call the app has words for, taken apart: where it goes, and each field. */
+function sentOf(tool: string, args: Record<string, unknown>): { to: string; fields: SentField[] } {
+  if (tool !== "app_control") return { to: "", fields: sentFields(args) };
+  const { method, path, body, ...rest } = args, flat = !Object.keys(rest).length && Object(body) === body && !Array.isArray(body);
+  return { to: plainly(`${String(method).toUpperCase()} ${path}`), fields: sentFields(flat ? (body as Record<string, unknown>) : { ...rest, ...(body === undefined || body === null ? {} : { body }) }) };
+}
+
+/** The app's words as lines: a long sentence has its own, short ones share one. Never cut inside “ and ”, where the call's own text is. */
+export const wordLines = (line: string): string[] => line.split(/(?<=[.?!…]”?) (?![^“]*”)/).reduce<string[]>((lines, s, i, all) => {
+  if (i && s.length < 45 && all[i - 1]!.length < 45) lines.push(`${lines.pop()} ${s}`);
+  else lines.push(s);
+  return lines;
+}, []);
 
 /** What a waiting call would do, as the end of "wants to …": in the app's plain words where it has them, else null. */
 export function wantsTo(tool: string, raw: string): string | null {

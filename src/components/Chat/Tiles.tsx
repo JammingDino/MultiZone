@@ -521,7 +521,7 @@ function settingsEntry(): MenuEntry {
 
 // The file viewer's toolbar keeps what is used while reading; the rest is here.
 function fileMenu(view: { id: string }): MenuEntry[] {
-  return [
+  return api.filesElsewhere() ? [] : [
     { label: "Open in the default app", run: () => void api.openPath(view.id).catch(reportError("Couldn't open the file")) },
     { label: "Show in the file manager", run: () => void api.revealPath(view.id).catch(reportError("Couldn't show the file")) },
     "separator",

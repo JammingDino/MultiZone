@@ -8,6 +8,7 @@ import { onComputer } from "@/lib/remote/transport";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { plainError } from "@/lib/errors";
 import { usePersistentChoice } from "@/lib/uiState";
+import { phoneNow } from "@/lib/mobileLayout";
 import { Popover } from "@/components/common/Popover";
 import { JOIN } from "@/components/Chat/ShareChat";
 import { openGoals } from "@/components/Goals/openGoals";
@@ -41,6 +42,8 @@ export function useStart(): [Start, (s: Start) => void] {
     setArmed(s === "research");
     setStored(s === "research" ? "chat" : s);
   };
+  // Leaving the home screen on a phone lets go of Research: it was still on in the next chat's box, out of sight.
+  useEffect(() => () => { if (phoneNow()) useApp.getState().setResearchArmed(false); }, []);
   return [start, set];
 }
 

@@ -10,6 +10,11 @@ test("a card in the box's place ends the recording and keeps its words, rather t
   assert.match(read("useDictation.tsx"), /cardIn\?\.current === cancelKey\) \{[^}]*\};\s*void endDictation\(\);/);
 });
 
+test("a send stops when what was said couldn't be read, and the home screen makes no chat of nothing", () => {
+  assert.equal(read("InputBar.tsx").match(/finishForSend\(\).*;\n\s*if \(dictated === false\) return;/g)?.length, 2);
+  assert.match(read("HomeScreen.tsx"), /if \(dictated === false\) return;\n\s*if \(!\(dictated \?\? text\)\.trim\(\) && pending\.length === 0\) return;/);
+});
+
 test("conversation mode sends what the box reads, not only the new words", () => {
   const src = read("useDictation.tsx");
   assert.equal(src.match(/onCommit\(composed\)/g)?.length, 2);

@@ -116,7 +116,7 @@ function ModelChip({ side, value, label, onPick, onRemove }: {
       </button>
       {onRemove && (
         <button type="button" onClick={onRemove} aria-label={`Leave out ${label}`} title={`Leave out ${label}`}
-          className="flex shrink-0 items-center justify-center rounded-full p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:min-h-10 coarse:min-w-10">
+          className="flex shrink-0 items-center justify-center rounded-full p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:min-h-11 coarse:min-w-11">
           <X size={12} />
         </button>
       )}

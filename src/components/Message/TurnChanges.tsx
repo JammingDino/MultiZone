@@ -299,9 +299,10 @@ function FileRow({
           title={turnId ? `${file.path} : show what changed` : file.path}
         >
           {turnId && (showDiff ? <ChevronDown size={12} className="-mr-1 shrink-0 text-[var(--color-text-muted)]" /> : <ChevronRight size={12} className="-mr-1 shrink-0 text-[var(--color-text-muted)]" />)}
-          <span className="truncate font-mono group-hover:underline group-disabled:no-underline">{file.displayPath || basename(file.path)}</span>
-          {/* The counts say "edited" too: on a phone the name needs the room. */}
-          <span className={`shrink-0 text-[var(--color-text-muted)] ${(file.change === "changed" || checkpoint?.diverged) && file.added !== undefined ? "narrow:hidden @max-[26rem]:hidden" : ""}`}>{CHANGE_LABEL[file.change]}</span>
+          <span className="truncate font-mono group-hover:underline group-disabled:no-underline @max-[26rem]:hidden">{file.displayPath || basename(file.path)}</span>
+          <span className="hidden truncate font-mono @max-[26rem]:inline">{basename(file.path)}</span>
+          {/* The counts and the icon say it too: on a phone the name needs the room. */}
+          <span className={`shrink-0 text-[var(--color-text-muted)] ${file.added !== undefined ? "narrow:sr-only @max-[26rem]:sr-only" : ""}`}>{CHANGE_LABEL[file.change]}</span>
           {file.added !== undefined && (
             <span className="shrink-0 tabular-nums">
               <span className="text-emerald-500">+{file.added}</span>{" "}

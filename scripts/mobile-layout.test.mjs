@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cameFrom, dropTaps, isPhone, phonePane, foldedPanels, NARROW_QUERY } from "../src/lib/mobileLayout.ts";
+import { cameFrom, dropTaps, isPhone, phonePane, foldedPanels, BOARD_PHONE_QUERY, NARROW_QUERY } from "../src/lib/mobileLayout.ts";
 import {
   HOME_TAB, SIDEBAR_TAB, SETTINGS_TAB, DEFAULT_SECTIONS, chatTab, dockPanel, initialLayout, navigate, openTab, sectionTab, activate, groupOf,
 } from "../src/lib/tabLayout.ts";
@@ -19,6 +19,7 @@ test("phones portrait and landscape, desktops and tablets not", () => {
   assert.equal(isPhone(1024, 768, true), false);
   assert.equal(isPhone(1920, 1080, false), false);
   assert.match(NARROW_QUERY, /max-width: 767px.*max-height: 500px/);
+  assert.match(BOARD_PHONE_QUERY, /max-width: 640px.*max-height: 500px\) and \(pointer: coarse/); // a narrow window on a computer keeps the board's tools
 });
 
 test("one tab at a time: the focused pane's, panels and Settings left out", () => {

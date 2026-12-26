@@ -271,14 +271,12 @@ async fn free_on(d: &Path) -> Option<u64> {
     text.lines().nth(1)?.split_whitespace().nth(3)?.parse::<u64>().ok().map(|k| k * 1024)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 async fn free_on(d: &Path) -> Option<u64> {
-    let script = format!("(Get-Item -LiteralPath '{}').PSDrive.Free", d.to_string_lossy().replace('\'', "''"));
-    let mut cmd = tokio::process::Command::new("powershell");
-    cmd.args(["-NoProfile", "-Command", &script]);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    String::from_utf8_lossy(&cmd.output().await.ok()?.stdout).trim().parse().ok()
+    let mut free = 0u64;
+    // SAFETY: a path that ends in a zero, and a number to write to, both alive for the call.
+    unsafe { windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(&windows::core::HSTRING::from(d.as_os_str()), Some(&mut free), None, None) }.ok()?;
+    Some(free)
 }
 
 async fn setting_n(db: &SqlitePool, key: &str, default: i64) -> i64 {
