@@ -37,7 +37,7 @@ test("a new zone being filled in is not reset when the providers are read again,
 test("written instructions are not replaced without asking, by a template or by the library", () => {
   assert.match(form, /await askTemplate\([\s\S]{0,200}\)\)\) return;\s*setSystemPrompt\(tpl\.prompt\)/);
   assert.match(library, /await ask\(\{ name: z\.name, action: "Update"[\s\S]{0,200}\)\)\) return;/);
-  assert.match(library, /toolsEnabled: JSON\.stringify\(\[\.\.\.new Set\(\[\.\.\.parseTools\(e\.toolsEnabled\), \.\.\.parseTools\(z\.toolsEnabled\)\.filter\(isMcp\)\]\)\]\)/);
+  assert.match(library, /await updateFromLibrary\(z, e\)/); // what it keeps: change-zone.test.mjs
 });
 
 const viewer = src("components/Workspace/FileViewer.tsx");
