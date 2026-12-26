@@ -1788,6 +1788,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       dropStaged((box) => over.has(box) || over.has(box.split(":")[1]));
       pruneDrafts((id) => over.has(id));
     });
+    // Nor are the side panes about it any longer: with a board in front they stood empty, without a word.
+    if (deleted.has(get().activeChatId ?? "")) set({ activeChatId: null });
     // And so does its tab, wherever it was.
     // A chat's plan tab and its saved command output too.
     get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t) ?? planOf(t) ?? keptOutputOf(t); return c !== null && !ids.has(c); }));
