@@ -77,6 +77,11 @@ export function saidAt(lines: readonly { start: number; text: string }[], words:
   for (const l of [...lines.slice(Math.max(0, from)), ...lines.slice(0, Math.max(0, from))]) { const t = fold(l.text), k = w.filter((x) => t.includes(x)).length; if (k > most) { at = l.start; most = k; } }
   return at;
 }
+export interface ReadingText { time: string; label: string; value: string; unit: string }
+/** Only what was typed over: the rest may have been changed in another window since, and a time shown to the second is not the moment itself. */
+export function readingChanges(now: ReadingText, was: ReadingText, value: number, ms: number | null): { label?: string; value?: number; unit?: string; ms?: number; clearMs?: boolean } {
+  return { ...(now.label !== was.label && { label: now.label }), ...(now.value !== was.value && { value }), ...(now.unit !== was.unit && { unit: now.unit }), ...(now.time !== was.time && (ms !== null ? { ms } : { clearMs: true })) };
+}
 /** `text` cut at each `q`: every second piece is one. */
 export const splitFound = (text: string, q: string): string[] => (q.trim() ? splitAtFound(text, [q.trim()]) : [text]);
 

@@ -41,3 +41,15 @@ test("the keys an input method is using stay with it", async () => {
   assert.equal(imeKey({ key: "Escape", keyCode: 27 }), false);
   assert.equal(imeKey({ key: "a", isComposing: true }), false);
 });
+
+test("editing a reading sends only what was typed over, so another window's change stays", async () => {
+  const { readingChanges } = await import("../src/lib/notebookCard.ts");
+  const was = { time: "1:05", label: "pH", value: "7.2", unit: "" };
+  assert.deepEqual(readingChanges({ ...was, value: "7,4" }, was, 7.4, 65000), { value: 7.4 });
+  assert.deepEqual(readingChanges({ ...was, time: "" }, was, 7.2, null), { clearMs: true });
+});
+
+test("after a gap the page's own row is read again before a switch writes it", () => {
+  const app = readFileSync(new URL("../src/store/app.ts", import.meta.url), "utf8");
+  assert.match(app.slice(app.indexOf("async resyncAfterReconnect()")).slice(0, 900), /loadUiRow\(api\)/);
+});
