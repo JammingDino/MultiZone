@@ -22,7 +22,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Paperclip, X } from "lucide-react";
-import { useApp } from "@/store/app";
+import { rescueEdits, useApp } from "@/store/app";
 import type { PendingAttachment } from "@/lib/attachFiles";
 import {
   AttachError,
@@ -32,9 +32,7 @@ import {
 import { useDictation, MicButton, DictationMeter } from "@/components/Chat/useDictation";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
-import { giveToBox, holdDraft, keepDraft } from "@/lib/drafts";
-import { keepable } from "@/lib/chatLock";
-import { dropStaged, edits, pastedPictures } from "@/lib/stagedFiles";
+import { dropStaged, edits, pastedPictures, savingEdits } from "@/lib/stagedFiles";
 import { backToComposer, focusBack, sendsMessage } from "@/lib/keyboard";
 
 export function EditComposer({
@@ -62,8 +60,8 @@ export function EditComposer({
   align?: "start" | "end";
 }) {
   const [restored] = useState(() => edits.has(box));
-  const [draft, setDraft] = useState(() => edits.get(box) ?? initialText);
-  useEffect(() => { edits.set(box, draft); }, [box, draft]);
+  const [draft, setDraft] = useState(() => edits.get(box)?.words ?? initialText);
+  useEffect(() => { edits.set(box, { words: draft, was: edits.get(box)?.was ?? initialText }); }, [box, draft]);
   const forget = () => dropStaged((b) => b === box);
   const cancel = () => { forget(); onCancel(); };
   const [saving, setSaving] = useState(false);
@@ -105,18 +103,9 @@ export function EditComposer({
 
   // Closing takes the box, and the focus in it, away. Cancelled: back to this turn's Edit button. Saved: to the composer.
   const saved = useRef(false);
-  const typed = useRef(draft);
-  typed.current = draft;
   useEffect(() => {
     const turn = taRef.current?.closest("[data-msg]")?.getAttribute("data-msg");
     return () => {
-      // Its message was replaced or taken out, here or on another screen, and this box with it: the words are not lost with them.
-      const [, of, id] = box.split(":"), { messagesByChat, chats } = useApp.getState(), words = typed.current.trim();
-      if (!saved.current && words && words !== initialText.trim() && messagesByChat[of] && !messagesByChat[of].some((m) => m.id === id)) {
-        forget();
-        giveToBox(of, words, keepable(chats, of) ? keepDraft : holdDraft);
-        reportError("The message you were editing is gone")("Your words are in the message box.");
-      }
       if (turn && !saved.current) focusBack(`[data-msg="${turn}"] [aria-label="Edit"]`);
       const chat = useApp.getState().activeChatId;
       if (chat) backToComposer(chat);
@@ -129,10 +118,16 @@ export function EditComposer({
     if ((!next && tray.pending.length === 0) || tray.reading) return;
     setSaving(true);
     saved.current = true;
+    savingEdits.add(box);
     try {
       await onSave(next, tray.pending);
       forget();
+      savingEdits.delete(box);
     } catch (e) {
+      savingEdits.delete(box);
+      // Refused because its message went meanwhile: nothing else will move these words.
+      const [, of] = box.split(":"), there = useApp.getState().messagesByChat[of!];
+      if (there) rescueEdits(of!, (id) => there.some((m) => m.id === id));
       reportError("Couldn't save the edit")(e);
       setSaving(false);
       saved.current = false;
