@@ -1,7 +1,7 @@
 // Memory Manager: memories grouped by where they live, and where each may move.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { breadcrumb, groupMemories, moveTargets, topicOptions, treeOf } from "../src/lib/memoryScopes.ts";
+import { breadcrumb, canBeFiled, groupMemories, moveTargets, topicOptions, treeOf } from "../src/lib/memoryScopes.ts";
 
 const projects = [{ id: "p2", name: "Zeta" }, { id: "p1", name: "Alpha" }];
 const chats = [{ id: "a", title: "Login page" }, { id: "b", title: "Billing" }];
@@ -51,4 +51,9 @@ test("a scope's memories nest under their topics, with counts and stale flags", 
   // Release can't go under itself or Signing; a fact can go under any topic of its scope.
   assert.deepEqual(topicOptions(rows[0], rows).map((o) => o.label), ["Art"]);
   assert.deepEqual(topicOptions(rows[3], rows).map((o) => o.label), ["Art", "Release", "Release › Signing"]);
+  // Asked of every row: the same answer as an empty or full list of options, whatever its scope.
+  const all = [...rows, mem("p", "project", "p1"), t("only", "Only one in its chat")].map((m) => (m.id === "only" ? { ...m, scope: "chat", scopeId: "a" } : m));
+  assert.deepEqual(all.map((m) => canBeFiled(m, all)), all.map((m) => topicOptions(m, all).length > 0));
+  assert.equal(canBeFiled(all.find((m) => m.id === "only"), all), false, "not under itself");
+  assert.equal(canBeFiled(all.find((m) => m.id === "p"), all), false, "no topics in that project");
 });
