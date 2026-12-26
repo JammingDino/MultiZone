@@ -93,6 +93,24 @@ Because the address is https, the microphone, the copy buttons and installing it
 ## Local models
 Any server that speaks the OpenAI style API works: Ollama, LM Studio, oMLX and others. The first screen finds the ones running on your computer by itself, and Settings > Connections finds them later. For one on another computer, add it in Settings > Providers with its address (for example http://localhost:11434/v1) and a key if it needs one. On a phone use the computer's network or Tailscale address, not localhost. Pictures go to a model as pictures when its own model list says it can see them; you can override this per model.
 
+## Models and keys
+To add a service such as OpenAI, OpenRouter or Anthropic, make an API key on its website, then paste it in Settings > Connections: MultiZone knows most keys by how they start, and picks the service. For another address, use Settings > Providers. A key that is refused says so there: paste a new one, and check it belongs to that service.
+
+## Files in a chat
+Attach a file with the paperclip in the message box, or drag or paste it in. Pictures, PDFs, spreadsheets and text files are read with your message. To have a chat work on a whole folder, make a project with that folder.
+
+## Projects
+A project keeps chats about one thing together, and can point them at a folder. Open Projects in the sidebar, press New project, give it a name and, if its chats should read and change files, choose a folder. On its page, write what the project is under New chats, and every new chat in it starts out knowing that.
+
+## Memory
+A memory is a fact chats keep, like how you want your answers. Tell a chat to remember something, or add one in Settings > Memory. One you add there goes to every chat until you move it to a project. Edit or delete them on the same page.
+
+## Skills
+A skill is a page of instructions for one kind of task, such as how you write release notes. Make one in Settings > Skills with a name, when to use it, and the instructions. A zone with the Skills tool picks it up when a message fits, or type / and its name in the message box.
+
+## Tool servers
+A tool server (MCP server) gives zones more tools, such as your notes or an issue tracker. Add one in Settings > Connections by pasting its address or command, or pick one in Settings > MCP. Then choose which zones get its tools: a chat can use them only through a zone that has them. One that starts a program waits for your yes first (see MCP approval).
+
 ## Import
 Bring your history in from ChatGPT, Claude.ai, Claude Code and Codex exports: Settings > Data > Import chats. Chats arrive as normal chats you can search and continue. Importing a newer ChatGPT or Claude export adds only the new messages. A whole settings export comes in on the same page (Import settings…); a zone file comes in under Zones, then Add zones.
 

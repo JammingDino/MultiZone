@@ -42,7 +42,8 @@ export function VoiceTab() {
     <div className="flex flex-col gap-6">
       {/* The download and the server live on the desktop, so a phone
           driving it remotely cannot set this up from here. */}
-      {!recordsHere() && <LocalDictation />}
+      {!recordsHere() ? <LocalDictation />
+        : isRemote() && <p className="text-xs text-[var(--color-text-muted)]">To turn speech into words on your computer, with no account, download a speech model there: MultiZone's own window, Settings &gt; Dictation.</p>}
 
       <section>
         <h3 className="mb-1 text-sm font-medium">Dictation provider</h3>

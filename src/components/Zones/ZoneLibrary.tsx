@@ -616,7 +616,10 @@ function LibraryView(props: {
     <>
       {/* header */}
       <div className="relative z-10 flex flex-shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 pb-1 pt-4">
-        <h3 className="text-sm font-medium">Library</h3>
+        <div>
+          <h3 className="text-sm font-medium">Library</h3>
+          <p className="text-xs text-[var(--color-text-muted)]">A zone is a role for a model: its own instructions and tools. Install one, then pick it in a new chat.</p>
+        </div>
         <div className="relative flex min-w-0 flex-wrap items-center gap-2 narrow:gap-1">
           {/* Save a zone */}
           <div className="relative">

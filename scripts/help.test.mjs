@@ -19,6 +19,10 @@ test("search needs every word and ignores case", () => {
   assert.equal(searchHelp("").length, HELP_TOPICS.length);
   assert.equal(searchHelp("zzzz-nothing").length, 0);
 });
+test("what a new person looks for has an answer", () => {
+  for (const [q, id] of [["api key", "models-and-keys"], ["attach file drag", "files-in-a-chat"], ["new project folder", "projects"], ["remember", "memory"], ["skill instructions", "skills"], ["tool server", "tool-servers"]])
+    assert.ok(searchHelp(q).some((t) => t.id === id), q);
+});
 test("a match shows its topic from the sentence that says it, with the words cut out", () => {
   const t = { id: "a", title: "A", body: "First one. **Undo** puts it (back). Undo twice.\n\nLast." };
   assert.deepEqual(helpLine(t, "undo (BACK)"), ["", "Undo", " puts it ", "(back)", ". ", "Undo", " twice. Last."]);
