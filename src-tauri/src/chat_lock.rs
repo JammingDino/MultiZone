@@ -1311,11 +1311,15 @@ async fn remove_lock(db: &SqlitePool, chat_id: &str, password: &str) -> AppResul
 /// to that key opens with the new password, and nothing is re-encrypted.
 #[tauri::command(root = "crate")]
 pub async fn set_app_lock_password(
+    app: AppHandle,
     state: State<'_, AppState>,
     current: Option<String>,
     new: Option<String>,
 ) -> AppResult<()> {
-    set_app_password(&state.db, current, new).await
+    set_app_password(&state.db, current, new).await?;
+    // Every other window and phone reads whether there is one: their Lock chat offers it, or asks for one to be made.
+    notify(&app);
+    Ok(())
 }
 
 async fn set_app_password(db: &SqlitePool, current: Option<String>, new: Option<String>) -> AppResult<()> {
