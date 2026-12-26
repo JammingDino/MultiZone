@@ -26,6 +26,17 @@ test("find keeps each mark on its letter, however an accent was typed", async ()
   assert.equal(fold("한국어"), "한국어");
 });
 
+test("find takes ё for е, but й for no other letter, as the search of all chats does", async () => {
+  const { foundIn, fold } = await import("../src/lib/foldText.ts");
+  const found = (text, word) => foundIn(text, [word]).map(([a, b]) => text.slice(a, b));
+  assert.deepEqual(found("Ещё раз, еще, ЕЩЕ\u0308", "еще"), ["Ещё", "еще", "ЕЩЕ\u0308"]);
+  assert.deepEqual(found("еще", "ещё"), ["еще"]);
+  assert.deepEqual(found("мой и мои", "мой"), ["мой"]);
+  assert.deepEqual(found("мои\u0306 и мои", "мой"), ["мои\u0306"], "typed as two");
+  assert.deepEqual(found("за\u0301мок", "замок"), ["за\u0301мок"], "a stress mark is no letter");
+  assert.equal(fold("Café Їжак"), "cafe їжак");
+});
+
 test("a file name is one Windows takes, in any script, and one title makes one name", async () => {
   const { fileSlug, fileBase } = await import("../src/lib/exportText.ts");
   assert.deepEqual(["CON", "lpt1", "Contents", "Cafe\u0301"].map((t) => fileSlug(t, "chat")), ["_con", "_lpt1", "contents", "café"]);

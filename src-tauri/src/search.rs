@@ -39,6 +39,9 @@ pub struct SearchHit {
 /// Every token is quoted as a phrase (doubling any internal quote), which
 /// strips the operators of their meaning, and the last token gets `*` so
 /// results narrow as the user types rather than appearing only on the space.
+///
+/// A word with a Russian е or ё is looked for in both spellings: people write one for the other, and the index keeps them
+/// apart. Other marked Cyrillic letters (й, ї) are letters of their own, here as in Find in a chat (`foldText.ts`).
 pub fn to_match_query(input: &str) -> Option<String> {
     let tokens: Vec<&str> = input.split_whitespace().collect();
     if tokens.is_empty() {
@@ -53,18 +56,30 @@ pub fn to_match_query(input: &str) -> Option<String> {
             continue;
         }
         if !out.is_empty() {
-            out.push(' ');
+            out.push_str(" AND ");
         }
-        out.push('"');
-        out.push_str(&tok.replace('"', "\"\""));
-        out.push('"');
         // Prefix-match the token still being typed, so results narrow with
         // each keystroke instead of only when the space is pressed.
-        if i == last {
-            out.push('*');
-        }
+        let star = if i == last { "*" } else { "" };
+        let ways: Vec<String> = spellings(tok).iter().map(|w| format!("\"{}\"{star}", w.replace('"', "\"\""))).collect();
+        out.push_str(&if ways.len() > 1 { format!("({})", ways.join(" OR ")) } else { ways.concat() });
     }
     if out.is_empty() { None } else { Some(out) }
+}
+
+/// `tok` as it is, all in е, and with one е as ё: a Russian word has one ё, seldom two.
+// shortcut: with over 20 of them (a pasted run without spaces) only as it is typed.
+fn spellings(tok: &str) -> Vec<String> {
+    let word = tok.to_lowercase().replace("е\u{308}", "ё");
+    let plain = word.replace('ё', "е");
+    let mut ways = vec![word];
+    if (1..=20).contains(&plain.matches('е').count()) {
+        ways.push(plain.clone());
+        ways.extend(plain.match_indices('е').map(|(i, e)| format!("{}ё{}", &plain[..i], &plain[i + e.len()..])));
+    }
+    ways.sort();
+    ways.dedup();
+    ways
 }
 
 /// A letter of a script whose words are not (or not only) set apart by spaces.
@@ -277,6 +292,24 @@ mod tests {
         }
     }
 
+    /// As Find in a chat has it (`foldText.ts`, tested in scripts/clocks.test.mjs).
+    #[tokio::test]
+    async fn russian_e_and_yo_are_one_letter_and_short_i_is_its_own() {
+        let pool = pool().await;
+        for (id, said) in [("yo", "Ещё один отчёт"), ("e", "еще не готово"), ("both", "трёхзвёздочный отель"), ("i", "мой дом"), ("ii", "мои дома")] {
+            add(&pool, id, "c1", "user", &text(said)).await;
+        }
+        for (query, ids) in [
+            ("ещё", vec!["e", "yo"]), ("Еще", vec!["e", "yo"]), ("ЕЩЁ", vec!["e", "yo"]), ("еще отчет", vec!["yo"]), ("отче", vec!["yo"]), ("е\u{308}", vec!["e", "yo"]),
+            ("трёхзвёздочный", vec!["both"]), ("мой дом", vec!["i"]), ("мои", vec!["ii"]),
+        ] {
+            let mut hits: Vec<_> = search_messages(&pool, query).await.unwrap().into_iter().map(|h| h.message_id).collect();
+            hits.sort();
+            assert_eq!(hits, ids, "{query}");
+        }
+        search_messages(&pool, &"е".repeat(20_000)).await.unwrap();
+    }
+
     /// Editing a message re-indexes it — the old words stop matching and the
     /// new ones start.
     #[tokio::test]
@@ -343,8 +376,8 @@ mod tests {
 
     #[test]
     fn the_match_query_is_built_from_quoted_phrases() {
-        assert_eq!(to_match_query("foo bar").unwrap(), "\"foo\" \"bar\"*");
-        assert_eq!(to_match_query("say \"hi\"").unwrap(), "\"say\" \"\"\"hi\"\"\"*");
+        assert_eq!(to_match_query("foo bar").unwrap(), "\"foo\" AND \"bar\"*");
+        assert_eq!(to_match_query("say \"hi\"").unwrap(), "\"say\" AND \"\"\"hi\"\"\"*");
         assert_eq!(to_match_query("  "), None);
         assert_eq!(to_match_query("-"), None);
     }
