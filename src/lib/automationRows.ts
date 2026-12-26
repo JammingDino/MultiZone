@@ -85,7 +85,7 @@ export const newMaxPerHour = (kind: string) => (kind === "schedule" ? 60 : 20);
 export const formNeeds = (d: Pick<TriggerInput, "id" | "kind" | "config" | "prompt" | "steps" | "password">): string | null => {
   const c = d.config, empty = (k: string) => !String(c[k] ?? "").trim();
   if (d.kind === "schedule" && c.repeat === "weekly" && !c.weekdays?.length) return "Pick at least one day.";
-  if (d.kind === "folder" && empty("path")) return "Choose the folder to watch.";
+  if (d.kind === "folder" && empty("path")) return "Say which folder to watch.";
   if (d.kind === "imap" && empty("host")) return "Fill in the mail server.";
   if (d.kind === "imap" && empty("username")) return "Fill in the email address.";
   if (d.kind === "github" && empty("repo")) return "Fill in the repository.";

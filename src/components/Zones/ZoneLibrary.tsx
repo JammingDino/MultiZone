@@ -46,6 +46,7 @@ function toolLabel(id: string): string {
 }
 /** An MCP tool is the user's own tick on a zone, not a difference from the library; a zone they saved there may bring some. */
 const isMcp = (t: string) => t.startsWith("mcp__");
+const ZONE_IS = "A zone is a role for a model: its own instructions and tools.";
 const toolList = (json: string) => parseTools(json).filter((t) => !isMcp(t)).join(",");
 /**
  * True when an installed zone no longer matches the library preset it came from
@@ -471,7 +472,8 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
           <div className="relative flex min-w-0 flex-1 flex-col">
             {view === "yours" ? (
               <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
-                <h3 className="px-2 pb-1 text-sm font-medium">Your zones</h3>
+                <h3 className="px-2 text-sm font-medium">Your zones</h3>
+                <p className="px-2 pb-2 text-xs text-[var(--color-text-muted)]">{ZONE_IS} Pick one in a new chat.</p>
                 <InstalledZones actions={zoneActions} onOpen={openEditor} />
               </div>
             ) : loading ? (
@@ -618,7 +620,7 @@ function LibraryView(props: {
       <div className="relative z-10 flex flex-shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 pb-1 pt-4">
         <div>
           <h3 className="text-sm font-medium">Library</h3>
-          <p className="text-xs text-[var(--color-text-muted)]">A zone is a role for a model: its own instructions and tools. Install one, then pick it in a new chat.</p>
+          <p className="text-xs text-[var(--color-text-muted)]">{ZONE_IS} Install one, then pick it in a new chat.</p>
         </div>
         <div className="relative flex min-w-0 flex-wrap items-center gap-2 narrow:gap-1">
           {/* Save a zone */}

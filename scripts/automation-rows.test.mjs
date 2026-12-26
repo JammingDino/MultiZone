@@ -68,7 +68,7 @@ test("a clock made here may run every minute, and Save says what is missing", ()
   assert.equal(formNeeds({ ...d, prompt: " ", config: {} }), "Say what it should do.");
   assert.equal(formNeeds({ ...d, prompt: "", steps: [{ type: "approval" }], config: { repeat: "daily" } }), null);
   const needs = (kind, config, more) => formNeeds({ kind, config, prompt: "x", ...more });
-  assert.equal(needs("folder", { path: " " }), "Choose the folder to watch.");
+  assert.equal(needs("folder", { path: " " }), "Say which folder to watch.");
   assert.equal(needs("folder", { path: "/scans" }), null);
   const mail = { host: "imap.example.com", username: "me@example.com" };
   assert.deepEqual([needs("imap", { host: "" }), needs("imap", { host: "h" }), needs("imap", mail)], ["Fill in the mail server.", "Fill in the email address.", "Fill in the app password."]);

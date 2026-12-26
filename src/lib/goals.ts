@@ -106,7 +106,7 @@ export type GoalKind = "code" | "general";
 export const startNeeds = (g: { kind: GoalKind; description: string; folder: string; blanksLeft: string[]; capBad: boolean }): string | null =>
   !g.description.trim() ? null
     : g.blanksLeft.length ? `Fill in the ${g.blanksLeft[0]} first.`
-    : g.kind === "code" && !g.folder.trim() ? "Choose its git folder first. For anything but code, pick “Research, writing or planning”."
+    : g.kind === "code" && !g.folder.trim() ? "It needs a git folder first. For anything but code, pick “Research, writing or planning”."
     : g.capBad ? "The spending limit has to be a number above 0, or empty."
     : null;
 
