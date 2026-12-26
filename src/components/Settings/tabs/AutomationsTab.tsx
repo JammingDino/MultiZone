@@ -241,10 +241,13 @@ export function AutomationsTab() {
         <EditBox key={draft.id}>
           {/* Not a Field: its label would press the first of these buttons for a click anywhere near them. */}
           <div className="mb-2">
-            <div className="mb-1 text-xs text-[var(--color-text-muted)]">When</div>
-            <div role="radiogroup" aria-label="When" onKeyDown={radioKeys} className="flex flex-wrap gap-1.5 coarse:gap-y-3">
-              {/* What sets it off is picked once: a saved one shows only its own. */}
-              {KINDS.filter((k) => !draft.id || k.id === draft.kind).map((k, i) => (
+            <div className="mb-1 text-xs font-medium">When</div>
+            {/* What sets it off is picked once: a saved one only says it. The form opens with the focus here either way. */}
+            {draft.id ? (
+              <div ref={focusIt} tabIndex={-1} className="flex items-center text-sm outline-none"><KindIcon kind={draft.kind} on />{kind.label}</div>
+            ) : <>
+            <div role="radiogroup" aria-label="When" onKeyDown={radioKeys} className="flex flex-wrap gap-1.5 narrow:grid narrow:grid-cols-4">
+              {KINDS.map((k, i) => (
                 <button
                   key={k.id}
                   type="button"
@@ -253,14 +256,15 @@ export function AutomationsTab() {
                   autoFocus={draft.kind === k.id}
                   tabIndex={rovingTab(draft.kind === k.id, i, true)}
                   title={k.label}
-                  onClick={() => !draft.id && edit((d) => switchSource(d, blank(k.id), kind.example))}
-                  className={`mz-hit rounded-full border px-3 py-1 text-sm coarse:px-2.5 coarse:py-1.5 coarse:text-xs ${draft.kind === k.id ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 font-medium text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"}`}
+                  onClick={() => edit((d) => switchSource(d, blank(k.id), kind.example))}
+                  className={`rounded-full border px-3 py-1 text-sm narrow:rounded narrow:px-0.5 narrow:text-xs coarse:min-h-11 ${draft.kind === k.id ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 font-medium text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"}`}
                 >
                   {CHIP[k.id]}
                 </button>
               ))}
             </div>
-            <p className="mt-1 text-xs text-[var(--color-text-muted)]">{kind.label}</p>
+            <p className="mt-1.5 text-xs text-[var(--color-text-muted)]">{kind.label}</p>
+            </>}
           </div>
           {(draft.kind === "gmail" || (draft.kind === "calendar" && !draft.config.icsUrl)) && <NeedsGoogle />}
           <SourceFields draft={draft} set={set} setConfig={setConfig} repeats={goals} />
@@ -281,7 +285,7 @@ export function AutomationsTab() {
             <p className="mb-2 text-xs text-[var(--color-text-muted)]">{item.goalId ? "Its goal says what happens: the lead reads the board and your answers, then goes on." : "It sends last week's numbers of your goals as a notification."} Here you set only when.</p>
           ) : (
             <>
-              {(!!draft.prompt || !draft.steps?.length) && <Field label="What it should do">
+              {(!!draft.prompt || !draft.steps?.length) && <Field label={<span className="font-medium text-[var(--color-text)]">What it should do</span>}>
                 <textarea className={AREA} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
               </Field>}
               {kind.fields && <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Fields: {`${kind.fields} `}{"{{time}}"} {"{{event}}"}. The run also sees the whole event.</p>}
@@ -321,9 +325,8 @@ export function AutomationsTab() {
                 {draft.kind === "schedule" && <p className="mb-2 text-2xs text-[var(--color-text-muted)]">{"{{time}}"} is when it ran.</p>}
               </Part>
               <Part label="Project, limits and retries" note={limitsNote(draft)}>
-                <div className="grid grid-cols-2 gap-x-2 narrow:grid-cols-1">
-                  {!draft.chatId && (
-                    <>
+                {!draft.chatId && (
+                  <div className="grid grid-cols-2 gap-x-2 narrow:grid-cols-1">
                       <Field label="Project">
                         <SettingSelect value={draft.projectId ?? ""} onChange={(v) => set({ projectId: v || null })}>
                           <option value="">— none —</option>
@@ -336,24 +339,26 @@ export function AutomationsTab() {
                           {chatChoices(draft.watchChatId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
                         </SettingSelect>
                       </Field>
-                    </>
-                  )}
-                  <Field label="Try again if it fails (0 to 5 times)">
+                  </div>
+                )}
+                {/* Short names, two to a row on a phone as well: four small numbers. */}
+                <div className="grid grid-cols-2 gap-x-2">
+                  <Field label="Tries after a failure">
                     <NumberInput min={0} max={5} className={INPUT} value={draft.retries ?? 0} onCommit={(retries) => set({ retries })} />
                   </Field>
                   {(draft.retries ?? 0) > 0 && (
-                    <Field label="Wait before trying again (seconds, doubles)">
+                    <Field label="Seconds between tries">
                       <NumberInput min={1} className={INPUT} value={draft.backoffSeconds ?? 30} onCommit={(backoffSeconds) => set({ backoffSeconds })} />
                     </Field>
                   )}
-                  <Field label="Most to spend in a day ($)">
+                  <Field label="Most to spend a day ($)">
                     <input type="number" min={0} step={0.1} className={INPUT} value={draft.dailyCapUsd ?? ""} placeholder="no limit" onChange={(e) => set({ dailyCapUsd: e.target.value === "" ? null : Number(e.target.value) })} />
                   </Field>
-                  <Field label="Most runs in an hour">
+                  <Field label="Most runs an hour">
                     <NumberInput min={1} max={1000} className={INPUT} value={draft.maxPerHour ?? newMaxPerHour(draft.kind)} onCommit={(maxPerHour) => set({ maxPerHour })} />
                   </Field>
                 </div>
-                <p className="mb-2 text-2xs text-[var(--color-text-muted)]">At the most to spend it pauses and tells you. Only models with a known price are counted.</p>
+                <p className="mb-2 text-2xs text-[var(--color-text-muted)]">{(draft.retries ?? 0) > 0 && "Up to 5 tries, each after twice the wait. "}At the most to spend it pauses and tells you. Only models with a known price are counted.</p>
                 {draft.kind === "schedule" && (
                   <ToggleRow
                     label="Wait while the weekly plan is nearly used up"
@@ -369,7 +374,7 @@ export function AutomationsTab() {
                     {draft.chatId ? <p className="text-2xs text-[var(--color-text-muted)]">A run that was cut off in a chat you use is not carried on by itself.</p> : (
                       <ToggleRow
                         label="Carry on runs that were cut off"
-                        description="From the last finished step. If it was in the middle of a command or a change, it asks you first. Off: they count as failed."
+                        description="From the last finished step. It asks you first if a command or a change was cut off. Off: they count as failed."
                         checked={draft.carryOn ?? !draft.id}
                         onChange={(v) => set({ carryOn: v })}
                       />
@@ -524,17 +529,19 @@ function KindIcon({ kind, on }: { kind: TriggerKind; on: boolean }) {
   return <span aria-hidden className={`mr-2.5 flex size-8 shrink-0 items-center justify-center rounded-md ${on ? "bg-[var(--color-accent)]/10 text-[var(--color-accent-ink)]" : "bg-[var(--color-panel-hover)] text-[var(--color-text-muted)]"}`}><I size={14} /></span>;
 }
 
+const focusIt = (e: HTMLElement | null) => e?.focus();
+
 /** A part of the form most automations leave as it is: closed, it says how it stands. */
 function Part({ label, note, start = false, children }: { label: string; note: string; start?: boolean; children: React.ReactNode }) {
   const [open, setOpen] = useState(start);
   return (
-    <details open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }} className="mb-2 rounded border border-[var(--color-border)]">
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-2.5 py-2 text-sm hover:bg-[var(--color-panel-hover)] coarse:py-3 [&::-webkit-details-marker]:hidden">
+    <details open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }} className="mb-2 rounded border border-[var(--color-border)] narrow:mb-0 narrow:rounded-none narrow:border-x-0 narrow:border-b-0">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-2.5 narrow:px-0 py-2 text-sm hover:bg-[var(--color-panel-hover)] coarse:py-3 [&::-webkit-details-marker]:hidden">
         <ChevronRight size={13} aria-hidden className={`shrink-0 text-[var(--color-text-muted)] transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
         <span className="shrink-0">{label}</span>
         {!open && <span className="ml-auto truncate pl-2 text-xs text-[var(--color-text-muted)]">{note}</span>}
       </summary>
-      <div className="px-2.5 pb-1 pt-1">{children}</div>
+      <div className="px-2.5 pb-1 pt-1 narrow:px-0">{children}</div>
     </details>
   );
 }

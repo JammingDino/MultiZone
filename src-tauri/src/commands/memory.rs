@@ -37,6 +37,20 @@ pub(crate) async fn list(db: &SqlitePool, query: Option<&str>) -> AppResult<Vec<
     })
 }
 
+/// How many of them `list_memories` would give, of one scope or all: for a page that shows only the number.
+#[tauri::command(root = "crate")]
+pub async fn count_memories(state: State<'_, AppState>, scope: Option<String>) -> AppResult<i64> {
+    count(&state.db, scope.as_deref()).await
+}
+
+async fn count(db: &SqlitePool, scope: Option<&str>) -> AppResult<i64> {
+    Ok(sqlx::query_scalar(&format!("SELECT COUNT(*) FROM memories WHERE {} AND (?2 IS NULL OR scope = ?2)", visible_sql(1)))
+        .bind(crate::chat_lock::hidden_chats_json(db).await?)
+        .bind(scope)
+        .fetch_one(db)
+        .await?)
+}
+
 /// Refuse to touch a memory a locked chat keeps hidden — as if it weren't
 /// there, so the refusal says nothing about it.
 async fn ensure_visible(db: &SqlitePool, id: &str) -> AppResult<()> {
@@ -559,6 +573,7 @@ mod tests {
         assert!(ids.contains(&mine) && ids.contains(&theirs), "every scope, every chat");
         assert!(!ids.contains(&hidden), "not what a locked chat remembered");
         assert!(list(&db, Some("Bluebird")).await.unwrap().is_empty(), "search neither");
+        assert_eq!((count(&db, None).await.unwrap(), count(&db, Some("global")).await.unwrap(), count(&db, Some("chat")).await.unwrap()), (ids.len() as i64, 0, 1), "nor counted");
         assert!(ensure_visible(&db, &hidden).await.is_err(), "nor can it be pinned, moved or deleted");
         assert!(move_to(&db, &hidden, "chat", Some("a"), None).await.is_err());
         assert!(ensure_visible(&db, &mine).await.is_ok());

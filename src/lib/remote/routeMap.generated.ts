@@ -93,6 +93,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   continue_plan: { method: "POST", path: "/api/plans/:id/continue" },
   copy_board_version: { method: "POST", path: "/api/boards/:id/versions/:versionId/copy" },
   copy_joined_board: { method: "POST", path: "/api/boards/:id/copy" },
+  count_memories: { method: "GET", path: "/api/memories/count" },
   count_old_results: { method: "GET", path: "/api/old-results" },
   create_board: { method: "POST", path: "/api/boards" },
   create_chat: { method: "POST", path: "/api/chats" },

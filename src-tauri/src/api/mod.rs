@@ -795,6 +795,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/skills/invoke", post(h::invoke_skill))
         .route("/api/skill-packs/root", get(h::skill_packs_root))
         .route("/api/memories", get(h::list_memories).post(h::upsert_memory))
+        .route("/api/memories/count", get(h::count_memories))
         .route("/api/memories/:id", axum::routing::delete(h::delete_memory))
         .route("/api/memories/:id/pin", post(h::pin_memory))
         .route("/api/memories/:id/move", post(h::move_memory))

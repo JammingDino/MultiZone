@@ -860,6 +860,7 @@ export const diagnoseMcpServer = (id: string) =>
 
 // Memory
 export const listMemories = (query?: string) => invoke<Memory[]>("list_memories", { query });
+export const countMemories = (scope?: Memory["scope"]) => invoke<number>("count_memories", { scope });
 export const upsertMemory = (
   memory: Partial<Memory> & { scope: Memory["scope"]; content: string },
 ) => invoke<Memory>("upsert_memory", { memory });

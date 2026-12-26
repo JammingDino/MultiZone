@@ -404,7 +404,7 @@ export function NumberInput({ value, min, max = Infinity, onCommit, ...rest }: {
   );
 }
 
-export function Field({ label, children }: { label: string; children: React.ReactNode }) {
+export function Field({ label, children }: { label: ReactNode; children: React.ReactNode }) {
   return (
     <label className="mb-2 block">
       <div className="mb-1 text-xs text-[var(--color-text-muted)]">{label}</div>

@@ -7,12 +7,19 @@ use crate::error::AppResult;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions, Connection, SqlitePool};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const COPY: &str = "multizone.db-before-upgrade";
 /// There while an upgrade is under way. Left by one that failed: the copy is then from before it, and stays.
 const UNDER_WAY: &str = "multizone.db-upgrading";
 /// There when the last upgrade made no copy: one that is there is from an earlier upgrade.
 const NOT_COPIED: &str = "multizone.db-upgrade-not-copied";
+
+/// An upgrade is on its way, copy and all (`updating`).
+static UPGRADING: AtomicBool = AtomicBool::new(false);
+pub fn upgrading() -> bool {
+    UPGRADING.load(Ordering::Relaxed)
+}
 
 /// Kept this long: by then nobody goes back, and what was deleted since must not stay readable in it.
 const KEEP: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
@@ -33,6 +40,7 @@ pub async fn make(pool: &SqlitePool, db: &Path) {
         forget_if_old(&db.with_file_name(COPY)).await;
         return;
     }
+    UPGRADING.store(true, Ordering::Relaxed);
     let (copy, under_way) = (db.with_file_name(COPY), db.with_file_name(UNDER_WAY));
     // Half upgraded already: a copy of that is no way back. The mark alone says nothing: the copy was put back since.
     if under_way.exists() && (copy.exists() || db.with_file_name(NOT_COPIED).exists()) {
@@ -58,12 +66,15 @@ pub async fn make(pool: &SqlitePool, db: &Path) {
         }
         tokio::fs::copy(db, &part).await?;
         // On the disk before it has its name, or a power cut could leave a copy with nothing in it. Windows wants a file
-        // that is open to write for that.
-        let f = std::fs::File::options().write(true).open(&part)?;
-        // A copied file can keep the date of the first one: its age counts from now.
-        f.set_modified(std::time::SystemTime::now())?;
-        f.sync_all()?;
-        drop(f);
+        // that is open to write for that. Not on this thread: it can take a while, and `updating` has to get its turn.
+        let f = tokio::fs::OpenOptions::new().write(true).open(&part).await?.into_std().await;
+        tokio::task::spawn_blocking(move || {
+            // A copied file can keep the date of the first one: its age counts from now.
+            f.set_modified(std::time::SystemTime::now())?;
+            f.sync_all()
+        })
+        .await
+        .map_err(|e| crate::error::AppError::Other(e.to_string()))??;
         std::fs::rename(&part, &copy)?;
         std::fs::write(&under_way, "")?;
         let _ = std::fs::remove_file(db.with_file_name(NOT_COPIED));
@@ -79,6 +90,7 @@ pub async fn make(pool: &SqlitePool, db: &Path) {
 
 /// The upgrade went well.
 pub fn finished(db: &Path) {
+    UPGRADING.store(false, Ordering::Relaxed);
     let _ = std::fs::remove_file(db.with_file_name(UNDER_WAY));
 }
 

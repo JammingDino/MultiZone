@@ -66,7 +66,9 @@ pub fn hold_browser_keys<R: Runtime>(w: &WebviewWindow<R>) {
 /// Keep `w` out of sight until its page has drawn. Call it before the window is shown.
 pub fn veil<R: Runtime>(w: &WebviewWindow<R>) {
     wait(w.label());
-    see(w, false);
+    if !(w.label() == "main" && crate::updating::in_window()) {
+        see(w, false);
+    }
     let w = w.clone();
     tauri::async_runtime::spawn(async move {
         if never_drawn(w.label(), LATEST).await {
@@ -88,6 +90,7 @@ pub fn now<R: Runtime>(app: &AppHandle<R>, label: &str) {
 fn appear<R: Runtime>(w: &WebviewWindow<R>) {
     see(w, true);
     if w.label() == "main" {
+        crate::updating::over(w.app_handle());
         crate::perf::mark("shown");
     }
 }
@@ -98,7 +101,7 @@ pub fn window_drawn(window: WebviewWindow) {
     now(window.app_handle(), window.label());
 }
 
-fn see<R: Runtime>(w: &WebviewWindow<R>, seen: bool) {
+pub fn see<R: Runtime>(w: &WebviewWindow<R>, seen: bool) {
     let win = w.clone();
     let _ = w.run_on_main_thread(move || {
         #[cfg(target_os = "macos")]

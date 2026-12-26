@@ -7,7 +7,7 @@ import { Toggle } from "@/components/common/Toggle";
 import * as api from "@/lib/tauri";
 import { draftOf, holdDraft, keepDraft, returnDraft, watchDraft } from "@/lib/drafts";
 import { keepable } from "@/lib/chatLock";
-import { useApp } from "@/store/app";
+import { refreshChatsSoon, useApp } from "@/store/app";
 import { sendsMessage } from "@/lib/keyboard";
 import { byId } from "@/lib/byId";
 import { classifyUnreachable } from "@/lib/unreachable";
@@ -149,7 +149,6 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
     });
   }, [grantedPaths]);
   const [sending, setSending] = useState(false);
-  const refreshChats = useApp((s) => s.refreshChats);
   const sendKey = useApp((s) => s.appSettings.sendKey);
   const chat = useApp((s) => byId(s.chats, chatId) ?? null);
   const studying = useApp((s) => !!s.projects.find((p) => p.id === chat?.projectId)?.studyMode);
@@ -532,7 +531,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
       // Remembered as it leaves (shortcut: a send that fails before reaching the chat doesn't hand them over again; the message keeps them if it is held to resend)
       if (given.sent.length) void api.markChatHandoverSent(chatId, given.sent).then(handover.reload, console.error);
       await api.sendMessage(chatId, parts, sentOpts);
-      refreshChats();
+      void refreshChatsSoon();
     } catch (e) {
       // The reason is already on screen: a failed turn lands in the chat's
       // error card (TurnErrorNotice). What is left to do here is give the
@@ -625,7 +624,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
   async function sendHeld(id: string) {
     try {
       await api.sendPendingMessage(chatId, id);
-      refreshChats();
+      void refreshChatsSoon();
     } catch (e) {
       // Its words stay on the chip, unless another window sent them: in the box as well they would go twice.
       reportError("Couldn't send the message")(e);

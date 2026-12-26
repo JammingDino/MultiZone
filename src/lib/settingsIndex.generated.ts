@@ -2307,6 +2307,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "send key, tool approval, layout and voice (not API or window settings)",
       "Appearance",
       "theme, colours, fonts",
+      "Global memories",
       "what the model has remembered about you",
       "Zones",
       "Skills",

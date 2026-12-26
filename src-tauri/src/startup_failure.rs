@@ -21,6 +21,7 @@ pub fn handle(app: &AppHandle, err: AppError) {
     tracing::error!("failed to init app state: {err}");
     // The main window's frontend has no state to talk to; keep it out of sight
     // while the dialogs decide what happens next.
+    crate::updating::over(app);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
     }
