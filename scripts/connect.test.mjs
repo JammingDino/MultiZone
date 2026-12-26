@@ -84,6 +84,9 @@ test("a failure reads as words and a fix, never a code", () => {
   }
   assert.match(problemOf("failed to start `npx`: No such file or directory (os error 2)").fix, /Node\.js/);
   assert.match(problemOf("IMAP: a1 NO [AUTHENTICATIONFAILED] Invalid credentials").fix, /app password/);
+  assert.equal(problemOf("models endpoint 401 Unauthorized: x", true).text, "It wants a key");
+  assert.equal(problemOf("models endpoint 401 Unauthorized: x").text, "It didn't accept the key");
+  assert.equal(problemOf("connection refused", true).text, problemOf("connection refused").text);
 });
 
 test("localhost and 127.0.0.1 are one place", () => {

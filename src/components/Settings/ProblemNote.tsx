@@ -1,8 +1,8 @@
 import { problemOf } from "@/lib/connect";
 
 /** A connection that failed: what went wrong, what to do, and the raw words one click away. */
-export function ProblemNote({ raw }: { raw: string }) {
-  const p = problemOf(raw);
+export function ProblemNote({ raw, noKey }: { raw: string; noKey?: boolean }) {
+  const p = problemOf(raw, noKey);
   return (
     <div role="alert" className="my-2 rounded border border-red-600/40 bg-red-600/10 px-3 py-2 text-xs" data-problem>
       <div className="font-medium text-red-500">{p.text}</div>
