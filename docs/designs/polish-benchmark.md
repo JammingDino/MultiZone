@@ -838,3 +838,48 @@ The list leaves nothing out: every value is whole, text that would read as somet
 **Left.** A second tap more than half a second later counts as meant, wherever the menu is. The board's own right-click menu is another part and was not changed. The order of Approve and Deny and the amber strip wait for the user.
 
 **Limits.** Stills only, Chromium, a mock model, made-up data. No real phone, no 4K, no motion.
+
+## Round 40: the board's menu under the finger, and the six weakest screens (26 Dec)
+
+T338. 390 px with touch and 1600×1067 at 1.5×, dark and light, the same made-up data and mock model. The new page against the page before this round (0a3b053a), and against 0.23.13 (d99d414d), each by a fresh marker, six criteria. **Scores compare only inside each marking.**
+
+| Marking | Pairs | Older | New | Newer / older / same better |
+|---|---|---|---|---|
+| Against 0a3b053a | 29 | 6.05 | 6.79 | 26 / 2 / 1 |
+| Phone | 15 | 6.00 | 6.77 | 12 / 2 / 1 |
+| Laptop | 14 | 6.11 | 6.81 | 14 / 0 / 0 |
+| Against 0.23.13 | 29 | 5.78 | 6.97 | 25 / 2 / 2 |
+
+A check marker had 12 of the first 29 with the sides swapped: the same verdict in all 12.
+
+| Screen (2 pairs each) | 0a3b053a | New | 0.23.13 | New | What changed |
+|---|---|---|---|---|---|
+| Phone: Help, searched | 5.17 | 7.67 | 4.50 | 7.67 | two lines of each topic with the words marked, not every topic opened whole |
+| Laptop: Help, searched | 5.33 | 7.67 | 4.67 | 7.50 | the same |
+| Phone: two notices | 5.67 | 6.50 | 4.67 | 6.50 | a one-line notice is one line tall, and both stand below the chat's head |
+| Laptop: a zone's More options, JSON refused | 6.17 | 6.67 | 5.83 | 7.08 | code in the code font, a red edge on refused text, a fade under the header |
+| Laptop: the Goals window opened on the Grid | 6.17 | 6.50 | 6.33 | 6.67 | a fade at its foot, not a control cut in half |
+| Laptop: study review, the question | 6.00 | 6.67 | 6.33 | 7.00 | the question in the middle, the keys said once |
+| Laptop: study review, the answer | 6.00 | 6.67 | 6.17 | 7.00 | the same |
+| Laptop: an approval opened to all it sends | 6.50 | 6.67 | 4.00 | 7.33 | a taller box on a tall window; nothing left out |
+| Phone: reminders with an approval waiting | 5.33 | 6.50 | 4.67 | 6.00 | below the approval bar |
+
+**The loss.** Adding an MCP server on a phone was marked worse than both (6.67 to 6.50, and 7.33 to 6.67): the code font made the example command too long for its field. Hints in code fields are in the app's font again, and only what is typed is in the code font. Marked again by two fresh markers, 3 pairs each: level with 0a3b053a in all 3; against 0.23.13, 2 better and 1 level.
+
+**The board's menu under the finger.** A long press or right click near an edge moves the menu to stay inside the board, so it can come up under the finger. Real touch and pen events, a second tap 120 ms after the first, 10 places on a laptop and 11 on a phone, in ring and list form. Places where a line nobody chose was pressed:
+
+| | Before | Now |
+|---|---|---|
+| Touch, laptop, on paper / over notes | 5 / 5 | 0 / 0 |
+| Pen, laptop, on paper / over notes | 2 / 3 | 0 / 0 |
+| Touch, phone, on paper / over notes | 6 / 7 | 0 / 0 |
+| Pen's barrel button, over notes | 1 | 0 |
+| Mouse, right click then click, over notes | 1 | 0 |
+
+Letting go of the long press, the sub-menus and the way back pressed nothing wrong before or after. It uses the shared menu's rule (`useDropOpeningPress` in `Popover.tsx`). That rule had a fault of its own: by touch the browser reports a click nearer to what it hit than the finger was, so a quick press on the next line, 26 px away, could be dropped. It is measured from where the finger went down now, in chat menus too.
+
+**Weakest now, in this marking:** reminders and notices on a phone, a zone's page on a phone, and the Goals window on the Grid, all 6.50.
+
+**Left.** Three reminders at once still cover much of a phone's chat. The Goals window opens shorter than its form. Four panes, a meeting's board and a notebook over its board wait for the user.
+
+**Limits.** Stills only, Chromium, a mock model, made-up data. No real phone or pen, no 4K, no motion.
