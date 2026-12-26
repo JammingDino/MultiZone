@@ -143,6 +143,33 @@ pub async fn push_if_running(
     })
 }
 
+/// [`push_if_running`], its row written first: nothing can take the message before it is kept, so nothing has to guess
+/// afterwards whether one that is gone from the queue was saved.
+#[allow(clippy::too_many_arguments)]
+pub async fn queue_if_running(
+    db: &SqlitePool,
+    streams: &tokio::sync::RwLock<HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    chat_id: &str,
+    id: Option<String>,
+    text: String,
+    hidden: Vec<String>,
+    mode: Mode,
+    pick: Pick,
+    asks_first: bool,
+    from_agent: bool,
+    stops_before: Option<u64>,
+    tell: impl FnOnce(&str),
+) -> Option<String> {
+    let id = crate::commands::id_or_new(id);
+    let row = Pending { id: id.clone(), text: text.clone(), hidden: hidden.clone(), mode, pick: pick.clone(), held: false, asks_first, from_agent, stops_before };
+    write_row(db, chat_id, &row).await;
+    let queued = push_if_running(streams, chat_id, Some(id.clone()), text, hidden, mode, pick, asks_first, from_agent, stops_before, tell).await;
+    if queued.is_none() {
+        forget(db, &[id]).await;
+    }
+    queued
+}
+
 /// One chat's queued and held messages, in order.
 pub fn list(chat_id: &str) -> Vec<Pending> {
     queues().lock().unwrap().get(chat_id).cloned().unwrap_or_default()
@@ -164,9 +191,17 @@ pub fn take_held(chat_id: &str, id: &str) -> Option<Pending> {
 // The registry above stays the hot path; these keep the table in step with it so a restart
 // can bring the queue back, held. Failures are logged, not fatal: the in-memory queue still works.
 
-/// Write a just-queued message (by id) to the table.
+/// Write a queued message (by id) to the table again.
 pub async fn persist(db: &SqlitePool, chat_id: &str, id: &str) {
     let Some(p) = list(chat_id).into_iter().find(|p| p.id == id) else { return };
+    write_row(db, chat_id, &p).await;
+    // Delivered while it was being written: its `forget` found no row yet, and this one would come back after a restart.
+    if !list(chat_id).iter().any(|p| p.id == id) {
+        forget(db, &[id.to_string()]).await;
+    }
+}
+
+async fn write_row(db: &SqlitePool, chat_id: &str, p: &Pending) {
     let mode = if p.mode == Mode::Steer { "steer" } else { "next" };
     let hidden = serde_json::to_string(&p.hidden).unwrap_or_else(|_| "[]".into());
     let r = sqlx::query(
@@ -184,11 +219,7 @@ pub async fn persist(db: &SqlitePool, chat_id: &str, id: &str) {
     .execute(db)
     .await;
     if let Err(e) = r {
-        tracing::warn!("could not keep queued message {id}: {e}");
-    }
-    // Delivered while it was being written: its `forget` found no row yet, and this one would come back after a restart.
-    if !list(chat_id).iter().any(|p| p.id == id) {
-        forget(db, &[id.to_string()]).await;
+        tracing::warn!("could not keep queued message {}: {e}", p.id);
     }
 }
 
@@ -357,10 +388,9 @@ pub async fn queue_chat_message(
     let mode = pick.mode(mode);
     // Every window and the phone show the chip, not only the one that typed it.
     let tell = |id: &str| StreamSink::tauri(app).emit(&chat_id, StreamPayload::PendingQueued { id: id.into(), text: text.clone(), mode, pick: pick.clone() });
-    let Some(id) = push_if_running(&state.active_streams, &chat_id, id, text.clone(), hidden.unwrap_or_default(), mode, pick.clone(), false, false, None, tell).await else {
+    let Some(id) = queue_if_running(&state.db, &state.active_streams, &chat_id, id, text.clone(), hidden.unwrap_or_default(), mode, pick.clone(), false, false, None, tell).await else {
         return Ok(serde_json::json!({ "running": false, "id": serde_json::Value::Null }));
     };
-    persist(&state.db, &chat_id, &id).await;
     Ok(serde_json::json!({ "running": true, "id": id }))
 }
 
@@ -684,6 +714,31 @@ mod tests {
         let going = take_all(&chat); // `settle`: it goes into the next turn
         sync_chat_but(&db, &chat, &going).await;
         assert_eq!(rows(&db, &chat).await.len(), 1, "until the message is saved");
+    }
+
+    /// The turn ends while the message is first being written: taken, its row was then dropped before it was saved.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_turn_that_ends_as_a_message_is_first_written_does_not_drop_its_row() {
+        let db = db().await;
+        let chat = format!("chat-{}", new_id());
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 't', 0, 0)").bind(&chat).execute(&db).await.unwrap();
+        let streams = std::sync::Arc::new(tokio::sync::RwLock::new(HashMap::from([(chat.clone(), Default::default())])));
+        let busy = db.acquire().await.unwrap(); // the one connection: the write waits
+        let sent = {
+            let (db, streams, chat) = (db.clone(), streams.clone(), chat.clone());
+            tokio::spawn(async move { queue_if_running(&db, &streams, &chat, None, "hi".into(), vec![], Mode::Next, Pick::default(), false, false, None, |_| ()).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let mut taken = take_all(&chat); // the turn's end, meanwhile
+        drop(busy);
+        assert!(sent.await.unwrap().is_some());
+        taken.extend(take_all(&chat));
+        assert_eq!(taken.len(), 1, "sent once");
+        assert_eq!(rows(&db, &chat).await.len(), 1, "and kept until it is saved");
+        // The turn over: not queued, and no row left to offer it again.
+        streams.write().await.remove(&chat);
+        assert_eq!(queue_if_running(&db, &streams, &chat, None, "late".into(), vec![], Mode::Next, Pick::default(), false, false, None, |_| ()).await, None);
+        assert_eq!(rows(&db, &chat).await.len(), 1);
     }
 
     #[tokio::test]
