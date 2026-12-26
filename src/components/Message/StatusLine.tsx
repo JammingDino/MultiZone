@@ -100,7 +100,9 @@ function ZoneStatusLine({
     label = t?.name ? `Asking for ${t.name}…${extra}` : "Asking for a tool…";
   } else if (streaming.phase === "tool_running") {
     icon = <Cog size={12} className="animate-spin" />;
-    label = streaming.runningTool
+    label = streaming.runningTool === "ask_user"
+      ? "Waiting for your answer"
+      : streaming.runningTool
       ? `Running ${streaming.runningTool}…`
       : "Running tool…";
   }

@@ -138,7 +138,7 @@ export function UpdateSection() {
         </div>
 
         <ToggleRow
-          label="Check for updates"
+          label="Check for updates on start"
           description="Checks GitHub shortly after launch. Sends nothing about you."
           checked={checkOnLaunch}
           onChange={(updateCheckOnLaunch) => void setAppSettings({ updateCheckOnLaunch })}
