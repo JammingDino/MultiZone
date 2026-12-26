@@ -90,7 +90,7 @@ import { blankConfig } from "@/components/Settings/AutomationSource";
 import { byGoals } from "@/lib/automationRows";
 import { anchor as flowAnchor, fromTrigger, needs as flowSize, places as flowPlaces } from "./flow/model";
 import type { FlowApi, FlowBoard } from "./flow/store";
-import { firstView, leaveIn, leftFar, leftIn, placesOf, placeView, wholeCards } from "@/lib/boardPlaces";
+import { firstView, halfSeen, leaveIn, leftFar, leftIn, placesOf, placeView, wholeCards } from "@/lib/boardPlaces";
 import { reachable } from "@/lib/approvalHere";
 import { ChatCards, autoFor, goalFor, type FlowHost, dressCard, markSeen, restage, type CardRow, type LiveCard, type NoteHost, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
@@ -1689,8 +1689,13 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   reopen.current = () => {
     const o = opened.current, cv = canvasRef.current;
     if (!o || !cv || view.current !== o.v || performance.now() - o.at > 5000) return;
-    const { v, fit, first } = firstView(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), openZoom(), boardPhone());
-    o.v = view.current = fit ? fitAll(24, fit) : first ? land(v, first) : v; redraw();
+    const { v, fit, first, column } = firstView(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), openZoom(), boardPhone());
+    let to = fit ? fitAll(24, fit) : first ? land(v, first) : v;
+    if (column) { // the first with what stands under it, where that leaves fewer half seen: a column of goals on a laptop
+      const under = land(column.v, column.first), n = (at: View) => halfSeen(at, cards.current?.boxes(at.z) ?? [], cv.clientWidth, cv.clientHeight, clear.current());
+      if (n(under) < n(to)) to = under;
+    }
+    o.v = view.current = to; redraw();
   };
   /** The board's items with each goal frame's cards (its lead and sub-agents) after it, as the cards lay them out. */
   const withCards = () => cards.current?.expand(strokes.current) ?? strokes.current;

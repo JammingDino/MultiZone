@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { firstView, leaveIn, leftFar, leftIn, placesOf, placeView, wholeCards } from "../src/lib/boardPlaces.ts";
+import { firstView, halfSeen, leaveIn, leftFar, leftIn, placesOf, placeView, wholeCards } from "../src/lib/boardPlaces.ts";
 import { fitClear } from "../src/lib/board.ts";
 import { emptyFills } from "../src/components/Board/emptyFills.ts";
 
@@ -85,4 +85,12 @@ test("a jump lands where it did when every stop was added up card by card (T376)
     spots.push([to.x, to.y, to.z].map((n) => n.toFixed(6)).join());
   }
   assert.equal(createHash("sha256").update(spots.join(";")).digest("hex").slice(0, 16), "1edea8c38ae3878d");
+});
+
+test("on a laptop, a column of goals opens with the third clear of the bars (T376)", () => {
+  const bars = { l: 0, t: 46, r: 0, b: 108 }, goals = [2580, 1220, 1220, 1220, 1900].map((w, i) => ({ t: "goal", goal: `${i}`, x: 40, y: 40 + i * 980, w, h: 900 }));
+  const { v, first, column } = firstView(goals, 856, 950, bars), to = wholeCards(column.v, goals, 856, 950, bars, column.first, 0.12);
+  assert.ok(halfSeen(wholeCards(v, goals, 856, 950, bars, first, 0.24), goals, 856, 950, bars) > 0, "the first alone leaves one half seen");
+  assert.ok(halfSeen(to, goals, 856, 950, bars) <= 1);
+  assert.ok(to.y + goals[2].y * to.z >= bars.t && to.y + (goals[2].y + 900) * to.z <= 950 - bars.b);
 });

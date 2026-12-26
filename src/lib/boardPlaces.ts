@@ -31,16 +31,38 @@ const ROOMY = new Set(["chat", "window", "widget", "notebook"]);
  * review cards, may be taken in too). On a phone, or where all of it is too far out to know anything by, its first thing (`first`),
  * unless the rest comes with it at close to the same size.
  */
-export function firstView(items: BoardItem[], w: number, h: number, clear: Clear, ui = 1, phone = false): { v: View; fit?: number; first?: Place["box"] } {
+export function firstView(items: BoardItem[], w: number, h: number, clear: Clear, ui = 1, phone = false): { v: View; fit?: number; first?: Place["box"]; column?: { v: View; first: Place["box"] } } {
   const cap = (items.length <= 3 && items.every((it) => ROOMY.has(it.t)) ? 1.5 : 1) * ui, all = fitClear(items, w, h, clear, 24, cap), first = placesOf(items)[0], b = unionBox(items);
   if (first && (phone || all.z < 0.25 * ui)) {
     const v = placeView(first, w, h, clear, ui);
-    if (!phone || items.length === 1 || all.z < v.z * 0.8) return { v, first: first.box };
+    if (!phone) return { v, first: first.box, column: columnView(placesOf(items), v, w, h, clear, ui) };
+    if (items.length === 1 || all.z < v.z * 0.8) return { v, first: first.box };
   }
   const tall = b ? Math.min(READ_ZOOM * ui, (h - clear.t - clear.b - 48) / Math.max(1, b[3] - b[1])) : 0; // a wide drawing on a phone: as big as it is read at, from its left, not a strip across an empty screen
   if (b && phone && all.z < tall * 0.75) return { v: fromLeft(b, h, clear, tall) };
   return { v: all, fit: cap };
 }
+/**
+ * On a computer, the first place `v` and what stands under it, as many as fit at two thirds of its size or more; nothing
+ * where nothing does. For where the first alone leaves one of them half behind the bars (`halfSeen`).
+ */
+function columnView([first, ...rest]: Place[], v: View, w: number, h: number, clear: Clear, ui: number): { v: View; first: Place["box"] } | undefined {
+  const f = first!.box, column = [first!.item];
+  let out: { v: View; first: Place["box"] } | undefined;
+  for (const p of rest) {
+    if (p.box.x >= f.x + f.w || p.box.x + p.box.w <= f.x) continue;
+    column.push(p.item);
+    const to = fitClear(column, w, h, clear, 12, v.z), [x, y, x1, y1] = unionBox(column)!;
+    if (to.z < Math.max(v.z * 2 / 3, Math.min(v.z, 0.25 * ui))) break;
+    out = { v: to, first: { x, y, w: x1 - x, h: y1 - y } };
+  }
+  return out;
+}
+/** How many of `cards` view `v` shows only part of: cut by the window's edge, or partly under a bar. */
+export const halfSeen = (v: View, cards: Place["box"][], w: number, h: number, c: Clear) => cards.filter((b) => {
+  const x = v.x + b.x * v.z, y = v.y + b.y * v.z, X = x + b.w * v.z, Y = y + b.h * v.z;
+  return X > 0 && Y > 0 && x < w && y < h && (x < c.l || y < c.t || X > w - c.r || Y > h - c.b);
+}).length;
 /** Whether `v`, as a board was left, is so far out that all of it takes less than half the screen each way: it opens as if for the first time. */
 export const leftFar = (v: View, items: BoardItem[], w: number, h: number, clear: Clear, ui = 1) => items.length > 0 && v.z < fitClear(items, w, h, clear, 24, ui).z / 2;
 
