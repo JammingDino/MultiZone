@@ -4,6 +4,7 @@ import { useApp } from "@/store/app";
 import { fieldName, isLong, plainly, wordLines, type AppWords, type SentField } from "./families";
 import { ScrollBox } from "./WholeText";
 
+import { isolated } from "@/lib/scripts";
 /** What a change to the app would do, under its title: the rest in plain words, then a mark for the fields those don't say, one press
  *  from the call itself. A call with no words of its own shows itself. */
 export function PlainWords({ words, sent, className = "" }: { words: AppWords; sent: { to: string; fields: SentField[] }; className?: string }) {
@@ -45,7 +46,7 @@ export function PlainWords({ words, sent, className = "" }: { words: AppWords; s
 /** Everything a call sends, whole: where it goes, then a field to a row. An id the app knows has its name beside it. */
 function Sent({ to, fields, className }: { to: string; fields: SentField[]; className: string }) {
   const zones = useApp((s) => s.zones), providers = useApp((s) => s.providers), projects = useApp((s) => s.projects);
-  const nameOf = (id: string) => { const n = [...zones, ...providers, ...projects].find((x) => x.id === id)?.name; return n ? `“${plainly(n)}”` : ""; };
+  const nameOf = (id: string) => { const n = [...zones, ...providers, ...projects].find((x) => x.id === id)?.name; return n ? `“${isolated(plainly(n))}”` : ""; };
   const named = to.split(/[/?&= ]/).map(nameOf).filter(Boolean).join(", ");
   return (
     <ScrollBox testid="approval-call" className={`rounded-lg bg-[var(--color-bg)] ${className}`}>

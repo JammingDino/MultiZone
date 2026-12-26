@@ -3,6 +3,7 @@ import { readJson } from "./exactJson.ts";
 import type { Step, ToolStep } from "@/lib/grouping";
 import type { ContentPart } from "@/lib/types";
 
+import { cut, inOrder } from "./scripts.ts";
 /**
  * Shared analysis of a turn's steps: status, a human label for the activity
  * rail, and whether the step produced something worth showing outside the rail.
@@ -272,7 +273,7 @@ export function toolTarget(args: any): string | null {
       const parts = text.split(/[\\/]/);
       text = parts[parts.length - 1] || text;
     }
-    return text.length > 48 ? `${text.slice(0, 47)}…` : more.length ? `${text} …` : text; // a command's other lines are not kept quiet
+    return text.length > 48 ? `${cut(text, 47)}…` : more.length ? `${text} …` : text; // a command's other lines are not kept quiet
   }
   return null;
 }
@@ -298,7 +299,7 @@ export function stepLabel(step: Step): string {
   const label = toolLabel(name);
   // A question still open is shown whole below: its first words cut off say nothing.
   const target = name === "ask_user" && !step.toolResult ? null : toolTarget(parseJson(step.toolCall.function.arguments));
-  return target ? `${label} · ${target}` : label;
+  return target ? `${label} · ${inOrder(target)}` : label;
 }
 
 /**
@@ -308,7 +309,7 @@ export function stepLabel(step: Step): string {
 export function askLabel(wants: "Wants" | "Wanted", tool: string, raw: string, servers: Parameters<typeof wantsTo>[2]): string {
   const said = `${wants} to ${wantsTo(tool, raw, servers)}`;
   const target = said.includes("“") || tool === "app_control" ? null : toolTarget(parseJson(raw));
-  return target ? `${said} · ${plainly(target)}` : said;
+  return target ? `${said} · ${inOrder(plainly(target))}` : said;
 }
 
 /** Of a turn's steps, the one `asked` waits for, and those after it: calls run one at a time, in order, so they haven't begun. */

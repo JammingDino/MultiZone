@@ -1,6 +1,7 @@
 import { openSource } from "@/lib/openSource";
 import { Shaped } from "./Shaped";
 
+import { Ordered } from "./WholeText";
 /**
  * Family 5 — what ran, what it printed, and how it ended (0.13.0).
  *
@@ -81,7 +82,7 @@ export function TerminalVisual({
         {command && (
           <div className="flex gap-1.5">
             <span className="select-none text-[var(--color-accent)]">$</span>
-            <pre className="whitespace-pre-wrap break-words text-[var(--color-text)]">{command}</pre>
+            <pre className="whitespace-pre-wrap break-words text-[var(--color-text)]"><Ordered text={command} /></pre>
           </div>
         )}
         <Stream text={out} kept={str(result.stdout_file)} />

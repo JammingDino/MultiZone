@@ -9,6 +9,7 @@ import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import type { ContentPart, Message, StreamEvent } from "@/lib/types";
 import { budgetLine } from "./researchLine.ts";
 
+import { cut } from "./scripts.ts";
 /**
  * Telling the user a run has stopped and is waiting for them (0.14.3).
  *
@@ -183,7 +184,7 @@ export function finishedNotice(
       return null;
     case "error":
       endings.set(chatId, null);
-      return { title: "Couldn't finish the answer", body: event.message.slice(0, 160) };
+      return { title: "Couldn't finish the answer", body: cut(event.message, 160) };
     case "done": {
       const known = endings.get(chatId);
       endings.delete(chatId);
@@ -205,8 +206,8 @@ const competeSeen = new Map<string, string>();
 export function competeNotice(run: { id: string; status: string; task: string }): { kind: "waiting" | "finished"; title: string; body: string } | null {
   if (competeSeen.get(run.id) === run.status) return null;
   competeSeen.set(run.id, run.status);
-  if (run.status === "ranked") return { kind: "waiting", title: "Compete: pick a winner", body: run.task.slice(0, 120) };
-  if (run.status === "failed") return { kind: "finished", title: "Compete failed", body: run.task.slice(0, 120) };
+  if (run.status === "ranked") return { kind: "waiting", title: "Compete: pick a winner", body: cut(run.task, 120) };
+  if (run.status === "failed") return { kind: "finished", title: "Compete failed", body: cut(run.task, 120) };
   return null;
 }
 
@@ -219,7 +220,7 @@ export function lastAnswerLine(messages: Message[]): string {
     try { parts = JSON.parse(m.content); } catch { /* not parts */ }
     const text = parts.map((p) => (p.type === "text" ? p.text : "")).join("\n");
     const line = text.split("\n").map((l) => l.replace(/[#>*_`|-]+/g, " ").trim()).find(Boolean);
-    if (line) return line.length > 140 ? `${line.slice(0, 139)}…` : line;
+    if (line) return line.length > 140 ? `${cut(line, 139)}…` : line;
   }
   return "The answer is ready.";
 }

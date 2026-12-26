@@ -1,3 +1,4 @@
+import { barePaths } from "@/lib/scripts";
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { backToComposer } from "@/lib/keyboard";
 import { KeptScope, useKept } from "@/lib/kept";
@@ -88,7 +89,7 @@ function SentPrompt({ text, ran, editorial }: { text: string; ran: string[]; edi
             <Folder size={11} />{editorial ? s.text : pathTail(s.text)}
           </code>
         ) : (
-          <span key={i}>{s.text}</span>
+          <span key={i}>{barePaths(s.text).map((t, j) => (j % 2 ? <bdi key={j} dir="ltr">{t}</bdi> : t))}</span>
         ),
       )}
     </>

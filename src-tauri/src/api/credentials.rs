@@ -245,7 +245,7 @@ pub async fn provider_moved(db: &SqlitePool, method: &str, path: &str, body: Opt
         }
         _ => return Ok(None),
     };
-    let quoted = |s: &str| format!("“{}”", crate::browser::clean_to(s, 240, &['“', '”', '„', '«', '»']));
+    let quoted = |s: &str| format!("“{}”", crate::util::names::isolated(&crate::browser::clean_to(s, 240, &['“', '”', '„', '«', '»']), false));
     let mut moved = Vec::new();
     for (id, name, url) in new {
         let old: Option<(String, String)> = sqlx::query_as("SELECT name, base_url FROM providers WHERE id = ?1").bind(&id).fetch_optional(db).await?;

@@ -1,3 +1,4 @@
+import { rehypeBarePaths } from "@/lib/scripts";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, type ReactElement } from "react";
 import { ScrollTable } from "./ScrollTable";
 import { markdownOr } from "@/lib/markdownOr";
@@ -144,7 +145,7 @@ function parseOnce(text: string, plainTables: boolean, passing = false): ReactEl
   let el = parsed.get(key);
   if (el) parsed.delete(key); // put back below, as the latest used
   else {
-    el = parse(text, REMARK_PLUGINS, [rehypeKatexHtml], plainTables);
+    el = parse(text, REMARK_PLUGINS, [rehypeKatexHtml, rehypeBarePaths], plainTables);
     if (passing) return el;
     parsedChars += key.length;
   }
@@ -245,7 +246,7 @@ export function Markdown({
     return parse(
       text,
       citations?.length ? [...REMARK_PLUGINS, citationPlugin(citations)] : REMARK_PLUGINS,
-      unit ? [rehypeKatexHtml, [rehypeReveal, { unit, seen: seen.current, whole: /\s$/.test(source) }]] : [rehypeKatexHtml],
+      unit ? [rehypeKatexHtml, rehypeBarePaths, [rehypeReveal, { unit, seen: seen.current, whole: /\s$/.test(source) }]] : [rehypeKatexHtml, rehypeBarePaths],
       plainTables,
     );
   }, [source, citations, unit, plainTables]); // not `passing`: the same text once it is done needs no other parse

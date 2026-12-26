@@ -3,6 +3,7 @@ import { commandKey, familyOf, fieldLines, pathsOf, plainly, variablesOf } from 
 import { WholeText } from "./WholeText";
 import { humanizeTool, useToolName } from "@/lib/useToolName";
 
+import { inOrder } from "@/lib/scripts";
 /**
  * What a tool call is *about to do*, drawn from its arguments alone (0.14.3).
  *
@@ -39,7 +40,7 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
         {name === "gmail_create_draft" && (
           <p className="mb-1 text-xs" data-testid="draft-subject"><span className="text-[var(--color-text-muted)]">Subject: </span>{str("subject")}{str("replyTo") && <span className="text-[var(--color-text-muted)]"> · a reply in the same thread</span>}</p>
         )}
-        <pre data-testid="outward-text" className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--color-bg)] px-2 py-1.5 text-[0.75rem] leading-relaxed text-[var(--color-text)]">{text}</pre>
+        <pre data-testid="outward-text" style={{ unicodeBidi: "plaintext" }} className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--color-bg)] px-2 py-1.5 text-[0.75rem] leading-relaxed text-[var(--color-text)]">{text}</pre>
         {name === "gmail_create_draft" ? more("to", "subject", "body", "replyTo") : more("repo", "issue", name === "github_comment" ? "body" : "label")}
       </Frame>
     );
@@ -53,7 +54,7 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
       if (!key) break;
       return (
         <Frame icon={Terminal} title={label(name)}>
-          <WholeText text={str(key)} className="text-[0.75rem] text-[var(--color-text)]" />
+          <WholeText command text={str(key)} className="text-[0.75rem] text-[var(--color-text)]" />
           {more(key)}
         </Frame>
       );
@@ -144,7 +145,7 @@ function Frame({
         {/* Whole, never cut: it is the path or address being approved. */}
         {subtitle && (
           <span className="min-w-0 flex-1 text-right font-mono [overflow-wrap:anywhere] text-2xs text-[var(--color-text-muted)]">
-            {subtitle}
+            {inOrder(subtitle)}
           </span>
         )}
       </div>

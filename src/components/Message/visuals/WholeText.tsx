@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
+import { orderedPieces } from "@/lib/scripts";
 /** A box that scrolls when what is in it is long, and says so: a cut-off end is where a second command would hide. */
 export function ScrollBox({ className = "", testid, children }: { className?: string; testid?: string; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
@@ -25,11 +26,16 @@ export function ScrollBox({ className = "", testid, children }: { className?: st
   );
 }
 
+/** A command or path, its words in the order typed; copying it adds nothing. */
+export function Ordered({ text }: { text: string }) {
+  return <>{orderedPieces(text).map((s, i) => (i % 2 ? <bdi key={i}>{s}</bdi> : s))}</>;
+}
+
 /** What is being approved, whole. */
-export function WholeText({ text, className = "", testid }: { text: string; className?: string; testid?: string }) {
+export function WholeText({ text, className = "", testid, command }: { text: string; className?: string; testid?: string; command?: boolean }) {
   return (
     <ScrollBox testid={testid} className={`rounded bg-[var(--color-bg)] ${className}`}>
-      <pre className="whitespace-pre-wrap px-2 py-1.5 font-mono leading-relaxed [overflow-wrap:anywhere]">{text}</pre>
+      <pre className="whitespace-pre-wrap px-2 py-1.5 font-mono leading-relaxed [overflow-wrap:anywhere]">{command ? <Ordered text={text} /> : text}</pre>
     </ScrollBox>
   );
 }

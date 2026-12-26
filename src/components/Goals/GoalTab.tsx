@@ -1,3 +1,4 @@
+import { Ordered } from "@/components/Message/visuals/WholeText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
 import { BookmarkPlus, Check, Ellipsis, Flag, GitMerge, LayoutDashboard, Lock, MessageSquare, Pause, PenLine, Play, RefreshCw, Square, Trash2, TriangleAlert } from "lucide-react";
@@ -447,7 +448,7 @@ function GoalView({ id }: { id: string }) {
           <span className="font-medium text-[var(--color-text)]">{goalStatus(goal)}</span>
           {planned > 0 && <>{" · "}{finishedItems(goal)} of {planned} {goal.kind === "general" ? "done" : "merged"}</>}
           {!review && <>{" · "}{money(goal.spentUsd)}{goal.capUsd != null ? ` of ${money(goal.capUsd)}` : " (no limit)"}</>}
-          {goal.kind === "general" ? <>{" · "}done when: {goal.finishLine || goal.description}</> : <>{" · "}branch <code>{goal.goalBranch}</code></>}
+          {goal.kind === "general" ? <>{" · "}done when: {goal.finishLine || goal.description}</> : <>{" · "}branch <code><Ordered text={goal.goalBranch} /></code></>}
           {goal.testCommand && <> · must pass <code>{goal.testCommand}</code></>}
         </p>
         {goal.note && <Markdown source={goal.note} className="text-sm" />}

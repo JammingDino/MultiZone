@@ -1,6 +1,7 @@
 import { FilePlus2, FilePen, FileX2, Check } from "lucide-react";
 import type { FileDiff, Hunk } from "@/lib/types";
 
+import { Ordered } from "@/components/Message/visuals/WholeText";
 /**
  * A file change as a reviewable diff (0.10.2).
  *
@@ -45,8 +46,8 @@ export function DiffView({
       <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5">
         <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <span className="flex min-w-0 font-mono text-[var(--color-text)]" title={diff.path}>
-          <span className="truncate text-[var(--color-text-muted)]">{diff.displayPath.slice(0, cut)}</span>
-          <span className="max-w-full shrink-0 [overflow-wrap:anywhere]">{diff.displayPath.slice(cut)}</span>
+          <span className="truncate text-[var(--color-text-muted)]"><Ordered text={diff.displayPath.slice(0, cut)} /></span>
+          <span className="max-w-full shrink-0 [overflow-wrap:anywhere]"><Ordered text={diff.displayPath.slice(cut)} /></span>
         </span>
         <span className="shrink-0 text-[var(--color-text-muted)]">
           {diff.change === "create" ? "new file" : diff.change}

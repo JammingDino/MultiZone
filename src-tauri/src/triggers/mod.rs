@@ -490,7 +490,7 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
         "" if prompt.is_empty() => "New automation".to_string(),
         // A name of whole words, never half a one.
         "" if prompt.chars().count() > 40 => {
-            let short: String = prompt.chars().take(40).collect();
+            let short = crate::util::names::cut(&prompt, 40);
             format!("{}…", short.rsplit_once(char::is_whitespace).map_or(&*short, |(words, _)| words).trim_end())
         }
         "" => prompt.clone(),
@@ -535,7 +535,7 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     .bind(cap)
     .bind(input.carry_on.unwrap_or_else(|| old.as_ref().map_or(true, |o| o.carry_on)))
     .bind(input.catch_up.unwrap_or_else(|| old.as_ref().map_or_else(|| new_catch_up(&kind), |o| o.catch_up)).clamp(0, MAX_CATCH_UP))
-    .bind(input.run_name.clone().or_else(|| old.as_ref().and_then(|o| o.run_name.clone())).map(|n| n.trim().chars().take(80).collect::<String>()).filter(|n| !n.is_empty()))
+    .bind(input.run_name.clone().or_else(|| old.as_ref().and_then(|o| o.run_name.clone())).map(|n| crate::util::names::cut(n.trim(), 80).to_string()).filter(|n| !n.is_empty()))
     .bind(input.updated_at)
     .bind(&chat_id)
     .bind(&watch_chat_id)

@@ -293,13 +293,7 @@ pub fn docs_root() -> Option<&'static Path> {
 
 /// Filename-safe form of a title, for a path a human can recognise in a folder.
 fn slug(title: &str) -> String {
-    let s: String = title
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
-        .collect();
-    let s = s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-");
-    let s: String = s.chars().take(48).collect();
-    if s.is_empty() { "plan".into() } else { s }
+    Some(crate::util::names::slug(title, 48)).filter(|s| !s.is_empty()).unwrap_or_else(|| "plan".into())
 }
 
 /// The plan as a Markdown document — the artifact the user opens and the model
@@ -2077,6 +2071,7 @@ mod tests {
         assert_eq!(slug("Add plan mode"), "add-plan-mode");
         assert_eq!(slug("C:/report — v2!"), "c-report-v2");
         assert_eq!(slug("   "), "plan");
+        assert_eq!(slug("検索を直す: 第2版"), "検索を直す-第2版");
         assert!(slug(&"very long title ".repeat(20)).len() <= 48);
     }
 

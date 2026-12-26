@@ -732,8 +732,17 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 }
 
 /* Each paragraph runs the way its own words do: Arabic and Hebrew right to left, their full stop at the end. */
-.markdown :is(p, li, h1, h2, h3, h4, h5, h6, th, td), .mz-own-words, textarea {
+.markdown :is(p, li, h1, h2, h3, h4, h5, h6, th, td), input, .mz-own-words, textarea {
   unicode-bidi: plaintext;
+}
+/* A title or a name by itself runs its own way too; most are cut with `truncate` or clamped. */
+.truncate, [class*="line-clamp-"], h1, h2, h3, .mz-gc-title, .mz-wg-name, .mz-wg-what, .mz-goal-title, .mz-goal-wt, .mz-ev-title, .mz-far-name, .mz-gc-row-title, .mz-pj-row > .t, .mz-ph-name b, [data-trellis-part="tab-title"] {
+  unicode-bidi: plaintext;
+}
+/* Code, paths and formulas stay left to right inside Arabic or Hebrew: KaTeX set "E = mc^2" backwards there. */
+.katex, code, pre {
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 /* In a right-to-left list an English or Japanese item keeps to the side its bullet is on. */
 .markdown :is(ul, ol):dir(rtl) > li { text-align: right; }

@@ -30,6 +30,7 @@
 //!    edit, and neither of them holding unreviewed shell — expressed on the zone
 //!    rather than as a global mode someone has to remember to switch.
 
+use crate::util::names;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -173,14 +174,12 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
 }
 
 /// A name a model or a tool server chose, inside the app's own sentence (the page's `quoted`, families.ts).
-fn quoted(name: &str) -> String {
+fn quoted(name: &str, file: bool) -> String {
     let hidden = |c: char| matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0e}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}');
     let plain: String = name.chars().filter(|c| !hidden(*c)).map(|c| if matches!(c, '"' | '“' | '”') { '\'' } else if c.is_control() { ' ' } else { c }).collect();
-    let all: Vec<char> = plain.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
-    match all.len() {
-        0..=40 => format!("“{}”", String::from_iter(&all)),
-        n => format!("“{}…{}”", String::from_iter(&all[..24]), String::from_iter(&all[n - 14..])),
-    }
+    let all = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let all = if all.chars().count() > 40 { format!("{}…{}", names::cut(&all, 24), names::cut_tail(&all, 14)) } else { all };
+    format!("“{}”", names::isolated(&all, file))
 }
 
 /// What a call asks to do, for the phone's notification: the same words as the page's card, from the same table (`askWords.json`).
@@ -189,7 +188,7 @@ pub fn asks_to(tool: &str, arguments: &str, server: Option<&str>) -> String {
     let said = match tool.strip_prefix("mcp__").and_then(|t| t.split_once("__")) {
         Some((id, name)) => {
             let server = server.map_or_else(|| format!("MCP server {id}"), str::to_string);
-            format!("use {} from {}", quoted(&name.replace(['_', '-'], " ")), quoted(&server))
+            format!("use {} from {}", quoted(&name.replace(['_', '-'], " "), false), quoted(&server, false))
         }
         None => table_words(tool, arguments),
     };
@@ -206,7 +205,7 @@ fn table_words(tool: &str, arguments: &str) -> String {
         return said.to_string();
     }
     let (Some(mut said), Some(without)) = (words[0].as_str().map(str::to_string), words[1].as_str()) else {
-        return format!("use the tool {}", quoted(tool));
+        return format!("use the tool {}", quoted(tool, false));
     };
     let text = |v: &Value| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     // The last `parts` of a path.
@@ -215,7 +214,7 @@ fn table_words(tool: &str, arguments: &str) -> String {
         names.reverse();
         Some(names.join("/")).filter(|n| !n.is_empty()).unwrap_or_else(|| p.to_string())
     };
-    let base = |p: String| quoted(&last(&p, 1));
+    let base = |p: String| quoted(&last(&p, 1), true);
     let mut files: Vec<String> = args["edits"].as_array().filter(|e| name == "edit" && !e.is_empty()).map_or_else(
         || text(&args["path"]).into_iter().collect(),
         |edits| edits.iter().filter_map(|e| text(&e["path"]).or_else(|| text(&args["path"]))).collect(),
@@ -234,10 +233,10 @@ fn table_words(tool: &str, arguments: &str) -> String {
     }
     let (from, to) = (text(&args["from"]), text(&args["to"]));
     // Moved, not renamed: where to.
-    let to = to.map(|to| quoted(&last(&to, if from.as_ref().is_some_and(|f| last(f, 1) == last(&to, 1)) { 2 } else { 1 })));
+    let to = to.map(|to| quoted(&last(&to, if from.as_ref().is_some_and(|f| last(f, 1) == last(&to, 1)) { 2 } else { 1 }), true));
     let host = urls.first().map_or_else(|| text(&args["url"]), |u| Some(u.trim().to_string())).and_then(|u| reqwest::Url::parse(&u).ok()).and_then(|u| {
         let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
-        u.host_str().map(|h| quoted(&format!("{h}{port}")))
+        u.host_str().map(|h| quoted(&format!("{h}{port}"), true))
     });
     for (key, value) in [("{file}", file), ("{from}", from.map(base)), ("{to}", to), ("{host}", host)] {
         if said.contains(key) {

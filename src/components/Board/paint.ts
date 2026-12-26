@@ -1,3 +1,4 @@
+import { cut, startsRtl } from "@/lib/scripts";
 import { MARKER_O } from "@/lib/boardStyle";
 import { holdBack, mayAsk, mayLoad, onPictureRules, webSite } from "@/lib/webPictures";
 import { bounds, shiftOf, PX, measured, noteWords, wrapText, type Measured, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Box, type Units, type View } from "@/lib/board";
@@ -350,7 +351,7 @@ function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {
   ctx.clip();
   if (!inlineTex(it)) { // with $…$ the words are typeset over it
     const far = farUnits(ctx), w = it.w - 2 * NOTE_PAD;
-    const put = (lines: string[], x: number, y: number) => lines.forEach((l, i) => ctx.fillText(l, x, y + i * NOTE_LINE));
+    const put = (lines: string[], x: number, y: number) => lines.forEach((l, i) => say(ctx, l, startsRtl(l) ? x + w - ctx.measureText(l).width : x, y + i * NOTE_LINE));
     let was = far ? noteSet.get(it) : undefined; // an SVG and a PDF measure for themselves
     if (!was) { was = { own: wrap(ctx, it.s, w), far: 0, set: null }; if (far) noteSet.set(it, was); }
     if (was.far !== far) { was.far = far; was.set = far > NOTE_FONT ? noteWords((was.words ??= measured(it.s, (t) => ctx.measureText(t).width)), w, it.h - NOTE_PAD, far, NOTE_FONT) : null; }
@@ -377,13 +378,13 @@ function paintChat(ctx: CanvasRenderingContext2D, it: BoardChat, ink: string) {
   ctx.textBaseline = "top"; ctx.fillStyle = tone.text;
   ctx.font = "600 15px Inter, system-ui, sans-serif";
   const name = it.title ?? (it.chat ? "" : "Private"); // a goal, notebook or widget comes as this box too; the owner's own board: the live card lies over this box
-  if (name) ctx.fillText(name, it.x + pad, it.y + pad, Math.max(10, it.w - 2 * pad));
+  if (name) say(ctx, name, it.x + pad, it.y + pad, Math.max(10, it.w - 2 * pad));
   const note = it.state ?? (!it.chat && it.title === undefined ? "Only the owner sees this" : ""); // a guest's box says why it is empty
   if (note) { ctx.globalAlpha = 0.7; ctx.font = "12px Inter, system-ui, sans-serif"; ctx.fillStyle = tone.word; ctx.fillText(note, it.x + pad, it.y + pad + 22, Math.max(10, it.w - 2 * pad)); ctx.globalAlpha = 1; }
   if (it.words) { // the end that fits, as the card shows it
     ctx.font = "13px Inter, system-ui, sans-serif"; ctx.fillStyle = tone.text;
     const top = it.y + pad + 46, lines = it.words.split(/\n+/).flatMap((p) => wrap(ctx, p, it.w - 2 * pad)), fit = Math.max(0, Math.floor((it.y + it.h - pad - top) / 19));
-    lines.slice(-fit).forEach((l, i) => ctx.fillText(l, it.x + pad, top + i * 19));
+    lines.slice(-fit).forEach((l, i) => say(ctx, l, it.x + pad, top + i * 19));
   }
   ctx.restore();
 }
@@ -411,6 +412,14 @@ function paintUnder(ctx: CanvasRenderingContext2D, it: XYWH, ink: string) {
   ctx.restore();
 }
 
+/** A line of the user's words, run its own way as a paragraph in the page is; `x` stays its left edge. */
+function say(ctx: CanvasRenderingContext2D, line: string, x: number, y: number, max?: number) {
+  const was = ctx.textAlign;
+  ctx.textAlign = "left"; ctx.direction = startsRtl(line) ? "rtl" : "ltr";
+  ctx.fillText(line, x, y, max);
+  ctx.textAlign = was; ctx.direction = "ltr";
+}
+
 /** The original's Hand font stack. */
 export const HAND_FONT = '"Segoe Print","Bradley Hand","Comic Sans MS",cursive';
 function paintText(ctx: CanvasRenderingContext2D, it: BoardText, ink: string) {
@@ -418,8 +427,9 @@ function paintText(ctx: CanvasRenderingContext2D, it: BoardText, ink: string) {
   ctx.font = `${it.size}px ${it.font === "hand" ? HAND_FONT : "sans-serif"}`;
   ctx.textBaseline = "top";
   if (!it.calc) {
-    const lines = it.w ? wrap(ctx, it.s, it.w) : it.s.split("\n"), ws = it.al ? lines.map((l) => ctx.measureText(l).width) : [], wide = it.w ?? Math.max(0, ...ws); // a set width: wrapped to it, aligned in it
-    lines.forEach((l, i) => ctx.fillText(l, it.x + (it.al ? (wide - ws[i]) / (it.al === "c" ? 2 : 1) : 0), it.y + i * it.size * 1.25));
+    const lines = it.w ? wrap(ctx, it.s, it.w) : it.s.split("\n"), ws = it.al || it.w ? lines.map((l) => ctx.measureText(l).width) : [], wide = it.w ?? Math.max(0, ...ws); // a set width: wrapped to it, aligned in it
+    // With no alignment chosen, Arabic and Hebrew in a box of set width keep to its right, as they do while typed.
+    lines.forEach((l, i) => say(ctx, l, it.x + (it.al ? (wide - ws[i]) / (it.al === "c" ? 2 : 1) : it.w && startsRtl(l) ? wide - ws[i] : 0), it.y + i * it.size * 1.25));
     return;
   }
   let res = calcCache.get(it.s);
@@ -684,10 +694,10 @@ function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     ctx.restore();
   }
   ctx.globalAlpha = 0.72;
-  const name = (it.s || "Frame").slice(0, 80), far = farUnits(ctx); // from far out it stays namePx on screen, as far as its frame is wide and FRAME_NAME high
+  const name = cut(it.s || "Frame", 80), far = farUnits(ctx); // from far out it stays namePx on screen, as far as its frame is wide and FRAME_NAME high
   ctx.font = `600 ${Math.max(13, Math.min(far, FRAME_NAME - 10, (it.w - 8) / (name.length * 0.6)))}px Inter, system-ui, sans-serif`;
   ctx.textBaseline = "alphabetic";
-  ctx.fillText(name, it.x + 4, it.y - 8, Math.max(40, it.w - 4));
+  say(ctx, name, it.x + 4, it.y - 8, Math.max(40, it.w - 4));
   ctx.restore();
 }
 

@@ -1,3 +1,4 @@
+import { isolated } from "@/lib/scripts";
 import { wantsTo } from "@/components/Message/visuals/families";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/store/app";
@@ -21,7 +22,7 @@ export function Announcer() {
     setText((before) => heard(before, line, recent));
   };
   useEffect(() => useApp.subscribe((s, was) => {
-    const name = (id: string) => s.chats.find((c) => c.id === id)?.title || "a chat";
+    const name = (id: string) => isolated(s.chats.find((c) => c.id === id)?.title || "a chat");
     const grew = <T,>(now: Record<string, T[]>, before: Record<string, T[]>) =>
       now === before ? undefined : Object.keys(now).find((id) => now[id].length > (before[id]?.length ?? 0));
     const approval = grew(s.pendingApprovalByChat, was.pendingApprovalByChat);

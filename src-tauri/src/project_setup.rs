@@ -543,10 +543,11 @@ fn page_name(u: &str) -> String {
 
 /// A file name from a page title: lowercase words joined by dashes, at most 60 characters.
 fn slug(s: &str) -> String {
-    let words: Vec<String> = s
-        .split(|c: char| !c.is_alphanumeric())
+    // The shared rule keeps a word's marks: split at anything not a letter, "क्षत्रिय" came out in pieces.
+    let words: Vec<String> = crate::util::names::slug(s, 200)
+        .split('-')
         .filter(|w| !w.is_empty())
-        .map(str::to_lowercase)
+        .map(str::to_string)
         .collect();
     let mut out = String::new();
     for w in words {

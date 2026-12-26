@@ -1,6 +1,7 @@
 import { readJson } from "../../../lib/exactJson.ts";
 import ASKS from "../../../lib/askWords.json" with { type: "json" };
 
+import { inOrder, isolated } from "../../../lib/scripts.ts";
 /**
  * Which visual family a tool belongs to (0.13.0).
  *
@@ -166,7 +167,8 @@ export function fieldLines(args: Record<string, unknown>, shown: readonly string
     .filter(([k, v]) => !shown.includes(k) && v !== undefined && (v !== null || EMPTIES.includes(k)))
     .map(([k, v]) => {
       if (v === null || v === "") return `${k}: (empty)`;
-      const text = plainly(typeof v === "string" ? v : JSON.stringify(v));
+      const said = plainly(typeof v === "string" ? v : JSON.stringify(v));
+      const text = /^(command|code|input|path|from|to|cwd|dir|directory|folder|url)$/.test(k) ? inOrder(said) : said; // other fields are read as words
       return /[\r\n]/.test(text) ? `${k}:\n${text.replace(/^/gm, "  ")}` : `${k}: ${text}`;
     })
     .sort((a, b) => Number(a.includes("\n")) - Number(b.includes("\n")))
@@ -233,9 +235,9 @@ export function callText(tool: string, args: Record<string, unknown>): string {
     said = `${str("method").toUpperCase()} ${str("path")} ${JSON.stringify(args.body ?? {})}`;
     shown.push("method", "path", "body");
   }
-  if (said) return [plainly(said), fieldLines(args, shown)].filter(Boolean).join("\n");
+  if (said) return [inOrder(plainly(said)), fieldLines(args, shown)].filter(Boolean).join("\n");
   const { submits: _said, ...rest } = args;
-  return plainly(JSON.stringify(rest));
+  return inOrder(plainly(JSON.stringify(rest)));
 }
 
 /** One thing a call sends: its name, its value whole, and whether the value is not text (a number, a list). */
@@ -297,7 +299,9 @@ export function askedOf(tool: string, raw: string): { said: string; call: string
   const { "other fields": other, "submits (from the agent)": theirs, "in plain words": given, "in plain words (from the agent)": claimed, ...own } = args;
   const does = tool === "ask_user" ? questionWords(own) : (given as AppWords | undefined);
   const extra = [other, theirs, claimed].filter((x) => x !== undefined).map((x) => JSON.stringify(x)).join(" ");
-  return { said: typeof args.submits === "string" ? plainly(args.submits) : "", call: callText(tool, own), extra: plainly(extra), ...(does ? { does, sent: sentOf(tool, own) } : {}) };
+  // The app's own reason: its names come set apart (Rust `names::isolated`), and stay so.
+  const why = typeof args.submits === "string" ? plainly(args.submits).replace(/<U\+(206[68])>((?:(?!<U\+206)[^])*)<U\+2069>/g, (_, hex: string, name: string) => `${String.fromCharCode(parseInt(hex, 16))}${name}\u2069`) : "";
+  return { said: why, call: callText(tool, own), extra: plainly(extra), ...(does ? { does, sent: sentOf(tool, own) } : {}) };
 }
 
 /** A call the app has words for, taken apart: where it goes, and each field. */
@@ -315,9 +319,9 @@ export const wordLines = (line: string): string[] => line.split(/(?<=[.?!…]”
 }, []);
 
 /** A name a model or a tool server chose, inside the app's own sentence: in quote marks it can't close, nothing invisible, its middle cut when long. */
-export function quoted(name: string): string {
-  const all = [...plainly(name).replace(/["“”]/g, "'").replace(/\s+/g, " ").trim()];
-  return `“${(all.length > 40 ? [...all.slice(0, 24), "…", ...all.slice(-14)] : all).join("")}”`;
+export function quoted(name: string, file = false): string {
+  const all = [...new Intl.Segmenter().segment(plainly(name).replace(/["“”]/g, "'").replace(/\s+/g, " ").trim())].map((g) => g.segment);
+  return `“${isolated((all.length > 40 ? [...all.slice(0, 24), "…", ...all.slice(-14)] : all).join(""), file)}”`;
 }
 const baseName = (p: string, parts = 1) => p.replace(/[\\/]+$/, "").split(/[\\/]/).slice(-parts).join("/") || p;
 
@@ -343,10 +347,10 @@ function askWords(tool: string, raw: string, servers: ReadonlyArray<{ id: string
   let host = "";
   try { host = new URL(urls.length ? urls[0]!.trim() : str("url")).host; } catch { /* no address to name */ }
   const names: Record<string, string> = {
-    file: files.length > 1 ? `${files.length} files` : files.length ? quoted(baseName(files[0]!)) : "",
-    from: str("from") && quoted(baseName(str("from"))),
-    to: str("to") && quoted(baseName(str("to"), baseName(str("to")) === baseName(str("from")) ? 2 : 1)), // moved, not renamed: where to
-    host: host && quoted(host),
+    file: files.length > 1 ? `${files.length} files` : files.length ? quoted(baseName(files[0]!), true) : "",
+    from: str("from") && quoted(baseName(str("from")), true),
+    to: str("to") && quoted(baseName(str("to"), baseName(str("to")) === baseName(str("from")) ? 2 : 1), true), // moved, not renamed: where to
+    host: host && quoted(host, true),
   };
   let missing = false;
   const said = words[0]!.replace(/\{(\w+)\}/g, (_, k: string) => names[k] || ((missing = true), ""));

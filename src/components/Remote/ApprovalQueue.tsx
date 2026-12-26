@@ -35,6 +35,7 @@ import { formatRemaining, recordDeadlines, useJustShown } from "@/lib/approvalCl
 import { usePoll } from "@/lib/usePoll";
 import { connection, onConnectionChange } from "@/lib/remote/transport";
 
+import { isolated } from "@/lib/scripts";
 /** How often the queue is re-read when something is waiting.
  *
  *  Polled rather than driven purely by events because an approval that expires
@@ -77,7 +78,7 @@ export function ApprovalQueue() {
   const unlocked = useChatLocks((s) => s.unlocked);
   const shut = (item: PendingApproval) => isLockedNow(chats, item.chatId, unlocked);
   const where = (item: PendingApproval) =>
-    item.chatId === activeChatId ? "" : ` in “${chats.find((c) => c.id === item.chatId)?.title ?? "another chat"}”`;
+    item.chatId === activeChatId ? "" : ` in “${isolated(chats.find((c) => c.id === item.chatId)?.title ?? "another chat")}”`;
 
   const glimpsed = useRef(new Set<string>());
   const look = useCallback(() => setHere([...approvalsHere(glimpsed.current)].sort().join("\n")), []);

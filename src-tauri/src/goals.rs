@@ -308,21 +308,9 @@ async fn setting_n(db: &SqlitePool, key: &str, default: i64) -> i64 {
     crate::limit_resume::app_setting(db, key).await.as_i64().unwrap_or(default)
 }
 
-/// A branch-safe slug: lowercase letters, digits and single dashes.
+/// A branch-safe slug: the title's words in any script, with single dashes.
 pub fn slug(s: &str, max: usize) -> String {
-    let mut out = String::new();
-    for c in s.to_lowercase().chars() {
-        if out.len() >= max {
-            break;
-        }
-        if c.is_ascii_alphanumeric() {
-            out.push(c);
-        } else if !out.is_empty() && !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    let t = out.trim_end_matches('-');
-    if t.is_empty() { "goal".into() } else { t.to_string() }
+    Some(crate::util::names::slug(s, max)).filter(|s| !s.is_empty()).unwrap_or_else(|| "goal".into())
 }
 
 /// A plan's items as `(title, detail)`: the plan tool's `step` or the API's `title`, or a bare string;
@@ -484,7 +472,7 @@ fn clip(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }
-    format!("{}…", s.chars().take(max).collect::<String>())
+    format!("{}…", crate::util::names::cut(s, max))
 }
 
 // ── Storage ──────────────────────────────────────────────────────────────────
@@ -3698,6 +3686,7 @@ mod tests {
 
     #[test]
     fn slugs_are_branch_safe() {
+        assert_eq!(slug("검색 고치기 ✨", 30), "검색-고치기");
         assert_eq!(slug("Phone app: parity with Desktop!", 30), "phone-app-parity-with-desktop");
         assert_eq!(slug("   ", 10), "goal");
         assert_eq!(slug("a/b..c", 10), "a-b-c");

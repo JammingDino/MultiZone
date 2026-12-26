@@ -1,3 +1,4 @@
+import { cut } from "./scripts.ts";
 /**
  * A `/skill` typed in a prompt, as the message records it (0.21.0).
  *
@@ -44,6 +45,6 @@ export function parseSkillPart(text: string): SkillPart | null {
   return {
     name: head[1] ?? head[2],
     files: tail ? tail[1].split(", ").filter(Boolean) : [],
-    excerpt: line.length > 160 ? `${line.slice(0, 157)}…` : line,
+    excerpt: line.length > 160 ? `${cut(line, 157)}…` : line,
   };
 }

@@ -2,6 +2,7 @@ import type { BoardChat, BoardItem, BoardWidget, Message, UsageDay, WidgetFilter
 import { bounds, type Clear, type View } from "./board.ts";
 
 // Chats as live cards on a board (The Grid, step 1: docs/designs/grid-on-boards.md, docs/designs/r29-grid.md): what a
+import { cut } from "./scripts.ts";
 // card shows and how it looks. No DOM here, so it is tested on its own; components/Board/chatCards.ts puts it on screen.
 
 /** How a card's chat is doing. "private": a box a guest gets; "gone": the chat was deleted; "locked": behind its lock. */
@@ -173,10 +174,10 @@ export function toolTarget(args: string): string {
   const m = /"(?:path|file_path|file|filename|command|cmd|url|query|pattern|name|title)"\s*:\s*"((?:[^"\\]|\\.){1,200})/.exec(args);
   if (!m) return "";
   const v = m[1]!.replace(/\\n/g, " ").replace(/\\(.)/g, "$1").replace(/\s+/g, " ").trim();
-  return v.length > 60 ? v.slice(0, 59) + "…" : v;
+  return v.length > 60 ? cut(v, 59) + "…" : v;
 }
 /** A tool's name in plain words: read_file → read file. */
-export const toolWord = (name: string) => name.replace(/^mcp__[^_]+__/, "").replace(/[_-]+/g, " ").trim().slice(0, 40);
+export const toolWord = (name: string) => cut(name.replace(/^mcp__[^_]+__/, "").replace(/[_-]+/g, " ").trim(), 40);
 
 /** One block of a card's words: a paragraph, a heading, a list line, code, or the user's own message. */
 export interface Block { k: "p" | "h" | "li" | "code" | "you"; s: string }
@@ -184,7 +185,7 @@ const plain = (s: string) => s.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace
 
 /** A message's words as blocks, light enough to lay out thirty times over: markdown's shape, not its every detail. */
 export function blocksOf(text: string, you = false): Block[] {
-  if (you) { const s = plain(text).replace(/\s+/g, " ").trim(); return s ? [{ k: "you", s: s.length > 240 ? s.slice(0, 239) + "…" : s }] : []; }
+  if (you) { const s = plain(text).replace(/\s+/g, " ").trim(); return s ? [{ k: "you", s: s.length > 240 ? cut(s, 239) + "…" : s }] : []; }
   const out: Block[] = [];
   let para: string[] = [], code: string[] | null = null;
   const flush = () => { if (para.length) out.push({ k: "p", s: plain(para.join(" ")) }); para = []; };

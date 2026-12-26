@@ -17,7 +17,9 @@ pub fn retry_delay_secs(base: i64, retry: u32) -> i64 {
 
 /// "Only if the answer contains / doesn't contain `needle`", ignoring case.
 pub fn text_holds(kind: &str, needle: &str, answer: &str) -> bool {
-    let has = answer.to_lowercase().contains(&needle.trim().to_lowercase());
+    // Korean written in parts is the same words as typed whole.
+    let as_typed = |s: &str| crate::util::names::hangul(&s.to_lowercase())[2].clone();
+    let has = as_typed(answer).contains(&as_typed(needle.trim()));
     if kind == "notContains" { !has } else { has }
 }
 
