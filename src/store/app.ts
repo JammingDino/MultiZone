@@ -30,7 +30,6 @@ import { watchedChats } from "@/lib/streamDrain";
 import * as dictation from "@/lib/dictation";
 import type { SettingsBundle } from "@/lib/settingsBundle";
 import { clearAttention, competeNotice, finishedNotice, notifyWaiting } from "@/lib/notify";
-import { toolLabel } from "@/lib/stepSummary";
 import { accentButton, accentInkOn, shade } from "@/lib/color";
 import { IS_MAC } from "@/lib/shortcuts";
 import { batchable, batchUpdates } from "@/lib/batchStore";
@@ -53,7 +52,7 @@ import {
 import { afterPaint } from "@/lib/afterPaint";
 import { closedBy, pushClosed, reopenLast, reopened, type Closed } from "@/lib/closedTabs";
 import { onceOver, undoOffered } from "@/lib/deletedChats";
-import { askedOf } from "@/components/Message/visuals/families";
+import { askTitle } from "@/components/Message/visuals/families";
 import { phoneNow } from "@/lib/mobileLayout";
 import { rereadAutomationRuns } from "@/lib/automationRuns";
 import { rereadNotes } from "@/lib/notebooks";
@@ -1990,7 +1989,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const say = (title: string, body: string) => void notifyWaiting(title, preview && !lockRoot(s.chats, chatId) ? body : "", flash, chatId); // a locked chat shows a name at most
       if (s.appSettings.notifyWhenWaiting) {
         if (event.type === "tool_approval_required") {
-          say("Waiting for your approval", `${askedOf(event.name, event.arguments).does?.title ?? toolLabel(event.name)}, in ${where}`);
+          say("Waiting for your approval", `${askTitle(event.name, event.arguments, get().mcpServers)}, in ${where}`);
         } else if (event.type === "question_asked" || (event.type === "tool_call_result" && event.name === "ask_user" && event.result.includes("waiting_for_user"))) {
           say("A question for you", where);
         } else if (event.type === "tool_call_result" && event.name === "exit_plan_mode") {

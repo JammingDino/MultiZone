@@ -253,6 +253,12 @@ export function toolLabel(name: string): string {
   return TOOL_LABELS[canonicalToolName(bare)] ?? humanize(bare);
 }
 
+/** What a running step is doing: "Writing file…", and for a tool with no words of its own its name, set apart. */
+export function runningWords(name: string): string {
+  const own = name.startsWith("mcp__") ? undefined : TOOL_LABELS[canonicalToolName(name)];
+  return own ? `${own}…` : `Running “${humanize(name.slice(name.lastIndexOf("__") >= 0 ? name.lastIndexOf("__") + 2 : 0))}”…`;
+}
+
 /** A short, single-line "what it acted on" for the rail, or null. */
 export function toolTarget(args: any): string | null {
   if (!args || typeof args !== "object") return null;
@@ -289,7 +295,8 @@ export function stepLabel(step: Step): string {
   const name = step.toolCall.function.name;
   if (!name) return "Calling a tool";
   const label = toolLabel(name);
-  const target = toolTarget(parseJson(step.toolCall.function.arguments));
+  // A question still open is shown whole below: its first words cut off say nothing.
+  const target = name === "ask_user" && !step.toolResult ? null : toolTarget(parseJson(step.toolCall.function.arguments));
   return target ? `${label} · ${target}` : label;
 }
 

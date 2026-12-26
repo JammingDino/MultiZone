@@ -3115,9 +3115,8 @@ nav.mz-strip { scroll-padding-left: 0.5rem; }
     linear-gradient(45deg, transparent calc(50% - 0.75px), var(--color-text-muted) calc(50% - 0.75px) calc(50% + 0.75px), transparent calc(50% + 0.75px)) right 6px top calc(50% - 2.5px) / 5px 5px no-repeat,
     linear-gradient(135deg, transparent calc(50% - 0.75px), var(--color-text-muted) calc(50% - 0.75px) calc(50% + 0.75px), transparent calc(50% + 0.75px)) right 6px top calc(50% + 2.5px) / 5px 5px no-repeat;
 }
-/* The Zones page's own strip: "Zones" says where you are, and only the page within it is filled in. */
-@media (max-width: 767px) { [data-nav-parent] { background: none; } }
-@container mz-settings (max-width: 40rem) { .mz-settings-tab [data-nav-parent] { background: none; } }
+/* "Zones" says where you are, and only the page within it is filled in. */
+[data-nav-parent] { background: none; }
 
 /* Windows' contrast themes (forced colours) take away fills and shadows, which is how a chosen row, a pressed tool, a
    switch, a status dot and a board's bars are told. They come back here, in the theme's own colours. */

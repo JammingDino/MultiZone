@@ -50,7 +50,7 @@ import {
   shellCommandOf,
 } from "@/components/Message/visuals/IntentVisual";
 import { ToolChanged } from "./ToolChanged";
-import { askedOf, variablesOf } from "@/components/Message/visuals/families";
+import { askedOf, askTitle, variablesOf } from "@/components/Message/visuals/families";
 import { PlainWords } from "@/components/Message/visuals/PlainWords";
 import { ScrollBox } from "@/components/Message/visuals/WholeText";
 import { HomeScreen } from "./HomeScreen";
@@ -1021,7 +1021,7 @@ function ToolApprovalBanner({
   } catch { /* leave as-is */ }
 
   const asked = askedOf(toolName, toolArguments);
-  const question = asked.does ? `${asked.does.title}?` : `Allow ${shownTool.label}?`;
+  const question = `${askTitle(toolName, toolArguments, useApp.getState().mcpServers)}?`;
   const hunkCount = diff?.hunks.length ?? 0;
   const partial = hunkCount > 0 && taken.size < hunkCount;
 
@@ -1090,7 +1090,7 @@ function ToolApprovalBanner({
           <div className="mb-3 flex items-center gap-3 narrow:mb-2">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldAlert size={18} /></span>
             <div className="min-w-0 flex-1 leading-snug">
-              <div className={`text-[0.9375rem] font-semibold ${asked.does ? "[overflow-wrap:anywhere]" : "truncate"}`}>{question}</div>
+              <div className="text-[0.9375rem] font-semibold [overflow-wrap:anywhere]">{question}</div>
               <div className="text-[0.8125rem] text-[var(--color-text-muted)]">
                 <ApprovalWait clockKey={clockKey} zoneName={zoneName} />
               </div>

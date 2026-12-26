@@ -46,7 +46,7 @@ export function DiffView({
         <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <span className="flex min-w-0 font-mono text-[var(--color-text)]" title={diff.path}>
           <span className="truncate text-[var(--color-text-muted)]">{diff.displayPath.slice(0, cut)}</span>
-          <span className="shrink-0">{diff.displayPath.slice(cut)}</span>
+          <span className="max-w-full shrink-0 [overflow-wrap:anywhere]">{diff.displayPath.slice(cut)}</span>
         </span>
         <span className="shrink-0 text-[var(--color-text-muted)]">
           {diff.change === "create" ? "new file" : diff.change}

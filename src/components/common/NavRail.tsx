@@ -71,7 +71,8 @@ export function NavItem({
       }}
       data-nav-item={label}
       aria-current={active ? "page" : undefined}
-      tabIndex={active ? 0 : -1}
+      // The page in front is one of its items: that one takes the focus (and its ring), not this.
+      tabIndex={active && !parent ? 0 : -1}
       className={navItemClass(active)}
     >
       {icon}

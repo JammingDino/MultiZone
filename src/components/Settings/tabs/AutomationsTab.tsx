@@ -431,21 +431,22 @@ export function AutomationsTab() {
                   ref={t.id === nudged ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
                   className={`px-2.5 py-2 ${t.id === nudged ? "rounded-[inherit] ring-1 ring-inset ring-[var(--color-accent)]" : ""}`}
                 >
-                  <div className="flex items-center">
+                  {/* On a phone the name and controls share the top line, and what follows has the row's whole width under them. */}
+                  <div className="flex items-center narrow:grid narrow:grid-cols-[auto_minmax(0,1fr)_auto]">
                     <KindIcon kind={t.kind} on={t.enabled} />
-                    <div className="min-w-0 flex-1 text-2xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
+                    <div className="min-w-0 flex-1 text-2xs text-[var(--color-text-muted)] [overflow-wrap:anywhere] narrow:contents narrow:[&>*]:col-span-2 narrow:[&>*]:col-start-2 narrow:[&>:first-child]:col-span-1">
                       <div className="flex flex-wrap items-baseline gap-x-2">
                         <button className="line-clamp-2 min-w-0 text-left text-sm font-medium text-[var(--color-text)] hover:text-[var(--color-accent-ink)]" title={t.prompt || name} onClick={() => setDraft(asInput(t))}>{name}</button>
                         <AutoState waiting={waiting.some((r) => r.triggerId === t.id)} running={running.has(t.id)} />
                       </div>
-                      <div title={t.kind === "folder" ? t.config.path : undefined}>{about(t)}</div>
+                      <div className="narrow:truncate" title={t.kind === "folder" ? t.config.path : undefined}>{about(t)}</div>
                       {copied === t.id && <div className="text-[var(--color-text)]">Address copied</div>}
                       {t.kind === "webhook" && !settings.apiEnabled && <div className="text-amber-600 dark:text-amber-400">Its address works once the API is on (Settings → API)</div>}
                       {t.missing && <div className="text-amber-600 dark:text-amber-400">Not finished: {t.missing}</div>}
                       {bad && <div className="text-[var(--color-danger-ink)]" title={t.lastError ?? undefined}>{bad}</div>}
                       {t.notice && <div className="text-amber-600 dark:text-amber-400">{t.notice}</div>}
                     </div>
-                    <div className="ml-2 flex shrink-0 items-center gap-1 coarse:gap-0">
+                    <div className="ml-2 flex shrink-0 items-center gap-1 coarse:gap-0 narrow:col-start-3 narrow:row-start-1">
                       <button title="Run now" aria-label={`Run now: ${name}`} onClick={(e) => e.detail < 2 && api.fireTrigger(t.id).then(() => { setStarted(`Started ${name}`); if (history?.id !== t.id) void showHistory(t.id); }).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
                       <RowMenu
                         name={name}

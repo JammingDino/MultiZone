@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarizeRun, redoneKeys, resultStatus, setupIssueWords } from "../src/lib/stepSummary.ts";
+import { summarizeRun, redoneKeys, resultStatus, setupIssueWords, runningWords, stepLabel } from "../src/lib/stepSummary.ts";
 
 let n = 0;
 const step = (name, args, result) => ({
@@ -93,4 +93,16 @@ test("a step that was declined, or waited for nobody, is not told as a computer 
   assert.equal(setupIssueWords("denied", "Tool execution denied by user.").title, "You declined this");
   assert.match(setupIssueWords("denied", "~/.aws was not opened").text, /~\/\.aws/);
   assert.equal(setupIssueWords("environment", "x", undefined, "Python").title, "Python isn't installed on your computer");
+});
+
+test("a running step says what it is doing, not the tool's internal name", () => {
+  assert.equal(runningWords("write_file"), "Writing file…");
+  assert.equal(runningWords("bash"), "Running command…");
+  assert.equal(runningWords("mcp__3f9a01bc__write"), "Running “Write”…");
+});
+
+test("a question still open isn't repeated cut off above itself", () => {
+  const ask = step("ask_user", { question: "Which finish should the shed paint have?" }, "Matt");
+  assert.match(stepLabel(ask), / · Which finish/);
+  assert.equal(stepLabel({ ...ask, toolResult: undefined }), "Asking a question");
 });

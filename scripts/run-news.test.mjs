@@ -34,3 +34,9 @@ test("a run's chat points to where it went on: the next step, or the try after i
   const runs = [run("1", "a", "done", { chatId: "x", steps: [{ chatId: "x" }, {}, { chatId: "y" }] }), run("2", "b", "done", { chatId: "old", steps: [{ chatId: "new" }] })];
   assert.deepEqual(["x", "y", "old", "new", "other"].map((c) => wentOnIn(runs, c)), ["y", null, "new", null, null]);
 });
+
+test("an error that says it failed is not told twice", () => {
+  const said = (error) => runNews([run("1", "a", "failed", { error })])[0].text;
+  assert.equal(said("failed: the model gave no answer"), "Failed: the model gave no answer");
+  assert.equal(said("provider error: Failed to load the model"), "Failed to load the model");
+});

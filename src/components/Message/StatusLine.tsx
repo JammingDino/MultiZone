@@ -1,3 +1,4 @@
+import { runningWords } from "@/lib/stepSummary";
 import { useContext, useState } from "react";
 import { Loader2, Wrench, Cog, Brain, ShieldQuestion } from "lucide-react";
 import { LIVE_RATE_WINDOW_MS, useApp, type StreamingState, type TurnAggregate } from "@/store/app";
@@ -61,7 +62,7 @@ function ZoneStatusLine({
     // Nothing moves until the user answers; a spinner reading "Waiting for
     // first token…" here sent people looking for a slow model.
     icon = <ShieldQuestion size={12} className="text-[var(--color-accent)]" />;
-    label = `Waiting for you to approve ${approving === "app_control" ? "a change to the app" : approving === "ask_user" ? "a question" : approving}`;
+    label = "Waiting for your approval";
   } else if (queued) {
     label = `Waiting for ${queued}`;
   } else if (streaming.phase === "joined") {
@@ -97,13 +98,13 @@ function ZoneStatusLine({
       />
     );
     const extra = tools.length > 1 ? ` (+${tools.length - 1} more)` : "";
-    label = t?.name ? `Asking for ${t.name}…${extra}` : "Asking for a tool…";
+    label = t?.name ? `${runningWords(t.name)}${extra}` : "Asking for a tool…";
   } else if (streaming.phase === "tool_running") {
     icon = <Cog size={12} className="animate-spin" />;
     label = streaming.runningTool === "ask_user"
       ? "Waiting for your answer"
       : streaming.runningTool
-      ? `Running ${streaming.runningTool}…`
+      ? runningWords(streaming.runningTool)
       : "Running tool…";
   }
 

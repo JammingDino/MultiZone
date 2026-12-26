@@ -28,7 +28,7 @@ export function Announcer() {
     const id = s.activeChatId;
     if (approval) {
       const a = s.pendingApprovalByChat[approval].at(-1)!;
-      say(`${name(approval)} needs your approval to ${wantsTo(a.name, a.arguments) ?? `use ${a.name}`}`);
+      say(`${name(approval)} needs your approval to ${wantsTo(a.name, a.arguments, s.mcpServers)}`);
     }
     else if (question) say(`${name(question)} has a question for you`);
     else if (id && was.streamingByChat[id] && !s.streamingByChat[id]) {
