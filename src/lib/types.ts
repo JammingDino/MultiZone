@@ -2622,8 +2622,8 @@ export interface CheckpointFile {
   change: "created" | "changed" | "deleted";
   /** Set when the prior contents could not be captured, and why. */
   unstorable: string | null;
-  /** The file has been edited since the assistant left it — restoring would
-   *  discard that edit, so the UI says so before offering the button. */
+  /** The file has changed since the assistant wrote it — restoring would
+   *  discard that change, so the UI says so before offering the button. */
   diverged: boolean;
   /** Going back past this turn would leave the file as found: someone else edited it. */
   leftByRewind: boolean;

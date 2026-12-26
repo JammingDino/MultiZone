@@ -687,13 +687,6 @@ pub async fn dispatch(
         tracing::warn!("checkpoint capture failed for {name}: {e}");
         Some("its undo copy could not be saved".into())
     });
-    // A command (or any other tool that can write but names no file): what it does to files this turn already
-    // changed is the turn's own work, so undo does not take it for someone else's edit.
-    let own = if changes.is_empty() && !crate::plans::allowed_in_plan_mode(name) {
-        crate::checkpoints::as_left(db, chat_id, turn_id, caller_zone_id).await.unwrap_or_default()
-    } else {
-        Vec::new()
-    };
     let out = match dispatch_inner(
         name, &args, zone_config, db, chat_id, project_dir, http, ctx, sink, caller_zone_id,
     )
@@ -706,8 +699,9 @@ pub async fn dispatch(
         o => o,
     };
     // What the tool left behind, so a later restore can tell "the agent wrote
-    // this" from "somebody edited it afterwards".
-    if let Err(e) = crate::checkpoints::record_files(db, chat_id, turn_id, caller_zone_id, if own.is_empty() { &changes } else { &own }).await {
+    // this" from "somebody edited it afterwards". A command names no file: what changed
+    // while it ran may be the user's edit, so undo asks about it.
+    if let Err(e) = crate::checkpoints::record_files(db, chat_id, turn_id, caller_zone_id, &changes).await {
         tracing::warn!("checkpoint post-state failed for {name}: {e}");
     }
     match cant_undo {

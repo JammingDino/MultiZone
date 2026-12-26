@@ -235,8 +235,8 @@ fn current_hash(path: &Path) -> Option<String> {
 /// a conflict (sweep 27).
 const GONE: &str = "-";
 
-/// `after_hash` for a file someone else changed between two of the turn's own edits. What the turn left now holds
-/// their work too, so no state of the file counts as "as it was left" and undo asks before it writes over it.
+/// `after_hash` for a file changed between two of the turn's own edits: by someone else, or by a command, which can't be told
+/// from someone else's edit while it ran. What the turn left may now hold their work too, so no state of the file counts as "as it was left" and undo asks before it writes over it.
 const MIXED: &str = "+";
 
 /// What [`current_hash`] says of a file that is there and can't be read: equal to no recorded state.
@@ -323,23 +323,6 @@ pub async fn capture_files(
         lost = lost.or(unstorable.filter(|_| name != "create_folder"));
     }
     Ok(lost)
-}
-
-/// The turn's files still as it left them. Taken before a command of its own and passed to [`record_files`] after
-/// it, so what a formatter did to them counts as the turn's work and not as someone else's edit.
-pub async fn as_left(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: Option<&str>) -> AppResult<Vec<Target>> {
-    let Some(id) = find_checkpoint(db, chat_id, turn_id, zone_id).await? else { return Ok(Vec::new()) };
-    let rows: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT display_path, path, after_hash FROM checkpoint_files WHERE checkpoint_id = ?1 AND after_hash IS NOT NULL",
-    )
-    .bind(&id)
-    .fetch_all(db)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .filter(|(_, key, after)| still_as_left(after, current_hash(Path::new(key)).as_deref()))
-        .map(|(display, key, _)| (display, key))
-        .collect())
 }
 
 /// [`record_files`] for a change [`capture`] took.
@@ -739,8 +722,8 @@ pub async fn restore(
                         display_path,
                         outcome: "conflict".into(),
                         detail: Some(
-                            "changed since the assistant last wrote it — restoring would \
-                             discard that edit"
+                            "changed since the assistant last wrote it, by you or by a command it ran — restoring \
+                             would discard that change"
                                 .into(),
                         ),
                     });
@@ -2351,9 +2334,9 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\n");
     }
 
-    /// A command of the turn's own (a formatter) between its edits is the turn's work, not someone else's.
+    /// What changes while the turn's command runs may be the user's edit: nothing tells it from the command's, so undo asks.
     #[tokio::test]
-    async fn a_turns_own_command_does_not_stop_its_undo() {
+    async fn a_file_changed_while_a_command_ran_is_not_undone_unasked() {
         let (db, dir) = (pool().await, workspace("own-command"));
         let file = dir.join("a.txt");
         let args = json!({ "path": file.to_string_lossy() });
@@ -2362,12 +2345,13 @@ mod tests {
             capture(&db, "c", "t", None, "edit", &args, None).await.unwrap();
             std::fs::write(&file, text).unwrap();
             record_after(&db, "c", "t", None, "edit", &args, None).await.unwrap();
-            let left = as_left(&db, "c", "t", None).await.unwrap();
             std::fs::write(&file, format!("formatted {text}")).unwrap();
-            record_files(&db, "c", "t", None, &left).await.unwrap();
         }
         let id = find_checkpoint(&db, "c", "t", None).await.unwrap().unwrap();
-        assert_eq!(restore(&db, &id, None, false).await.unwrap().files[0].outcome, "restored");
+        assert!(list_for_chat(&db, "c").await.unwrap()[0].files[0].diverged);
+        assert_eq!(restore(&db, &id, None, false).await.unwrap().files[0].outcome, "conflict");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "formatted three\n");
+        assert_eq!(restore(&db, &id, None, true).await.unwrap().files[0].outcome, "restored");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\n");
     }
 
