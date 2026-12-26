@@ -111,7 +111,7 @@ Prefer the close button to quit? **Settings → Chat → The window → Close to
 
 *0.18.* A prompt on a clock: once at a given time, every N minutes, every day, or on chosen weekdays. Each firing either **starts a new chat** (an inbox sweep every day at 12:00) or **adds to an existing chat** (a reminder an agent leaves itself). A new-chat run can also **report on another chat** — each firing is handed the latest of that chat's conversation, which is what a half-hourly progress report on a long-running agent needs.
 
-Set them up under **Settings → Automations**, at a set time: create, edit, switch off, *Run now*, and see when each last ran and whether it failed. A run fires through the same path as a message you typed, so its zone's tools, approvals and the stop button all behave as usual; the model is told the message came from a schedule and that nobody may be watching.
+Schedules are one kind of automation: the same page has runs that start from a folder, a webhook, email, a calendar or GitHub ([docs/TRIGGERS.md](docs/TRIGGERS.md)). Set them up under **Settings → Automations**, at a set time: create, edit, switch off, *Run now*, and see when each last ran and whether it failed. A run fires through the same path as a message you typed, so its zone's tools, approvals and the stop button all behave as usual; the model is told the message came from a schedule and that nobody may be watching.
 
 Agents can schedule runs too, with the **Schedule** tool group (`schedule_run`, `list_scheduled_runs`, `cancel_scheduled_run`). It is classed *dangerous* — a scheduled run is a turn nobody typed — so it is never on by default and every `schedule_run` asks for your approval. From a tool, a run defaults to **once, in this chat**.
 
@@ -324,7 +324,7 @@ API-driven activity also updates any matching chat open in the app live — and 
 
 *0.17.x.* MultiZone on a phone is **a remote for your computer, not a second app**. Same chats, same zones, same projects — you send from the phone and the machine at home runs the turn, with its providers, its models, its files, its MCP servers. Nothing infers on the phone and nothing is stored there.
 
-That shape is deliberate, and the alternative is the tempting one. A phone cannot run a 30B local model, which is the premise of the product. Every tool that matters — `read`, the shell, the knowledge index, an `npx` MCP server — is meaningless without your computer's filesystem. And two independent stores would have to sync, which is the cloud-sync feature this app refuses; a remote client has no second copy, so the hard problem is deleted rather than solved.
+That shape is deliberate, and the alternative is the tempting one. A phone cannot run a 30B local model, which is the premise of the product. Every tool that matters — `read`, the shell, the knowledge index, an `npx` MCP server — is meaningless without your computer's filesystem. And a remote client has no second copy, so there is nothing to keep in step (a phone used on its own does keep one, and syncs it with your computer).
 
 **Getting the app.** Every release carries an `.apk` alongside the desktop installers, built and signed by CI from the same commit as the Windows installer. There is no store listing; sideload it, and the in-app updater does not apply to it — a new version means downloading the new APK.
 

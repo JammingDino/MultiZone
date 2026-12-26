@@ -12,10 +12,11 @@ export const HELP_TOPICS: HelpTopic[] = helpMd
     return { id: title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""), title: title.trim(), body: rest.join("\n").trim() };
   });
 
-/** Topics holding every word of `query` in their title or text; all of them when it is empty. */
+/** Topics holding every word of `query` in their title or text, those with it in the title first; all of them when it is empty. */
 export function searchHelp(query: string, topics: HelpTopic[] = HELP_TOPICS): HelpTopic[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return topics.filter((t) => words.every((w) => `${t.title} ${t.body}`.toLowerCase().includes(w)));
+  const has = (s: string) => words.every((w) => s.toLowerCase().includes(w));
+  return topics.filter((t) => has(`${t.title} ${t.body}`)).sort((a, b) => Number(has(b.title)) - Number(has(a.title)));
 }
 
 /** `topic` from the sentence that says most of `query` on, cut at the words looked for: every second piece is one of them. */
