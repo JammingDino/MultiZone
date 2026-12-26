@@ -23,7 +23,8 @@ export function GoogleSection({ pasted, onConnected }: { pasted?: string; onConn
   useEffect(() => onConnected?.(on), [on]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = () => api.googleStatus().then(setStatus).catch(() => {});
-  useEffect(() => void load(), []);
+  // What there is to do hangs on this, so nothing is drawn before it: the steps unfolded a moment late and pushed the rest down.
+  useEffect(() => void api.googleStatus().catch(() => ({ configured: false, connected: false, signingIn: false })).then(setStatus), []);
   // A sign-in finishes in the browser; look again until it does.
   usePoll(load, 3000, !!status?.signingIn); // only while a sign-in is open: polling a Google that is simply not connected woke the page every 3 s
 
@@ -32,8 +33,9 @@ export function GoogleSection({ pasted, onConnected }: { pasted?: string; onConn
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
         Starts automations on new mail or events, and lets zones read Gmail and Calendar. Nothing is ever sent.
       </p>
-      {!status?.connected && <>
-      <details className="mb-3 rounded border border-[var(--color-border)] px-3 py-2 text-xs" open={!!status && !status.configured && !pasted}>
+      {status && <>
+      {!status.connected && <>
+      <details className="mb-3 rounded border border-[var(--color-border)] px-3 py-2 text-xs" open={!status.configured && !pasted}>
         <summary className="cursor-pointer coarse:py-2">First, make a Google client (5 minutes, once)</summary>
         <ol className="ml-4 mt-2 list-decimal space-y-1.5 text-[var(--color-text-muted)]">
           <li><Out href="https://console.cloud.google.com/projectcreate">Create a Google project</Out>, with any name.</li>
@@ -57,11 +59,11 @@ export function GoogleSection({ pasted, onConnected }: { pasted?: string; onConn
         <input type="checkbox" className="mt-0.5" checked={drafts} onChange={(e) => void useApp.getState().setAppSettings({ googleDrafts: e.target.checked })} />
         <span>
           Let zones draft Gmail, each draft for your approval
-          {status?.connected && drafts !== !!status.canDraft && <b> Disconnect and connect Google again for this to take effect.</b>}
+          {status.connected && drafts !== !!status.canDraft && <b> Disconnect and connect Google again for this to take effect.</b>}
         </span>
       </label>
       <More className="mb-3 ml-5">MultiZone never sends mail. Google has no drafts-only permission, so turning this on gives MultiZone a permission that could also send.</More>
-      {status?.connected ? (
+      {status.connected ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>Connected{status.email ? ` as ${status.email}` : ""}{status.services?.length ? ` (${status.services.join(", ")})` : ""}.</span>
           {status.unread && <span className="w-full text-xs text-[var(--color-danger-ink)]">{status.unread}</span>}
@@ -69,17 +71,18 @@ export function GoogleSection({ pasted, onConnected }: { pasted?: string; onConn
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <button className={`rounded px-3 py-1.5 coarse:min-h-10 text-sm ${PRIMARY_ACTION}`} disabled={!status?.configured && !text.trim()}
+          <button className={`rounded px-3 py-1.5 coarse:min-h-10 text-sm ${PRIMARY_ACTION}`} disabled={!status.configured && !text.trim()}
             onClick={async () => {
               if (text !== client) await useApp.getState().setAppSettings({ googleOAuthClient: text.trim() });
               await api.googleConnect().catch(reportError("Couldn't start the Google sign-in"));
               void api.googleStatus().then(setStatus);
             }}>
-            {status?.signingIn ? "Waiting for the browser…" : status?.needsReconnect ? "Reconnect Google" : "Connect Google"}
+            {status.signingIn ? "Waiting for the browser…" : status.needsReconnect ? "Reconnect Google" : "Connect Google"}
           </button>
-          {status?.error && <span className="text-xs text-[var(--color-danger-ink)]">{status.error}</span>}
+          {status.error && <span className="text-xs text-[var(--color-danger-ink)]">{status.error}</span>}
         </div>
       )}
+      </>}
     </section>
   );
 }

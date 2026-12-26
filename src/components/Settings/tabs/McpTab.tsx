@@ -239,7 +239,7 @@ export function McpTab() {
                     {s.transport === "stdio" ? s.command : s.url}
                   </div>
                   {/* Spelled out, not only the pill's tooltip: a touch screen has no hover. */}
-                  {s.status.state === "error" && s.status.error && !diagById[s.id] && (
+                  {s.status.state === "error" && s.status.error && (
                     <div className="mt-1 first-letter:uppercase text-2xs text-[var(--color-danger-ink)]">{s.status.error}</div>
                   )}
                 </div>
@@ -290,6 +290,7 @@ export function McpTab() {
               {diagById[s.id] && (
                 <DiagnosisPanel
                   diagnosis={diagById[s.id]}
+                  said={s.status.state === "error" ? s.status.error : null}
                   onDismiss={() => forgetDiagnosis(s.id)}
                 />
               )}
@@ -538,14 +539,14 @@ const CHECK_NAMES: Record<string, string> = {
  * the server itself refused us" is a different problem from "npx is missing",
  * and only the list makes that legible.
  */
-function DiagnosisPanel({ diagnosis, onDismiss }: { diagnosis: McpDiagnosis; onDismiss: () => void }) {
+function DiagnosisPanel({ diagnosis, said, onDismiss }: { diagnosis: McpDiagnosis; /** The error the row above already shows: not said again. */ said?: string | null; onDismiss: () => void }) {
   const tone = diagnosis.ok
     ? "border-green-600/40 bg-green-600/10"
     : "border-yellow-600/40 bg-yellow-600/10";
   return (
     <div className={`mt-2 rounded border p-2 text-2xs ${tone}`}>
       <div className="flex items-start justify-between gap-2">
-        <div className="font-medium first-letter:uppercase">{diagnosis.summary}</div>
+        <div className="font-medium first-letter:uppercase">{said?.startsWith(diagnosis.summary) ? "What was checked" : diagnosis.summary}</div>
         <button onClick={onDismiss} className="shrink-0 coarse:-m-2 coarse:p-3 text-[var(--color-text-muted)] hover:text-[var(--color-text)]" title="Dismiss">
           <X size={11} />
         </button>

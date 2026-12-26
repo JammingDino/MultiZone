@@ -40,9 +40,13 @@ export function noteHostTyping(chatId: string) {
 /** "board:<id>" names a board's share; anything else is a chat id. */
 const boardOf = (key: string) => (key.startsWith("board:") ? key.slice(6) : null);
 
+/** Each share as last read, so the dialog opens at its full height from what its button knows, then reads it again. */
+const lastRead = new Map<string, ChatShare | null>();
+
 /** The chat's (or board's) share, kept current by the share-presence event. */
 export function useShare(chatId: string): [ChatShare | null, (s: ChatShare | null) => void, () => void] {
-  const [share, setShare] = useState<ChatShare | null>(null);
+  const [share, put] = useState<ChatShare | null>(() => lastRead.get(chatId) ?? null);
+  const setShare = (s: ChatShare | null) => { lastRead.set(chatId, s); put(s); };
   const board = boardOf(chatId);
   const reload = () => void (board ? api.getBoardShare(board) : api.getChatShare(chatId)).then(setShare).catch(() => {});
   useEffect(() => {
