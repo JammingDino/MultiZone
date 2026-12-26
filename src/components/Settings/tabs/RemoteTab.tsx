@@ -133,7 +133,7 @@ function PhoneSync() {
         </div>
       )}
       {enabled && st && st.held.chats + st.held.boards + st.held.other > 0 && !st.give && (
-        <div className="mt-3 rounded border border-[var(--color-border)] p-3"><GiveBack st={st} onDone={setSt} /></div>
+        <div className="mt-3 rounded border border-[var(--color-border)] p-3 [&>div]:text-xs"><GiveBack st={st} onDone={setSt} /></div>
       )}
       {enabled && st && ([["here", "this phone"], ["there", "your computer"]] as const).map(([side, where]) => st.tooBig[side].length > 0 && (
         <p key={side} data-testid={`sync-too-big-${side}`} className="mt-2 text-xs text-[var(--color-text-muted)]">

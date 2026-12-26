@@ -215,9 +215,12 @@ function HelperWaitLine({ chatId }: { chatId: string }) {
   return (
     // Its own clicks: Open goes to the helper, not back to this chat's message box.
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--color-text-muted)]" data-testid="helper-limit" onClick={(e) => e.stopPropagation()}>
-      <Hourglass size={13} className="shrink-0 text-amber-500" />
-      <span className="min-w-0 flex-1 basis-40 [overflow-wrap:anywhere]">{title} waits for the plan limit until {whenLocal(at + 60_000)}</span>
-      <span className="ml-auto flex gap-2">
+      {/* One piece, so on a narrow screen the buttons go under the words and not the words under the hourglass. */}
+      <span className="flex min-w-0 items-center gap-2">
+        <Hourglass size={13} className="shrink-0 text-amber-500" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">{title} waits for the plan limit until {whenLocal(at + 60_000)}</span>
+      </span>
+      <span className="ml-[21px] flex gap-2">
         <button onClick={() => void useApp.getState().setActiveChat(chatId)} className={CARD_BUTTON}>Open</button>
         <button
           disabled={busy}
