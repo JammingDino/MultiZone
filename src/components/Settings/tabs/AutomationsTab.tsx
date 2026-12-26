@@ -16,6 +16,7 @@ import { useApp } from "@/store/app";
 import { whenSeen } from "@/lib/appActivity";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
+import { PRIMARY_ACTION } from "@/lib/chrome";
 import { focusBack, rovingTab } from "@/lib/keyboard";
 import { lastRunProblem } from "@/lib/errors";
 import { KeychainNote } from "../KeychainNote";
@@ -30,6 +31,8 @@ import { curatedEntries, installEntry } from "@/lib/zoneLibrary";
 import { REPLY_PROMPT, REPLY_ZONE, curatedId } from "@/lib/defaultZones";
 
 const INLINE = INPUT.replace("w-full", "");
+/** Several lines: its own least height, not the 44 px a one-line field has for a finger. */
+const AREA = `${INPUT.replace("coarse:min-h-11 ", "")} block min-h-[5.625rem]`;
 const ICON = "rounded p-1 hover:bg-[var(--color-panel-hover)] coarse:flex coarse:h-11 coarse:w-10 coarse:items-center coarse:justify-center";
 
 const CHIP: Record<TriggerKind, string> = { schedule: "Time", folder: "New file", webhook: "Webhook", imap: "Email (IMAP)", gmail: "Gmail", github: "GitHub", calendar: "Calendar" };
@@ -239,8 +242,9 @@ export function AutomationsTab() {
           {/* Not a Field: its label would press the first of these buttons for a click anywhere near them. */}
           <div className="mb-2">
             <div className="mb-1 text-xs text-[var(--color-text-muted)]">When</div>
-            <div role="radiogroup" aria-label="When" onKeyDown={radioKeys} className="flex flex-wrap gap-1.5">
-              {KINDS.map((k, i) => (
+            <div role="radiogroup" aria-label="When" onKeyDown={radioKeys} className="flex flex-wrap gap-1.5 coarse:gap-y-3">
+              {/* What sets it off is picked once: a saved one shows only its own. */}
+              {KINDS.filter((k) => !draft.id || k.id === draft.kind).map((k, i) => (
                 <button
                   key={k.id}
                   type="button"
@@ -249,9 +253,8 @@ export function AutomationsTab() {
                   autoFocus={draft.kind === k.id}
                   tabIndex={rovingTab(draft.kind === k.id, i, true)}
                   title={k.label}
-                  disabled={!!draft.id && draft.kind !== k.id}
                   onClick={() => !draft.id && edit((d) => switchSource(d, blank(k.id), kind.example))}
-                  className={`rounded-full border px-3 py-1 text-sm disabled:opacity-40 coarse:min-h-11 ${draft.kind === k.id ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 font-medium text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"}`}
+                  className={`mz-hit rounded-full border px-3 py-1 text-sm coarse:px-2.5 coarse:py-1.5 coarse:text-xs ${draft.kind === k.id ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 font-medium text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"}`}
                 >
                   {CHIP[k.id]}
                 </button>
@@ -279,7 +282,7 @@ export function AutomationsTab() {
           ) : (
             <>
               {(!!draft.prompt || !draft.steps?.length) && <Field label="What it should do">
-                <textarea className={`${INPUT} min-h-[5.625rem]`} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
+                <textarea className={AREA} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
               </Field>}
               {kind.fields && <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Fields: {`${kind.fields} `}{"{{time}}"} {"{{event}}"}. The run also sees the whole event.</p>}
 
@@ -318,37 +321,39 @@ export function AutomationsTab() {
                 {draft.kind === "schedule" && <p className="mb-2 text-2xs text-[var(--color-text-muted)]">{"{{time}}"} is when it ran.</p>}
               </Part>
               <Part label="Project, limits and retries" note={limitsNote(draft)}>
-                {!draft.chatId && (
-                  <>
-                    <Field label="Project">
-                      <SettingSelect value={draft.projectId ?? ""} onChange={(v) => set({ projectId: v || null })}>
-                        <option value="">— none —</option>
-                        {liveProjects(projects, draft.projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                      </SettingSelect>
-                    </Field>
-                    <Field label="Report on a chat (each run sees its latest messages)">
-                      <SettingSelect value={draft.watchChatId ?? ""} onChange={(watchChatId) => set({ watchChatId })}>
-                        <option value="">— none —</option>
-                        {chatChoices(draft.watchChatId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
-                      </SettingSelect>
-                    </Field>
-                  </>
-                )}
-                <Field label="Try again if it fails (0 to 5 times)">
-                  <NumberInput min={0} max={5} className={INPUT} value={draft.retries ?? 0} onCommit={(retries) => set({ retries })} />
-                </Field>
-                {(draft.retries ?? 0) > 0 && (
-                  <Field label="Wait before trying again (seconds, doubles)">
-                    <NumberInput min={1} className={INPUT} value={draft.backoffSeconds ?? 30} onCommit={(backoffSeconds) => set({ backoffSeconds })} />
+                <div className="grid grid-cols-2 gap-x-2 narrow:grid-cols-1">
+                  {!draft.chatId && (
+                    <>
+                      <Field label="Project">
+                        <SettingSelect value={draft.projectId ?? ""} onChange={(v) => set({ projectId: v || null })}>
+                          <option value="">— none —</option>
+                          {liveProjects(projects, draft.projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                        </SettingSelect>
+                      </Field>
+                      <Field label="Report on a chat (each run sees its latest messages)">
+                        <SettingSelect value={draft.watchChatId ?? ""} onChange={(watchChatId) => set({ watchChatId })}>
+                          <option value="">— none —</option>
+                          {chatChoices(draft.watchChatId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                        </SettingSelect>
+                      </Field>
+                    </>
+                  )}
+                  <Field label="Try again if it fails (0 to 5 times)">
+                    <NumberInput min={0} max={5} className={INPUT} value={draft.retries ?? 0} onCommit={(retries) => set({ retries })} />
                   </Field>
-                )}
-                <Field label="Most to spend in a day ($)">
-                  <input type="number" min={0} step={0.1} className={INPUT} value={draft.dailyCapUsd ?? ""} placeholder="no limit" onChange={(e) => set({ dailyCapUsd: e.target.value === "" ? null : Number(e.target.value) })} />
-                </Field>
-                <p className="mb-2 text-2xs text-[var(--color-text-muted)]">At this amount it pauses and tells you. Only models with a known price are counted.</p>
-                <Field label="Most runs in an hour">
-                  <NumberInput min={1} max={1000} className={INPUT} value={draft.maxPerHour ?? newMaxPerHour(draft.kind)} onCommit={(maxPerHour) => set({ maxPerHour })} />
-                </Field>
+                  {(draft.retries ?? 0) > 0 && (
+                    <Field label="Wait before trying again (seconds, doubles)">
+                      <NumberInput min={1} className={INPUT} value={draft.backoffSeconds ?? 30} onCommit={(backoffSeconds) => set({ backoffSeconds })} />
+                    </Field>
+                  )}
+                  <Field label="Most to spend in a day ($)">
+                    <input type="number" min={0} step={0.1} className={INPUT} value={draft.dailyCapUsd ?? ""} placeholder="no limit" onChange={(e) => set({ dailyCapUsd: e.target.value === "" ? null : Number(e.target.value) })} />
+                  </Field>
+                  <Field label="Most runs in an hour">
+                    <NumberInput min={1} max={1000} className={INPUT} value={draft.maxPerHour ?? newMaxPerHour(draft.kind)} onCommit={(maxPerHour) => set({ maxPerHour })} />
+                  </Field>
+                </div>
+                <p className="mb-2 text-2xs text-[var(--color-text-muted)]">At the most to spend it pauses and tells you. Only models with a known price are counted.</p>
                 {draft.kind === "schedule" && (
                   <ToggleRow
                     label="Wait while the weekly plan is nearly used up"
@@ -393,8 +398,8 @@ export function AutomationsTab() {
           <ChangedNote show={changed && !gone} />
           <GoneNote show={gone} also={newAlso(draft.kind)} />
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button onClick={save} disabled={!!needs} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50 coarse:min-h-11">{gone ? "Save as new" : "Save"}</button>
-            <button onClick={() => leave(draft.id)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm coarse:min-h-11">Cancel</button>
+            <button onClick={save} disabled={!!needs} className={`rounded px-3 py-1.5 text-sm font-medium coarse:min-h-11 ${PRIMARY_ACTION}`}>{gone ? "Save as new" : "Save"}</button>
+            <button onClick={() => leave(draft.id)} className={BTN}>Cancel</button>
             {needs && <span role="status" className="text-xs text-[var(--color-text-muted)]">{needs}</span>}
           </div>
         </EditBox>
@@ -453,7 +458,7 @@ export function AutomationsTab() {
                       {history.runs.map((r) => (
                         <li key={r.id} className="flex flex-col gap-0.5 text-xs">
                           <div className="flex items-start gap-2">
-                            <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{r.status}</span>
+                            <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{STATUS(r.status)}</span>
                             <span className="min-w-0 flex-1">
                               <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.source}
                               {r.costMicros > 0 && <span className="text-[var(--color-text-muted)]"> · ${(r.costMicros / 1e6).toFixed(2)}</span>}
@@ -475,8 +480,8 @@ export function AutomationsTab() {
                           <ul className="ml-[4.5rem] flex flex-col gap-0.5">
                             {r.steps.map((st, i) => st.status !== "later" && st.status !== "none" && ( // not come to, or not there
                               <li key={i} className="flex items-start gap-2" data-step-status={st.status}>
-                                <span className="shrink-0 text-[var(--color-text-muted)]">{triggers.find((x) => x.id === r.triggerId)?.steps.find((x) => x.id && x.id === st.id)?.name || `step ${i + 1}`}</span>
-                                <span className={`shrink-0 ${st.status === "failed" ? "text-[var(--color-danger-ink)]" : st.status === "skipped" || st.status === "cut_off" ? "text-amber-500" : ""}`}>{st.status === "off" ? "not this way" : st.status.replace("_", " ")}</span>
+                                <span className="shrink-0 text-[var(--color-text-muted)]">{triggers.find((x) => x.id === r.triggerId)?.steps.find((x) => x.id && x.id === st.id)?.name || `Step ${i + 1}`}</span>
+                                <span className={`shrink-0 ${st.status === "failed" ? "text-[var(--color-danger-ink)]" : st.status === "skipped" || st.status === "cut_off" ? "text-amber-500" : ""}`}>{st.status === "off" ? "Not this way" : STATUS(st.status)}</span>
                                 <span className="min-w-0 flex-1 text-[var(--color-text-muted)]">
                                   {st.carried ? <span className="block">carried on after MultiZone closed{st.carried > 1 ? ` (${st.carried} times)` : ""}</span> : null}
                                   {st.status === "cut_off" && <span className="block">waiting for you, above</span>}
@@ -501,6 +506,9 @@ export function AutomationsTab() {
     </div>
   );
 }
+
+/** A run's or a step's state as a word: "cut_off" is "Cut off". */
+const STATUS = (s: string) => (s.charAt(0).toUpperCase() + s.slice(1)).replace("_", " ");
 
 /** What the folded limits hold that isn't as a new one has it. */
 const limitsNote = (d: TriggerInput) => [
@@ -565,21 +573,21 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
         The run above is step 1. A step can use {"{{previous}}"} (the last answer that ran) or {"{{steps.1}}"}, {"{{steps.2}}"}… (that step's answer).
       </p>
       {steps.map((s, i) => (
-        <div key={i} className="mb-2 rounded border border-[var(--color-border)] p-2" data-step={i + 2}>
+        <div key={i} className="mb-2 rounded border border-[var(--color-border)] p-2 narrow:rounded-none narrow:border-x-0 narrow:border-b-0 narrow:px-0" data-step={i + 2}>
           <div className="mb-1 flex items-center gap-2 text-xs">
             <span className="font-medium">Step {i + 2}</span>
             <span className="text-[var(--color-text-muted)]">{s.name ? `${s.name}: ` : ""}{s.type === "approval" ? "Ask me before carrying on" : "Run a zone"}</span>
-            <button className={`${ICON} ml-auto`} title="Remove this step" onClick={() => onChange(steps.filter((_, j) => j !== i))}><Trash2 size={13} /></button>
+            <button className={`${ICON} ml-auto coarse:-my-2`} title="Remove this step" aria-label={`Remove step ${i + 2}`} onClick={() => onChange(steps.filter((_, j) => j !== i))}><Trash2 size={13} /></button>
           </div>
           {s.type === "split" ? null : s.type === "approval" ? (
-            <textarea className={`${INPUT} min-h-[5.625rem]`} value={s.message ?? ""} onChange={(e) => patch(i, { message: e.target.value })} placeholder="What to show you" />
+            <textarea className={AREA} value={s.message ?? ""} onChange={(e) => patch(i, { message: e.target.value })} placeholder="What to show you" />
           ) : (
             <>
               <SettingSelect value={s.zoneId ?? ""} onChange={(v) => patch(i, { zoneId: v || null })}>
                 <option value="">— the same zone —</option>
                 {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
               </SettingSelect>
-              <textarea className={`${INPUT} mt-1 min-h-[3.125rem]`} value={s.prompt} onChange={(e) => patch(i, { prompt: e.target.value })} placeholder="Its prompt" />
+              <textarea className={`${AREA} mt-1`} value={s.prompt} onChange={(e) => patch(i, { prompt: e.target.value })} placeholder="Its prompt" />
               {s.ask != null && <p className="mt-1 text-2xs text-[var(--color-text-muted)]">Asks you first: "{s.ask}"</p>}
               <label className="mt-1 flex items-center gap-2 text-2xs text-[var(--color-text-muted)]">
                 Times to try this step again (empty: as set above)

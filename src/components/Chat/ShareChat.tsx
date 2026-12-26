@@ -308,7 +308,7 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
   );
 }
 
-const CAN_ASK = "When a guest asks, the agent goes by the messages they can see and the zone's prompt, not by your files, attachments, earlier tool results or project notes. When you ask, it goes by all of those, and guests see that answer too.";
+const CAN_ASK = "When a guest asks, the agent goes only by the messages they can see and the zone's prompt. When you ask, it also goes by your files, attachments, earlier tool results and project notes, and guests see that answer too.";
 
 function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => void }) {
   const [share, setShare, reload] = useShare(key);
@@ -397,16 +397,16 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
                 </div>
               )}
             </div>
-            <div className="rounded-md border border-[var(--color-border)] px-3 py-2 text-xs" data-share-public={share.public ? "on" : "off"}>
+            <div className="rounded-md border border-[var(--color-border)] px-3 py-2 text-xs coarse:pb-3 coarse:pt-1" data-share-public={share.public ? "on" : "off"}>
               <label className="flex items-center gap-2 font-medium coarse:min-h-10">
                 <input type="checkbox" checked={!!share.public} disabled={busy} onChange={(e) => { const on = e.target.checked; void run(() => api.updateChatShare(chatId, { public: on })); }} />
                 Public link, for friends without Tailscale
                 {busy && <Loader2 size={12} className="animate-spin" />}
               </label>
-              <p className={`mt-1 ${share.public ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>
+              <p className={`mt-1 coarse:mt-0 ${share.public ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>
                 {share.public
-                  ? "On: anyone with the link can join from the internet (Tailscale Funnel). It reaches only this share's guest page. Goes off when you switch off, stop sharing or quit."
-                  : "Off. On opens this share to the internet via Tailscale Funnel: anyone with the link can join. Needs Tailscale with Funnel allowed. Guests can bring their own API key."}
+                  ? "On: anyone with the link can join from the internet (Tailscale Funnel). It reaches only this share's guest page, and goes off when you stop sharing or quit."
+                  : "Off. When on, anyone with the link can join from the internet. Needs Tailscale with Funnel allowed. Guests can bring their own API key."}
               </p>
             </div>
             <div>

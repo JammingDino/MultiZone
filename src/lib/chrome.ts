@@ -33,8 +33,8 @@ export const ACTION_ICON = 12;
  * Callers supply their own layout (flex, gap, padding, corner radius); these
  * cover only the parts that should match everywhere.
  */
-/** A finger needs 40px; a mouse does not, so desktop layout is untouched. What is narrower than that sits in the middle, in a flex button or a plain one. */
-const TAP = "coarse:min-h-10 coarse:min-w-10 coarse:justify-center coarse:[&>svg:only-child]:mx-auto";
+/** A finger needs 40px; a mouse does not, so desktop layout is untouched. What is narrower than that sits in the middle, in a flex button or a plain one. An icon beside bare words is an `only-child` too, so it must not take a margin of its own. */
+const TAP = "coarse:min-h-10 coarse:min-w-10 coarse:justify-center coarse:[&>svg:only-child]:inline coarse:[&>svg:only-child]:align-middle";
 
 export const CHROME_GLOW =
   "transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]";

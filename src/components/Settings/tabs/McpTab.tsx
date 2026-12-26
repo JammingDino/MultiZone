@@ -239,8 +239,8 @@ export function McpTab() {
                     {s.transport === "stdio" ? s.command : s.url}
                   </div>
                   {/* Spelled out, not only the pill's tooltip: a touch screen has no hover. */}
-                  {s.status.state === "error" && s.status.error && (
-                    <div className="mt-1 text-2xs text-[var(--color-danger-ink)]">{s.status.error}</div>
+                  {s.status.state === "error" && s.status.error && !diagById[s.id] && (
+                    <div className="mt-1 first-letter:uppercase text-2xs text-[var(--color-danger-ink)]">{s.status.error}</div>
                   )}
                 </div>
                 <div className="mz-fold-acts">
@@ -545,8 +545,8 @@ function DiagnosisPanel({ diagnosis, onDismiss }: { diagnosis: McpDiagnosis; onD
   return (
     <div className={`mt-2 rounded border p-2 text-2xs ${tone}`}>
       <div className="flex items-start justify-between gap-2">
-        <div className="font-medium">{diagnosis.summary}</div>
-        <button onClick={onDismiss} className="shrink-0 coarse:p-3 text-[var(--color-text-muted)] hover:text-[var(--color-text)]" title="Dismiss">
+        <div className="font-medium first-letter:uppercase">{diagnosis.summary}</div>
+        <button onClick={onDismiss} className="shrink-0 coarse:-m-2 coarse:p-3 text-[var(--color-text-muted)] hover:text-[var(--color-text)]" title="Dismiss">
           <X size={11} />
         </button>
       </div>
@@ -556,7 +556,7 @@ function DiagnosisPanel({ diagnosis, onDismiss }: { diagnosis: McpDiagnosis; onD
             <span className={c.ok ? "text-green-500" : "text-red-500"}>{c.ok ? "✓" : "✕"}</span>
             <span className="min-w-0">
               <span className="text-2xs text-[var(--color-text-muted)]">{CHECK_NAMES[c.name] ?? c.name}:</span>{" "}
-              <span className="whitespace-pre-wrap break-words">{c.detail}</span>
+              <span className="whitespace-pre-wrap break-words">{!c.ok && c.detail.startsWith(diagnosis.summary) ? c.detail.slice(diagnosis.summary.length).replace(/^[.\s]+/, "") || "failed" : c.detail}</span>
             </span>
           </li>
         ))}

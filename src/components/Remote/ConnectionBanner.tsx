@@ -60,7 +60,7 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
             <div className="text-xs text-[var(--color-text-muted)]">
               {isLocalBrowser()
                 ? "It may have been closed. Start it again and it opens a new tab."
-                : "It may be asleep or on another network. What you see is from before. Messages you send wait here and go when it's back."}
+                : "It may be asleep or on another network. What you see is from before. Messages you send go when it's back."}
             </div>
           </>
         ) : (
@@ -68,14 +68,14 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
         )}
       </div>
       {asleep && (
-        <div className="flex shrink-0 gap-1.5">
+        <div className="flex shrink-0 gap-1.5 narrow:basis-full narrow:pl-[1.5625rem]">
           {/* The reconnect loop backs off to thirty seconds, which is right for
               a sleeping desktop and wrong for somebody who has just woken it and
               is holding the phone. Nothing is re-entered: the token is still
               saved, this only stops the waiting. */}
           <button
             onClick={() => retryNow()}
-            className="mz-tap flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs"
+            className="mz-tap flex items-center gap-1.5 rounded border border-[var(--color-border-strong)] px-2.5 py-1.5 text-xs transition hover:border-[var(--color-accent)]"
           >
             <RefreshCw size={12} /> Try again
           </button>
@@ -85,7 +85,7 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
                 setWoke("sending");
                 wakeComputer(mac).then(() => setWoke("sent"), () => setWoke("failed"));
               }}
-              className="mz-tap rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs"
+              className="mz-tap rounded border border-[var(--color-border-strong)] px-2.5 py-1.5 text-xs transition hover:border-[var(--color-accent)]"
               title="Same network only; needs Wake-on-LAN"
             >
               {woke === "sent" ? "Wake sent" : woke === "failed" ? "Wake failed" : "Wake computer"}
@@ -97,7 +97,7 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
           {!isLocalBrowser() && !browserRemoteOrigin() && (
             <button
               onClick={() => disconnect()}
-              className="mz-tap rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs"
+              className="mz-tap rounded border border-[var(--color-border-strong)] px-2.5 py-1.5 text-xs transition hover:border-[var(--color-accent)]"
             >
               Switch
             </button>

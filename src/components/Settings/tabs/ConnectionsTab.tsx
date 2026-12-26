@@ -347,7 +347,7 @@ function GoogleStep({ pasted, done }: { pasted?: string; done: () => void }) {
       {pasted && <Said>That is your Google client. Press Connect Google to sign in.</Said>}
       <GoogleSection pasted={pasted} onConnected={setOn} />
       {on && <ZonePick toolIds={["google"]} />}
-      <Done onClick={done} quiet={!on} label={on ? "Done" : "Later"} />
+      {on && <Done onClick={done} />}
     </>
   );
 }
