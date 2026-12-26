@@ -3168,12 +3168,12 @@ mod tests {
         let (srv, _) = board_with_cards().await;
         let (token, _) = chat_guest(&srv, ID, "Bo").await;
         assert!(srv.raw(false, "/api/guest/me", &token, "").await.contains(r#""limited":false"#));
-        sqlx::query("UPDATE chats SET spend_limit = 7321 WHERE id = ?1").bind(ID).execute(&srv.db).await.unwrap();
+        sqlx::query("UPDATE chats SET spend_limit = 732198465 WHERE id = ?1").bind(ID).execute(&srv.db).await.unwrap();
         crate::events::record(&srv.db, ID, Some("t"), None, "turn_start", "x", None).await;
-        crate::events::record(&srv.db, ID, Some("t"), None, "spend_limit", "x", Some(json!({ "spent": 8642, "cap": 7321, "midTurn": false }))).await;
+        crate::events::record(&srv.db, ID, Some("t"), None, "spend_limit", "x", Some(json!({ "spent": 864209753, "cap": 732198465, "midTurn": false }))).await;
         let me = srv.raw(false, "/api/guest/me", &token, "").await;
         assert!(me.contains(r#""limited":true"#), "{me}");
-        holds_none(&me, &["7321", "8642"]);
+        holds_none(&me, &["732198465", "864209753"]);
     }
 
     #[tokio::test]
