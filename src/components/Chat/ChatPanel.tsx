@@ -1042,6 +1042,8 @@ function ToolApprovalBanner({
   // pre-select the *narrower* end: the default has to be the rule someone would
   // have written without thinking about it, not the largest one on offer.
   const chosenPrefix = rulePrefix ?? (command ? prefixes[prefixes.length - 1] : prefixes[0]) ?? null;
+  // `{project}` is how a rule is written, not words for a person.
+  const ruleName = (p: string) => (p === "{project}" ? "the whole project folder" : `${p} …`);
   const [allowList, denyList] = editPath
     ? (["editAllow", "editDeny"] as const)
     : (["shellAllow", "shellDeny"] as const);
@@ -1178,12 +1180,12 @@ function ToolApprovalBanner({
                 >
                   {prefixes.map((p) => (
                     <option key={p} value={p}>
-                      {p} …
+                      {ruleName(p)}
                     </option>
                   ))}
                 </select>
               ) : (
-                <code className="rounded bg-[var(--color-bg)] px-1.5 py-0.5">{chosenPrefix} …</code>
+                <code className="rounded bg-[var(--color-bg)] px-1.5 py-0.5">{ruleName(chosenPrefix)}</code>
               )}
               <button
                 onClick={() => addRule(allowList)}
