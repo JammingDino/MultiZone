@@ -43,6 +43,8 @@ export function nextFocus<T>(trail: Spot<T>[], { here, usable, inside }: Page<T>
 }
 
 const BOX = '[role="dialog"], [data-mz-popover], [data-trellis-part="surface"], [data-trellis-part="panel"], [data-notice]';
+/** The menus whose rows go by what pressed last (styles.css, `data-finger`). */
+const MENUS = "[data-mz-popover], [data-board-menu], .trellis .trellis-menu";
 /** Presses that can take their own control away: not letters, arrows or Tab. */
 const ACTS = new Set(["Enter", " ", "Delete", "Backspace", "Escape", "ContextMenu", "F10"]);
 
@@ -69,7 +71,8 @@ export function keepFocus() {
   let timer = 0;
   addEventListener("pointerdown", (e) => {
     // A touch laptop's screen is not `pointer: coarse` (its trackpad is), so menus size their rows by what pressed last.
-    document.documentElement.toggleAttribute("data-finger", e.pointerType !== "mouse");
+    // Never with one open: its rows would grow or shrink under the press, which then lands on another.
+    if (!document.querySelector(MENUS)) document.documentElement.toggleAttribute("data-finger", e.pointerType !== "mouse");
     lastPress.key = false; lastPress.mouse = e.pointerType === "mouse"; trail = []; clearTimeout(timer); }, true);
   addEventListener("keydown", (e) => {
     lastPress.key = true;

@@ -7,12 +7,17 @@ import { keepFocus } from "../src/lib/focusKeep.ts";
 test("a finger or pen press marks the page for finger-tall menu rows, a mouse press takes it off", () => {
   const listeners = {}, marks = new Set();
   globalThis.addEventListener = (type, f) => { listeners[type] = f; };
-  globalThis.document = { documentElement: { toggleAttribute: (name, on) => (on ? marks.add(name) : marks.delete(name)) } };
+  let menu = null;
+  globalThis.document = { querySelector: () => menu, documentElement: { toggleAttribute: (name, on) => (on ? marks.add(name) : marks.delete(name)) } };
   keepFocus();
   for (const [pointerType, marked] of [["touch", true], ["mouse", false], ["pen", true]]) {
     listeners.pointerdown({ pointerType });
     assert.equal(marks.has("data-finger"), marked, pointerType);
   }
+  // Its rows would shrink under the press, which then landed on another.
+  menu = {};
+  listeners.pointerdown({ pointerType: "mouse" });
+  assert.ok(marks.has("data-finger"), "an open menu keeps its row size");
 });
 
 test("the zone library's two lists draw one rename box between them", () => {

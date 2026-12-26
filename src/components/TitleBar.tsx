@@ -366,8 +366,8 @@ function WinBtn({
       title={title}
       data-ring-in=""
       onClick={(e) => { e.stopPropagation(); onClick(); }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      onPointerEnter={(e) => setHovered(e.pointerType !== "touch")}
+      onPointerLeave={() => setHovered(false)}
       style={{
         background: bg,
         color,
