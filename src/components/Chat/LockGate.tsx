@@ -237,9 +237,9 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
     }
   }
 
-  const choice = (value: "app" | "chat", label: string) => (
-    <label className="flex cursor-pointer items-center gap-2 text-sm">
-      <input type="radio" name="lock-mode" checked={mode === value} onChange={() => setMode(value)} />
+  const choice = (value: "app" | "chat", label: string, off = false) => (
+    <label className={`flex items-center gap-2 text-sm ${off ? "text-[var(--color-text-muted)]" : "cursor-pointer"}`}>
+      <input type="radio" name="lock-mode" checked={mode === value} disabled={off} onChange={() => setMode(value)} />
       {label}
     </label>
   );
@@ -252,15 +252,11 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
             <p className="text-sm" data-testid="lock-at-computer">
               Set an app password first: Settings → Data, in the app's window on your computer.
             </p>
-          ) : remote ? (
-            <>
-              <p className="text-sm">It opens with the app password.</p>
-              <p className="text-xs text-[var(--color-text-muted)]">For a password of its own, lock it in the app's window on your computer.</p>
-            </>
           ) : (
             <>
               {choice("app", appPasswordSet ? "Use the app password" : "Create an app password for all locked chats")}
-              {choice("chat", "Give this chat its own password")}
+              {choice("chat", "Give this chat its own password", remote)}
+              {remote && <p className="-mt-2 pl-5 text-xs text-[var(--color-text-muted)]">Only in the app's window on your computer.</p>}
             </>
           )}
           {making && (
