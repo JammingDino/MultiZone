@@ -2837,7 +2837,7 @@ pub async fn edit_file(
             Ok(p) => p,
             Err(e) => return Ok(e),
         };
-        if files.iter().any(|(_, q, _)| *q == p) {
+        if files.iter().any(|(_, q, _)| *q == p || same_place(q, &p)) {
             return Ok(json!({ "error": format!(
                 "{display} names a file another block already names under a different spelling. \
                  Write each file's path the same way in every block. Nothing was written."
@@ -4105,6 +4105,21 @@ mod tests {
         assert!(v["files"][1]["diff"].as_str().unwrap().contains("+2"), "{v}");
         assert_eq!(std::fs::read_to_string(sb.root.join("a.txt")).unwrap(), "1\ntwo\n");
         assert_eq!(std::fs::read_to_string(sb.root.join("b.txt")).unwrap(), "one\n2\n");
+    }
+
+    /// Two names of one file in one call: each was worked out from the same text, so the second write undid the first.
+    #[tokio::test]
+    async fn a_multi_file_edit_refuses_one_file_under_two_names() {
+        let sb = Sandbox::new("two_names");
+        sb.write("a.txt", "one\ntwo\n");
+        sb.write("sub/b.txt", "x\n");
+        let v = run_edit(&sb, CHAT, json!({ "edits": [
+            { "path": "a.txt", "old_text": "one", "new_text": "1" },
+            { "path": "sub/../a.txt", "old_text": "two", "new_text": "2" },
+        ]})).await;
+        let now = std::fs::read_to_string(sb.root.join("a.txt")).unwrap();
+        assert!(v["error"].as_str().is_some_and(|e| e.contains("different spelling")), "{v} left {now:?}");
+        assert_eq!(now, "one\ntwo\n");
     }
 
     /// A write that fails part way puts back the files written before it.
