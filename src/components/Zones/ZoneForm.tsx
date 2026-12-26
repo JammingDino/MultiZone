@@ -997,7 +997,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
             value={systemPrompt}
             onChange={(e) => setSystemPrompt(e.target.value)}
             rows={5}
-            className="input max-h-[60vh] min-h-[calc(5lh+1rem+2px)] [field-sizing:content]"
+            className="input max-h-[60vh] min-h-[calc(4lh+1rem+2px)] narrow:min-h-[calc(3lh+1rem+2px)] [field-sizing:content]"
             placeholder="How should this zone behave? e.g. You are a careful pair programmer…"
           />
         </Group>
@@ -1354,7 +1354,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
               </span>
             </span>
             <select
-              className="input w-auto text-xs"
+              className="input w-auto! max-w-[55%] shrink-0 text-xs"
               data-testid="zone-nudge-ask"
               value={nudgeAsk}
               onChange={(e) => {
@@ -1382,7 +1382,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                 </span>
               </span>
               <select
-                className="input w-auto text-xs"
+                className="input w-auto! max-w-[55%] shrink-0 text-xs"
                 data-testid="zone-shell-sandbox"
                 value={shellSandbox}
                 onChange={(e) => {
@@ -1413,7 +1413,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                 </span>
               </span>
               <select
-                className="input w-auto text-xs"
+                className="input w-auto! max-w-[55%] shrink-0 text-xs"
                 data-testid="zone-mcp-search"
                 value={mcpSearch}
                 onChange={(e) => {
@@ -1658,8 +1658,7 @@ function CostGroup({ model, local }: { model: string; local: boolean }) {
               <PriceCell model={model} />
             </div>
             <p className="text-[var(--color-text-muted)]">
-              {!priced && local ? "Runs on your own computer, so it counts as free. " : ""}
-              Shared by every zone on this model. A cost the provider reports is used first.{" "}
+              {!priced && local ? "Runs on your own computer, so it counts as free." : "Shared by every zone on this model. A cost the provider reports is used first."}{" "}
               <button type="button" onClick={() => setSettingsTab("usage")} className="mz-hit text-[var(--color-accent)] hover:underline">All prices</button>
             </p>
           </>
@@ -1683,8 +1682,8 @@ function Group({
   children: React.ReactNode;
 }) {
   return (
-    <section className="mb-7">
-      <div className="mb-2.5 flex items-center justify-between text-2xs font-semibold text-[var(--color-text-muted)]">
+    <section className="mb-7 narrow:mb-5">
+      <div className="mb-2.5 flex items-center justify-between text-xs font-semibold narrow:mb-2">
         <label htmlFor={labelFor}>{label}</label>
         {action}
       </div>

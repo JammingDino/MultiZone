@@ -518,10 +518,7 @@ function SettingsTransferSection() {
   const zones = useApp((s) => s.zones);
   const skills = useApp((s) => s.skills);
   const mcpServers = useApp((s) => s.mcpServers);
-  const memories = useApp((s) => s.memories);
-  const refreshMemories = useApp((s) => s.refreshMemories);
-  // The store reads them only when something asks: without this the count said 0.
-  useEffect(() => { refreshMemories().catch(reportError("Couldn't load memories")); }, [refreshMemories]);
+  const [globalMemories, setGlobalMemories] = useState<number | null>(null);
   const stageImport = useApp((s) => s.stageImport);
 
   const [sel, setSel] = useState<ExportSelection>(DEFAULT_EXPORT_SELECTION);
@@ -529,7 +526,7 @@ function SettingsTransferSection() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
-  const globalMemoryCount = memories.filter((m) => m.scope === "global").length;
+  useEffect(() => { if (customising) api.countMemories("global").then(setGlobalMemories, reportError("Couldn't count the memories")); }, [customising]);
 
   /** `null` = every row of this kind; an array = exactly those ids. */
   const chosen = (ids: string[] | null, all: { id: string }[]) =>
@@ -636,7 +633,7 @@ function SettingsTransferSection() {
               onChange={(v) => setSel((s) => ({ ...s, theme: v }))}
             />
             <CheckLine
-              label={`Global memories (${globalMemoryCount})`}
+              label={globalMemories === null ? "Global memories" : `Global memories (${globalMemories})`}
               hint="what the model has remembered about you"
               checked={sel.memories}
               onChange={(v) => setSel((s) => ({ ...s, memories: v }))}

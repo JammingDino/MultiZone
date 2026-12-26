@@ -121,6 +121,8 @@ mod quick;
 mod window_bounds;
 #[cfg(desktop)]
 mod reveal;
+#[cfg(desktop)]
+mod updating;
 // Starter zones that 0.23.1's browser-mode setup made twice (5 Dec).
 mod starter_dedupe;
 mod tts_api;
@@ -407,7 +409,7 @@ pub fn run() {
                 // cross-machine `VersionMismatch` crash stayed invisible for so
                 // long. Reported before the process exits, not swallowed, and
                 // with a way out — see `startup_failure`. Nothing below runs.
-                let state = match AppState::init(&handle).await {
+                let state = match updating::told(&handle, AppState::init(&handle)).await {
                     Ok(state) => state,
                     Err(e) => return startup_failure::handle(&handle, e),
                 };
@@ -894,6 +896,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::connectors::delete_connector,
         commands::connectors::diagnose_mcp_server,
         commands::memory::list_memories,
+        commands::memory::count_memories,
         commands::memory::upsert_memory,
         commands::memory::delete_memory,
         commands::memory::pin_memory,

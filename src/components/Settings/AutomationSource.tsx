@@ -65,10 +65,11 @@ export function SourceFields({ draft, set, setConfig, repeats }: { repeats?: boo
         <>
           <Field label="Folder">
             <div className="flex gap-2">
-              <input aria-label="Folder" className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder={IS_MAC ? "/Users/me/Scans" : "C:\\Users\\me\\Scans"} />
+              {/* Grows, so a long path is seen whole. */}
+              <textarea aria-label="Folder" rows={1} spellCheck={false} className={`${INPUT} resize-none break-all [field-sizing:content] coarse:py-2.5`} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value.replace(/[\r\n]+/g, "") })} placeholder={IS_MAC ? "/Users/me/Scans" : "C:\\Users\\me\\Scans"} />
               {/* A phone or another computer has no picker for this one's folders. */}
               {onComputer() && !phoneStandalone() && (
-                <button type="button" className={`${BTN} shrink-0`} onClick={() => { open({ directory: true, multiple: false }).then((p) => { if (typeof p === "string") setConfig({ path: p }); }).catch(reportError("Couldn't open the folder picker")); }}>Choose…</button>
+                <button type="button" className={`${BTN} shrink-0 self-start`} onClick={() => { open({ directory: true, multiple: false }).then((p) => { if (typeof p === "string") setConfig({ path: p }); }).catch(reportError("Couldn't open the folder picker")); }}>Choose…</button>
               )}
             </div>
           </Field>

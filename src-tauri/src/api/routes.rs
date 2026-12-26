@@ -350,6 +350,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/skills/invoke", "What /name in a prompt hands the model: the load_skill result for it ({name, chatId?: whose working folder's project skills are looked in too}). status is loaded, off (the skill exists but is turned off; note says how to turn it on) or catalog (no such skill)"),
     r("GET", "/api/skill-packs/root", "The managed folder installers should write to"),
     r("GET", "/api/memories", "All memory entries across every scope, pinned first; ?q= keeps the facts sharing a word with it (or with their topic path), best match first; ?tree=1 nests them instead: [{scope, scopeId, topics: [{…topic, children, facts}], facts}]"),
+    r("GET", "/api/memories/count", "How many memory entries there are, as a number; ?scope=global|project|chat counts one scope"),
     r("POST", "/api/memories", "Create or update a memory entry ({id?, scope, scopeId?, content, pinned?, source?, parentId?, title?, label?}); a title makes it a topic, whose content is its summary; label is a fact's 1-3 word short title (\"\" clears it; listings then show autoLabel, derived from the content); parentId files it under a topic of the same scope (\"\" for the top level); written as the user's own unless source is \"model\" (how the chat's Undo puts a model memory back)"),
     r("DELETE", "/api/memories/:id", "Delete a memory entry; a topic's contents move up to where it sat"),
     r("POST", "/api/memories/:id/move", "Move a memory to another scope, and under a topic there or to its top level: {scope: \"app\"} for every chat, {scope: \"project\", scopeId} for one project's chats, {scope: \"chat\", scopeId} for one chat, plus parentId?; a topic takes everything under it along"),
@@ -959,6 +960,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("skills::invoke_skill", Route("POST /api/skills/invoke")),
     ("skills::skill_packs_root", Route("GET /api/skill-packs/root -> root")),
     ("memory::list_memories", Route("GET /api/memories")),
+    ("memory::count_memories", Route("GET /api/memories/count")),
     ("memory::upsert_memory", Route("POST /api/memories")),
     ("memory::delete_memory", Route("DELETE /api/memories/:id")),
     ("memory::pin_memory", Route("POST /api/memories/:id/pin")),
@@ -3220,6 +3222,15 @@ pub async fn list_memories(
         return Ok(Json(commands::memory::memory_tree(&app_state(&st).db).await?).into_response());
     }
     Ok(Json(commands::memory::list_memories(app_state(&st), Some(q.q)).await?).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct MemoryCountQuery {
+    scope: Option<String>,
+}
+
+pub async fn count_memories(State(st): State<ApiState>, Query(q): Query<MemoryCountQuery>) -> ApiResult<Response> {
+    Ok(Json(commands::memory::count_memories(app_state(&st), q.scope).await?).into_response())
 }
 
 pub async fn pin_memory(

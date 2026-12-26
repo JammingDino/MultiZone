@@ -32,6 +32,9 @@ const DANGER_META: Record<number, { label: string; cls: string }> = {
   2: { label: "Dangerous", cls: "border-red-600/40    bg-red-600/10    text-red-500" },
 };
 
+/** Every action of a server's card: one kind of button. */
+const ACT = "flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
+
 function StatusPill({ status }: { status: McpServerView["status"] }) {
   const meta = {
     connected:   { icon: <Wifi size={11} />,    cls: "border-green-600/40 bg-green-600/10 text-green-500", label: "Connected" },
@@ -230,10 +233,8 @@ export function McpTab() {
                     </span>
                     {s.trust.state === "needsComputer"
                       ? <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-2xs font-medium text-amber-500">Needs a computer</span>
-                      : <StatusPill status={s.status} />}
-                    {!s.enabled && (
-                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">off</span>
-                    )}
+                      : s.enabled || s.status.state !== "disconnected" ? <StatusPill status={s.status} />
+                      : <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">Off</span>}
                   </div>
                   <div className="mt-0.5 truncate font-mono text-2xs text-[var(--color-text-muted)]">
                     {s.transport === "stdio" ? s.command : s.url}
@@ -248,7 +249,7 @@ export function McpTab() {
                   <button
                     onClick={() => connect(s)}
                     disabled={busyIds.has(s.id)}
-                    className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+                    className={ACT}
                   >
                     {busyIds.has(s.id) ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
                     {!s.enabled ? "Switch on" : s.status.state === "connected" ? "Refresh" : "Connect"}
@@ -257,16 +258,16 @@ export function McpTab() {
                     onClick={() => diagnose(s)}
                     disabled={busyIds.has(s.id)}
                     title="Check it step by step and say what is wrong"
-                    className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+                    className={ACT}
                   >
                     <Stethoscope size={11} /> Find the problem
                   </button>
                   {s.status.state === "connected" && (
-                    <button onClick={() => disconnect(s)} className="rounded px-2 py-1 coarse:min-h-11 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Disconnect</button>
+                    <button onClick={() => disconnect(s)} className={ACT}>Disconnect</button>
                   )}
-                  <button onClick={() => { forgetDiagnosis(s.id); setEditing(s); }} className="rounded px-2 py-1 coarse:min-h-11 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
+                  <button onClick={() => { forgetDiagnosis(s.id); setEditing(s); }} className={ACT}>Edit</button>
                   </>}
-                  <button onClick={() => remove(s)} aria-label={`Delete ${s.name}`} className="rounded p-1 coarse:flex coarse:min-h-11 coarse:min-w-11 coarse:items-center coarse:justify-center text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Delete">
+                  <button onClick={() => remove(s)} aria-label={`Delete ${s.name}`} className={`${ACT} hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]`} title="Delete">
                     <Trash2 size={12} />
                   </button>
                 </div>
@@ -395,7 +396,7 @@ function ApprovedBy({ server: s, onRevoke }: { server: McpServerView; onRevoke: 
   return (
     <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 text-2xs text-[var(--color-text-muted)]">
       <span>{s.trust.reviewedBy === "claude" ? `Approved by Claude${s.trust.reason ? `: ${s.trust.reason}` : ""}` : "Approved by you"}</span>
-      <button onClick={onRevoke} className="underline-offset-2 hover:text-[var(--color-danger-ink)] hover:underline coarse:min-h-11">Take back</button>
+      <button onClick={onRevoke} className="mz-hit underline underline-offset-2 hover:text-[var(--color-danger-ink)]">Take back</button>
     </div>
   );
 }
