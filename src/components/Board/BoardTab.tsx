@@ -1204,7 +1204,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     window.addEventListener("pagehide", leaving);
     let unread = ""; // why a change made elsewhere isn't here yet
     const reread = () => {
-      window.clearTimeout(again);
+      if (viewRestored.current) window.clearTimeout(again); // until the first read lands, that timer is the first read's own
       void takeRef.current().then(() => { if (alive && unread) { const said = unread; unread = ""; setState((s) => (s === said ? "ready" : s)); } }, (e) => {
         if (!alive) return;
         setState((unread = `A change made elsewhere can't be read: ${plainError(e)}${isNotFound(e) ? "" : " It tries again every few seconds."}`));
@@ -1213,8 +1213,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     };
     const un = api.onBoardsChanged(({ id, deleted: gone, source }) => {
       if (id === boardId && gone) deleted.current = true; // nothing of it is kept any more
-      if (id !== boardId || gone || source === SOURCE) return;
-      if (unopened.current) return;
+      if ((id && id !== boardId) || gone || source === SOURCE) return; // an empty id is whichever board (tellMissed)
+      if (unopened.current || (!id && !viewRestored.current)) return; // not read yet: that read is still trying
       if (live.current) live.current.pull(); // shared: merge theirs with ours, keep undo
       else reread();
     });
