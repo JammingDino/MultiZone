@@ -12,6 +12,7 @@ import { normalizeHex } from "@/lib/color";
  * speed and are drawn ten times a second; hidden or minimised, not at all.
  */
 const STEP_MS = 1000 / 60;
+const CALM = window.matchMedia("(prefers-reduced-motion: reduce)");
 const BEHIND_STEP_MS = 1000 / 20;
 
 /**
@@ -330,6 +331,14 @@ export function BackgroundEffect() {
   const hueSpread = theme.effectHue ?? 0;
   const colorHex = !theme.effectColor || theme.effectColor === "accent" ? theme.accent : theme.effectColor;
 
+  // Asked for less motion (this device's own setting), an effect is one still picture of itself.
+  const [calm, setCalm] = useState(() => CALM.matches);
+  useEffect(() => {
+    const on = () => setCalm(CALM.matches);
+    CALM.addEventListener("change", on);
+    return () => CALM.removeEventListener("change", on);
+  }, []);
+
   const mouseRef = useRef({ x: 0.5, y: 0.5, lastMove: 0 });
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafRef = useRef<number>(0);
@@ -359,7 +368,7 @@ export function BackgroundEffect() {
   // is nothing to render — this used to set state, and so re-render, every
   // frame for as long as the app was open.
   useEffect(() => {
-    if (effect !== "grid") return;
+    if (effect !== "grid" || calm) return;
     const sm = { x: 0.5, y: 0.5 };
     return pacedLoop(() => {
       const m = mouseRef.current;
@@ -369,7 +378,7 @@ export function BackgroundEffect() {
       sm.y += dy * 0.045;
       setCssAnim({ mx: (sm.x - 0.5) * 28, my: (sm.y - 0.5) * 16 });
     }, pointing);
-  }, [effect]);
+  }, [effect, calm]);
 
   // Canvas animation loop
   useEffect(() => {
@@ -487,7 +496,7 @@ export function BackgroundEffect() {
         dataRef.current.matrix = Array.from({ length: cols }, (_, i) => {
           const len = Math.round(rows * (0.25 + Math.random() * 0.55));
           return {
-            y: -Math.random() * rows,
+            y: (calm ? 1 : -1) * Math.random() * rows, // it rains in from above; a still picture is of it falling
             speed: 0.08 + Math.random() * 0.22,
             len,
             glyphs: Array.from({ length: len + 4 }, () => (Math.random() * MATRIX_GLYPHS.length) | 0),
@@ -1727,6 +1736,12 @@ export function BackgroundEffect() {
       }
     }
 
+    if (calm) {
+      const still = () => { resize(); step(); };
+      window.addEventListener("resize", still);
+      still();
+      return () => window.removeEventListener("resize", still);
+    }
     window.addEventListener("resize", resize);
     resize();
     const stop = pacedLoop(frame, lively);
@@ -1734,7 +1749,7 @@ export function BackgroundEffect() {
       window.removeEventListener("resize", resize);
       stop();
     };
-  }, [effect, speed, density, colorHex, hueSpread]);
+  }, [effect, speed, density, colorHex, hueSpread, calm]);
 
   if (effect === "none") return null;
 
@@ -1772,6 +1787,7 @@ function GridEffect({ rgb, opacity, speed, cellSize, mx, my }: {
         html[data-unseen] :is(.mz-grid,.mz-sweep){animation-play-state:paused}
         html[data-behind] .mz-grid{animation-timing-function:steps(${steps(10)})}
         html[data-behind] .mz-sweep{animation-timing-function:steps(${steps(10) * 28})}
+        @media (prefers-reduced-motion: reduce){.mz-grid{animation:none;opacity:.7}.mz-sweep{display:none}}
       `}</style>
       <div className="mz-grid" style={{
         position: "absolute", inset: 0,
