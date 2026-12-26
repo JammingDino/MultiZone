@@ -295,7 +295,8 @@ export function stepLabel(step: Step): string {
   const name = step.toolCall.function.name;
   if (!name) return "Calling a tool";
   const label = toolLabel(name);
-  const target = toolTarget(parseJson(step.toolCall.function.arguments));
+  // A question still open is shown whole below: its first words cut off say nothing.
+  const target = name === "ask_user" && !step.toolResult ? null : toolTarget(parseJson(step.toolCall.function.arguments));
   return target ? `${label} · ${target}` : label;
 }
 
