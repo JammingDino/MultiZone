@@ -11,7 +11,7 @@ import {
 import { menuOpeners } from "@/lib/useDialogFocus";
 import { createPortal } from "react-dom";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
-import { rovingIndex, typeahead, wrapTab } from "@/lib/keyboard";
+import { markFinger, rovingIndex, typeahead, wrapTab } from "@/lib/keyboard";
 
 /**
  * Every floating surface in the app — dropdowns, pickers, right-click menus.
@@ -239,6 +239,7 @@ export function Popover({
     );
   }, [anchorRect, anchorRef, side, align, matchAnchorWidth]);
 
+  useLayoutEffect(() => { if (open) markFinger(surfaceRef.current); }, [open]); // before it is measured
   useLayoutEffect(() => {
     if (!open) {
       setPos(null);

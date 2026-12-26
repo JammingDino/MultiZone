@@ -3,8 +3,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { keepFocus } from "../src/lib/focusKeep.ts";
+import { markFinger } from "../src/lib/keyboard.ts";
 
-test("a finger or pen press marks the page for finger-tall menu rows, a mouse press takes it off", () => {
+test("a menu opened by a finger or pen has finger-tall rows, one opened by a mouse doesn't", () => {
   const listeners = {}, marks = new Set();
   globalThis.addEventListener = (type, f) => { listeners[type] = f; };
   let menu = null;
@@ -13,6 +14,8 @@ test("a finger or pen press marks the page for finger-tall menu rows, a mouse pr
   for (const [pointerType, marked] of [["touch", true], ["mouse", false], ["pen", true]]) {
     listeners.pointerdown({ pointerType });
     assert.equal(marks.has("data-finger"), marked, pointerType);
+    let menuMarked; markFinger({ toggleAttribute: (_, on) => { menuMarked = on; } });
+    assert.equal(menuMarked, marked, "a menu opened by it");
   }
   // Its rows would shrink under the press, which then landed on another.
   menu = {};

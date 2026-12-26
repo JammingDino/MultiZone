@@ -1296,9 +1296,10 @@ html:not(.shadows) .trellis .trellis-menu {
   .trellis :is([data-trellis-part="tab-close"], [data-trellis-part="panel-menu"]) { position: relative; width: 1.75rem; height: 1.75rem; }
   .trellis :is([data-trellis-part="tab-close"], [data-trellis-part="panel-menu"])::before { content: ""; position: absolute; inset: -0.5rem; }
 }
-/* Every menu's row is a finger tall when a finger or pen pressed last (lib/focusKeep.ts): here once, over the rows'
-   own padding, so a new menu can't come out short. The board's ring has sizes of its own. */
-html[data-finger] :is([data-mz-popover], [data-board-menu]:not([data-ring]), .trellis .trellis-menu) [role^="menuitem"] { min-height: 2.75rem; }
+/* Every menu's row is a finger tall when a finger or pen opened it (`markFinger`, lib/keyboard.ts): here once, over the rows'
+   own padding, so a new menu can't come out short. The board's ring has sizes of its own. Not `data-finger`: a rule that
+   ends in [role] under that name has every row in the page styled again when <html> gets it. */
+[data-tall]:is([data-mz-popover], [data-board-menu]:not([data-ring])) [role^="menuitem"], html[data-finger] .trellis .trellis-menu-item { min-height: 2.75rem; }
 /* A control that must stay small beside its neighbours (a header row) takes a 44 px tall press by touch. */
 @media (pointer: coarse) {
   .mz-hit { position: relative; }
