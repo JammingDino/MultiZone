@@ -14,12 +14,13 @@ import { goTo, pause, placeOf, play, playError, playState, useAsked, usePlay } f
 import { LIVE, TABS, barsIn, clock, findLines, gist, keptStrip, lasts, lengthOf, stripOf, writtenUp } from "@/lib/notebookCard";
 import type { BoardNotebook, Notebook, NotebookEntry, NotebookTab } from "@/lib/types";
 import { usePoll } from "@/lib/usePoll";
+import { boardPhone } from "@/lib/mobileLayout";
 import type { MenuItem } from "../BoardMenu";
 import type { NoteHost } from "../chatCards";
 import { COMPUTER, Elapsed, STATUS, busy, isNote, isRec, noTranscriber, nothingTranscribes, openVoiceSettings, reading, recordsHere, speakerNames } from "./shared";
 import { Levels, Strip, hue } from "./strip";
 import { Words, rowsOf } from "./words";
-import { Checks, Notes, Readings, Todos, useBench, useReminders, type Did } from "./tabs";
+import { Checks, Notes, Readings, Todos, WriteUp, useBench, useReminders, type Did } from "./tabs";
 import "./notebook.css";
 
 const CONSENT_KEY = "mz.notebook.consentShown";
@@ -169,10 +170,11 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
 
   /** Record first; quieter, what can be added before anything is recorded. */
   const room = () => { if (!sheet) board.grow(...LIVE); }; // for what was added, under the buttons
+  const listed = open && has && tab === "readings"; // the box for a reading is there already
   const start = <>
     <div className="nb-acts nb-start"><button type="button" className="nb-btn yes" onClick={() => void record()}><Mic size={13} />Record</button><button type="button" className="nb-btn" onClick={() => file.current?.click()} title="Bring in a recording, or drop one on the card"><FileAudio size={13} />Audio file…</button>
-      {(sheet || h >= 96) && <div className="nb-acts nb-early"><button type="button" className="nb-btn" onClick={() => { room(); bench.pickPhoto(); }} title="Take or choose a photo; you check the number read"><Camera size={13} />Photo</button><button type="button" className="nb-btn" aria-expanded={adding} onClick={() => { setAdding(!adding); if (!adding) room(); }} title="Type a reading or a note"><Gauge size={13} />Reading</button></div>}</div>
-    {adding && !(open && has && tab === "readings") && bench.box(true)}
+      {(sheet || h >= 96) && <div className="nb-acts nb-early"><button type="button" className="nb-btn" onClick={() => { room(); bench.pickPhoto(); }} title="Take or choose a photo; you check the number read"><Camera size={13} />Photo</button>{listed ? <WriteUp nb={nb!} did={did} stuck={stuck} /> : <button type="button" className="nb-btn" aria-expanded={adding} onClick={() => { setAdding(!adding); if (!adding) room(); }} title="Type a reading or a note"><Gauge size={13} />Reading</button>}</div>}</div>
+    {adding && !listed && bench.box(true)}
   </>;
 
   let body: ReactNode;
@@ -219,6 +221,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
     </>;
   } else body = trouble ?? <>{strip}<p className="nb-one nb-quiet">{working ? step : "Nothing was said in it."}</p></>;
 
+  const shrinks = tier === 2 && !boardPhone(); // on a phone it opens over the whole screen, however big the card is
   return (
     <div ref={root} className="nb-in" data-tier={open ? 2 : tier} data-sheet={sheet || undefined} data-rec={recording || undefined} data-low={low || undefined} data-side={side || undefined}
       onPointerDown={(e) => { e.stopPropagation(); if (!sheet && board.taken(e.nativeEvent)) { e.preventDefault(); board.pass(e.nativeEvent); } }}
@@ -228,7 +231,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
         {title !== null ? <input className="nb-title" autoFocus value={title} aria-label="Name of the notebook" maxLength={120} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.stopPropagation(); setTitle(null); } }} onBlur={rename} onFocus={(e) => e.currentTarget.select()} />
           : <b title={nb?.title ?? keep?.title}>{recording ? "Recording" : nb?.title ?? keep?.title ?? "Notebook"}</b>}
         <span role="status" className="nb-meta" data-long={(!word && !recording) || undefined}>{recording ? <Elapsed from={nb.recStartedAt} /> : meta}</span>
-        {!sheet && !recording && (has || !nb) && <button type="button" className="nb-icon" aria-label={tier === 2 ? "Make it small" : "Open"} title={tier === 2 ? "Make it small" : "Open to read and play it here"} aria-expanded={tier === 2} onClick={board.open}>{tier === 2 ? <ArrowDownLeft size={15} /> : <ArrowUpRight size={15} />}</button>}
+        {!sheet && !recording && (has || !nb) && <button type="button" className="nb-icon" aria-label={shrinks ? "Make it small" : "Open"} title={shrinks ? "Make it small" : "Open to read and play it here"} aria-expanded={shrinks} onClick={board.open}>{shrinks ? <ArrowDownLeft size={15} /> : <ArrowUpRight size={15} />}</button>}
         {nb && <button ref={more} type="button" className="nb-icon" aria-label="More" aria-haspopup="menu" title="More" onClick={() => board.menu(more.current!.getBoundingClientRect(), nb.title, menu())}><MoreHorizontal size={15} /></button>}
       </div>
       <div className="nb-body">{line}{body}</div>
