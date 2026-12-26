@@ -3,7 +3,9 @@ use crate::db::models::Attachment;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use base64::Engine;
+use futures_util::TryStreamExt;
 use image::ImageReader;
+use sqlx::Row;
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
@@ -64,7 +66,7 @@ pub(crate) async fn remove_unused(db: &sqlx::SqlitePool, files: Vec<(String, boo
 /// Read through once for all of them. What still hangs on the chats `gone` doesn't count: `after_delete` clears it next.
 async fn named(db: &sqlx::SqlitePool, names: &[String], gone: &[String]) -> AppResult<HashSet<String>> {
     let mut found = HashSet::new();
-    if names.is_empty() {
+    if names.iter().all(String::is_empty) {
         return Ok(found);
     }
     let columns: Vec<(String, String)> = sqlx::query_as(
@@ -77,17 +79,31 @@ async fn named(db: &sqlx::SqlitePool, names: &[String], gone: &[String]) -> AppR
     for (table, column) in columns {
         tables.entry(table).or_default().push(column);
     }
-    let (names, gone) = (serde_json::to_string(names)?, serde_json::to_string(gone)?);
+    let gone = serde_json::to_string(gone)?;
+    // All of them in one look at each text: asked one by one, a project's 600 pictures took minutes in a big library.
+    let mut any: Vec<&str> = names.iter().map(String::as_str).filter(|n| !n.is_empty()).collect();
+    any.sort_by_key(|n| std::cmp::Reverse(n.len())); // the longest is met first, and holds the shorter
+    let any = any.into_iter().map(regex::escape).collect::<Vec<_>>().join("|");
+    let any = regex::bytes::RegexBuilder::new(&any).size_limit(100 << 20).build().map_err(|e| AppError::Other(e.to_string()))?;
     for (table, columns) in tables {
-        let any = columns.iter().map(|c| format!("instr(t.\"{c}\", n.value)")).collect::<Vec<_>>().join(" OR ");
+        let texts = columns.iter().map(|c| format!("t.\"{c}\"")).collect::<Vec<_>>().join(", ");
         let others = match table.as_str() {
             "session_events" | "plans" | "staged_edits" | "pending_messages" | "checkpoints" => "t.chat_id",
             "work_notes" => "t.session_id",
             "memories" => "t.scope_id",
             _ => "NULL",
         };
-        let sql = format!("SELECT DISTINCT n.value FROM \"{table}\" t CROSS JOIN json_each(?1) n WHERE IFNULL({others}, '') NOT IN (SELECT value FROM json_each(?2)) AND ({any})");
-        found.extend(sqlx::query_scalar::<_, String>(&sql).bind(&names).bind(&gone).fetch_all(db).await?);
+        let sql = format!("SELECT {texts} FROM \"{table}\" t WHERE IFNULL({others}, '') NOT IN (SELECT value FROM json_each(?1))");
+        let mut rows = sqlx::query(&sql).bind(&gone).fetch(db);
+        while let Some(row) = rows.try_next().await? {
+            for i in 0..columns.len() {
+                let text: Option<&[u8]> = row.try_get_unchecked(i)?;
+                for m in any.find_iter(text.unwrap_or_default()) {
+                    let m = String::from_utf8_lossy(m.as_bytes());
+                    found.extend(names.iter().filter(|n| m.contains(n.as_str())).cloned());
+                }
+            }
+        }
     }
     Ok(found)
 }
