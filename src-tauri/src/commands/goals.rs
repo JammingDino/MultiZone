@@ -114,7 +114,7 @@ pub async fn check_in_goal(app: AppHandle, state: State<'_, AppState>, id: Strin
     ensure_open(&app, &id).await?;
     goals::get(&state.db, &id).await?;
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = goals::check_in(&app, &id).await {
+        if let Err(e) = goals::check_in(&app, &id, true).await {
             tracing::warn!("goal {id} check-in: {e}");
         }
     });

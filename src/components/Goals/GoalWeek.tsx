@@ -28,7 +28,7 @@ export function GoalWeek({ goal }: { goal?: string }) {
       </div>
       {empty && !s.open && !s.cardsWaiting
         ? <p className="pb-1 pr-1 text-xs text-[var(--color-text-muted)]">Nothing finished {s.next === null && !week ? "yet this week" : "this week"}.</p>
-        : <ul className="space-y-0.5 pb-1 pr-1 text-xs text-[var(--color-text-muted)]">{weekLines(s).map((l) => <li key={l}>{l}</li>)}</ul>}
+        : <ul className="space-y-0.5 pb-1 pr-1 text-xs text-[var(--color-text-muted)]">{weekLines(goal ? { ...s, cardsWaiting: 0 } : s).map((l) => <li key={l}>{l}</li>)}</ul>}
     </section>
   );
 }

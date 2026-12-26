@@ -1358,6 +1358,31 @@ pub(crate) async fn last_response(db: &SqlitePool, chat_id: &str) -> AppResult<S
     Ok(content.map(|c| extract_text(&c)).unwrap_or_default())
 }
 
+/// The answer to what was sent at `since`: empty when that turn said nothing, and not what the chat answered to a message
+/// the user wrote meanwhile, which is run in the same go.
+pub(crate) async fn response_since(db: &SqlitePool, chat_id: &str, since: i64) -> AppResult<String> {
+    let rows: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT role, content, tool_calls FROM messages WHERE chat_id = ?1 AND zone_id IS NULL AND role IN ('user', 'assistant') AND created_at >= ?2 ORDER BY created_at, rowid")
+            .bind(chat_id)
+            .bind(since)
+            .fetch_all(db)
+            .await?;
+    let (mut said, mut last) = (None, String::new());
+    for (role, content, calls) in rows {
+        if role == "user" {
+            if said.is_some() {
+                break;
+            }
+            continue;
+        }
+        last = extract_text(&content);
+        if calls.is_none_or(|c| matches!(c.trim(), "" | "[]")) && !last.trim().is_empty() {
+            said = Some(last.clone());
+        }
+    }
+    Ok(said.unwrap_or(last))
+}
+
 /// Pull the concatenated text from a stored message content JSON (an array of
 /// content parts). Falls back to the raw string if it isn't the expected shape.
 fn extract_text(content: &str) -> String {

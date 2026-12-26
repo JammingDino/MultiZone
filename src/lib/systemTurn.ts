@@ -44,7 +44,7 @@ export function goalTurnNotice(parts: ContentPart[]): string | null {
 /** The provider's raw reply inside what a goal sends a worker whose turn failed (goals.rs words it), or null. */
 export function goalRetryError(parts: ContentPart[]): string | null {
   const only = parts.length === 1 && parts[0].type === "text" ? parts[0].text : "";
-  return /^Your turn failed \(([\s\S]*)\)(?: before you committed anything\. Do the item and commit it\.|\. Do the item again and reply with the result and its sources\.)$/.exec(only)?.[1] ?? null;
+  return /^Your turn failed \(([\s\S]*)\)(?: before you committed anything\. Do the item and commit it\.|\. Finish the item and commit it\.|\. Do the item again and reply with the result and its sources\.)$/.exec(only)?.[1] ?? null;
 }
 
 /** What the plan-approval turn tells the model to do. */

@@ -263,7 +263,8 @@ impl LoopGuard {
         let mut hasher = DefaultHasher::new();
         tool.hash(&mut hasher);
         arguments.hash(&mut hasher);
-        result.hash(&mut hasher);
+        // Every read and search is numbered on through the turn (`ref`), which made the same result look new each time.
+        crate::tools::citations::renumber_refs(result.to_string(), &mut 1).hash(&mut hasher);
 
         let step = Step {
             tool: tool.to_string(),
@@ -616,6 +617,17 @@ mod tests {
 
     fn guard() -> LoopGuard {
         LoopGuard::new()
+    }
+
+    /// Each read comes with the turn's next citation number: that is no new result.
+    #[test]
+    fn the_same_file_read_over_and_over_is_a_loop() {
+        let (mut g, mut next) = (guard(), 1);
+        let stopped = (0..REPEAT_LIMIT).any(|_| {
+            let r = crate::tools::citations::renumber_refs(r#"{"ref":1,"source":"a.md","content":"x"}"#.into(), &mut next);
+            g.observe("read", "{}", &r, false).is_some()
+        });
+        assert!(stopped && next > REPEAT_LIMIT as u32);
     }
 
     /// Ordinary work must never trip this. The cost of a false positive is a

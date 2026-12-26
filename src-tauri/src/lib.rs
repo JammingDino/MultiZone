@@ -70,6 +70,7 @@ mod secret_store;
 mod secrets;
 mod goal_estimate;
 mod goal_templates;
+mod goal_wait;
 mod goal_week;
 mod goals;
 mod grid;
