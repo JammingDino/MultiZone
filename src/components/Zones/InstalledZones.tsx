@@ -206,6 +206,7 @@ export function InstalledZones({
                   </span>
                   <input
                     autoFocus
+                    onFocus={(e) => e.target.select()}
                     aria-label={`New name for ${z.name}`}
                     value={actions.renameValue}
                     onChange={(e) => actions.setRenameValue(e.target.value)}
