@@ -357,9 +357,9 @@ export function DataTab() {
         {resetStage === "idle" && (
           <button
             onClick={() => setResetStage("confirm")}
-            className="flex items-center gap-2 rounded border border-[var(--color-danger)] px-4 py-2 text-sm text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)] hover:text-white"
+            className="flex items-center gap-1.5 rounded border border-[var(--color-danger)] px-2.5 py-1 coarse:min-h-11 text-xs text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)] hover:text-white"
           >
-            <Trash2 size={14} />
+            <Trash2 size={13} />
             Reset to fresh install…
           </button>
         )}
@@ -810,11 +810,11 @@ function ChatLocksSection() {
         Lock a chat from its menu. A forgotten password loses the chat.
       </p>
       <More className="mb-3 mt-1">The app password opens every chat locked since you set it, even one with its own password. A locked chat is encrypted on disk. Agents can lock a chat, never unlock one or set a password.</More>
-      <label className="mb-3 flex max-w-sm items-center justify-between gap-3 text-xs">
+      <label className="mb-3 flex items-center justify-between gap-3 text-sm">
         <span>
           Lock again after
-          <span className="block text-[var(--color-text-muted)]">
-            Idle means no input on that screen, or the window is in the tray.
+          <span className="mt-0.5 block text-2xs text-[var(--color-text-muted)]">
+            Counted while nobody types or clicks on that screen, or the window is in the tray.
           </span>
         </span>
         <select
@@ -831,8 +831,8 @@ function ChatLocksSection() {
       </label>
       {isRemote() ? (
         // set_app_lock_password is window-only: say so here, not after the user has typed one.
-        <p className="max-w-sm text-xs text-[var(--color-text-muted)]">
-          {appPasswordSet ? "An app password is set." : "No app password yet."} Set only in the app window on your computer, never over the network.
+        <p className="text-xs text-[var(--color-text-muted)]">
+          {appPasswordSet ? "An app password is set. Change it" : "No app password yet. Set one"} in the app window on your computer, never over the network.
         </p>
       ) : (
       <div className="flex max-w-sm flex-col gap-2">

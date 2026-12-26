@@ -269,7 +269,7 @@ export function PlanReview({
               </div>
             )}
             {steps.map((s, i) => (
-              <div key={s.id} data-plan-step className="flex flex-col border-t border-[var(--color-border)] pt-3">
+              <div key={s.id} data-plan-step className="flex flex-col not-first:border-t not-first:border-[var(--color-border)] not-first:pt-3">
                 {editingId === s.id ? (
                   <StepEditor step={s} index={i} onChange={(fields) => patch(s.id, fields)} onDone={() => setEditingId(null)} onTyping={setTyping} />
                 ) : (
@@ -511,11 +511,12 @@ function StepPage({
   const detail = step.detail?.trim() || "";
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      <div className="flex shrink-0 items-start gap-2">
+      {/* Too narrow for both: the buttons go under the title, which was squeezed to a letter a line on a phone. */}
+      <div className="flex shrink-0 flex-wrap items-start gap-x-2">
         <span className="mt-[0.1875rem] shrink-0 text-2xs tabular-nums text-[var(--color-text-muted)]">
           {index + 1}.
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-48">
           <div className={`text-sm font-medium ${step.status === "skipped" ? "text-[var(--color-text-muted)] line-through" : "text-[var(--color-text)]"}`}>
             {step.step ? <CodeSpans text={step.step} /> : <span className="italic text-[var(--color-text-muted)]">empty step</span>}
             <ChangeTag mark={mark} />
@@ -524,9 +525,9 @@ function StepPage({
             <div className="mt-0.5 text-2xs text-[var(--color-text-muted)]">{step.intent}</div>
           )}
         </div>
-        <SkipToggle skipped={step.status === "skipped"} index={index} onToggle={onSkip} />
-        <RiskChip risk={step.risk} />
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          <RiskChip risk={step.risk} />
+          <SkipToggle skipped={step.status === "skipped"} index={index} onToggle={onSkip} />
           <IconBtn label="Move up" onClick={() => onMove(-1)} disabled={index === 0}>
             <ArrowUp size={11} />
           </IconBtn>
@@ -828,14 +829,14 @@ export function RiskChip({ risk }: { risk: PlanStep["risk"] }) {
   const high = risk === "high";
   return (
     <span
-      title={high ? "High risk — getting this wrong is expensive" : "Medium risk"}
+      title={high ? "Getting this wrong is expensive" : undefined}
       className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs ${
         high
           ? "bg-[var(--color-danger)]/15 text-[var(--color-danger-ink)]"
           : "bg-amber-400/15 text-amber-400"
       }`}
     >
-      <ShieldAlert size={9} /> {risk}
+      <ShieldAlert size={9} /> {high ? "High risk" : "Medium risk"}
     </span>
   );
 }

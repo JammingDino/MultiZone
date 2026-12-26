@@ -105,7 +105,7 @@ export function foldRemoved(entries: ReplayEntry[]): ReplayEntry[] {
     const turns = r.folded.filter((f) => f.kind === "turn_start").length;
     return {
       ...e,
-      label: turns > 0 ? `${turns} turn${turns === 1 ? "" : "s"} removed by an edit` : "Removed by an edit",
+      label: turns > 0 ? `${turns} answer${turns === 1 ? "" : "s"} removed by an edit` : "Removed by an edit",
       body: r.folded.map((f) => f.label).join("\n"),
     };
   });
@@ -187,9 +187,26 @@ export function turnSummaries(placed: Placed[]): Map<number, TurnSummary> {
 /** `tool {short args} → short result`, the one line a tool step reads as. */
 export function toolLine(name: string, args: unknown, outcome: string, result: string | null | undefined): string {
   const a = args && typeof args === "object" ? compactArgs(args as Record<string, unknown>) : "";
-  const r = result ? `: ${flat(result, 50)}` : "";
+  const said = result ? resultWords(result) : "";
+  const r = said ? `: ${flat(said, 50)}` : "";
   return `${name}${a ? ` ${a}` : ""} → ${outcome}${r}`;
 }
+
+/** What a result says in words: prose as it is, a structured one only its error (the rest is under Output). */
+function resultWords(result: string): string {
+  if (!/^\s*[{[]/.test(result)) return result;
+  try {
+    const error = JSON.parse(result)?.error;
+    return typeof error === "string" ? error : "";
+  } catch { return ""; }
+}
+
+/** A line of the list as a person reads it: no Markdown marks, and the log's "turn" said as "answer". */
+export const plainLabel = (label: string): string =>
+  label.replace(/\*\*|`/g, "")
+    .replace(/^Turn finished$/, "Answer finished")
+    .replace(/^You stopped the turn$/, "You stopped the answer")
+    .replace(/ started a turn$/, " started an answer");
 
 function compactArgs(args: Record<string, unknown>): string {
   const parts = Object.entries(args)

@@ -3177,7 +3177,7 @@ nav.mz-fade-end::after { height: 1rem; } @media (max-width: 767px) { nav.mz-fade
 .mz-totals { container-type: inline-size; }
 @container (max-width: 30rem) {
   .mz-totals :is(table, thead, tbody) { display: block; }
-  .mz-totals tr { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: end; }
+  .mz-totals tr { display: grid; grid-template-columns: 1.4fr repeat(5, minmax(0, 1fr)); align-items: end; }
   .mz-totals :is(th, td) { padding-inline: 0.25rem; border-bottom: 0; }
   .mz-totals :is(th, td):is(:first-child, :nth-child(8)) { grid-column: 1 / -1; padding-inline: 0.5rem; }
   .mz-totals :is(th, td):nth-child(7) { padding-right: 0.5rem; }

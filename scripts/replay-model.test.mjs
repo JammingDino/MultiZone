@@ -1,7 +1,7 @@
 // The replay as turns and steps, with run numbers and search (0.22).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { categoryOf, place, runStats, matches, turnSummaries, toolLine } from "../src/lib/replayModel.ts";
+import { categoryOf, place, runStats, matches, turnSummaries, toolLine, plainLabel } from "../src/lib/replayModel.ts";
 
 const e = (kind, at, label = kind, extra = {}) => ({ id: `${kind}-${at}`, kind, at, label, ...extra });
 const run = [
@@ -78,7 +78,7 @@ test("turns an edit removed fold into one muted line, not more of the turn befor
   assert.deepEqual(out.map((x) => x.id), ["u1", "s1", "f1", "removed:rm", "u2", "s4"]);
   const fold = out[3];
   assert.equal(fold.kind, REMOVED_KIND);
-  assert.equal(fold.label, "2 turns removed by an edit");
+  assert.equal(fold.label, "2 answers removed by an edit");
   assert.equal(fold.at, 201);
   assert.equal(fold.body.split("\n").length, 4);
   // Turn numbering: the fold does not start a turn, the edited message does.
@@ -87,4 +87,17 @@ test("turns an edit removed fold into one muted line, not more of the turn befor
   assert.deepEqual(foldRemoved(entries.slice(0, 7)), entries.slice(0, 7));
   const lone = [e("rm", 50, "messages_removed", "1 message removed from here", JSON.stringify({ from: 40 }))];
   assert.deepEqual(foldRemoved(lone), lone);
+});
+
+test("a structured result says only its error; prose stays", () => {
+  assert.equal(toolLine("read", null, "ok", '{"content":"1 | pond"}'), "read → ok");
+  assert.equal(toolLine("write", null, "failed", '{"error":"Read it first.","error_type":"x"}'), "write → failed: Read it first.");
+  assert.equal(toolLine("read", null, "ok", '{"cut short'), "read → ok");
+});
+
+test("list lines carry no Markdown marks, and a turn is an answer", () => {
+  assert.equal(plainLabel("Ran `read`"), "Ran read");
+  assert.equal(plainLabel("Saved **pump.md**"), "Saved pump.md");
+  assert.equal(plainLabel("Workshop started a turn"), "Workshop started an answer");
+  assert.equal(plainLabel("Turn finished"), "Answer finished");
 });

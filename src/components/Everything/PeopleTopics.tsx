@@ -11,16 +11,16 @@ import { Snippet } from "./Snippet";
 import { openMail } from "@/lib/everything";
 import type { BrainEntity, BrainEntityItem, BrainEntityPage, BrainKind } from "@/lib/types";
 
-const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: new Date(ms).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 
 type Open = (kind: BrainKind, id: string, ref: string | null, path?: string | null) => void;
 
 function Section({ title, icon, count, children }: { title: string; icon: React.ReactNode; count: number; children: React.ReactNode }) {
   if (!count) return null;
   return (
-    <section className="mt-4" data-testid={`entity-${title.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
-      <h3 className="mb-1 flex items-center gap-1.5 text-2xs font-medium text-[var(--color-text-muted)]">{icon} {title} ({count})</h3>
-      <ul className="flex flex-col gap-0.5">{children}</ul>
+    <section data-testid={`entity-${title.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
+      <h3 className="flex px-0! items-center gap-1.5 text-2xs font-medium text-[var(--color-text-muted)]">{icon} {title} ({count})</h3>
+      <ul className="-mx-2 flex flex-col gap-0.5">{children}</ul>
     </section>
   );
 }
@@ -51,6 +51,8 @@ function EntityPage({ id, all, onBack, onOpen, onAsk, onChanged }: { id: string;
   if (!page) return <Loader2 size={14} className="animate-spin" />;
   const same = all.filter((e) => e.kind === page.kind && e.id !== id);
   const self = all.find((e) => e.id === id);
+  const words = page.name.toLowerCase().split(/\s+/);
+  const also = [...page.aliases.filter((a) => a !== page.name.toLowerCase() && !words.includes(a)), ...page.emails]; // "priya" says nothing beside "Priya Shah"
   const save = async () => {
     const name = (editing ?? "").trim();
     setEditing(null);
@@ -64,25 +66,25 @@ function EntityPage({ id, all, onBack, onOpen, onAsk, onChanged }: { id: string;
       <div className="flex flex-wrap items-center gap-2">
         {editing === null ? <h2 className="text-base font-semibold [overflow-wrap:anywhere]">{page.name}</h2>
           : <input autoFocus value={editing} onChange={(e) => setEditing(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void save(); if (e.key === "Escape") setEditing(null); }} onBlur={() => void save()} aria-label="Name" className="input h-8 text-base" />}
-        <span className="rounded-full border border-[var(--color-border)] px-2 text-2xs text-[var(--color-text-muted)]">{page.kind}</span>
+        <span className="rounded-full border border-[var(--color-border)] px-2 text-2xs text-[var(--color-text-muted)] first-letter:uppercase">{page.kind}</span>
         <div className="ml-auto flex flex-wrap items-center gap-1.5 text-xs">
-          {self && <button onClick={() => onAsk(self)} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:bg-[var(--color-panel-hover)]"><Sparkles size={12} /> Ask about {page.name}</button>}
-          <button onClick={() => setEditing(page.name)} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:bg-[var(--color-panel-hover)]"><Pencil size={12} /> Rename</button>
+          {self && <button onClick={() => onAsk(self)} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 coarse:px-3 hover:bg-[var(--color-panel-hover)]"><Sparkles size={12} /> Ask about {page.name}</button>}
+          <button onClick={() => setEditing(page.name)} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 coarse:px-3 hover:bg-[var(--color-panel-hover)]"><Pencil size={12} /> Rename</button>
           {same.length > 0 && (
-            <label className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1"><Merge size={12} />
-              <select aria-label="Merge into" value="" className="bg-transparent text-xs"
+            <label className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:py-0"><Merge size={12} />
+              <select aria-label="Merge into" value="" className="bg-transparent text-xs coarse:border-0"
                 onChange={(e) => { const into = e.target.value; if (into) void api.brainEntityMerge(id, into).then(() => { onChanged(); onBack(); }).catch(reportError("Couldn't merge")); }}>
                 <option value="">Merge into…</option>
                 {same.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
               </select>
             </label>
           )}
-          <button onClick={() => void api.brainEntityUpdate(id, { hidden: !page.hidden }).then(() => { onChanged(); onBack(); }).catch(reportError("Couldn't change it"))} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:bg-[var(--color-panel-hover)]">
+          <button onClick={() => void api.brainEntityUpdate(id, { hidden: !page.hidden }).then(() => { onChanged(); onBack(); }).catch(reportError("Couldn't change it"))} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 coarse:px-3 hover:bg-[var(--color-panel-hover)]">
             {page.hidden ? <><Eye size={12} /> Show</> : <><EyeOff size={12} /> Hide</>}
           </button>
         </div>
       </div>
-      {(page.aliases.length > 1 || page.emails.length > 0) && <p className="mt-1 text-xs text-[var(--color-text-muted)]">Also: {[...page.aliases.filter((a) => a !== page.name.toLowerCase()), ...page.emails].join(", ")}</p>}
+      {also.length > 0 && <p className="mt-1 text-xs text-[var(--color-text-muted)]">Also: {also.join(", ")}</p>}
       <Section title="Decisions" icon={<CheckCircle2 size={12} />} count={page.facts.filter((f) => f.kind === "decision").length}>
         {page.facts.filter((f) => f.kind === "decision").map((f) => <FactRow key={f.id} f={f} onOpen={onOpen} />)}
       </Section>
@@ -163,7 +165,7 @@ export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAs
         : list.length === 0 && q.trim() ? <EmptyState icon={<Search size={16} />} title={`Nothing matches “${q.trim()}”`} action={<button type="button" onClick={() => setQ("")} className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)] coarse:min-h-11">Clear the name</button>} />
         : list.length === 0 ? <p className="mt-3 text-xs text-[var(--color-text-muted)]">{extracting ? (hidden ? "None hidden." : "No one yet. People and topics appear as chats go quiet.") : "Finding people and topics is off (Everything settings)."}</p>
         : (
-          <ul className="mt-2 flex flex-col gap-0.5" data-testid="entity-list">
+          <ul className="-mx-2 mt-2 flex flex-col gap-0.5" data-testid="entity-list">
             {list.map((e) => (
               <li key={e.id}>
                 <button onClick={() => setOpen(e.id)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left coarse:min-h-11 hover:bg-[var(--color-panel-hover)]">

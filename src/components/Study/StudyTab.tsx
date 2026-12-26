@@ -18,6 +18,7 @@ import {
   Trophy,
 } from "lucide-react";
 import * as api from "@/lib/tauri";
+import { when } from "@/lib/automationRows";
 import { useApp } from "@/store/app";
 import { studyOf } from "@/lib/tabLayout";
 import { usePersistentChoice } from "@/lib/uiState";
@@ -735,7 +736,7 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
   const fontSize = density === "compact" ? "0.78125rem" : "0.875rem";
   // An HTML or SVG sheet lays itself out: no columns or text size to choose.
   const framed = useMemo(() => sheetFrame(body) !== null, [body]);
-  const updated = detail.updatedAt ? new Date(detail.updatedAt).toLocaleString() : null;
+  const updated = detail.updatedAt ? when(detail.updatedAt) : null;
 
   return (
     <Frame

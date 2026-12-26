@@ -209,7 +209,7 @@ Everything in this section — the palette, the effects and the custom sheet —
 
 ## Connectors (MCP)
 
-**Settings → MCP → MCP server catalog.** A catalog entry carries everything about a Model Context
+**Settings → MCP → MCP server catalogue.** A catalogue entry carries everything about a Model Context
 Protocol server except the part only you have: the command or URL, the environment variables or
 headers it needs, what has to be installed first, and a link to the page each credential comes
 from. Installing one adds the server and connects it, and then you set a danger level per tool and enable

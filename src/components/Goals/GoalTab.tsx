@@ -578,7 +578,7 @@ function GoalView({ id }: { id: string }) {
                 {(it.note || it.chatId || it.status === "failed") && (
                   <div className="mt-1 flex flex-wrap items-center gap-2 pl-7 text-2xs text-[var(--color-text-muted)]">
                     {it.note && <span className="min-w-0 break-words">{it.note}</span>}
-                    {it.chatId && !review && <button type="button" className="mz-hit underline hover:text-[var(--color-text)]" onClick={() => openChat(it.chatId!)}>worker's chat</button>}
+                    {it.chatId && !review && <button type="button" className="mz-hit underline hover:text-[var(--color-text)]" onClick={() => openChat(it.chatId!)}>Worker's chat</button>}
                     {it.status === "failed" && !review && goal.status !== "cancelled" && <button type="button" className={BTN} onClick={tryAgain(it.id)}><RefreshCw size={13} /> Try again</button>}
                   </div>
                 )}

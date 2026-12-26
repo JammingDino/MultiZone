@@ -77,7 +77,7 @@ export function SourceFields({ draft, set, setConfig, repeats }: { repeats?: boo
           <Field label="Which files (separate with commas)">
             <TypedInput className={INPUT} value={(draft.config.globs ?? []).join(", ")} onSave={(text) => setConfig({ globs: text.split(",").map((g) => g.trim()).filter(Boolean) })} placeholder="*.pdf, *.png" />
           </Field>
-          <Field label="On">
+          <Field label="Look for">
             <SettingSelect value={(draft.config.events ?? []).join(",")} onChange={(v) => setConfig({ events: v.split(",") })}>
               <option value="created">A new file</option>
               <option value="changed">A changed file</option>

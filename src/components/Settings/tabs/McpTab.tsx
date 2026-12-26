@@ -11,6 +11,7 @@ import * as api from "@/lib/tauri";
 import { useAutosave } from "@/lib/useAutosave";
 import type { ConnectorCatalog, ConnectorEntry, ConnectorField, McpDiagnosis, McpServerView, McpTool } from "@/lib/types";
 import { PRIMARY_ACTION } from "@/lib/chrome";
+import { ClampText } from "@/components/common/ClampText";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { EmptyState } from "@/components/common/EmptyState";
 import { reportError } from "@/lib/reportError";
@@ -182,8 +183,8 @@ export function McpTab() {
     <div className="flex flex-col gap-4">
       {askDialog}
       <section data-search="from claude code|local commands or remote endpoints">
-        <h3 className="mb-1 text-base font-semibold">MCP servers</h3>
-        <p className="text-[0.8125rem] text-[var(--color-text-muted)]">
+        <h3 className="mb-1 text-sm font-medium">MCP servers</h3>
+        <p className="text-xs text-[var(--color-text-muted)]">
           {ALONE
             ? "Hosted servers (web addresses) run on this phone. Ones that start a program need a computer."
             : "Tools from other programs and services. Tick them for each zone that may use them."}
@@ -196,13 +197,13 @@ export function McpTab() {
       <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => setBrowsing(true)}
-          className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3.5 py-2 coarse:min-h-11 text-[0.8125rem] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3.5 py-2 coarse:min-h-11 text-[0.8125rem] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
-          <Library size={12} /> Browse catalog
+          <Library size={12} /> Browse the catalogue
         </button>
         <button
           onClick={() => setEditing("new")}
-          className="flex items-center gap-1.5 rounded-lg border border-dashed border-[var(--color-border)] px-3.5 py-2 coarse:min-h-11 text-[0.8125rem] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3.5 py-2 coarse:min-h-11 text-[0.8125rem] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Plus size={12} /> Add manually
         </button>
@@ -216,7 +217,7 @@ export function McpTab() {
 
       {mcpServers.length === 0 ? (
         <EmptyState icon={<Library size={16} />} title="No MCP servers yet" className="rounded-lg border border-dashed border-[var(--color-border)]">
-          Browse the catalog, add one by hand, or bring yours from Claude Code.
+          Browse the catalogue, add one by hand, or bring yours from Claude Code.
         </EmptyState>
       ) : (
         <div className="flex flex-col gap-4 coarse:gap-5">
@@ -244,7 +245,7 @@ export function McpTab() {
                   </div>
                   {/* Spelled out, not only the pill's tooltip: a touch screen has no hover. */}
                   {s.status.state === "error" && s.status.error && (
-                    <div className="mt-1 first-letter:uppercase text-2xs text-[var(--color-danger-ink)]">{s.status.error}</div>
+                    <ClampText text={s.status.error} className="mt-1 text-2xs text-[var(--color-danger-ink)] [overflow-wrap:anywhere] [&>:first-child]:first-letter:uppercase" />
                   )}
                 </div>
                 <div className="mz-fold-acts">
@@ -270,7 +271,7 @@ export function McpTab() {
                   )}
                   <button onClick={() => { forgetDiagnosis(s.id); setEditing(s); }} className={ACT}>Edit</button>
                   </>}
-                  <button onClick={() => remove(s)} aria-label={`Delete ${s.name}`} className={`${ACT} hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]`} title="Delete">
+                  <button onClick={() => remove(s)} aria-label={`Delete ${s.name}`} className={`${ACT} self-stretch hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] coarse:min-w-11 coarse:justify-center`} title="Delete">
                     <Trash2 size={12} />
                   </button>
                 </div>
@@ -339,7 +340,7 @@ function CommandReview() {
   }
   return (
     <section data-testid="mcp-command-review">
-      <h3 className="mb-1.5 text-sm font-semibold">New and changed commands</h3>
+      <h3 className="mb-1.5 text-sm font-medium">New and changed commands</h3>
       <OptionCards
         value={mode}
         onChange={(v) => void choose(v)}
@@ -676,8 +677,8 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
   return (
     <div className="flex flex-col gap-4">
       {askDialog}
-      {!embedded && <section data-search="connector catalog|import entries from a url" className="flex items-center justify-between">
-        <h3 className="text-sm font-medium">MCP server catalog</h3>
+      {!embedded && <section data-search="connector catalog|mcp server catalog|import entries from a url" className="flex items-center justify-between">
+        <h3 className="text-sm font-medium">MCP server catalogue</h3>
         <button onClick={onCancel} className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">← Back</button>
       </section>}
       <p className="text-xs text-[var(--color-text-muted)]">Installing connects it. If it needs a key, add one under Edit.</p>
@@ -714,7 +715,7 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
                       {catalog.installed[e.id] ? "Reinstall" : "Install"}
                     </button>
                     {!e.curated && (
-                      <button onClick={() => removeEntry(e)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Remove this catalog entry">
+                      <button onClick={() => removeEntry(e)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Remove this catalogue entry">
                         <Trash2 size={12} />
                       </button>
                     )}

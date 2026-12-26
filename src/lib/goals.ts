@@ -220,7 +220,8 @@ export type WeekSummary = {
 /** The week in short lines, empty ones left out: "7 finished, 1 failed, 3 still open", "$4.20 spent over 2.5 h". */
 export function weekLines(s: WeekSummary): string[] {
   const out: string[] = [];
-  out.push(`${s.finished} finished${s.failed ? `, ${s.failed} failed` : ""}, ${s.open} still open${s.goalsDone ? `, ${s.goalsDone} goal${s.goalsDone === 1 ? "" : "s"} done` : ""}`);
+  const counts = [s.finished && `${s.finished} finished`, s.failed && `${s.failed} failed`, s.open && `${s.open} still open`, s.goalsDone && `${s.goalsDone} goal${s.goalsDone === 1 ? "" : "s"} done`].filter(Boolean);
+  out.push(counts.join(", ") || "Nothing finished yet");
   if (s.spentUsd > 0 || s.activeMs > 0) out.push(`$${s.spentUsd.toFixed(2)}${s.leadUsd ? ` ($${s.leadUsd.toFixed(2)} of it the lead)` : ""} spent over ${s.activeMs >= 5_400_000 ? `${(s.activeMs / 3_600_000).toFixed(1)} h` : `${Math.max(1, Math.round(s.activeMs / 60_000))} min`} of work`);
   if (s.estimate.scored > 0) {
     const o = s.estimate.timeOverPct;

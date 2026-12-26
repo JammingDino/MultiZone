@@ -192,7 +192,7 @@ export function ChatTab() {
         <div className="flex flex-col gap-2">
           <ToggleRow
             label="Continue after reset"
-            description="A stopped turn resumes at the reset, up to three tries."
+            description="An answer the limit stopped goes on at the reset, up to three tries."
             checked={appSettings.autoResumeOnLimit}
             onChange={(v) => setAppSettings({ autoResumeOnLimit: v })}
           />
@@ -234,7 +234,7 @@ export function ChatTab() {
             <span className="flex items-center gap-2">
               <input type="checkbox" checked={appSettings.goalWeeklySummary} onChange={(e) => setAppSettings({ goalWeeklySummary: e.target.checked })} aria-label="Send a weekly goals summary" />
               <TypedInput type="time" disabled={!appSettings.goalWeeklySummary} value={appSettings.goalWeeklyAt} onSave={(goalWeeklyAt) => goalWeeklyAt && setAppSettings({ goalWeeklyAt })}
-                className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-sm disabled:opacity-50" aria-label="Weekly summary time" />
+                className="rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm disabled:opacity-50" aria-label="Weekly summary time" />
             </span>
           </label>
         </div>
@@ -248,7 +248,7 @@ export function ChatTab() {
           value={appSettings.changedFilesShow === "tool" ? "tool" : "dropdown"}
           onChange={(changedFilesShow) => setAppSettings({ changedFilesShow })}
           options={[
-            ["dropdown", "A dropdown at the end of the turn"],
+            ["dropdown", "A dropdown at the end of the answer"],
             ["tool", "Under the tool that changed them"],
           ]}
         />
