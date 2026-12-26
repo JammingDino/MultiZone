@@ -1,6 +1,7 @@
 // The board's review cards (src/components/Board/chatCards.ts): one goes as soon as nothing waits any more.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { build } from "esbuild";
 
 const dir = new URL("../src/components/Board/", import.meta.url).pathname;
@@ -44,4 +45,22 @@ test("sending from a review card takes it out once, though that ends the typing 
   c.revs.set("g|card", { ofAt: "", chat: "", el: { contains: () => false, remove() { if (out++) throw new Error("taken out twice"); c.revSig = null; c.changed(); } } });
   c.setItems([]);
   assert.equal(out, 1);
+});
+
+test("on the way in, what is far already is laid out for the glide's end as well", () => {
+  const c = new ChatCards({}, {}), far = { x: 0, y: 0, z: 0.1 }, near = { x: 0, y: 0, z: 1 }, placed = [];
+  const card = (x) => ({ lv: 0, S: far, el: {}, it: { x, y: 0, w: 400, h: 300 } }), here = card(100), beside = card(600), away = card(5000);
+  c.own = (v) => v; c.kick = c.placeFrames = () => {}; c.place = (k) => { placed.push(k.it.x); k.S = c.spot(k.el, k.it, false).S; };
+  c.cards = new Map([here, beside, away].entries()); c.W = 1280; c.H = 800; c.V = far; c.L = { S: far };
+  c.ahead(near);
+  assert.deepEqual([...placed, ...c.todo.map((k) => k.it.x)].sort(), [100, 600], "those in sight at its end: one now, the rest a frame each");
+  assert.equal(beside.S.z, 1, "the one nearest its middle first");
+  assert.match(c.spot({}, here.it, false).at(0, 0), /scale\(0\.1\)/, "so is a goal or a widget there, scaled as a picture until then");
+  c.early.clear(); c.ahead({ x: 0, y: 0, z: 0.05 }); // on the way out it stays the picture it was
+  assert.deepEqual(c.todo, []); assert.equal(c.spot({}, here.it, false).S.z, 0.1);
+});
+
+test("whatever is laid out ahead is scaled from its top left corner, where its place is counted from", () => {
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  for (const kind of [".mz-gc", ".mz-goal", ".mz-rc"]) assert.match(css.split(`\n${kind} {`)[1].split("}")[0], /transform-origin: 0 0/, kind);
 });

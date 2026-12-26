@@ -822,24 +822,33 @@ export class ChatCards {
   /** The view a glide is on its way to, and what was laid out for it before it came into sight. */
   private aim: View | null = null;
   private early = new Set<HTMLElement>();
+  /** Closer in: what is laid out already is laid out for the glide's end too, a card a frame and then a kind of thing a frame. */
+  private closer = false;
+  private kinds: (() => void)[] = [];
   /** The view is on its way to `to`: what will be in sight there and isn't laid out yet is laid out now, for its size there, and
-   * scales as a picture until the view gets there. What is laid out already stays the picture it was. */
+   * scales as a picture until the view gets there. What is laid out already stays the picture it was on the way out; on the way in
+   * that would be a far summary blown up, so it follows while the view moves. */
   ahead(view: View) {
     const to = this.own(view);
     if (this.asleep || !this.L || same(this.V, to)) return;
+    this.closer = false;
+    const closer = to.z > (this.V?.z ?? to.z) * 1.02;
     this.aim = { ...to }; this.moved = performance.now(); // on its way from now, though the view moves with the next frame
     const mid = (c: Card) => Math.hypot(to.x + (c.it.x + c.it.w / 2) * to.z - this.W / 2, to.y + (c.it.y + c.it.h / 2) * to.z - this.H / 2);
-    this.todo = [...this.cards.values()].filter((c) => c.lv === -1 && inSight(c.it, to, this.W, this.H)).sort((a, b) => mid(a) - mid(b));
+    this.todo = [...this.cards.values()].filter((c) => (c.lv === -1 || (closer && c.S?.z !== to.z)) && inSight(c.it, to, this.W, this.H)).sort((a, b) => mid(a) - mid(b));
+    for (const c of this.todo) this.early.add(c.el);
     if (this.todo.length) this.place(this.todo.shift()!); // the one it goes to: it may be in sight in the very next frame
     this.placeFrames();
+    this.closer = closer;
+    this.kinds = closer ? [() => this.placeGoals(), () => this.placeAutos(), () => this.placeNotes(), () => this.placeReviews(), () => this.placeWidgets(), () => this.placeWins()] : [];
     this.kick();
   }
   /** The view the notebooks are laid out for while a big zoom is under way, when it is no longer the layer's. */
   private noteS: View | null = null;
-  /** Where `e` of item `it` goes in the layer: its box in the view it is laid out for (the layer's, or for something `hidden` that a
-   * glide will bring into sight, the glide's end), and what puts it at (x, y) of that view. */
+  /** Where `e` of item `it` goes in the layer: its box in the view it is laid out for (the layer's, or for something `hidden`, or that
+   * comes closer, that a glide will bring into sight, the glide's end), and what puts it at (x, y) of that view. */
   private spot(e: HTMLElement, it: Box, hidden: boolean, mid: View | null = null) {
-    const L = this.L!.S, to = this.aim, early = !!to && (this.early.has(e) || (hidden && inSight(it, to, this.W, this.H)));
+    const L = this.L!.S, to = this.aim, early = !!to && (this.early.has(e) || ((hidden || this.closer) && inSight(it, to, this.W, this.H)));
     if (early) this.early.add(e);
     const S = early && to.z !== L.z ? to : mid ?? L, p = through(S, L), b = this.box(it, S);
     return { ...b, S, near: b.near || early, at: (x: number, y: number) => (S === L ? `translate(${Math.round(x)}px,${Math.round(y)}px)` : `translate(${p.x + x * p.k}px,${p.y + y * p.k}px) scale(${p.k})`) };
@@ -1889,11 +1898,12 @@ export class ChatCards {
   private frame = (t: number) => {
     this.raf = 0;
     if (this.asleep || !this.V || appActivity().hidden) return; // nobody sees it: picked up when the window shows again
+    if (same(this.aim, this.V)) this.moved = -Infinity; // the glide has got there: nothing to wait for
     const still = t - this.moved > SETTLE_MS, every = 1000 / Math.max(1, Math.min(60, useApp.getState().appSettings.gridCardUpdatesPerSecond ?? 4));
     this.beats ||= window.setInterval(this.beat, BEAT_MS);
     if (this.drew) { this.drew = false; this.kick(); return; } // the chat handed to React a frame ago is laid out in this one: nothing else beside it
     if (still && this.liveMoved) this.placeLive(true);
-    if (still && this.aim) { this.aim = null; this.early.clear(); }
+    if (still && this.aim) { this.aim = null; this.closer = false; this.kinds = []; this.early.clear(); }
     if (!still && this.L && this.noteEls.size) {
       // A notebook's words are one size at every zoom, so as a picture they shrink to nothing on the way out of a close view:
       // laid out again each time the zoom has come a long way, and for the glide's end once that is near.
@@ -1921,7 +1931,8 @@ export class ChatCards {
       // One card a frame, nearest first; a few more when they are far (only a name), which cost next to nothing.
       for (let n = 0; this.todo.length && n < 4;) { const c = this.todo.shift()!; this.place(c); n += c.lv >= 1 ? 4 : 1; }
       if (!this.todo.length) this.frameBadges(this.needsList());
-    } else if (!still && this.aim) { // what was read meanwhile for what is laid out ahead
+    } else if (!still && this.aim && this.kinds.length) this.kinds.shift()!();
+    else if (!still && this.aim) { // what was read meanwhile for what is laid out ahead
       for (const c of this.dirty) if (this.early.has(c.el)) { this.draw(c); break; }
       if (this.wDirty && t >= this.wAt + every) { this.wDirty = false; this.wAt = t; for (const w of this.widgets.values()) if (this.early.has(w.el)) this.drawWidget(w); else this.wDirty = true; }
     } else if (still) {

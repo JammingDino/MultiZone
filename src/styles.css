@@ -1911,7 +1911,7 @@ html.light .mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]):
 .mz-goal {
   --goal-ink: var(--paper-ink, var(--color-text)); /* --goal-lit, --goal-amber: the theme's working and needs colours (lib/gridTheme.ts) */
   --on: var(--goal-ink); --mute: color-mix(in srgb, var(--goal-ink) 74%, transparent); --rule: color-mix(in srgb, var(--goal-ink) 17%, transparent); --edge: var(--gc-edge); --k: 1; /* --k: how far in the view is, for the line and its end */
-  position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; contain: size layout style; will-change: transform;
+  position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; contain: size layout style; transform-origin: 0 0; will-change: transform;
   font-family: var(--font-family, "Inter", system-ui, sans-serif); color: var(--goal-ink);
 }
 /* Its edge, over the ground the canvas paints (paint.ts paintGoal). */
@@ -2015,7 +2015,7 @@ html.light .mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]):
 @media (pointer: coarse) { .mz-gc-live-head { height: 44px; } }
 /* A review card (The Grid, step 5): what waits for your yes, beside its chat's card or goal's frame, with the chat's own buttons. */
 .mz-rc {
-  position: absolute; left: 0; top: 0; z-index: 100000; box-sizing: border-box; overflow: hidden; will-change: transform; pointer-events: auto;
+  position: absolute; left: 0; top: 0; z-index: 100000; box-sizing: border-box; overflow: hidden; transform-origin: 0 0; will-change: transform; pointer-events: auto;
   display: flex; flex-direction: column; background: var(--color-bg); color: var(--color-text);
   border: var(--gc-edge-w, 2px) solid var(--gc-edge); box-shadow: var(--ink-lift);
 }
