@@ -2158,6 +2158,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Download & install",
       "Checking…",
       "Check for updates",
+      "Check for updates on start",
       "Checks GitHub shortly after launch. Sends nothing about you.",
       "Show what's new",
       "Shows the release notes after an update.",
