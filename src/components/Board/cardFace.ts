@@ -1,7 +1,7 @@
 // The Grid's cards as page elements: what a chat card and a widget look like, given their words. chatCards.ts puts them on a
 // board and keeps them up to date; the design page (src/prototypes/grid-cards) shows the same ones with made-up words. Their
 // colours come from the state they say (`data-tone`, lib/gridTheme.ts toneCss), their layout from styles.css.
-import { chipWord, farPlan, whenWord, type CardState } from "@/lib/gridCards";
+import { besideWide, chipWord, farPlan, whenWord, type CardState } from "@/lib/gridCards";
 import { APPROVAL_ATTR } from "@/lib/approvalHere";
 import type { GridLook } from "@/lib/gridTheme";
 
@@ -77,8 +77,8 @@ function farStrip(strip: readonly number[]): HTMLElement {
   return e;
 }
 const fars = new WeakMap<HTMLElement, HTMLElement>(); // the summary each thing has on now
-/** Puts summary `w` on `host`, `sw` by `sh` px on screen, over what it shows close up; `null` takes it off. Its ground is there at once and its words come up on it, and going, only the ground fades: never an empty box, or two sets of words. */
-export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): void {
+/** Puts summary `w` on `host`, `sw` by `sh` px on screen, its name at its right with `beside`, over what it shows close up; `null` takes it off. Its ground is there at once and its words come up on it, and going, only the ground fades: never an empty box, or two sets of words. */
+export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0, beside = false): void {
   const was = fars.get(host), calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (!w) {
     if (!was) return;
@@ -87,8 +87,9 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
     return;
   }
   const total = w.of?.match(/^of (\d+)/)?.[1], short = total && `${w.big}/${total}`;
-  const p = farPlan(sw, sh, { title: w.title, big: w.big?.length, of: w.of?.length, short: short?.length, first: w.first, word: w.word?.length, need: !!w.need, bar: !!w.steps?.of || !!w.strip, now: w.now?.length, asks: w.tone === "needs", sub: !!w.sub, rows: w.rows?.length, long: Math.max(0, ...(w.rows ?? []).map((r) => r.title.length)) });
-  const e = was ?? el("div", "mz-far"), sig = JSON.stringify([w, p]);
+  const has = { title: w.title, big: w.big?.length, of: w.of?.length, short: short?.length, first: w.first, word: w.word?.length, need: !!w.need, bar: !!w.steps?.of || !!w.strip, now: w.now?.length, asks: w.tone === "needs", sub: !!w.sub, rows: w.rows?.length, long: Math.max(0, ...(w.rows ?? []).map((r) => r.title.length)) };
+  const p = beside ? { ...farPlan(sw, sh, { ...has, title: "", first: true }), lines: 0 } : farPlan(sw, sh, has);
+  const e = was ?? el("div", "mz-far"), sig = JSON.stringify([w, p, beside]);
   if (e.dataset.sig === sig) return;
   e.dataset.sig = sig; e.dataset.tone = w.tone; e.dataset.first = w.first ? "1" : ""; e.dataset.lines = String(p.lines); e.dataset.word = p.word;
   for (const [k, v] of Object.entries({ side: sw < 80 ? 4 : 7, pad: p.pad, gap: p.gap, t: p.t, b: p.b, s: p.s })) e.style.setProperty(`--f${k}`, `${v.toFixed(1)}px`);
@@ -117,6 +118,8 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
   }
   if (p.need) { const b = button("mz-goal-look", w.need!); b.dataset.tone = "needs"; foot.append(b); }
   e.replaceChildren(top, foot);
+  e.dataset.beside = beside ? "1" : "";
+  if (beside) { const b = el("div", "mz-far-beside", w.title); b.style.width = `${besideWide(w.title)}px`; e.append(b); }
   if (!was) {
     fars.set(host, e); host.dataset.far = "1"; host.append(e);
     if (!calm()) for (const part of [top, foot]) part.animate({ opacity: [0.4, 1] }, { duration: 160, easing: "ease-out" });

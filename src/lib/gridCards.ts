@@ -65,6 +65,26 @@ export function farPlan(w: number, h: number, has: FarHas): FarPlan {
   plan.sub = take(has.sub, s * 1.4);
   return plan;
 }
+const NAME = 7; // px a letter of a 14 px name takes, about
+/** How wide a goal's name stands beside its summary, on two lines at most. */
+export const besideWide = (title: string) => Math.ceil(Math.min(title.length * NAME + 12, Math.max(80, (title.length * NAME) / 2 + 16)));
+/**
+ * The goals of a board, seen at zoom `z` in a window `W` px wide, whose names stand in the empty board at their right: only where a
+ * name would be cut on its summary, and then every such name has room there, so the board reads one way. The room ends at the next
+ * thing at a goal's height, and at the window's edge as it is with the whole board in the middle: moving about changes nothing.
+ */
+export function namesBeside(items: readonly BoardItem[], z: number, W: number, title: (goal: string) => string): Set<BoardItem> {
+  const small = items.filter((it): it is Extract<BoardItem, { t: "goal" }> => it.t === "goal" && it.w * z < 150), out = new Set<BoardItem>();
+  const cut = (it: (typeof small)[number]) => title(it.goal).length * NAME + 20 > 2 * (it.w * z - 14);
+  if (!small.some(cut)) return out;
+  const boxes = items.map(bounds), left = Math.min(...boxes.map((b) => b[0])), right = Math.max(...boxes.map((b) => b[2])), spare = (W / z - (right - left)) / 2;
+  for (const c of small) {
+    let to = right + spare;
+    for (const [x, y, X, Y] of boxes) if (Y > c.y && y < c.y + c.h && X > c.x + c.w) to = Math.min(to, x >= c.x + c.w ? x : x <= c.x ? X : c.x + c.w); // a frame round it ends it too
+    if ((to - c.x - c.w) * z >= besideWide(title(c.goal)) + 12) out.add(c); else if (cut(c)) return new Set();
+  }
+  return out;
+}
 /** How tall a summary `w` px wide is drawn where the board is empty under it: a tile its words fit on, not the thin strip its place has shrunk to. */
 export const farTall = (w: number) => Math.min(w * 1.28, Math.max(96, Math.min(w * 0.6, 220)));
 /** How far below its foot (board units) every card, widget, window and automation of a board could go and touch nothing: the least of them all, so a row stays even. A frame or ink right round one ends it too. */
