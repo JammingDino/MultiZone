@@ -40,18 +40,21 @@ export function ImportChatsSection() {
       const opts = { zoneId: zoneId || null, projectId: projectId || null };
       const peek = await api.importChatsUpload(f.name, data, { ...opts, dryRun: true });
       if (peek.found === 0) return setMsg("No conversations found in that file.");
-      const shut = (n: number) => (n === 0 ? "" : ` ${n === 1 ? "One is locked: unlock it" : `${n} are locked: unlock them`} and import again to add what is new.`);
-      if (peek.locked === peek.found) return setMsg(shut(peek.locked).trim());
-      if (peek.imported + peek.updated === 0) return setMsg((peek.found === 1 ? "That conversation was already imported, and has nothing new." : `All ${peek.found} conversations were already imported, and have nothing new.`) + shut(peek.locked));
+      const shut = ({ locked: n, deleted: d = 0 }: api.ChatImportReport) =>
+        (n === 0 ? "" : ` ${n === 1 ? "One is locked: unlock it" : `${n} are locked: unlock them`} and import again to add what is new.`)
+        + (d === 0 ? "" : ` ${d === 1 ? "One was" : `${d} were`} deleted a moment ago: to have ${d === 1 ? "it" : "them"} back, press Undo, or import again in a minute.`);
+      const left = (r: api.ChatImportReport) => r.locked + (r.deleted ?? 0);
+      if (left(peek) === peek.found) return setMsg(shut(peek).trim());
+      if (peek.imported + peek.updated === 0) return setMsg((peek.found === 1 ? "That conversation was already imported, and has nothing new." : left(peek) > 0 ? "The rest were already imported, and have nothing new." : `All ${peek.found} conversations were already imported, and have nothing new.`) + shut(peek));
       const done = await api.importChatsUpload(f.name, data, opts);
       await refreshChats();
       const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
       const did = [
         done.imported > 0 && `imported ${count(done.imported, `${SOURCES[done.source ?? ""] ?? ""} chat`.trim())}`,
         done.updated > 0 && `added ${count(done.added, "new message")} to ${count(done.updated, "chat")}`,
-        done.skipped > 0 && `skipped ${done.skipped} with nothing new`,
+        done.skipped > left(done) && `skipped ${done.skipped - left(done)} with nothing new`,
       ].filter(Boolean).join(", ");
-      setMsg(did[0].toUpperCase() + did.slice(1) + "." + shut(done.locked));
+      setMsg((did && did[0].toUpperCase() + did.slice(1) + "." + shut(done)) || shut(done).trim());
     } catch (e) {
       console.error(e);
       setMsg(errorText(e));

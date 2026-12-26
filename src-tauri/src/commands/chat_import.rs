@@ -441,6 +441,8 @@ pub struct ImportReport {
     pub added: usize,
     /// Of the skipped ones, those whose chat is locked now: whether they have anything new can't be told.
     pub locked: usize,
+    /// And those deleted a moment ago, while Undo is still offered: once that is over, the file brings them back as new chats.
+    pub deleted: usize,
     pub source: Option<String>,
     pub chat_ids: Vec<String>,
 }
@@ -459,7 +461,11 @@ pub async fn import_parsed(db: &SqlitePool, chats: Vec<ImpChat>, zone_id: Option
         if let Some(chat) = known {
             match add_new(db, &chat, &c, dry_run).await? {
                 Some(0) => rep.skipped += 1,
-                None => (rep.skipped, rep.locked) = (rep.skipped + 1, rep.locked + 1),
+                None => {
+                    rep.skipped += 1;
+                    let deleted = crate::chat_lock::lock_root(db, &chat).await?.as_deref() == Some(crate::chat_lock::DELETED);
+                    *(if deleted { &mut rep.deleted } else { &mut rep.locked }) += 1;
+                }
                 Some(n) => {
                     (rep.updated, rep.added) = (rep.updated + 1, rep.added + n);
                     if !dry_run {
@@ -557,7 +563,7 @@ async fn remember(tx: &mut SqliteConnection, chat_id: &str, c: &ImpChat) -> AppR
 }
 
 /// Add what `c` has that an earlier import of it did not, at the end of the chat: after what the user wrote in it since.
-/// How many messages; None: the chat is locked.
+/// How many messages; None: the chat is locked, or deleted a moment ago.
 async fn add_new(db: &SqlitePool, chat: &str, c: &ImpChat, dry_run: bool) -> AppResult<Option<usize>> {
     if crate::chat_lock::by_agent() {
         return Ok(Some(0)); // a file it made would put words in any chat
@@ -982,7 +988,10 @@ mod tests {
         assert_eq!((by_agent.updated, by_agent.skipped), (0, 1));
         sqlx::query("UPDATE chats SET lock_kind = 'app'").execute(&db).await.unwrap();
         let shut = import_parsed(&db, take(&["u:hi", "a:hello"]), None, None, false).await.unwrap();
-        assert_eq!((shut.updated, shut.skipped, shut.locked), (0, 1, 1));
+        assert_eq!((shut.updated, shut.skipped, shut.locked, shut.deleted), (0, 1, 1, 0));
+        sqlx::query("UPDATE chats SET lock_kind = NULL, deleting_at = 5").execute(&db).await.unwrap();
+        let gone = import_parsed(&db, take(&["u:hi", "a:hello"]), None, None, false).await.unwrap();
+        assert_eq!((gone.updated, gone.skipped, gone.locked, gone.deleted), (0, 1, 0, 1), "deleted with Undo on offer is not locked");
         assert_eq!(words(&db).await, ["u:hi"]);
     }
 

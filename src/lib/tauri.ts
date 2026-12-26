@@ -1346,7 +1346,7 @@ export const keptEdits = (chatId: string, branches: boolean) => invoke<number>("
 export const oldMirrorCopies = (dir: string) => invoke<number>("old_mirror_copies", { dir });
 export const deleteOldMirrorCopies = (dir: string) => invoke<number>("delete_old_mirror_copies", { dir });
 /** What an import of conversations from another app found and did (`POST /api/import/chats`). */
-export interface ChatImportReport { found: number; imported: number; updated: number; added: number; skipped: number; locked: number; source: string | null; chatIds: string[] }
+export interface ChatImportReport { found: number; imported: number; updated: number; added: number; skipped: number; locked: number; /** Not told by an older computer. */ deleted?: number; source: string | null; chatIds: string[] }
 /** Bring in a ChatGPT or Claude.ai export (.zip or conversations.json) or a Claude Code / Codex session (.jsonl) as chats. */
 export const importChats = (path: string, opts: { zoneId?: string | null; projectId?: string | null; dryRun?: boolean } = {}) =>
   invoke<ChatImportReport>("import_chats", { path, zoneId: opts.zoneId ?? null, projectId: opts.projectId ?? null, dryRun: opts.dryRun ?? false });
