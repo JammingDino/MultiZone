@@ -20,6 +20,22 @@ Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit 
 
 **18 December:** a long chat draws only the turns on screen and a screen around them. Scrolling the 2,000-message chat misses the 4.17 ms frame about half as often, the page holds 11,300 elements instead of 35,000, and a chat has its own find bar. See [Long chats draw only what is on screen](#long-chats-draw-only-what-is-on-screen-18-december).
 
+## The coming version against 0.23.13 (T359, 26 December) — draft, still being measured
+
+A debug build of each with the page inside, the same made-up library (10,000 chats, one of 3,000 messages, 60 goals, 40 automations with 6,000 runs, 6 locked chats), in turns through the heavy lock. Opened once by 0.23.13, then migrated by the new one. Load average 2 to 12.
+
+| So far (ms unless said) | 0.23.13 | 0.23.14 |
+|---|---|---|
+| Page: first paint, laptop screen, CPU slowed 3x (4 rounds of 3) | 514 (510-572) | **468** (460-481) |
+| Page: chat shown | 490 (480-556) | **434** (429-450) |
+| Page: main thread busy at start | 133 (130-145) | 145 (141-151) |
+| `GET /api/goals`, 60 goals | 13.7 | 19 |
+| `GET /api/chats` (5.4 MB) | 197-202 | 196-199 |
+| Phone's browser, the page again (bytes) | 4.6 MB | **1.5 KB** |
+| Phone's browser, the page first | 4.62 MB | 4.73 MB |
+
+First start with the migrations: no difference beyond the noise (setup 214-360 before, 199-376 after).
+
 ## Switching chats (16 December)
 
 w3, branch `work/w3-switch` at `cdfff96c` against `efc2ff36`, the 0.23.8 line before this work. 4K, CPU slowed 3 times, two rounds each side in turns, no compiler running. Milliseconds from the click until **the first frame that shows the chat**, before → **after**.
