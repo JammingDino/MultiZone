@@ -2180,7 +2180,8 @@ fn upload_path_in(name: &str, attachments: &[(String, String)], project: Option<
     if let Some(why) = sensitive(&real, home, data) {
         return Err(format!("`{name}` is {why}, so it is never uploaded, even from the project folder"));
     }
-    Ok(real)
+    // Last, after the checks: on Windows the real path starts with `\\?\`, which Chrome may refuse.
+    Ok(crate::grants::strip_verbatim(&real))
 }
 
 /// A saved file is taken into the chat's files, so what a page may not open it may not save either: the word that ends such a download.
@@ -3304,7 +3305,12 @@ mod tests {
         assert_eq!(upload_path("notes.txt", &rows, None).unwrap(), att, "no project needed for an attachment");
         assert!(upload_path("sub/cv.txt", &rows, p).unwrap().ends_with("sub/cv.txt"), "a project file by relative path");
         let abs = project.canonicalize().unwrap().join("sub/cv.txt");
-        assert_eq!(upload_path(&abs.display().to_string(), &rows, p).unwrap(), abs, "or absolute");
+        let handed = crate::grants::strip_verbatim(&abs);
+        assert_eq!(upload_path(&abs.display().to_string(), &rows, p).unwrap(), handed, "or absolute");
+        assert!(!handed.to_string_lossy().starts_with(r"\\?\"), "Chrome gets a plain path: {}", handed.display());
+        for (real, plain) in [(r"\\?\C:\Users\me\my proj\cv.txt", r"C:\Users\me\my proj\cv.txt"), (r"\\?\UNC\desk\share\cv.txt", r"\\desk\share\cv.txt")] {
+            assert_eq!(crate::grants::strip_verbatim(Path::new(real)), Path::new(plain));
+        }
         assert!(upload_path(&secret.display().to_string(), &rows, p).is_err(), "a file outside both is refused");
         assert!(upload_path("../secret.txt", &rows, p).is_err(), "so is a climb out of the project");
         assert!(upload_path("sub/cv.txt", &rows, None).is_err(), "no project, no project files");
