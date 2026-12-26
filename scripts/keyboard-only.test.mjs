@@ -55,7 +55,7 @@ test("a board item picked with . or , is said by kind and words", async () => {
 test("automations: Run now is said, history says it is open, the folder box has its own name", () => {
   const s = src("components/Settings/tabs/AutomationsTab.tsx");
   assert.match(s, /role="status" className="sr-only">\{started\}/);
-  assert.match(s, /title="Run history" aria-expanded=/);
+  assert.match(s, /history\?\.id === t\.id \? "Hide run history" : "Run history"/);
   assert.match(src("components/Settings/AutomationSource.tsx"), /aria-label="Folder"/);
 });
 

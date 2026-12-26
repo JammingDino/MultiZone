@@ -1,77 +1,52 @@
-import { liveProjects } from "@/lib/archive";
-import { newAlso, newCatchUp, switchSource, whileClosed } from "../../../lib/triggerSwitch";
+import { liveProjects, pickableChats } from "@/lib/archive";
+import { asInput, byGoals, describe, formNeeds, groupRows, inAnHour, needsNewTime, newMaxPerHour, when, withLast } from "@/lib/automationRows";
+import { mayJoinChat, newAlso, newCatchUp, switchSource, whileClosed } from "@/lib/triggerSwitch";
 import { useEffect, useRef, useState } from "react";
 import { useEditForm } from "@/lib/useEditForm";
-import { Check, ExternalLink, History, LayoutDashboard, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X, Zap } from "lucide-react";
+import { CalendarClock, CalendarDays, ChevronRight, Copy, FileDown, Github, History, LayoutDashboard, Mail, MoreHorizontal, Pencil, Play, Plus, Trash2, Webhook, Zap } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
+import { HelpLink } from "@/components/common/HelpModal";
 import { boardTab, openTab } from "@/lib/tabLayout";
+import { openConnections } from "@/lib/connections";
+import { putClip } from "@/lib/boardClip";
 import { EmptyState } from "@/components/common/EmptyState";
-import { More } from "@/components/common/ClampText";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
-import { ToggleRow } from "@/components/common/Toggle";
+import { Toggle, ToggleRow } from "@/components/common/Toggle";
 import { useApp } from "@/store/app";
 import { whenSeen } from "@/lib/appActivity";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
-import { PRIMARY_ACTION } from "@/lib/chrome";
-import { focusBack } from "@/lib/keyboard";
-import { rawError } from "@/lib/errors";
-import { ProblemNote } from "../ProblemNote";
+import { focusBack, rovingTab } from "@/lib/keyboard";
+import { lastRunProblem } from "@/lib/errors";
 import { KeychainNote } from "../KeychainNote";
-import { BTN, DAYS, INPUT, SourceFields, hookUrl, blankConfig } from "../AutomationSource";
+import { PlanNudge, useNudgeRun } from "../UsageNudge";
+import { BTN, INPUT, SourceFields, hookUrl, blankConfig } from "../AutomationSource";
 import { RunAsks } from "@/components/Automations/WaitingRun";
 import { useAutomationRuns } from "@/lib/automationRuns";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
 import { EditBox, ChangedNote, GoneNote, Field, NumberInput, SettingSelect, radioKeys } from "../controls";
 import { usePoll } from "@/lib/usePoll";
-import { rovingTab } from "@/lib/keyboard";
-import { curatedEntries } from "@/lib/zoneLibrary";
+import { curatedEntries, installEntry } from "@/lib/zoneLibrary";
 import { REPLY_PROMPT, REPLY_ZONE, curatedId } from "@/lib/defaultZones";
-import { installEntry } from "@/lib/zoneLibrary";
 
 const INLINE = INPUT.replace("w-full", "");
-const ICON = "rounded p-1 hover:bg-[var(--color-panel-hover)] coarse:flex coarse:h-11 coarse:w-11 coarse:items-center coarse:justify-center";
+const ICON = "rounded p-1 hover:bg-[var(--color-panel-hover)] coarse:flex coarse:h-11 coarse:w-10 coarse:items-center coarse:justify-center";
 
-const CHIP: Record<string, string> = { folder: "File", webhook: "Webhook", schedule: "Schedule", imap: "Email (IMAP)", gmail: "Gmail", github: "GitHub", calendar: "Calendar" };
+const CHIP: Record<TriggerKind, string> = { schedule: "Time", folder: "New file", webhook: "Webhook", imap: "Email (IMAP)", gmail: "Gmail", github: "GitHub", calendar: "Calendar" };
 
 const KINDS: { id: TriggerKind; label: string; name: string; fields: string; example: string }[] = [
+  { id: "schedule", label: "At a set time, once or again and again", name: "Morning summary", fields: "", example: "Summarise what changed in the project today." },
   { id: "folder", label: "A file lands in a folder", name: "File new scans", fields: "{{name}} {{path}} {{change}}", example: "Read {{path}}, OCR it if it is a scan, and file it under Documents by type." },
   { id: "webhook", label: "A webhook is called", name: "Answer the contact form", fields: "{{body}} {{json.field}}", example: "A form was submitted: {{body}}. Draft a reply." },
-  { id: "schedule", label: "On a schedule", name: "Daily summary", fields: "", example: "Summarise what changed in the project today." },
   { id: "imap", label: "New email (IMAP)", name: "Sum up new mail", fields: "{{from}} {{subject}} {{body}} {{date}}", example: "Summarise this email from {{from}} in two lines: {{subject}}\n\n{{body}}" },
   { id: "gmail", label: "New Gmail message", name: "Sum up new mail", fields: "{{from}} {{subject}} {{body}} {{snippet}}", example: "Summarise this email from {{from}}: {{subject}}\n\n{{body}}" },
   { id: "github", label: "GitHub issue, PR, label or comment", name: "Plan new issues", fields: "{{kind}} {{number}} {{title}} {{body}} {{url}} {{author}} {{labels}}", example: "A GitHub {{kind}} #{{number}} was opened: {{title}}\n\n{{body}}\n\nDraft a plan to fix it." },
   { id: "calendar", label: "Calendar event", name: "Brief me before meetings", fields: "{{title}} {{start}} {{end}} {{location}} {{description}} (Google also {{attendees}})", example: "Brief me for \"{{summary}}\" at {{start}}: who is coming and what to prepare." },
 ];
 
-function when(ms: number | null | undefined): string {
-  return ms ? new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
-}
+/** A clock made here waits for the plan as schedules do; the most runs an hour is said once it is saved (`newMaxPerHour`). */
+const blank = (kind: TriggerKind = "schedule"): TriggerInput => ({ name: "", kind, prompt: KINDS.find((k) => k.id === kind)!.example, config: { ...blankConfig(kind), ...(kind === "schedule" && { waitForPlan: true }) }, steps: [], enabled: true });
 
-const blank = (kind: TriggerKind = "folder"): TriggerInput => ({ name: "", kind, prompt: KINDS.find((k) => k.id === kind)!.example, config: blankConfig(kind), steps: [], enabled: true, maxPerHour: 20 });
-
-function describe(t: Trigger): string {
-  const c = t.config;
-  switch (t.kind) {
-    case "folder": return `${(c.events ?? []).join(" or ")} in ${c.path} (${(c.globs ?? []).join(", ")})`;
-    case "webhook": return c.public ? "Webhook, public link on" : "Webhook, your computer, network and Tailscale";
-    case "schedule": return c.repeat === "once" ? `Once, ${when(c.runAt)}` : c.repeat === "interval" ? `Every ${c.intervalMinutes} min` : c.repeat === "weekly" ? `${(c.weekdays ?? []).map((d: number) => DAYS[d]).join(", ")} at ${c.timeOfDay}` : `Daily at ${c.timeOfDay}`;
-    case "imap": return `Mail to ${c.username} in ${c.folder || "INBOX"}${c.from ? `, from “${c.from}”` : ""}${c.subject ? `, subject “${c.subject}”` : ""}`;
-    case "gmail": return `Gmail matching “${c.query || "anything"}”`;
-    case "github": return `GitHub ${c.repo}: ${({ issue: "a new issue", pr: "a new pull request", label: `label “${c.label}” added`, comment: `a comment mentioning “${c.word}”` } as Record<string, string>)[c.event] ?? c.event}`;
-    case "calendar": return c.icsUrl ? `${c.minutesBefore} min before each event in a calendar link` : c.mode === "new" ? "A calendar event is added" : `${c.minutesBefore} min before an event`;
-  }
-}
-
-/** An automation as the form holds it. */
-const asInput = (t: Trigger): TriggerInput => ({ id: t.id, updatedAt: t.updatedAt, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, runName: t.runName, enabled: t.enabled, maxPerHour: t.maxPerHour, retries: t.retries, backoffSeconds: t.backoffSeconds, dailyCapUsd: t.dailyCapUsd, carryOn: t.carryOn, catchUp: t.catchUp });
-
-
-/**
- * Automations (docs/TRIGGERS.md): runs that start themselves on a file, a
- * webhook, a clock, new mail or a calendar event, with approval steps and a
- * run history. Google's connection lives here too.
- */
 let startWith: TriggerKind | null = null;
 /** Open Automations on a new one of this kind (Settings → Connections: mail, GitHub). */
 export function newAutomation(kind: TriggerKind) {
@@ -79,37 +54,49 @@ export function newAutomation(kind: TriggerKind) {
   useApp.getState().setSettingsTab("automations");
 }
 
+/**
+ * Automations (docs/TRIGGERS.md): what MultiZone does by itself, at a set time or when something happens, with steps,
+ * approvals and a run history. The runs an agent sets with `schedule_run` and the goals' own clocks are here too.
+ */
 export function AutomationsTab() {
   const [triggers, setTriggers] = useState<Trigger[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [waiting, setWaiting] = useState<TriggerRun[]>([]);
   const [running, setRunning] = useState<Set<string>>(new Set());
   const { draft, changed, open: setDraft, edit, look, gone, save: send } = useEditForm<TriggerInput>("automation");
   const stored = (l: Trigger[]) => { const t = l.find((x) => x.id === draft?.id); return t && asInput(t); };
-  const now = async () => stored(await api.listTriggers());
+  const now = async () => stored(await api.listTriggers(true));
   useEffect(() => { look(now).catch(() => {}); }, [triggers]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (startWith) setDraft(blank(startWith)); startWith = null; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [askDelete, setAskDelete] = useState<Trigger | null>(null);
   const [history, setHistory] = useState<{ id: string; runs: TriggerRun[] } | null>(null);
   const [started, setStarted] = useState(""); // Run now, said to a screen reader
+  const [copied, setCopied] = useState("");
   const zones = useApp((s) => s.zones);
   const projects = useApp((s) => s.projects);
+  const chats = useApp((s) => s.chats);
   const settings = useApp((s) => s.appSettings);
+  const nudged = useNudgeRun((s) => s.run?.id);
   const { news } = useAutomationRuns();
   const failed = (id: string) => news.find((n) => n.triggerId === id && n.what === "failed");
+  const page = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    let due: ReturnType<typeof setTimeout> | undefined;
     const load = () => {
-      api.listTriggers().then(setTriggers).catch(reportError("Couldn't load automations"));
-      api.listTriggerRuns({ status: "waiting" }).then(setWaiting).catch(() => {});
-      api.listTriggerRuns({ status: "running" }).then((l) => setRunning(new Set(l.map((r) => r.triggerId)))).catch(() => {});
+      Promise.all([api.listTriggers(true), api.listScheduledRuns()]).then(([l, runs]) => { setTriggers(withLast(l, runs)); setLoaded(true); }).catch(reportError("Couldn't load automations"));
+      api.listTriggerRuns({ status: "waiting", all: true }).then(setWaiting).catch(() => {});
+      api.listTriggerRuns({ status: "running", all: true }).then((l) => setRunning(new Set(l.map((r) => r.triggerId)))).catch(() => {});
       setHistory((h) => {
         if (h) api.listTriggerRuns({ triggerId: h.id, limit: 30 }).then((runs) => setHistory((cur) => (cur?.id === h.id ? { id: h.id, runs } : cur))).catch(() => {});
         return h;
       });
     };
     load();
-    const un = api.onTriggersChanged(whenSeen(load));
-    return () => { un.then((f) => f()).catch(() => {}); };
+    // One change is told both ways: read once for it.
+    const soon = () => { clearTimeout(due); due = setTimeout(load, 60); };
+    const un = [api.onTriggersChanged(whenSeen(soon)), api.onSchedulesChanged(whenSeen(soon))];
+    return () => { clearTimeout(due); un.forEach((u) => void u.then((f) => f()).catch(() => {})); };
   }, []);
 
   // A job ends without a word from the automations, so a list that names one is read again.
@@ -123,13 +110,23 @@ export function AutomationsTab() {
     if (show) useApp.getState().focusWorkspace(show);
   }
 
+  /** One automation as it is now, before the whole list is read again. */
+  const put = (t: Trigger) => setTriggers((l) => (l.some((x) => x.id === t.id) ? l.map((x) => (x.id === t.id ? { ...t, lastFiredAt: x.lastFiredAt, lastError: t.asSchedule ? x.lastError : t.lastError } : x)) : [...l, t]));
+
+  /** The list is away while the form is open: back to the row it was opened from, or the one just made. */
+  function leave(id?: string) {
+    setDraft(null);
+    requestAnimationFrame(() => page.current?.querySelector(`[data-automation="${id ?? ""}"]`)?.scrollIntoView({ block: "center" }));
+    focusBack(id ? `[data-automation="${id}"] [data-row-menu]` : "[data-new-automation]");
+  }
+
   async function save() {
     if (!draft) return;
     try {
       if (await look(now)) return;
-      await send(api.upsertTrigger);
-      setDraft(null);
-      focusBack("[data-new-automation]");
+      let id = draft.id;
+      await send(async (d) => { const t = await api.upsertTrigger({ ...d, maxPerHour: d.maxPerHour ?? newMaxPerHour(d.kind) }); put(t); id = t.id; });
+      leave(id);
     } catch (e) {
       reportError("Couldn't save the automation")(e);
     }
@@ -139,6 +136,14 @@ export function AutomationsTab() {
     if (history?.id === id) return setHistory(null);
     const runs = await api.listTriggerRuns({ triggerId: id, limit: 30 }).catch(() => []);
     setHistory({ id, runs });
+  }
+
+  const copyAddress = (t: Trigger) => void putClip(hookUrl(t, settings)).then(() => { setCopied(t.id); setTimeout(() => setCopied(""), 2500); }, reportError("Couldn't copy the address"));
+
+  function turn(t: Trigger, on: boolean) {
+    // Its one time has gone: the form asks for another, already switched on.
+    if (on && needsNewTime(t)) return setDraft({ ...asInput(t), enabled: true, config: { ...t.config, runAt: inAnHour() } }, asInput(t));
+    void api.setTriggerEnabled(t.id, on).then(put).catch(reportError("Couldn't change it"));
   }
 
   // The zone is made once (only memory, Google and the time), then reused.
@@ -162,20 +167,45 @@ export function AutomationsTab() {
   const closed = draft && whileClosed(draft.kind, draft.config);
   // A new automation's form says nothing until touched: the backend writes these same values when it is made.
   const catchUp = draft?.catchUp ?? (draft && !draft.id ? newCatchUp(draft.kind) : 0);
+  const item = draft?.id ? triggers.find((t) => t.id === draft.id) : undefined;
+  const goals = !!item && byGoals(item);
+  const needs = draft && !goals ? formNeeds(draft) : null;
+  const chatTitle = (id: string) => chats.find((c) => c.id === id)?.title ?? "a deleted chat";
+  const chatChoices = (keep?: string) => pickableChats(chats, projects, keep).filter((c) => !c.initiatedByZoneId);
+
+  const order = useRef<string[]>([]);
+  const groups = groupRows(triggers, order.current);
+  useEffect(() => { order.current = groups.flatMap(([, l]) => l.map((t) => t.id)); });
+
+  const about = (t: Trigger) => [
+    t.projectId && projects.some((p) => p.id === t.projectId) && `In ${projects.find((p) => p.id === t.projectId)!.name}`,
+    describe(t),
+    t.chatId && !byGoals(t) && `adds to “${chatTitle(t.chatId)}”`,
+    t.watchChatId && `reports on “${chatTitle(t.watchChatId)}”`,
+    t.enabled && t.nextRunAt && `next ${when(t.nextRunAt)}`,
+    t.lastFiredAt && `last ran ${when(t.lastFiredAt)}`,
+    t.dailyCapUsd && `$${t.spentTodayUsd.toFixed(2)} of $${t.dailyCapUsd.toFixed(2)} today`,
+    t.countsTowards && `counts towards the daily limit of “${t.countsTowards.name}”: $${t.countsTowards.spentTodayUsd.toFixed(2)} of $${t.countsTowards.dailyCapUsd.toFixed(2)} today`,
+  ].filter(Boolean).join(" · ");
+  const problem = (t: Trigger) => (t.lastError && t.asSchedule ? lastRunProblem(t.lastError).replace(/^f/, "F") : t.lastError || failed(t.id)?.text);
 
   return (
-    <div className="flex flex-col gap-6">
+    <div ref={page} className="flex flex-col gap-6">
       <p role="status" className="sr-only">{started}</p>
+      <p role="status" className="sr-only">{copied && "Address copied"}</p>
       {askDelete && (
         <ConfirmDelete
           name={askDelete.name}
-          detail="Its run history goes too, and a run under way stops. The chats its runs made stay. This can't be undone."
-          onConfirm={() => { const t = askDelete; setAskDelete(null); void api.deleteTrigger(t.id).catch(reportError("Couldn't delete the automation")); }}
+          detail={askDelete.goalId
+            ? "This is a goal's check-in. The goal goes on without them, so its lead won't read your answers. To stop the goal, pause or cancel it on its page."
+            : "Its run history goes too, and a run under way stops. The chats its runs made stay. This can't be undone."}
+          onConfirm={() => { const t = askDelete; setAskDelete(null); void api.deleteTrigger(t.id).then(() => { setTriggers((l) => l.filter((x) => x.id !== t.id)); focusBack("[data-new-automation]"); }).catch(reportError("Couldn't delete the automation")); }}
           onCancel={() => setAskDelete(null)}
         />
       )}
 
       <KeychainNote />
+      {!draft && <PlanNudge />}
 
       {waiting.length > 0 && (
         <section className="rounded border border-[var(--color-accent)] p-3">
@@ -193,14 +223,11 @@ export function AutomationsTab() {
         </section>
       )}
 
-      <section data-search="webhook|folder|mail|pull request|catch up|carry on|calendar">
-        <h3 className="mb-1 text-sm font-medium">Automations</h3>
-        <p className="text-xs text-[var(--color-text-muted)]">
-          Runs that start by themselves while MultiZone is open: on a file, webhook, schedule, email, calendar event or GitHub issue.
-        </p>
-        <More className="mb-3">They use the zone's normal tools and approvals, with the shell sandbox on.</More>
+      <section data-search="schedule|scheduled runs|daily|every day|weekly|reminder|once|webhook|folder|mail|pull request|catch up|carry on|calendar">
+        <h3 className="mb-1 text-sm font-medium">Automations <HelpLink topic="automations" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
+        <p className="text-xs text-[var(--color-text-muted)]">Things MultiZone does by itself while it is open{settings.closeToTray ? " (the tray counts)" : ""}: at a set time, or when something happens.</p>
         {!draft && (
-          <div className="flex gap-2">
+          <div className="mt-3 flex flex-wrap gap-2">
             <button data-new-automation="" onClick={() => setDraft(blank())} className={BTN}><Plus size={14} /> New automation</button>
             <button onClick={replyPreset} className={BTN} title="New Gmail gets a draft reply for you to approve">Reply to emails</button>
           </div>
@@ -219,12 +246,12 @@ export function AutomationsTab() {
                   type="button"
                   role="radio"
                   aria-checked={draft.kind === k.id}
-                  autoFocus={!draft.id && draft.kind === k.id}
+                  autoFocus={draft.kind === k.id}
                   tabIndex={rovingTab(draft.kind === k.id, i, true)}
                   title={k.label}
                   disabled={!!draft.id && draft.kind !== k.id}
                   onClick={() => !draft.id && edit((d) => switchSource(d, blank(k.id), kind.example))}
-                  className={`rounded-full border px-3 py-1 text-sm disabled:opacity-40 ${draft.kind === k.id ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 font-medium text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"}`}
+                  className={`rounded-full border px-3 py-1 text-sm disabled:opacity-40 coarse:min-h-11 ${draft.kind === k.id ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 font-medium text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"}`}
                 >
                   {CHIP[k.id]}
                 </button>
@@ -232,173 +259,287 @@ export function AutomationsTab() {
             </div>
             <p className="mt-1 text-xs text-[var(--color-text-muted)]">{kind.label}</p>
           </div>
-          <SourceFields draft={draft} set={set} setConfig={setConfig} />
-          {triggers.find((t) => t.id === draft.id)?.configWarnings?.map((w) => (
+          {(draft.kind === "gmail" || (draft.kind === "calendar" && !draft.config.icsUrl)) && <NeedsGoogle />}
+          <SourceFields draft={draft} set={set} setConfig={setConfig} repeats={goals} />
+          {item?.kind === "webhook" && !gone && (
+            <div className="mb-2">
+              <div className="mb-1 text-xs text-[var(--color-text-muted)]">Its address</div>
+              <div className="flex items-start gap-2">
+                <code className="min-w-0 flex-1 break-all text-2xs">{hookUrl(item, settings)}</code>
+                <button type="button" className={`${BTN} shrink-0`} onClick={() => copyAddress(item)}><Copy size={14} /> {copied === item.id ? "Copied" : "Copy"}</button>
+              </div>
+            </div>
+          )}
+          {item?.configWarnings?.map((w) => (
             <p key={w} role="alert" className="text-xs text-amber-600 dark:text-amber-400">{w}. It is ignored; saving keeps it.</p>
           ))}
 
+          {goals ? (
+            <p className="mb-2 text-xs text-[var(--color-text-muted)]">{item.goalId ? "Its goal says what happens: the lead reads the board and your answers, then goes on." : "It sends last week's numbers of your goals as a notification."} Here you set only when.</p>
+          ) : (
+            <>
+              {(!!draft.prompt || !draft.steps?.length) && <Field label="What it should do">
+                <textarea className={`${INPUT} min-h-[5.625rem]`} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
+              </Field>}
+              {kind.fields && <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Fields: {`${kind.fields} `}{"{{time}}"} {"{{event}}"}. The run also sees the whole event.</p>}
+
+              <div className="grid grid-cols-2 gap-x-2 narrow:grid-cols-1">
+                <Field label="Where">
+                  <SettingSelect value={draft.chatId ?? ""} disabled={!mayJoinChat(draft.kind)} onChange={(chatId) => set({ chatId })}>
+                    <option value="">A new chat each time</option>
+                    {mayJoinChat(draft.kind) && chatChoices(draft.chatId).map((c) => <option key={c.id} value={c.id}>Add to “{c.title}”</option>)}
+                  </SettingSelect>
+                </Field>
+                <Field label="Zone">
+                  {draft.chatId ? (
+                    <SettingSelect value="" disabled onChange={() => {}}><option value="">— the chat's own —</option></SettingSelect>
+                  ) : (
+                    <SettingSelect value={draft.zoneId ?? ""} onChange={(v) => set({ zoneId: v || null })}>
+                      <option value="">— the default —</option>
+                      {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+                    </SettingSelect>
+                  )}
+                </Field>
+              </div>
+            </>
+          )}
           <Field label="Name">
             <input className={INPUT} value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder={kind.name} />
           </Field>
-          <Field label="Zone">
-            <SettingSelect value={draft.zoneId ?? ""} onChange={(v) => set({ zoneId: v || null })}>
-              <option value="">— the default —</option>
-              {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
-            </SettingSelect>
-          </Field>
-          <Field label="Project">
-            <SettingSelect value={draft.projectId ?? ""} onChange={(v) => set({ projectId: v || null })}>
-              <option value="">— none —</option>
-              {liveProjects(projects, draft.projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </SettingSelect>
-          </Field>
-          {(!!draft.prompt || !draft.steps?.length) && <Field label="Prompt">
-            <textarea className={`${INPUT} min-h-[5.625rem]`} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
-          </Field>}
-          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Fields: {kind.fields && `${kind.fields} `}{"{{time}}"} {"{{event}}"}. The run also sees the whole event.</p>
 
-          {branched(draft) ? (
-            <div className="mb-2 rounded border border-[var(--color-border)] p-2 text-xs text-[var(--color-text-muted)]">
-              Its {draft.steps!.length} steps go more than one way: change them on a board.{draft.id && <ShowOnBoard id={draft.id} />}
-            </div>
-          ) : <StepsEditor steps={draft.steps ?? []} onChange={(steps) => set({ steps })} />}
-          <Field label="Try again if it fails (0 to 5 times)">
-            <NumberInput min={0} max={5} className={INPUT} value={draft.retries ?? 0} onCommit={(retries) => set({ retries })} />
-          </Field>
-          {(draft.retries ?? 0) > 0 && (
-            <Field label="Wait before trying again (seconds, doubles)">
-              <NumberInput min={1} className={INPUT} value={draft.backoffSeconds ?? 30} onCommit={(backoffSeconds) => set({ backoffSeconds })} />
-            </Field>
-          )}
-          <Field label="Most to spend in a day ($)">
-            <input type="number" min={0} step={0.1} className={INPUT} value={draft.dailyCapUsd ?? ""} placeholder="no limit" onChange={(e) => set({ dailyCapUsd: e.target.value === "" ? null : Number(e.target.value) })} />
-          </Field>
-          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">At this amount it pauses and tells you. Only models with a known price are counted.</p>
-          <Field label="Most runs in an hour">
-            <NumberInput min={1} className={INPUT} value={draft.maxPerHour ?? 20} onCommit={(maxPerHour) => set({ maxPerHour })} />
-          </Field>
-          {closed && (
-            <div className="mb-2" data-while-closed>
-              <div className="mb-1 text-xs font-medium">If MultiZone closes</div>
-              <p className="mb-1 text-2xs text-[var(--color-text-muted)]">Nothing runs while MultiZone is closed. This is what happens when it starts again.</p>
-              <ToggleRow
-                label="Carry on runs that were cut off"
-                description="From the last finished step. If it was in the middle of a command or a change, it asks you first. Off: they count as failed."
-                checked={draft.carryOn ?? !draft.id}
-                onChange={(v) => set({ carryOn: v })}
-              />
-              {"catchUp" in closed ? (
-                <>
-                  <ToggleRow label="Catch up on missed runs" description={closed.catchUp} checked={catchUp > 0} onChange={(v) => set({ catchUp: v ? 5 : 0 })} />
-                  {catchUp > 0 && (
-                    <Field label="Most to catch up on (1 to 50)">
-                      <NumberInput min={1} max={50} className={INPUT} value={catchUp} onCommit={(n) => set({ catchUp: n })} />
+          {!goals && (
+            <>
+              <Part label="More steps" note={draft.steps?.length ? `${draft.steps.length} after this one` : "ask me, or hand on to another zone"} start={!!draft.steps?.length}>
+                {branched(draft) ? (
+                  <div className="mb-2 rounded border border-[var(--color-border)] p-2 text-xs text-[var(--color-text-muted)]">
+                    Its {draft.steps!.length} steps go more than one way: change them on a board.{draft.id && <ShowOnBoard id={draft.id} />}
+                  </div>
+                ) : <StepsEditor steps={draft.steps ?? []} onChange={(steps) => set({ steps })} />}
+                {draft.kind === "schedule" && <p className="mb-2 text-2xs text-[var(--color-text-muted)]">{"{{time}}"} is when it ran.</p>}
+              </Part>
+              <Part label="Project, limits and retries" note={limitsNote(draft)}>
+                {!draft.chatId && (
+                  <>
+                    <Field label="Project">
+                      <SettingSelect value={draft.projectId ?? ""} onChange={(v) => set({ projectId: v || null })}>
+                        <option value="">— none —</option>
+                        {liveProjects(projects, draft.projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      </SettingSelect>
                     </Field>
-                  )}
-                </>
-              ) : (
-                <p className="mt-1 text-2xs text-[var(--color-text-muted)]">{closed.note}</p>
-              )}
-            </div>
+                    <Field label="Report on a chat (each run sees its latest messages)">
+                      <SettingSelect value={draft.watchChatId ?? ""} onChange={(watchChatId) => set({ watchChatId })}>
+                        <option value="">— none —</option>
+                        {chatChoices(draft.watchChatId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                      </SettingSelect>
+                    </Field>
+                  </>
+                )}
+                <Field label="Try again if it fails (0 to 5 times)">
+                  <NumberInput min={0} max={5} className={INPUT} value={draft.retries ?? 0} onCommit={(retries) => set({ retries })} />
+                </Field>
+                {(draft.retries ?? 0) > 0 && (
+                  <Field label="Wait before trying again (seconds, doubles)">
+                    <NumberInput min={1} className={INPUT} value={draft.backoffSeconds ?? 30} onCommit={(backoffSeconds) => set({ backoffSeconds })} />
+                  </Field>
+                )}
+                <Field label="Most to spend in a day ($)">
+                  <input type="number" min={0} step={0.1} className={INPUT} value={draft.dailyCapUsd ?? ""} placeholder="no limit" onChange={(e) => set({ dailyCapUsd: e.target.value === "" ? null : Number(e.target.value) })} />
+                </Field>
+                <p className="mb-2 text-2xs text-[var(--color-text-muted)]">At this amount it pauses and tells you. Only models with a known price are counted.</p>
+                <Field label="Most runs in an hour">
+                  <NumberInput min={1} max={1000} className={INPUT} value={draft.maxPerHour ?? newMaxPerHour(draft.kind)} onCommit={(maxPerHour) => set({ maxPerHour })} />
+                </Field>
+                {draft.kind === "schedule" && (
+                  <ToggleRow
+                    label="Wait while the weekly plan is nearly used up"
+                    description={settings.planUsagePauseAt !== null ? `It waits while weekly use is at ${settings.planUsagePauseAt}% or more (Settings → Runs).` : "Works once Hold runs near the limit is on, in Settings → Runs."}
+                    checked={!!draft.config.waitForPlan}
+                    onChange={(waitForPlan) => setConfig({ waitForPlan })}
+                  />
+                )}
+                {closed && (
+                  <div className="mb-2 mt-1" data-while-closed>
+                    <div className="mb-1 text-xs font-medium">If MultiZone closes</div>
+                    <p className="mb-1 text-2xs text-[var(--color-text-muted)]">Nothing runs while MultiZone is closed. This is what happens when it starts again.</p>
+                    {draft.chatId ? <p className="text-2xs text-[var(--color-text-muted)]">A run that was cut off in a chat you use is not carried on by itself.</p> : (
+                      <ToggleRow
+                        label="Carry on runs that were cut off"
+                        description="From the last finished step. If it was in the middle of a command or a change, it asks you first. Off: they count as failed."
+                        checked={draft.carryOn ?? !draft.id}
+                        onChange={(v) => set({ carryOn: v })}
+                      />
+                    )}
+                    {"catchUp" in closed ? (
+                      <>
+                        <ToggleRow label="Catch up on missed runs" description={closed.catchUp} checked={catchUp > 0} onChange={(v) => set({ catchUp: v ? 5 : 0 })} />
+                        {catchUp > 0 && (
+                          <Field label="Most to catch up on (1 to 50)">
+                            <NumberInput min={1} max={50} className={INPUT} value={catchUp} onCommit={(n) => set({ catchUp: n })} />
+                          </Field>
+                        )}
+                      </>
+                    ) : (
+                      <p className="mt-1 text-2xs text-[var(--color-text-muted)]">{closed.note}</p>
+                    )}
+                  </div>
+                )}
+              </Part>
+            </>
+          )}
+          {item?.createdByChatId && chats.some((c) => c.id === item.createdByChatId) && (
+            <p className="mb-2 text-xs text-[var(--color-text-muted)]">Set up in <button type="button" className="text-[var(--color-accent)] hover:underline" onClick={() => void openChat(item.createdByChatId!)}>{chatTitle(item.createdByChatId)}</button></p>
           )}
           <ToggleRow label="On" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
           <ChangedNote show={changed && !gone} />
           <GoneNote show={gone} also={newAlso(draft.kind)} />
-          <div className="mt-3 flex gap-2">
-            <button onClick={save} disabled={!draft.prompt.trim() && !draft.steps?.length} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">{gone ? "Save as new" : "Save"}</button>
-            <button onClick={() => { setDraft(null); focusBack("[data-new-automation]"); }} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">Cancel</button>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button onClick={save} disabled={!!needs} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50 coarse:min-h-11">{gone ? "Save as new" : "Save"}</button>
+            <button onClick={() => leave(draft.id)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm coarse:min-h-11">Cancel</button>
+            {needs && <span role="status" className="text-xs text-[var(--color-text-muted)]">{needs}</span>}
           </div>
         </EditBox>
       )}
 
-      {triggers.length === 0 && !draft && (
+      {loaded && triggers.length === 0 && !draft && (
         <EmptyState icon={<Zap size={16} />} title="No automations yet" className="rounded-lg border border-dashed border-[var(--color-border)]">
           Start one with New automation, or let a zone set it up: you approve it first.
         </EmptyState>
       )}
-      {triggers.length > 0 && (
-        <section>
-          <ul className="flex flex-col gap-2">
-            {triggers.map((t) => (
-              <li key={t.id} className="mz-fold rounded border border-[var(--color-border)] p-2.5">
-                <div className="mz-fold-line">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2 text-sm font-medium"><span className="min-w-0 [overflow-wrap:anywhere]">{t.name || "Untitled"}</span> <AutoState t={t} waiting={waiting.some((r) => r.triggerId === t.id)} running={running.has(t.id)} failed={!!failed(t.id)} /></div>
-                    <div className="text-2xs text-[var(--color-text-muted)]">
-                      {t.projectId && projects.some((p) => p.id === t.projectId) ? `In ${projects.find((p) => p.id === t.projectId)!.name} · ` : ""}{describe(t)}{t.nextRunAt ? ` · next ${when(t.nextRunAt)}` : ""}{t.lastFiredAt ? ` · last ran ${when(t.lastFiredAt)}` : ""}{t.dailyCapUsd ? ` · $${t.spentTodayUsd.toFixed(2)} of $${t.dailyCapUsd.toFixed(2)} today` : ""}
-                    </div>
-                    {t.kind === "webhook" && (
-                      <div className="mt-1 break-all font-mono text-2xs" title="Send events here">
-                        {hookUrl(t, settings)}{!settings.apiEnabled && <span className="ml-1 font-sans text-amber-500">(turn the API on in Settings → API)</span>}
+      {!draft && groups.map(([title, list]) => (
+        <section key={title}>
+          <h4 className="mb-1.5 text-xs font-medium text-[var(--color-text-muted)]">{title}</h4>
+          <ul aria-label={title} className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
+            {list.map((t) => {
+              const name = t.name || "Untitled", bad = problem(t);
+              return (
+                <li
+                  key={t.id}
+                  data-automation={t.id}
+                  ref={t.id === nudged ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
+                  className={`px-2.5 py-2 ${t.id === nudged ? "rounded-[inherit] ring-1 ring-inset ring-[var(--color-accent)]" : ""}`}
+                >
+                  <div className="flex items-center">
+                    <KindIcon kind={t.kind} on={t.enabled} />
+                    <div className="min-w-0 flex-1 text-2xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
+                      <div className="flex flex-wrap items-baseline gap-x-2">
+                        <button className="line-clamp-2 min-w-0 text-left text-sm font-medium text-[var(--color-text)] hover:text-[var(--color-accent-ink)]" title={t.prompt || name} onClick={() => setDraft(asInput(t))}>{name}</button>
+                        <AutoState waiting={waiting.some((r) => r.triggerId === t.id)} running={running.has(t.id)} failed={!!bad && !bad.startsWith("Paused:")} />
                       </div>
-                    )}
-                    <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{t.prompt || t.steps.map((s) => s.name || (s.type === "run" ? s.prompt : s.type === "split" ? "Yes or no?" : "Ask you")).join(", ")}</div>
-                    {t.missing && <div className="mt-1 text-2xs text-amber-500">Not finished: {t.missing}</div>}
-                    {(t.lastError || failed(t.id)) && <div className="mt-1 text-2xs text-[var(--color-danger-ink)]">{t.lastError || failed(t.id)!.text}</div>}
+                      <div title={t.kind === "folder" ? t.config.path : undefined}>{about(t)}</div>
+                      {copied === t.id && <div className="text-[var(--color-text)]">Address copied</div>}
+                      {t.kind === "webhook" && !settings.apiEnabled && <div className="text-amber-600 dark:text-amber-400">Its address works once the API is on (Settings → API)</div>}
+                      {t.missing && <div className="text-amber-600 dark:text-amber-400">Not finished: {t.missing}</div>}
+                      {bad && <div className="text-[var(--color-danger-ink)]" title={t.lastError ?? undefined}>{bad}</div>}
+                      {t.notice && <div className="text-amber-600 dark:text-amber-400">{t.notice}</div>}
+                    </div>
+                    <div className="ml-2 flex shrink-0 items-center gap-1 coarse:gap-0">
+                      <button title="Run now" aria-label={`Run now: ${name}`} onClick={(e) => e.detail < 2 && api.fireTrigger(t.id).then(() => { setStarted(`Started ${name}`); if (history?.id !== t.id) void showHistory(t.id); }).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
+                      <RowMenu
+                        name={name}
+                        board={byGoals(t) ? undefined : t.id}
+                        items={[
+                          ["Edit", <Pencil size={14} />, () => setDraft(asInput(t))],
+                          ...(t.kind === "webhook" ? [["Copy its address", <Copy size={14} />, () => copyAddress(t)] as MenuItem] : []),
+                          [history?.id === t.id ? "Hide run history" : "Run history", <History size={14} />, () => void showHistory(t.id)],
+                          ["Delete", <Trash2 size={14} />, () => setAskDelete(t)],
+                        ]}
+                      />
+                      <Toggle checked={t.enabled} label={`${name}: on`} onChange={(on) => turn(t, on)} />
+                    </div>
                   </div>
-                  <div className="mz-fold-acts mz-fold-words">
-                  <button title="Run now" onClick={(e) => e.detail < 2 && api.fireTrigger(t.id).then(() => { setStarted(`Started ${t.name || "the run"}`); if (history?.id !== t.id) void showHistory(t.id); }).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
-                  <button title={t.enabled ? "Pause" : "Resume"} onClick={() => api.setTriggerEnabled(t.id, !t.enabled).catch(reportError("Couldn't change it"))} className={ICON}>
-                    {t.enabled ? <Pause size={14} /> : <Check size={14} />}
-                  </button>
-                  <ShowOnBoard id={t.id} />
-                  <button title="Run history" aria-expanded={history?.id === t.id} onClick={() => void showHistory(t.id)} className={ICON}><History size={14} /></button>
-                  <button title="Edit" onClick={() => setDraft(asInput(t))} className={ICON}><Pencil size={14} /></button>
-                  <button title="Delete" onClick={() => setAskDelete(t)} className={ICON}><Trash2 size={14} /></button>
-                  </div>
-                </div>
-                {history?.id === t.id && (
-                  <ul className="mt-2 flex flex-col gap-1 border-t border-[var(--color-border)] pt-2">
-                    {history.runs.length === 0 && <li className="text-xs text-[var(--color-text-muted)]">It hasn't run yet.</li>}
-                    {history.runs.map((r) => (
-                      <li key={r.id} className="flex flex-col gap-0.5 text-xs">
-                        <div className="flex items-start gap-2">
-                          <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{r.status}</span>
-                          <span className="min-w-0 flex-1">
-                            <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.source}
-                            {r.costMicros > 0 && <span className="text-[var(--color-text-muted)]"> · ${(r.costMicros / 1e6).toFixed(2)}</span>}
-                            {r.background?.map((b) => (
-                              <button key={b.chatId} className="block text-left text-[var(--color-accent)] hover:underline coarse:min-h-11" title="Opens the run's chat, where its terminal is" onClick={() => void openChat(b.chatId, "terminals")}>
-                                {b.count} background {b.count === 1 ? "job" : "jobs"} still running
+                  {history?.id === t.id && (
+                    <ul className="mt-2 flex flex-col gap-1 border-t border-[var(--color-border)] pt-2">
+                      {history.runs.length === 0 && <li className="text-xs text-[var(--color-text-muted)]">It hasn't run yet.</li>}
+                      {history.runs.map((r) => (
+                        <li key={r.id} className="flex flex-col gap-0.5 text-xs">
+                          <div className="flex items-start gap-2">
+                            <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{r.status}</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.source}
+                              {r.costMicros > 0 && <span className="text-[var(--color-text-muted)]"> · ${(r.costMicros / 1e6).toFixed(2)}</span>}
+                              {r.background?.map((b) => (
+                                <button key={b.chatId} className="block text-left text-[var(--color-accent)] hover:underline coarse:min-h-11" title="Opens the run's chat, where its terminal is" onClick={() => void openChat(b.chatId, "terminals")}>
+                                  {b.count} background {b.count === 1 ? "job" : "jobs"} still running
+                                </button>
+                              ))}
+                              {r.queuedFor && <span className="block text-amber-500">{r.queuedFor}</span>}
+                              {r.error && <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`}>{r.error}</span>}
+                            </span>
+                            {(r.status === "failed" || (r.status === "skipped" && !r.event.leftOut)) && (
+                              <button className="shrink-0 text-[var(--color-accent)] hover:underline" title={r.status === "failed" ? "Goes on from the step that failed" : "Starts it now"} onClick={(e) => e.detail < 2 && api.retryTriggerRun(r.id).catch(reportError("Couldn't start the run"))}>
+                                {r.status === "failed" ? "Try again" : "Run it"}
                               </button>
+                            )}
+                            {r.status === "running" && r.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(r.chatId)}>Open chat</button>}
+                          </div>
+                          <ul className="ml-[4.5rem] flex flex-col gap-0.5">
+                            {r.steps.map((st, i) => st.status !== "later" && st.status !== "none" && ( // not come to, or not there
+                              <li key={i} className="flex items-start gap-2" data-step-status={st.status}>
+                                <span className="shrink-0 text-[var(--color-text-muted)]">{triggers.find((x) => x.id === r.triggerId)?.steps.find((x) => x.id && x.id === st.id)?.name || `step ${i + 1}`}</span>
+                                <span className={`shrink-0 ${st.status === "failed" ? "text-[var(--color-danger-ink)]" : st.status === "skipped" || st.status === "cut_off" ? "text-amber-500" : ""}`}>{st.status === "off" ? "not this way" : st.status.replace("_", " ")}</span>
+                                <span className="min-w-0 flex-1 text-[var(--color-text-muted)]">
+                                  {st.carried ? <span className="block">carried on after MultiZone closed{st.carried > 1 ? ` (${st.carried} times)` : ""}</span> : null}
+                                  {st.status === "cut_off" && <span className="block">waiting for you, above</span>}
+                                  {st.condition && <span>{conditionText(st.condition)} → {st.condition.result ? "yes" : "no"}</span>}
+                                  {(st.attempts?.length ?? 0) > 1 || st.status === "retrying" ? <span>{st.condition ? " · " : ""}{st.attempts?.length} {st.attempts?.length === 1 ? "try" : "tries"}{st.status === "retrying" && st.retryAt ? `, next ${when(st.retryAt)}` : ""}</span> : null}
+                                  {st.costMicros ? <span>{st.condition || (st.attempts?.length ?? 0) > 1 ? " · " : ""}${(st.costMicros / 1e6).toFixed(2)}</span> : null}
+                                </span>
+                                {st.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(st.chatId ?? null)}>Open chat</button>}
+                              </li>
                             ))}
-                            {r.queuedFor && <span className="block text-amber-500">{r.queuedFor}</span>}
-                            {r.error && <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`}>{r.error}</span>}
-                          </span>
-                          {(r.status === "failed" || (r.status === "skipped" && !r.event.leftOut)) && (
-                            <button className="shrink-0 text-[var(--color-accent)] hover:underline" title={r.status === "failed" ? "Goes on from the step that failed" : "Starts it now"} onClick={(e) => e.detail < 2 && api.retryTriggerRun(r.id).catch(reportError("Couldn't start the run"))}>
-                              {r.status === "failed" ? "Try again" : "Run it"}
-                            </button>
-                          )}
-                          {r.status === "running" && r.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(r.chatId)}>Open chat</button>}
-                        </div>
-                        <ul className="ml-[4.5rem] flex flex-col gap-0.5">
-                          {r.steps.map((st, i) => st.status !== "later" && st.status !== "none" && ( // not come to, or not there
-                            <li key={i} className="flex items-start gap-2" data-step-status={st.status}>
-                              <span className="shrink-0 text-[var(--color-text-muted)]">{triggers.find((x) => x.id === r.triggerId)?.steps.find((x) => x.id && x.id === st.id)?.name || `step ${i + 1}`}</span>
-                              <span className={`shrink-0 ${st.status === "failed" ? "text-[var(--color-danger-ink)]" : st.status === "skipped" || st.status === "cut_off" ? "text-amber-500" : ""}`}>{st.status === "off" ? "not this way" : st.status.replace("_", " ")}</span>
-                              <span className="min-w-0 flex-1 text-[var(--color-text-muted)]">
-                                {st.carried ? <span className="block">carried on after MultiZone closed{st.carried > 1 ? ` (${st.carried} times)` : ""}</span> : null}
-                                {st.status === "cut_off" && <span className="block">waiting for you, above</span>}
-                                {st.condition && <span>{conditionText(st.condition)} → {st.condition.result ? "yes" : "no"}</span>}
-                                {(st.attempts?.length ?? 0) > 1 || st.status === "retrying" ? <span>{st.condition ? " · " : ""}{st.attempts?.length} {st.attempts?.length === 1 ? "try" : "tries"}{st.status === "retrying" && st.retryAt ? `, next ${when(st.retryAt)}` : ""}</span> : null}
-                                {st.costMicros ? <span>{st.condition || (st.attempts?.length ?? 0) > 1 ? " · " : ""}${(st.costMicros / 1e6).toFixed(2)}</span> : null}
-                              </span>
-                              {st.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(st.chatId ?? null)}>Open chat</button>}
-                            </li>
-                          ))}
-                        </ul>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </li>
-            ))}
+                          </ul>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </section>
-      )}
+      ))}
+    </div>
+  );
+}
 
-      <GoogleSection />
+/** What the folded limits hold that isn't as a new one has it. */
+const limitsNote = (d: TriggerInput) => [
+  !d.chatId && d.projectId && "in a project",
+  !d.chatId && d.watchChatId && "reports on a chat",
+  d.dailyCapUsd != null && `$${d.dailyCapUsd} a day`,
+  !!d.retries && `tries ${d.retries + 1} times`,
+].filter(Boolean).join(", ") || "as they come";
+
+const KIND_ICON = { schedule: CalendarClock, folder: FileDown, webhook: Webhook, imap: Mail, gmail: Mail, github: Github, calendar: CalendarDays };
+function KindIcon({ kind, on }: { kind: TriggerKind; on: boolean }) {
+  const I = KIND_ICON[kind];
+  return <span aria-hidden className={`mr-2.5 flex size-8 shrink-0 items-center justify-center rounded-md ${on ? "bg-[var(--color-accent)]/10 text-[var(--color-accent-ink)]" : "bg-[var(--color-panel-hover)] text-[var(--color-text-muted)]"}`}><I size={14} /></span>;
+}
+
+/** A part of the form most automations leave as it is: closed, it says how it stands. */
+function Part({ label, note, start = false, children }: { label: string; note: string; start?: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(start);
+  return (
+    <details open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }} className="mb-2 rounded border border-[var(--color-border)]">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-2.5 py-2 text-sm hover:bg-[var(--color-panel-hover)] coarse:py-3 [&::-webkit-details-marker]:hidden">
+        <ChevronRight size={13} aria-hidden className={`shrink-0 text-[var(--color-text-muted)] transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
+        <span className="shrink-0">{label}</span>
+        {!open && <span className="ml-auto truncate pl-2 text-xs text-[var(--color-text-muted)]">{note}</span>}
+      </summary>
+      <div className="px-2.5 pb-1 pt-1">{children}</div>
+    </details>
+  );
+}
+
+/** Google, where it is needed: only a Gmail or Google Calendar automation asks for it. It is set up in Connections. */
+function NeedsGoogle() {
+  const [status, setStatus] = useState<GoogleStatus | null>(null);
+  useEffect(() => void api.googleStatus().then(setStatus).catch(() => {}), []);
+  if (!status || status.connected) return null;
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-2 rounded bg-[var(--color-panel-hover)] px-2.5 py-2 text-xs">
+      <span className="min-w-0 flex-1">{status.needsReconnect ? "Google ended the sign-in." : "Google isn't connected yet."} What you typed here stays.</span>
+      <button type="button" className={BTN} onClick={() => openConnections("google")}>{status.needsReconnect ? "Reconnect Google" : "Connect Google"}</button>
     </div>
   );
 }
@@ -474,125 +615,66 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
   );
 }
 
-function Out({ href, children }: { href: string; children: React.ReactNode }) {
-  return <a href={href} target="_blank" rel="noreferrer" className="text-[var(--color-accent)] hover:underline">{children}</a>;
+/** What a run of it is doing, in a word beside its name; whether it is on, its switch says. */
+function AutoState({ waiting, running, failed }: { waiting: boolean; running: boolean; failed: boolean }) {
+  const [dot, word] = waiting ? ["bg-amber-500", "Waiting for you"] : running ? ["bg-[var(--color-accent)] animate-pulse motion-reduce:animate-none", "Running"] : failed ? ["bg-[var(--color-danger)]", "Failed"] : [];
+  return word && <span className="flex shrink-0 items-center gap-1.5"><span aria-hidden className={`size-1.5 rounded-full ${dot}`} />{word}</span>;
 }
 
-/** Its children under a line to press, `when` there is a reason to put them away; `open` is how it starts. */
-function Fold({ when, open: start, label, children }: { when: boolean; open: boolean; label: string; children: React.ReactNode }) {
-  const [open, setOpen] = useState(start);
-  if (!when) return <>{children}</>;
-  return (
-    <details className="rounded border border-[var(--color-border)] px-3 py-2" open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
-      <summary className="cursor-pointer text-xs coarse:py-2">{label}</summary>
-      <div className="pt-3">{children}</div>
-    </details>
+type MenuItem = [string, React.ReactNode, () => void];
+const MENU_ROW = "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)] coarse:py-2.5";
+const MENU = "rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]";
+
+/** What a row can do beside Run now and its switch; `board` is the automation it can show on a board. */
+function RowMenu({ name, items, board }: { name: string; items: MenuItem[]; board?: string }) {
+  const [open, setOpen] = useState<"menu" | "boards" | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const [edit, ...rest] = items;
+  const row = ([label, icon, act]: MenuItem) => (
+    <button key={label} type="button" role="menuitem" className={MENU_ROW} onClick={() => { setOpen(null); act(); }}>{icon}{label}</button>
   );
-}
-
-/** Gmail and Calendar: your own OAuth client, then one Connect (docs/GOOGLE.md). */
-export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: string; onConnected?: (on: boolean) => void; /** In Connections, which has its own heading. */ embedded?: boolean } = {}) {
-  const client = useApp((s) => s.appSettings.googleOAuthClient ?? "");
-  const drafts = useApp((s) => s.appSettings.googleDrafts ?? false);
-  const [status, setStatus] = useState<GoogleStatus | null>(null);
-  const [text, setText] = useState(pasted ?? client);
-  useEffect(() => { if (!pasted) setText(client); }, [client, pasted]);
-  const on = !!status?.connected;
-  useEffect(() => onConnected?.(on), [on]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const load = () => api.googleStatus().then(setStatus).catch(() => {});
-  useEffect(() => void load(), []);
-  // A sign-in finishes in the browser; look again until it does.
-  usePoll(load, 3000, !!status?.signingIn); // only while a sign-in is open: polling a Google that is simply not connected woke the page every 3 s
-
   return (
-    <section data-search="oauth|compose|send|draft|read-only">
-      {!embedded && <h3 className="mb-1 text-sm font-medium">Google (Gmail and Calendar)</h3>}
-      <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        Starts automations on new mail or events, and lets zones read Gmail and Calendar. Nothing is ever sent.
-      </p>
-      <Fold when={!embedded && !status?.connected} open={!!client} label={client ? "Your Google client, ready to connect" : "Set up Google"}>
-      {!status?.connected && <>
-      <details className="mb-3 rounded border border-[var(--color-border)] px-3 py-2 text-xs" open={!!status && !status.configured && !pasted}>
-        <summary className="cursor-pointer coarse:py-2">First, make a Google client (5 minutes, once)</summary>
-        <ol className="ml-4 mt-2 list-decimal space-y-1.5 text-[var(--color-text-muted)]">
-          <li><Out href="https://console.cloud.google.com/projectcreate">Create a Google project</Out>, with any name.</li>
-          <li>Turn on the <Out href="https://console.cloud.google.com/apis/library/gmail.googleapis.com">Gmail API</Out> and the <Out href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Calendar API</Out>.</li>
-          <li><Out href="https://console.cloud.google.com/auth/overview">Set up the sign-in page</Out>: choose <b>External</b>, give it a name and your email, then <b>Publish app</b> under Audience. Without that, Google signs you out after 7 days.</li>
-          <li><Out href="https://console.cloud.google.com/auth/clients">Create a client</Out> of type <b>Desktop app</b>, and <b>Download JSON</b>.</li>
-          <li>Choose that file below and press Connect. Google warns that the app isn't verified: it is your own, so pick Advanced, then Go to (your app).</li>
-        </ol>
-      </details>
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="text-xs text-[var(--color-text-muted)]">Your Google client</span>
-        <label className={`mz-focus-wrap cursor-pointer ${BTN}`}>
-          Choose the JSON file
-          <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => { void e.target.files?.[0]?.text().then(setText); e.target.value = ""; }} />
-        </label>
-      </div>
-      <textarea aria-label="Google client" className={`${INPUT} mb-2 min-h-[3.75rem] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}
-        onBlur={() => text !== client && void useApp.getState().setAppSettings({ googleOAuthClient: text.trim() })} placeholder="Or paste its text, or just the client ID" />
-      </>}
-      <label className="flex items-start gap-2 text-xs">
-        <input type="checkbox" className="mt-0.5" checked={drafts} onChange={(e) => void useApp.getState().setAppSettings({ googleDrafts: e.target.checked })} />
-        <span>
-          Let zones draft Gmail, each draft for your approval
-          {status?.connected && drafts !== !!status.canDraft && <b> Disconnect and connect Google again for this to take effect.</b>}
-        </span>
-      </label>
-      <More className="mb-3 ml-5">MultiZone never sends mail. Google has no drafts-only permission, so turning this on gives MultiZone a permission that could also send.</More>
-      {status?.connected ? (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span>Connected{status.email ? ` as ${status.email}` : ""}{status.services?.length ? ` (${status.services.join(", ")})` : ""}.</span>
-          {status.unread && <span className="w-full text-xs text-[var(--color-danger-ink)]">{status.unread}</span>}
-          <button className={BTN} onClick={() => api.googleDisconnect().then(() => api.googleStatus().then(setStatus)).catch(reportError("Couldn't disconnect"))}>Disconnect</button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <button className={`rounded px-3 py-1.5 coarse:min-h-10 text-sm ${PRIMARY_ACTION}`} disabled={!status?.configured && !text.trim()}
-            onClick={async () => {
-              if (text !== client) await useApp.getState().setAppSettings({ googleOAuthClient: text.trim() });
-              await api.googleConnect().catch(reportError("Couldn't start the Google sign-in"));
-              void api.googleStatus().then(setStatus);
-            }}>
-            {status?.signingIn ? "Waiting for the browser…" : status?.needsReconnect ? "Reconnect Google" : "Connect Google"}
-          </button>
-          {status?.error && <span className="text-xs text-[var(--color-danger-ink)]">{status.error}</span>}
-        </div>
-      )}
-      </Fold>
-    </section>
+    <>
+      <button ref={btn} data-row-menu="" title="More" aria-label={`More: ${name}`} aria-haspopup="menu" aria-expanded={!!open} onClick={() => setOpen((v) => (v ? null : "menu"))} className={ICON}><MoreHorizontal size={14} /></button>
+      <Popover key={open} open={!!open} onClose={() => setOpen(null)} anchorRef={btn} align="end" className={`${open === "boards" ? "min-w-[13.75rem]" : "min-w-[11rem]"} ${MENU}`}>
+        {open === "boards" ? <Boards id={board!} done={() => setOpen(null)} /> : (
+          <div role="menu" aria-label={name}>
+            {row(edit)}
+            {board && <button type="button" role="menuitem" aria-haspopup="menu" className={MENU_ROW} onClick={() => setOpen("boards")}><LayoutDashboard size={14} />Show on a board</button>}
+            {rest.map(row)}
+          </div>
+        )}
+      </Popover>
+    </>
   );
-}
-
-/** What an automation is doing, in a word beside its name. */
-function AutoState({ t, waiting, running, failed }: { t: Trigger; waiting: boolean; running: boolean; failed: boolean }) {
-  const [dot, word] = waiting ? ["bg-amber-500", "Waiting for you"] : running ? ["bg-[var(--color-accent)] animate-pulse motion-reduce:animate-none", "Running"] : t.enabled ? [failed ? "bg-[var(--color-danger)]" : "bg-green-500", "On"] : ["bg-[var(--color-text-muted)] opacity-60", "Paused"];
-  return <span className="flex shrink-0 items-center gap-1.5 text-2xs font-normal text-[var(--color-text-muted)]"><span aria-hidden className={`size-1.5 rounded-full ${dot}`} />{word}</span>;
 }
 
 /** "Show on a board": the automation as a frame of its nodes on a board (The Grid, step 8), then that board opened. The
  * board and this list are two views of the one automation: a change on either is the same change. */
-function ShowOnBoard({ id }: { id: string }) {
-  const [open, setOpen] = useState(false);
-  const btn = useRef<HTMLButtonElement>(null);
+function Boards({ id, done }: { id: string; done: () => void }) {
   const boards = useApp((s) => s.boards);
-  const show = (board: string | null) => {
-    setOpen(false);
+  const show = (board: string) => {
+    done();
     void api.addBoardAuto(id, board).then((r) => { void useApp.getState().loadBoards(); useApp.getState().updateTabLayout((l) => openTab(l, boardTab(r.board.id))); if (useApp.getState().settingsOpen) useApp.getState().closeSettings(); }, reportError("Couldn't put the automation on a board"));
   };
   return (
+    <div role="menu" aria-label="Show on a board">
+      <p className="px-3 pb-1 pt-1.5 text-2xs text-[var(--color-text-muted)]">Its steps as cards that light up while it runs</p>
+      {boards.filter((b) => !b.joined).slice(0, 10).map((b) => (
+        <button key={b.id} type="button" role="menuitem" className={MENU_ROW} onClick={() => show(b.id)}><span className="truncate">{b.title || "Untitled board"}</span></button>
+      ))}
+      <button type="button" role="menuitem" className={`${MENU_ROW} font-medium text-[var(--color-accent-ink)]`} onClick={() => show("new")}>A new board</button>
+    </div>
+  );
+}
+
+function ShowOnBoard({ id }: { id: string }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  return (
     <>
-      <button ref={btn} title="Show on a board" aria-label="Show on a board" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={ICON}><LayoutDashboard size={14} /></button>
-      <Popover open={open} onClose={() => setOpen(false)} anchorRef={btn} align="end" className="min-w-[13.75rem] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]">
-        <div role="menu" aria-label="Show on a board">
-          <p className="px-3 pb-1 pt-1.5 text-2xs text-[var(--color-text-muted)]">Its steps as cards that light up while it runs</p>
-          {boards.filter((b) => !b.joined).slice(0, 10).map((b) => (
-            <button key={b.id} type="button" role="menuitem" className="block w-full truncate px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)] coarse:py-2.5" onClick={() => show(b.id)}>{b.title || "Untitled board"}</button>
-          ))}
-          <button type="button" role="menuitem" className="block w-full px-3 py-1.5 text-left text-sm font-medium text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)] coarse:py-2.5" onClick={() => show("new")}>A new board</button>
-        </div>
-      </Popover>
+      <button ref={btn} type="button" title="Show on a board" aria-label="Show on a board" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={ICON}><LayoutDashboard size={14} /></button>
+      <Popover open={open} onClose={() => setOpen(false)} anchorRef={btn} align="end" className={`min-w-[13.75rem] ${MENU}`}><Boards id={id} done={() => setOpen(false)} /></Popover>
     </>
   );
 }

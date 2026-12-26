@@ -459,7 +459,7 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         let groups = serde_json::from_str::<Vec<String>>(str_of(&z, "toolsEnabled")).unwrap_or_default();
         // A sign-in or a program a pack can't carry: said up front, not when the first tool call fails.
         let mut uses = String::new();
-        if groups.iter().any(|g| g == "google") { uses.push_str(" · uses Gmail & Calendar: connect Google in Settings → Automations"); }
+        if groups.iter().any(|g| g == "google") { uses.push_str(" · uses Gmail & Calendar: connect Google in Settings → Connections"); }
         if groups.iter().any(|g| g == "browser") { uses.push_str(" · uses the agent's browser: needs Chrome, Edge, Chromium or Brave"); }
         let asks = crate::secrets::allowed(&serde_json::from_str(str_of(&z, "toolConfig")).unwrap_or_default());
         if !asks.is_empty() { uses.push_str(&format!(" · asks for your secrets {}: not given, tick them in the zone's settings if you trust it", short(&asks.join(", "), 120))); }
@@ -494,8 +494,8 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
             "webhook" => "when its webhook is called (it gets an address of its own)".into(),
             "schedule" => "on a schedule".into(),
             "imap" => "on new email (add your mail server, address and app password)".into(),
-            "gmail" => "on new Gmail (connect Google in Settings → Automations)".into(),
-            "calendar" => "on calendar events (connect Google in Settings → Automations)".into(),
+            "gmail" => "on new Gmail (connect Google in Settings → Connections)".into(),
+            "calendar" => "on calendar events (connect Google in Settings → Connections)".into(),
             "github" => format!("on GitHub {} (add your token)", a["config"]["repo"].as_str().unwrap_or("")),
             other => format!("on {other}"),
         };

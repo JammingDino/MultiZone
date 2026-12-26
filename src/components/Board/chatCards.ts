@@ -306,7 +306,7 @@ export const autoWatch = new Set<() => void>();
 let autoVer = 0;
 let autoOff: Promise<() => void> | null = null, autoSoon = 0, autosOld = false;
 export function readAutos(ids: string[]) {
-  void Promise.all([api.listTriggers().then((l) => { autos.list = l; }), ...ids.map((id) => api.listTriggerRuns({ triggerId: id, limit: 8 }).then((r) => { autos.runs.set(id, r); }))])
+  void Promise.all([api.listTriggers(true).then((l) => { autos.list = l; }), ...ids.map((id) => api.listTriggerRuns({ triggerId: id, limit: 8 }).then((r) => { autos.runs.set(id, r); }))])
     .catch(() => autosAgain(RETRY_MS)).finally(() => { autoVer++; autoWatch.forEach((f) => f()); });
 }
 const autosAgain = (ms: number) => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => { if (autoWatch.size) readAutos([...autos.runs.keys()]); else autosOld = true; }, ms); };

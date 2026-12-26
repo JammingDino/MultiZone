@@ -15,7 +15,7 @@ const load = () => {
   clearTimeout(due);
   due = setTimeout(() => {
     // The waiting ones apart, or a busy automation would push an old question off the end of the list.
-    Promise.all([api.listTriggerRuns({ status: "waiting" }), api.listTriggerRuns({ limit: 60 })])
+    Promise.all([api.listTriggerRuns({ status: "waiting", all: true }), api.listTriggerRuns({ limit: 60 })])
       .then(([waiting, latest]) => useRuns.setState({ runs: [...waiting, ...latest.filter((r) => r.status !== "waiting")].sort((a, b) => b.firedAt - a.firedAt) }), () => {});
   }, 200);
 };

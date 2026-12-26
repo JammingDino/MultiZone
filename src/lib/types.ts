@@ -1798,7 +1798,7 @@ export interface AppSettings {
   /** Days of usage history kept (0.23.3). */
   usageRetentionDays: number;
   /**
-   * Show "your plan is going unused" on Settings → Usage and atop Schedules
+   * Show "your plan is going unused" on Settings → Usage and atop Automations
    * (0.23.3), with a one-click night run. Never a notification.
    */
   usageNudge: boolean;
@@ -3255,7 +3255,7 @@ export const ALL_TOOLS: ToolInfo[] = [
 
   { id: "browser",      label: "Use a browser",       category: "Web", safety: 1, description: "Drive your installed Chrome or Edge in a throwaway profile with none of your logins: open pages, look, click, type, scroll and read. You watch it live in the Browser pane, and can take over or open it in a window of its own. Submitting a form, signing in or paying follows the Submit approval rule (asks unless allowed). The profile is deleted when it closes." },
   { id: "boards",       label: "Drawing boards",      category: "Knowledge", safety: 1, description: "Read your drawing boards as text, and add sticky notes, boxes, arrows or a Mermaid flowchart to one (or a new board) while you watch. Off in most zones: it changes what is on your boards, though you can undo it there." },
-  { id: "google",       label: "Gmail & Calendar",     category: "Knowledge", safety: 1, description: "Search and read your Gmail and list your Google Calendar events. With drafts turned on in Settings → Automations → Google, it can also put a draft in your Gmail Drafts, which you see and approve first; it never sends. Needs Google connected there. Mail goes to the zone's model provider, so pick a local model for private mail." },
+  { id: "google",       label: "Gmail & Calendar",     category: "Knowledge", safety: 1, description: "Search and read your Gmail and list your Google Calendar events. With drafts turned on in Settings → Connections, Gmail & Calendar, it can also put a draft in your Gmail Drafts, which you see and approve first; it never sends. Needs Google connected there. Mail goes to the zone's model provider, so pick a local model for private mail." },
   { id: "github",       label: "Comment on GitHub",    category: "Web", safety: 2, description: "Post a comment on, or add a label to, a GitHub issue or pull request. Every one asks you first and shows exactly what will be posted where. Uses the token of a GitHub automation watching that repository (Settings → Automations), which needs write access to issues." },
 
   // Agents
@@ -3273,7 +3273,7 @@ export const ALL_TOOLS: ToolInfo[] = [
   { id: "shell_exec",   label: "Run terminal commands",    category: "System", safety: 2, description: "Run any command in the chat's folder. The most powerful and most dangerous tool here." },
   { id: "terminal",     label: "Keep terminals open",      category: "System", safety: 2, description: "Start terminals that keep running between messages, like a dev server or a log, then read them and type into them. They stay open until stopped or you close the app." },
   { id: "wsl_exec",     label: "Run Linux commands (WSL)", category: "System", safety: 2, description: "Run Linux commands in WSL, one by one or in a shell that stays open for this chat. WSL must be installed." },
-  { id: "schedule",     label: "Schedule runs",           category: "System", safety: 2, description: "Set prompts to run later or again and again: a reminder, a daily check, a progress report. You approve every run it schedules, and Settings → Schedules lists them." },
+  { id: "schedule",     label: "Schedule runs",           category: "System", safety: 2, description: "Set prompts to run later or again and again: a reminder, a daily check, a progress report. You approve every run it schedules, and Settings → Automations lists them." },
   { id: "app_control",  label: "Change MultiZone itself",  category: "System", safety: 2, description: "Read and change MultiZone: switch to dark mode, make a zone, add a provider, file a chat under a project. It can do what you can do in the app and no more. You approve every change; reading needs no approval." },
 ];
 

@@ -290,11 +290,11 @@ cut, smart-compaction rules); none of it has been seen in the Tauri shell.
 
 **Scheduled runs**
 
-- [ ] Settings → Schedules: a once-run two minutes out fires, creates a titled chat, and shows *Last ran*
+- [ ] Settings → Automations: a one-time run two minutes out fires, creates a titled chat, and shows *Last ran*
 - [ ] A daily run shows the right *next* time, and editing its time moves it
 - [ ] *Add to an existing chat* while that chat is busy queues the prompt behind the running turn
 - [ ] *Report on a chat* hands the run that chat's latest conversation (ask it what the other chat is doing)
-- [ ] An agent's `schedule_run` asks for approval, then the run appears in Settings → Schedules
+- [ ] An agent's `schedule_run` asks for approval, then the run appears in Settings → Automations
 - [ ] Fires with the window hidden in the tray
 - [ ] A run due while the app was closed fires once at the next start
 

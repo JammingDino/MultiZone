@@ -7,7 +7,7 @@ import { reportError } from "@/lib/reportError";
 import type { ScheduledRun, UsageNudge as Nudge } from "@/lib/types";
 import { SettingSelect } from "./controls";
 
-/** The run the nudge just set up, so Schedules can point at it and offer Undo. */
+/** The run the nudge just set up, so Automations can point at it and offer Undo. */
 export const useNudgeRun = create<{ run: ScheduledRun | null }>(() => ({ run: null }));
 
 /** Every CLI's unused-plan nudge; `nonce` refetches. */
@@ -23,8 +23,8 @@ export function useUsageNudges(nonce = 0): Nudge[] {
 
 /**
  * "Your plan is going unused" (0.23.3, BL3): on Settings → Usage and atop
- * Schedules, never a notification. Set up posts the suggested daily run with
- * the picked prompt and opens Schedules on it; not this week snoozes it until
+ * Automations, never a notification. Set up posts the suggested daily run with
+ * the picked prompt and opens Automations on it; not this week snoozes it until
  * the weekly reset. Runs it sets up wait like any other above planUsagePauseAt.
  */
 export function UsageNudgeCard({ nudge, onChange }: { nudge: Nudge; onChange: () => void }) {
@@ -37,7 +37,7 @@ export function UsageNudgeCard({ nudge, onChange }: { nudge: Nudge; onChange: ()
     try {
       const run = await api.upsertScheduledRun({ ...nudge.suggestedRun, prompt: nudge.templates[pick]?.prompt ?? nudge.suggestedRun.prompt });
       useNudgeRun.setState({ run });
-      setSettingsTab("schedules");
+      setSettingsTab("automations");
       onChange();
     } catch (e) {
       reportError("Couldn't set up the run")(e);
@@ -73,8 +73,8 @@ export function UsageNudgeCard({ nudge, onChange }: { nudge: Nudge; onChange: ()
   );
 }
 
-/** Atop Schedules: the run just set up from the nudge with Undo, else the nudge itself. */
-export function SchedulesNudge() {
+/** Atop Automations: the run just set up from the nudge with Undo, else the nudge itself. */
+export function PlanNudge() {
   const run = useNudgeRun((s) => s.run);
   const [nonce, setNonce] = useState(0);
   const nudges = useUsageNudges(nonce);

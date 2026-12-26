@@ -141,7 +141,7 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
       try {
         now = await write().catch(async (e) => {
           if (!isStale(e)) throw e;
-          const t = (await api.listTriggers()).find((x) => x.id === id), flow = get().flow;
+          const t = (await api.listTriggers(true)).find((x) => x.id === id), flow = get().flow;
           if (!t) { left(); throw e; }
           if ((mine || dirty) && sigOf(t) !== sig && !holds(t, flow) && !mineLanded(t)) {
             if (over) throw e;

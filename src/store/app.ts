@@ -3136,7 +3136,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     }));
     get().openSettings();
   },
-  setSettingsTab: (tab) => set({ settingsTab: tab, zoneLibraryInitialEdit: null }),
+  // Schedules became part of Automations; its name still opens them (an agent, the API).
+  setSettingsTab: (tab) => set({ settingsTab: tab === "schedules" ? "automations" : tab, zoneLibraryInitialEdit: null }),
   openShortcutsHelp: () => set({ shortcutsHelpOpen: true }),
   openHelp: (topic) => set({ helpOpen: true, helpTopic: topic ?? null }),
   closeHelp: () => set({ helpOpen: false }),

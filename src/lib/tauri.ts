@@ -178,7 +178,6 @@ export const listScheduledRuns = () =>
 export const upsertScheduledRun = (run: import("./types").ScheduleInput) =>
   invoke<import("./types").ScheduledRun>("upsert_scheduled_run", { run });
 export const deleteScheduledRun = (id: string) => goneIsDone(invoke<void>("delete_scheduled_run", { id }));
-export const runScheduledNow = (id: string) => invoke<void>("run_scheduled_now", { id });
 
 // Triggers and Google (docs/TRIGGERS.md)
 /** `all`: the schedules too (kind "schedule", `asSchedule`). */

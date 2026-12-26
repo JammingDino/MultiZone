@@ -111,7 +111,7 @@ program, such as Claude Code, sends to its own company.
 Some turns run when you are not there: schedules, automations, goals, and a turn
 that carries on by itself after a provider's usage limit resets. Closing the
 window leaves the app running in the tray. **Turn them off:** Settings →
-Schedules and Settings → Automations; stop or delete the goal.
+Automations; stop or delete the goal.
 
 ### Tools
 

@@ -8,6 +8,7 @@ import { phoneStandalone } from "@/lib/remote/phone";
 import { rawError } from "@/lib/errors";
 import { IS_MAC } from "@/lib/shortcuts";
 import { ToggleRow } from "@/components/common/Toggle";
+import { DAYS, inAnHour } from "@/lib/automationRows";
 import type { Trigger, TriggerInput, TriggerKind } from "@/lib/types";
 import { TypedInput } from "@/components/common/Typed";
 import { Field, NumberInput, SettingSelect } from "./controls";
@@ -15,7 +16,9 @@ import { ProblemNote } from "./ProblemNote";
 
 export const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none coarse:min-h-11 focus:border-[var(--color-accent)]";
 export const BTN = "flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)]";
-export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** `datetime-local` wants local wall-clock time without a zone. */
+const toLocalInput = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 
 /** What a new automation of each kind starts with. */
 export const blankConfig = (kind: TriggerKind): Record<string, any> =>
@@ -52,7 +55,8 @@ function CheckSignIn({ check }: { check: Parameters<typeof api.checkConnection>[
   );
 }
 
-export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInput, "id" | "kind" | "config" | "password" | "newToken">; set: (patch: Pick<TriggerInput, "password" | "newToken">) => void; setConfig: (patch: Record<string, any>) => void }) {
+/** `repeats`: a clock that has to go on (a goal's check-ins), so not one that runs once. */
+export function SourceFields({ draft, set, setConfig, repeats }: { repeats?: boolean; draft: Pick<TriggerInput, "id" | "kind" | "config" | "password" | "newToken">; set: (patch: Pick<TriggerInput, "password" | "newToken">) => void; setConfig: (patch: Record<string, any>) => void }) {
   return (
     <>
       {draft.kind === "folder" && (
@@ -84,7 +88,7 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
       )}
       {draft.kind === "webhook" && (
         <>
-          <p className="mb-2 text-xs text-[var(--color-text-muted)]">After saving, have the other app send a POST request to the address shown. Needs Settings → API on.</p>
+          <p className="mb-2 text-xs text-[var(--color-text-muted)]">After saving, have the other app send a POST request to its address. Needs Settings → API on.</p>
           <ToggleRow
             label="Public link"
             description="Off: only your computer, your network and Tailscale. On: anyone with the address (it holds a secret token)."
@@ -96,30 +100,43 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
       )}
       {draft.kind === "schedule" && (
         <>
-          <Field label="Repeat">
-            <SettingSelect value={draft.config.repeat} onChange={(v) => setConfig({ repeat: v })}>
-              <option value="interval">Every N minutes</option>
-              <option value="daily">Every day</option>
-              <option value="weekly">On certain days</option>
-            </SettingSelect>
-          </Field>
-          {draft.config.repeat === "interval" ? (
-            <Field label="Every (minutes)">
-              <NumberInput min={1} className={INPUT} value={draft.config.intervalMinutes ?? 60} onCommit={(intervalMinutes) => setConfig({ intervalMinutes })} />
+          <div className="grid grid-cols-2 gap-x-2 narrow:grid-cols-1">
+            <Field label="How often">
+              {/* What the other ways to repeat need is filled in as one is picked, never before: a changed clock starts again. */}
+              <SettingSelect value={draft.config.repeat} onChange={(repeat) => setConfig({ ...blankConfig("schedule"), ...draft.config, repeat, ...(repeat === "once" && !(draft.config.runAt > Date.now()) && { runAt: inAnHour() }) })}>
+                <option value="daily">Every day</option>
+                <option value="weekly">On certain days</option>
+                <option value="interval">Every so many minutes</option>
+                {!repeats && <option value="once">Once</option>}
+              </SettingSelect>
             </Field>
-          ) : (
-            <Field label="Time">
-              <TypedInput type="time" className={INPUT} value={draft.config.timeOfDay ?? "09:00"} onSave={(timeOfDay) => timeOfDay && setConfig({ timeOfDay })} />
-            </Field>
-          )}
+            {draft.config.repeat === "interval" ? (
+              <>
+                <Field label="Minutes between">
+                  <NumberInput min={1} max={5_256_000} className={INPUT} value={draft.config.intervalMinutes ?? 60} onCommit={(intervalMinutes) => setConfig({ intervalMinutes })} />
+                </Field>
+                <Field label="Starting at (empty: one interval from now)">
+                  <TypedInput type="datetime-local" className={INPUT} value={draft.config.runAt ? toLocalInput(draft.config.runAt) : ""} onSave={(text) => setConfig({ runAt: text ? new Date(text).getTime() : null })} />
+                </Field>
+              </>
+            ) : draft.config.repeat === "once" ? (
+              <Field label="At">
+                <TypedInput type="datetime-local" className={INPUT} value={draft.config.runAt ? toLocalInput(draft.config.runAt) : ""} onSave={(text) => text && setConfig({ runAt: new Date(text).getTime() })} />
+              </Field>
+            ) : (
+              <Field label="At">
+                <TypedInput type="time" className={INPUT} value={draft.config.timeOfDay ?? "09:00"} onSave={(timeOfDay) => timeOfDay && setConfig({ timeOfDay })} />
+              </Field>
+            )}
+          </div>
           {draft.config.repeat === "weekly" && (
-            <div className="mb-2 flex flex-wrap gap-1">
+            <div role="group" aria-label="Days" className="mb-2 flex flex-wrap gap-1">
               {DAYS.map((d, i) => {
                 const days: number[] = draft.config.weekdays ?? [];
                 const on = days.includes(i);
                 return (
-                  <button key={d} onClick={() => setConfig({ weekdays: on ? days.filter((x) => x !== i) : [...days, i] })}
-                    className={`rounded border px-2 py-1 text-xs ${on ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>{d}</button>
+                  <button key={d} type="button" aria-pressed={on} onClick={() => setConfig({ weekdays: on ? days.filter((x) => x !== i) : [...days, i].sort() })}
+                    className={`rounded border px-2 py-1 text-xs coarse:min-h-11 coarse:min-w-11 ${on ? "border-[var(--color-accent)] text-[var(--color-accent-ink)]" : "border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>{d}</button>
                 );
               })}
             </div>

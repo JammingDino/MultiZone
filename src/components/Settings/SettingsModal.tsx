@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KeptScope } from "@/lib/kept";
-import { CircleHelp, PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, Zap, SquareArrowOutUpRight, Bookmark, Cable, ChartColumn, KeyRound } from "lucide-react";
+import { CircleHelp, PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, Zap, SquareArrowOutUpRight, Bookmark, Cable, ChartColumn, KeyRound } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { layerOpen } from "@/lib/useDismissOnEscape";
@@ -24,7 +24,6 @@ import { NotificationsTab } from "./tabs/NotificationsTab";
 import { BoardsTab } from "./tabs/BoardsTab";
 import { ProvidersTab } from "./tabs/ProvidersTab";
 import { RemoteTab } from "./tabs/RemoteTab";
-import { SchedulesTab } from "./tabs/SchedulesTab";
 import { AutomationsTab } from "./tabs/AutomationsTab";
 import { SavedRunsTab } from "./tabs/SavedRunsTab";
 import { SkillsTab } from "./tabs/SkillsTab";
@@ -34,18 +33,18 @@ import { ZoneLibrary } from "@/components/Zones/ZoneLibrary";
 import { useSettingsSearch } from "./SettingsSearch";
 import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
 
-type Tab = "connections" | "providers" | "zones" | "appearance" | "chat" | "boards" | "notifications" | "agents" | "approvals" | "schedules" | "automations" | "savedRuns" | "voice" | "speech" | "skills" | "mcp" | "secrets" | "knowledge" | "memory" | "remote" | "api" | "usage" | "data";
+type Tab = "connections" | "providers" | "zones" | "appearance" | "chat" | "boards" | "notifications" | "agents" | "approvals" | "automations" | "savedRuns" | "voice" | "speech" | "skills" | "mcp" | "secrets" | "knowledge" | "memory" | "remote" | "api" | "usage" | "data";
 
-const TAB_IDS: Tab[] = ["connections", "providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "automations", "savedRuns", "voice", "speech", "skills", "mcp", "secrets", "knowledge", "memory", "remote", "api", "usage", "data"];
+const TAB_IDS: Tab[] = ["connections", "providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "automations", "savedRuns", "voice", "speech", "skills", "mcp", "secrets", "knowledge", "memory", "remote", "api", "usage", "data"];
 /** On the phone (0.24) "Phone & remote" comes first: it holds "Connect to my
- *  computer". On its own, a phone has no schedules to set up. */
+ *  computer". On its own, a phone has no automations to set up. */
 const PHONE = isPhoneApp();
 const PHONE_ALONE = phoneStandalone();
 
 /** The nav label for each tab, reused when a tab fails to render so the message
  * names the screen the user actually clicked. */
 const TAB_LABELS: Record<Tab, string> = {
-  connections: "Connections", providers: "Providers", zones: "Zones", appearance: "Appearance", chat: "Chat", boards: "Boards", notifications: "Notifications", agents: "Runs", approvals: "Approvals", schedules: "Schedules", automations: "Automations", savedRuns: "Saved runs",
+  connections: "Connections", providers: "Providers", zones: "Zones", appearance: "Appearance", chat: "Chat", boards: "Boards", notifications: "Notifications", agents: "Runs", approvals: "Approvals", automations: "Automations", savedRuns: "Saved runs",
   voice: "Dictation", speech: "Speech", skills: "Skills", mcp: "MCP", secrets: "Secrets",
   knowledge: "Knowledge", memory: "Memory", remote: "Phone & remote", api: "API", usage: "Usage", data: "Data",
 };
@@ -190,7 +189,6 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
       <NavGroup label="Agents" />
       <NavItem active={tab === "agents"} icon={<Bot size={14} />} label="Runs" onClick={() => setTab("agents")} />
       <NavItem active={tab === "approvals"} icon={<ShieldCheck size={14} />} label="Approvals" onClick={() => setTab("approvals")} />
-      {!PHONE_ALONE && <NavItem active={tab === "schedules"} icon={<CalendarClock size={14} />} label="Schedules" onClick={() => setTab("schedules")} />}
       {!PHONE_ALONE && <NavItem active={tab === "automations"} icon={<Zap size={14} />} label="Automations" onClick={() => setTab("automations")} />}
       <NavItem active={tab === "savedRuns"} icon={<Bookmark size={14} />} label="Saved runs" onClick={() => setTab("savedRuns")} />
 
@@ -259,7 +257,6 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
                 {tab === "notifications" && <NotificationsTab />}
                 {tab === "agents" && <AgentsTab />}
                 {tab === "approvals" && <ApprovalsTab />}
-                {tab === "schedules" && <SchedulesTab />}
                 {tab === "automations" && <AutomationsTab />}
                 {tab === "savedRuns" && <SavedRunsTab />}
                 {tab === "voice" && <VoiceTab />}

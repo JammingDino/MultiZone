@@ -86,7 +86,7 @@ pub fn parse_client(raw: &str) -> Option<(String, Option<String>)> {
 async fn client(db: &SqlitePool) -> AppResult<(String, Option<String>)> {
     let raw = crate::commands::messages::app_settings_str(db, "googleOAuthClient").await.unwrap_or_default();
     parse_client(&raw).ok_or_else(|| {
-        AppError::Invalid("Google isn't set up: paste your OAuth client in Settings → Automations → Google first.".into())
+        AppError::Invalid("Google isn't set up: paste your OAuth client in Settings → Connections, Gmail & Calendar first.".into())
     })
 }
 
@@ -433,7 +433,7 @@ pub async fn create_draft(db: &SqlitePool, http: &reqwest::Client, args: &Value)
         return Err(AppError::Invalid("A draft needs `to` (email addresses, comma-separated) and a one-line subject.".into()));
     }
     if !read_status(db).await["scopes"].as_array().is_some_and(|a| a.iter().any(|x| x == COMPOSE)) {
-        return Err(AppError::Invalid("Gmail drafts are off. The user can turn on \"Let zones draft Gmail, each draft for your approval\" in Settings → Automations → Google and connect Google again.".into()));
+        return Err(AppError::Invalid("Gmail drafts are off. The user can turn on \"Let zones draft Gmail, each draft for your approval\" in Settings → Connections, Gmail & Calendar and connect Google again.".into()));
     }
     let b64 = |t: &str| base64::engine::general_purpose::STANDARD.encode(t.as_bytes());
     let subject_h = if subject.is_ascii() { subject.clone() } else { format!("=?UTF-8?B?{}?=", b64(&subject)) };

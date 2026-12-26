@@ -39,8 +39,7 @@ export async function setProjectArchived(project: Project, archived: boolean) {
 /** Whether anything would go on running by itself in or into this project. */
 async function hasAutomations(projectId: string): Promise<boolean> {
   const chats = new Set(useApp.getState().chats.filter((c) => c.projectId === projectId).map((c) => c.id));
-  const [triggers, runs] = await Promise.all([api.listTriggers().catch(() => []), api.listScheduledRuns().catch(() => [])]);
-  return [...triggers, ...runs].some((r) => r.enabled && runsIn(r, projectId, chats));
+  return (await api.listTriggers(true).catch(() => [])).some((r) => r.enabled && runsIn(r, projectId, chats));
 }
 
 export function archiveProject(project: Project) {

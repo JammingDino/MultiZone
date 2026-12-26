@@ -10,8 +10,9 @@ import { relTime } from "@/lib/homeFeed";
 import { goalStatus, nothingDone, type GoalSummary } from "@/lib/goals";
 import { drawnAt } from "@/lib/sideList";
 import { chatsIn, runsIn } from "@/lib/archive";
+import { byGoals } from "@/lib/automationRows";
 import { useAutomationRuns } from "@/lib/automationRuns";
-import type { Project, ScheduledRun, Trigger } from "@/lib/types";
+import type { Project, Trigger } from "@/lib/types";
 
 type Row = { key: string; icon: ReactNode; title: string; side: string; need?: boolean; open: () => void; menu?: (e: React.MouseEvent) => void };
 
@@ -40,11 +41,10 @@ export function ProjectWork({ project }: { project: Project }) {
   const boards = useApp((s) => s.boards);
   const close = useApp((s) => s.closeProjectsPanel);
   const [goals, setGoals] = useState<GoalSummary[]>([]);
-  const [auto, setAuto] = useState<{ triggers: Trigger[]; runs: ScheduledRun[] }>({ triggers: [], runs: [] });
+  const [auto, setAuto] = useState<Trigger[]>([]);
   useEffect(() => {
-    const known = api.listGoals().then(setGoals).catch(reportError("Couldn't load the goals"));
-    Promise.all([api.listTriggers(), api.listScheduledRuns(), known]) /* a goal's check-ins are known by their goal */
-      .then(([triggers, runs]) => setAuto({ triggers, runs })).catch(reportError("Couldn't load the automations"));
+    api.listGoals().then(setGoals).catch(reportError("Couldn't load the goals"));
+    api.listTriggers(true).then((l) => setAuto(l.filter((t) => !byGoals(t)))).catch(reportError("Couldn't load the automations"));
   }, []);
   const { news } = useAutomationRuns();
   const approvals = useApp((s) => s.pendingApprovalByChat);
@@ -55,10 +55,9 @@ export function ProjectWork({ project }: { project: Project }) {
   const nextRun = (at: number | null) => (at ? `Next ${new Date(at).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : "On");
   const now = Date.now();
   const go = (f: () => void) => () => { close(); f(); };
-  const settings = (tab: "automations" | "schedules") => go(() => { const s = useApp.getState(); s.setSettingsTab(tab); s.openSettings(); });
+  const settings = go(() => { const s = useApp.getState(); s.setSettingsTab("automations"); s.openSettings(); });
   const inProject = new Set(chats.filter((c) => c.projectId === project.id).map((c) => c.id));
   const mine = goals.filter((g) => (g.leadChatId && inProject.has(g.leadChatId)) || (!!project.directory && g.folder === project.directory));
-  const checkins = new Set(goals.map((g) => g.scheduleId));
   const goalBoards = new Set(goals.map((g) => g.boardId));
   const newest = <T extends { updatedAt: number }>(l: T[]) => [...l].sort((a, b) => b.updatedAt - a.updatedAt);
   const icon = { size: 14, "aria-hidden": true } as const;
@@ -69,13 +68,10 @@ export function ProjectWork({ project }: { project: Project }) {
     .map((b): Row => ({ key: b.id, icon: b.notebookId ? <AudioLines {...icon} /> : <PenLine {...icon} />, title: b.title, side: relTime(drawnAt(b), now), open: go(() => openBoard(b.id)), menu: (e) => openBoardMenu(e, b.id) }));
   const goalRows = needFirst(newest(mine)
     .map((g): Row => ({ key: g.id, icon: <Flag {...icon} />, title: g.title, need: g.openCards > 0, side: g.openCards > 0 ? `${g.openCards} waiting for you` : nothingDone(g) || !g.itemsTotal ? goalStatus(g) : `${g.itemsMerged} of ${g.itemsTotal} done`, open: go(() => openGoals(g.id)) })));
-  const autoRows: Row[] = [
-    ...auto.triggers.filter((t) => runsIn(t, project.id, inProject)).map((t) => {
-      const said = news.find((n) => n.triggerId === t.id);
-      return { key: t.id, icon: <Zap {...icon} />, title: t.name, need: !!said, side: said ? (said.what === "waiting" ? "Waiting for you" : "Last run failed") : t.enabled ? nextRun(t.nextRunAt) : "Paused", open: settings("automations") };
-    }),
-    ...auto.runs.filter((r) => runsIn(r, project.id, inProject) && !checkins.has(r.id)).map((r) => ({ key: r.id, icon: <CalendarClock {...icon} />, title: r.name, side: r.enabled ? nextRun(r.nextRunAt) : "Paused", open: settings("schedules") })),
-  ];
+  const autoRows = auto.filter((t) => runsIn(t, project.id, inProject)).map((t): Row => {
+    const said = news.find((n) => n.triggerId === t.id), Icon = t.kind === "schedule" ? CalendarClock : Zap;
+    return { key: t.id, icon: <Icon {...icon} />, title: t.name, need: !!said, side: said ? (said.what === "waiting" ? "Waiting for you" : "Last run failed") : t.enabled ? nextRun(t.nextRunAt) : "Paused", open: settings };
+  });
   return (
     <div className="mz-pj-work" data-testid="project-work">
       <Part title="Chats" rows={chatRows} empty="None yet. New chat starts the first one." />

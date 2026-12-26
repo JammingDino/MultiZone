@@ -64,7 +64,7 @@ const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@
                     session replay), `@find:<chat id>` or `@find:<chat id>:<words>` (find in a chat: the bar \
                     over that chat, on those words, the first match drawn and centred), `@projects` or `@projects:<project id>` (the projects \
                     panel), and `@settings:<page>` (Settings on providers, zones, appearance, \
-                    chat, notifications, agents, approvals, schedules, savedRuns, voice, speech, \
+                    chat, notifications, agents, approvals, automations, savedRuns, voice, speech, \
                     skills, mcp, secrets, knowledge, memory, remote, api or data). `root` is a tree of \
                     groups (a tab strip: `tabs`, `active`) and splits (`dir` row|col, `sizes` \
                     summing to 1); `floating` holds windows over it, `rect` in fractions of the \
@@ -180,7 +180,7 @@ fn is_overlay(tab: &str) -> bool {
     t.starts_with("@replay") || t.starts_with("@find") || t.starts_with("@projects") || t.starts_with("@settings:")
 }
 
-/// Settings' pages, as `@settings:<page>` names them (SettingsModal's TAB_IDS).
+/// Settings' pages, as `@settings:<page>` names them (SettingsModal's TAB_IDS). "schedules" opens Automations, where they are now.
 const SETTINGS_PAGES: [&str; 23] = [
     "connections", "providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "automations", "savedRuns",
     "voice", "speech", "skills", "mcp", "secrets", "knowledge", "memory", "remote", "api", "usage", "data",

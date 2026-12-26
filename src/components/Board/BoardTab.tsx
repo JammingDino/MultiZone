@@ -86,6 +86,7 @@ import { GoalSheet, NeedsSheet, Sheet } from "./PhoneSheets";
 import { BoardFlow } from "./flow/canvas";
 import { FlowSheet } from "./flow/list";
 import { blankConfig } from "@/components/Settings/AutomationSource";
+import { byGoals } from "@/lib/automationRows";
 import { anchor as flowAnchor, fromTrigger, needs as flowSize, places as flowPlaces } from "./flow/model";
 import type { FlowApi, FlowBoard } from "./flow/store";
 import { firstView, leftFar, placesOf, placeView } from "@/lib/boardPlaces";
@@ -263,7 +264,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const [, setAddRows] = useState(0), addOn = useRef(false); // counts their loads while the panel is out, so it shows them
   useEffect(() => {
     let t = 0;
-    const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listTriggers().then((l) => { autoRows.current = l; if (addOn.current) setAddRows((n) => n + 1); }, () => {}), autoRows.current.length ? 2000 : 0); };
+    const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listTriggers(true).then((l) => { autoRows.current = l.filter((x) => !byGoals(x)); if (addOn.current) setAddRows((n) => n + 1); }, () => {}), autoRows.current.length ? 2000 : 0); };
     load();
     const off = api.onTriggersChanged(whenSeen(load));
     return () => { window.clearTimeout(t); void off.then((f) => f()); };
