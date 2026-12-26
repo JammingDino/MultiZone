@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { dropStaged, edits, pastedPictures, stage, stagedOf, watchStaged } from "../src/lib/stagedFiles.ts";
+import { dropStaged, edits, orphanedEdits, pastedPictures, savingEdits, stage, stagedOf, watchStaged } from "../src/lib/stagedFiles.ts";
 
 const src = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
 
@@ -14,8 +14,8 @@ test("a box's files outlive the box, and a file still being read lands when it i
   stage("a", (p) => p.map((x) => ({ ...x, payload: ["page"], progress: undefined })));
   assert.deepEqual(stagedOf("a")[0].payload, ["page"]);
   assert.equal(told, 1);
-  edits.set("edit:a:m", "half made");
-  edits.set("edit:b:m", "another chat's");
+  edits.set("edit:a:m", { words: "half made", was: "" });
+  edits.set("edit:b:m", { words: "another chat's", was: "" });
   dropStaged((box) => box === "a" || box.split(":")[1] === "a");
   assert.deepEqual(stagedOf("a"), []);
   assert.deepEqual([...edits.keys()], ["edit:b:m"], "a deleted chat's edits go too");
@@ -33,4 +33,17 @@ test("words copied from a sheet or a page paste as words; pictures and copied fi
   assert.equal(pastedPictures(clip(["text/html", "Files"], "", [png("image.png")])).length, 1, "a picture copied from a page");
   const two = pastedPictures(clip(["text/plain", "Files"], "a.png", [png("a.png"), png("image.png"), png("image.png")]), 7);
   assert.deepEqual(two.map((f) => f.name), ["a.png", "pasted-7-2.png", "pasted-7-3.png"]);
+});
+
+test("words typed in an edit come back when its message goes, in view or not", () => {
+  edits.clear();
+  edits.set("edit:c:gone", { words: " new words ", was: "old" });
+  edits.set("edit:c:same", { words: "old", was: "old" });
+  edits.set("edit:c:kept", { words: "typing", was: "old" });
+  edits.set("edit:c:sent", { words: "being saved", was: "old" });
+  savingEdits.add("edit:c:sent");
+  assert.deepEqual(orphanedEdits("c", (id) => id === "kept"), ["new words"]);
+  assert.deepEqual([...edits.keys()], ["edit:c:kept", "edit:c:sent"]);
+  assert.deepEqual(orphanedEdits("c", () => true), []);
+  savingEdits.clear();
 });

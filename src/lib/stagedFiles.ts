@@ -22,7 +22,21 @@ export function stage(box: string, next: PendingAttachment[] | ((was: PendingAtt
 
 /** The words of edits not saved yet, by box: in a long chat a turn scrolled far away is taken down, and a phone takes the
  *  whole chat down. */
-export const edits = new Map<string, string>();
+export const edits = new Map<string, { words: string; was: string }>();
+/** Edits being saved: their message goes because of the save, so their words are not looked after. */
+export const savingEdits = new Set<string>();
+
+/** What was typed in this chat's edits whose message is no longer there (`has`), and lets go of them. */
+export function orphanedEdits(chat: string, has: (message: string) => boolean): string[] {
+  const out: string[] = [];
+  for (const [box, { words, was }] of edits) {
+    const [, of, message] = box.split(":");
+    if (of !== chat || savingEdits.has(box) || has(message!)) continue;
+    if (words.trim() && words.trim() !== was.trim()) out.push(words.trim());
+    dropStaged((b) => b === box);
+  }
+  return out;
+}
 
 export function watchStaged(changed: () => void): () => void {
   watchers.add(changed);

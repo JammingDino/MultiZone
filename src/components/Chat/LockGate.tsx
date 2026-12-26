@@ -282,7 +282,7 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
             <>
               {choice("app", appPasswordSet ? "Use the app password" : "Create an app password for all locked chats")}
               {choice("chat", "Give this chat its own password", remote)}
-              {remote && <p className="-mt-2 pl-5 text-xs text-[var(--color-text-muted)]">Only in the app's window on your computer.</p>}
+              {remote && <p className="-mt-2 pl-6 text-xs text-[var(--color-text-muted)]">Only in the app's window on your computer.</p>}
             </>
           )}
           {making && (

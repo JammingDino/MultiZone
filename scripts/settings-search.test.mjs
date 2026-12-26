@@ -163,3 +163,13 @@ test("the palette puts a board's exact name before a chat that begins with it, a
   assert.ok(board("goals", "Goals") < namedScore("goals", "Goals for the year"));
   assert.equal(board("xyz", "Plans"), null);
 });
+
+test("an accent stored as one character or two matches both ways, and the marks stay on their letters", () => {
+  const one = "Caf\u00e9 notes", two = "Cafe\u0301 notes";
+  for (const q of ["caf\u00e9 n", "cafe\u0301 n"]) for (const t of [one, two]) assert.ok(headingMatch(q, t) && fuzzyMatch(q, t), `${q} / ${t}`);
+  const hit = (q, t) => markRuns(t, headingMatch(q, t).indices).filter((r) => r.hit).map((r) => r.text);
+  assert.deepEqual(hit("notes", two), ["notes"]);
+  assert.deepEqual(hit("caf\u00e9", two), ["Cafe\u0301"]);
+  assert.equal(wordPrefixAt("notes", two), two.indexOf("notes"));
+  assert.ok(namedScore("caf\u00e9", "Open board: " + two, two) !== null);
+});

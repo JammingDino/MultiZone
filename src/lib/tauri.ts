@@ -236,13 +236,17 @@ export const deleteSavedRun = (id: string) => gone("delete_saved_run", { id });
 export const renderSavedRun = (id: string, values: Record<string, string> = {}) =>
   invoke<RenderedRun>("render_saved_run", { id, values });
 
-export const listChats = () => invoke<Chat[]>("list_chats");
+/** A chat nobody named is stored as "New Chat" (`UNTITLED` in chats.rs); every screen says it as the app writes it. */
+const shownTitle = (title: string) => (title === "New Chat" ? "New chat" : title);
+const shownChat = (c: Chat) => (c.title === "New Chat" ? { ...c, title: "New chat" } : c);
+export const listChats = () => invoke<Chat[]>("list_chats").then((chats) => chats.map(shownChat));
 /** The home screen's latest chats with words in them, each with its last line (null where it may not show). */
 export const homeChats = (limit?: number) => invoke<{ id: string; line: string | null; at: number }[]>("home_chats", { limit });
 /** Cross-chat message search (0.15.0). Safe to call on every keystroke. */
 /** The start of a very long paste says which message it is; all of it would be too long an address to ask at (64 KB, nine bytes to a Korean letter). */
 export const searchMessages = (query: string) =>
-  invoke<SearchHit[]>("search_messages", { query: query.slice(0, 7_000).replace(/[\uD800-\uDBFF]$/, "") });
+  invoke<SearchHit[]>("search_messages", { query: query.slice(0, 7_000).replace(/[\uD800-\uDBFF]$/, "") })
+    .then((hits) => hits.map((h) => ({ ...h, chatTitle: shownTitle(h.chatTitle) })));
 /** Everything, the second brain (docs/SECOND_BRAIN.md). */
 export const brainSearch = (opts: { q?: string; kinds?: string; from?: number; to?: number; projectId?: string; sort?: "relevance" | "date"; limit?: number; entities?: string }) =>
   invoke<BrainHit[]>("brain_search", opts);
@@ -261,7 +265,7 @@ export const brainEntityUpdate = (id: string, patch: { name?: string; hidden?: b
 export const brainEntityMerge = (id: string, into: string) => invoke<void>("brain_entity_merge", { id, into });
 export const brainSetOptout = (kind: "chat" | "project", id: string, excluded: boolean) => invoke<void>("brain_set_optout", { kind, id, excluded });
 export const createChat = (zoneId: string | null, projectId?: string | null) =>
-  invoke<Chat>("create_chat", { zoneId, projectId: projectId ?? null });
+  invoke<Chat>("create_chat", { zoneId, projectId: projectId ?? null }).then(shownChat);
 /** `ifUntitled`: only while the chat still has its "New Chat" title (automatic names). */
 /** Pinned to the top of the sidebar's Recent list, or not. */
 export const setChatPinned = (chatId: string, pinned: boolean) => invoke<void>("set_chat_pinned", { chatId, pinned });
@@ -957,7 +961,7 @@ export const updateMessage = (chatId: string, messageId: string, text: string) =
  * exists when the automatic first-turn pass fires.
  */
 export const generateTitle = (chatId: string, wholeConversation = false) =>
-  invoke<string>("generate_title", { chatId, wholeConversation });
+  invoke<string>("generate_title", { chatId, wholeConversation }).then(shownTitle);
 
 /** Corrected Mermaid source from a background repair request (0.9.8). */
 export interface DiagramFix {

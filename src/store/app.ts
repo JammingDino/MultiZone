@@ -14,8 +14,8 @@ import { coalesce } from "@/lib/coalesce";
 import * as speed from "@/lib/speed";
 import { backToComposer } from "@/lib/keyboard";
 import { isLockedNow, keepable, lockRoot, rememberLocked, useChatLocks } from "@/lib/chatLock";
-import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
-import { dropStaged, stage } from "@/lib/stagedFiles";
+import { draftOf, giveToBox, holdDraft, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
+import { dropStaged, edits, orphanedEdits, stage } from "@/lib/stagedFiles";
 import { keepUnsent, readUnsent, watchUnsent } from "@/lib/unsentStore";
 import { classifyUnreachable, unlessArrived, unreachableText } from "@/lib/unreachable";
 import { goneIsDone } from "@/lib/goneIsDone";
@@ -1883,6 +1883,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const ids = new Set(read.map((m) => m.id)), late = (get().messagesByChat[chatId] ?? []).filter((m) => !before.has(m.id) && !ids.has(m.id));
       const messages = reuseRows(get().messagesByChat[chatId], late.length ? [...read, ...late] : read);
       if (messages !== get().messagesByChat[chatId]) set((s) => ({ messagesByChat: { ...s.messagesByChat, [chatId]: messages } }));
+      rescueEdits(chatId, (id) => messages.some((m) => m.id === id)); // one let go of and read again had nothing to compare with
       void get().loadPending(chatId);
       // Opening a chat is also when its revertible turns are read.
       get().loadCheckpoints(chatId).catch(console.error);
@@ -3505,7 +3506,19 @@ useApp.subscribe((state, prev) => {
   if (state.appSettingsLoaded && (state.appSettings !== prev.appSettings || !prev.appSettingsLoaded))
     setPictureRules(state.appSettings.webPictures, state.appSettings.webPictureSites);
   if (state.theme !== prev.theme) applyThemeToDom(state.theme);
+  if (state.messagesByChat !== prev.messagesByChat) for (const box of [...edits.keys()]) {
+    const chat = box.split(":")[1]!, now = state.messagesByChat[chat], was = prev.messagesByChat[chat];
+    if (now && was && now !== was) rescueEdits(chat, (id) => now.some((m) => m.id === id) || !was.some((m) => m.id === id));
+  }
 });
+
+/** A message being edited was replaced or taken out, here or on another screen, in view or not: the words go to the chat's box. */
+export function rescueEdits(chatId: string, has: (messageId: string) => boolean) {
+  for (const words of orphanedEdits(chatId, has)) {
+    giveToBox(chatId, words, keepable(useApp.getState().chats, chatId) ? keepDraft : holdDraft);
+    reportError("The message you were editing is gone")("Your words are in the message box.");
+  }
+}
 
 // The system switching between light and dark, for a theme that follows it.
 systemDark?.addEventListener("change", () => {

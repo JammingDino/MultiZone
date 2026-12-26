@@ -3,6 +3,8 @@
  * scripts/gen-settings-index.mjs reads out of the Settings tabs.
  */
 
+import { fold, foldFrom } from "./foldText.ts";
+
 /** One `<h3>` section of a Settings tab. */
 export type SettingsEntry = {
   tab: string;
@@ -25,6 +27,35 @@ export type SettingsHit = {
   detailMarks: number[];
 };
 
+type Folded = { t: string; from: number[] | null };
+const folds = new Map<string, Folded>();
+/** `text` as it is matched (`fold`: case and accents aside, however typed). `from` is null where the places are the same.
+ *  Kept for what isn't plain ASCII: the palette asks about every row at every key. */
+function folded(text: string): Folded {
+  // eslint-disable-next-line no-control-regex
+  if (/^[\0-\x7f]*$/.test(text)) return { t: text.toLowerCase(), from: null };
+  let f = folds.get(text);
+  if (!f) {
+    const t = fold(text);
+    f = t.length === text.length && !/\p{M}/u.test(text) ? { t, from: null } : foldFrom(text);
+    if (folds.size > 100_000) folds.clear();
+    folds.set(text, f);
+  }
+  return f;
+}
+
+/** Places in the folded text as places in the text itself: a letter is marked with all its accents. */
+function placed({ from }: Folded, at: number[]): number[] {
+  if (!from) return at;
+  const out = new Set<number>();
+  for (const i of at) {
+    let next = i + 1;
+    while (from[next] === from[i]) next++;
+    for (let k = from[i]!; k < from[next]!; k++) out.add(k);
+  }
+  return [...out];
+}
+
 /**
  * Subsequence match, the standard palette contract: the query's characters must
  * appear in order but not adjacently, so "nwc" finds "New chat" and "zonlib"
@@ -35,10 +66,14 @@ export type SettingsHit = {
  * what makes a short query put the obvious answer first instead of whichever
  * item happened to be built earliest.
  */
-export function fuzzyMatch(query: string, text: string, from = 0): { score: number; indices: number[] } | null {
-  if (!query) return { score: 0, indices: [] };
-  const q = query.toLowerCase();
-  const t = text.toLowerCase();
+export function fuzzyMatch(query: string, text: string): { score: number; indices: number[] } | null {
+  const f = folded(text), m = subsequence(fold(query), f.t);
+  return m && { score: m.score, indices: placed(f, m.indices) };
+}
+
+/** `fuzzyMatch` over text already folded, from `from` on. */
+function subsequence(q: string, t: string, from = 0): { score: number; indices: number[] } | null {
+  if (!q) return { score: 0, indices: [] };
   const indices: number[] = [];
   let score = 0;
   let ti = from;
@@ -59,15 +94,16 @@ export function fuzzyMatch(query: string, text: string, from = 0): { score: numb
   return { score: score + t.length * 0.01, indices };
 }
 
-/** Where `word` starts a word of `text` (case-insensitive), or -1. */
-export function wordPrefixAt(word: string, text: string): number {
-  const t = text.toLowerCase();
-  const w = word.toLowerCase();
-  for (let i = t.indexOf(w); i !== -1; i = t.indexOf(w, i + 1)) {
-    if (i === 0 || !/[\p{L}\p{N}]/u.test(t[i - 1])) return i;
+/** The places of `word` where it starts a word of `text` (case and accents aside), or null. */
+function wordMarks(word: string, text: string): number[] | null {
+  const f = folded(text), w = fold(word);
+  for (let i = f.t.indexOf(w); i !== -1; i = f.t.indexOf(w, i + 1)) {
+    if (i === 0 || !/[\p{L}\p{N}]/u.test(f.t[i - 1]!)) return placed(f, range(i, w.length));
   }
-  return -1;
+  return null;
 }
+/** Where `word` starts a word of `text`, or -1. */
+export const wordPrefixAt = (word: string, text: string): number => wordMarks(word, text)?.[0] ?? -1;
 
 const range = (start: number, len: number) => Array.from({ length: len }, (_, i) => start + i);
 const atWordStart = (t: string, i: number) => i === 0 || !/[\p{L}\p{N}]/u.test(t[i - 1]);
@@ -80,18 +116,19 @@ const atWordStart = (t: string, i: number) => i === 0 || !/[\p{L}\p{N}]/u.test(t
  * the leftmost one is often the wrong word ("chat" in "Clicking a chat").
  */
 export function headingMatch(q: string, heading: string): { score: number; indices: number[] } | null {
-  const t = heading.toLowerCase();
+  const f = folded(heading), t = f.t, wanted = fold(q);
+  if (!wanted) return null;
   let best: { score: number; indices: number[] } | null = null;
-  for (let at = t.indexOf(q[0]?.toLowerCase()); at !== -1; at = t.indexOf(q[0].toLowerCase(), at + 1)) {
-    const m = fuzzyMatch(q, heading, at);
+  for (let at = t.indexOf(wanted[0]!); at !== -1; at = t.indexOf(wanted[0]!, at + 1)) {
+    const m = subsequence(wanted, t, at);
     if (!m) break;
     let skipped = 0;
     for (let i = 1; i < m.indices.length; i++) {
       if (!atWordStart(t, m.indices[i])) skipped += m.indices[i] - m.indices[i - 1] - 1;
     }
-    if (skipped <= q.length && (!best || m.score < best.score)) best = m;
+    if (skipped <= wanted.length && (!best || m.score < best.score)) best = m;
   }
-  return best;
+  return best && { score: best.score, indices: placed(f, best.indices) };
 }
 
 /**
@@ -100,7 +137,7 @@ export function headingMatch(q: string, heading: string): { score: number; indic
  */
 export function namedScore(q: string, label: string, name?: string): number | null {
   const l = headingMatch(q, label)?.score ?? Infinity, n = headingMatch(q, name ?? "")?.score ?? Infinity;
-  const best = Math.min(l, name?.trim().toLowerCase() === q.toLowerCase() ? n : n + 4.5);
+  const best = Math.min(l, fold(name?.trim() ?? "") === fold(q) ? n : n + 4.5);
   return best === Infinity ? null : best;
 }
 
@@ -134,12 +171,12 @@ function matchEntry(entry: SettingsEntry, q: string): Omit<SettingsHit, "entry">
     const named = (f: (typeof fields)[number]) => f.cost === 6 && wordPrefixAt(word, f.text) === 0;
     const f = fields.find((f) => f.cost < 6 && wordPrefixAt(word, f.text) !== -1) ?? fields.find(named) ?? fields.find((f) => wordPrefixAt(word, f.text) !== -1);
     if (!f) return null;
-    const at = wordPrefixAt(word, f.text);
+    const marks = wordMarks(word, f.text)!;
     score += f.cost - (named(f) ? 1 : 0);
-    if (f.text === entry.heading) headingMarks.push(...range(at, word.length));
+    if (f.text === entry.heading) headingMarks.push(...marks);
     else if (f.cost >= 4 && (!detail || detail === f.text)) {
       detail = f.text;
-      detailMarks = [...detailMarks, ...range(at, word.length)];
+      detailMarks = [...detailMarks, ...marks];
     }
   }
   return detail ? { score, headingMarks, ...snippet(detail, detailMarks) } : { score, headingMarks, detail: entry.description, detailMarks: [] };

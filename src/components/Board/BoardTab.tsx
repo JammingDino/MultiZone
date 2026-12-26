@@ -2032,7 +2032,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     commit([...strokes.current, card]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
     const title = useApp.getState().chats.find((c) => c.id === chat)?.title;
-    toast(title && title !== "New Chat" ? `"${title}" is on the board` : "The chat is on the board");
+    toast(title && title !== "New chat" ? `"${title}" is on the board` : "The chat is on the board");
   };
   dropRef.current = (e) => {
     const d = (e as CustomEvent<{ chat: string; x: number; y: number }>).detail, [x, y] = board(at({ clientX: d.x, clientY: d.y }));
