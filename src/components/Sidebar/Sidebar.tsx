@@ -6,7 +6,7 @@ import { openEverything } from "@/lib/everything";
 import { Popover, menuPoint } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import { goneChats, liveChats, liveProjects } from "@/lib/archive";
-import { archiveProject } from "@/lib/archiveActions";
+import { archiveProject, deleteProject } from "@/lib/archiveActions";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
 import { ChatList } from "./ChatList";
@@ -163,10 +163,9 @@ export function Sidebar() {
     if (!deleteConfirm) return;
     const project = deleteConfirm;
     setDeleteConfirm(null);
-    await api.deleteProject(project.id, deleteChats);
-    await refreshProjects();
     // Closes the tabs of any chats that went with it (see `refreshChats`).
-    await refreshChats();
+    await deleteProject(project, deleteChats);
+    await refreshProjects();
   }
 
   const chatLimit = useApp((s) => s.appSettings.sidebarChatLimit);

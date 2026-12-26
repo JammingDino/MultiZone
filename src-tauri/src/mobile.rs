@@ -208,6 +208,9 @@ pub fn run() {
                         let st = handle.state::<AppState>();
                         crate::chat_lock::sync_idle(&st.db).await;
                         crate::commands::boards::sync_limits(&st.db).await;
+                        let h = handle.clone();
+                        // Deleted, and the app was closed by force before the time for Undo was over.
+                        tauri::async_runtime::spawn(async move { crate::undelete::finish(&h, None).await });
                         crate::chat_lock::start_sealer(handle.clone());
                         // The phone's own HTTP API, off unless switched on: how an
                         // agent sets this phone up, as on a computer.
@@ -228,6 +231,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 // A chat left unlocked must not stay decrypted on disk.
                 if let Some(st) = app.try_state::<AppState>() {
+                    tauri::async_runtime::block_on(crate::undelete::finish(app, None));
                     tauri::async_runtime::block_on(crate::chat_lock::seal_on_exit(&st.db));
                 }
             }

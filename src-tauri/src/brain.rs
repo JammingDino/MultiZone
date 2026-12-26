@@ -928,7 +928,7 @@ fn src_sql() -> String {
                      WHERE COALESCE(o.directory, '') <> ''
                        AND instr(lower(replace(path, '\\', '/')), RTRIM(lower(replace(o.directory, '\\', '/')), '/') || '/') = 1))
          )",
-        locked = crate::chat_lock::LOCKED_CTE,
+        locked = crate::chat_lock::HIDDEN_CTE,
         brain = BRAIN_ID,
         global = knowledge::GLOBAL_KB_ID,
     )
@@ -1109,7 +1109,7 @@ pub(crate) async fn all_facts(db: &SqlitePool, kind: Option<&str>, q: Option<&st
               AND f.chat_id NOT IN (SELECT id FROM brain_optout WHERE kind = 'chat')
               AND (c.project_id IS NULL OR c.project_id NOT IN (SELECT id FROM brain_optout WHERE kind = 'project'))
             ORDER BY f.at DESC",
-        crate::chat_lock::LOCKED_CTE
+        crate::chat_lock::HIDDEN_CTE
     );
     let mut all: Vec<Fact> = sqlx::query_as(&sql).bind(kind).fetch_all(db).await?;
     let mail: Vec<(String, String, String, String, String, i64)> = sqlx::query_as(

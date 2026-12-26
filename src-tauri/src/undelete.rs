@@ -1,0 +1,218 @@
+//! Undo for a deleted chat, or for a project deleted with its chats. It is hidden at once (`deleting_at`), as a chat under
+//! a lock nobody can open, and really deleted when the time is over, at quitting, or at the next start after a crash.
+
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+use sqlx::SqlitePool;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+/// The longest Undo can be offered.
+const MOST: u32 = 300;
+
+/// Undo and the real delete never cross: what was brought back stays, and what is being deleted can't come back half.
+static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// How long Undo is offered; None: the caller didn't ask for it, and it is deleted at once.
+pub fn asked(seconds: Option<u32>) -> Option<u32> {
+    seconds.filter(|s| *s > 0).map(|s| s.min(MOST))
+}
+
+/// Marks `table`'s row and what is deleted with it. The mark, and the chats now hidden.
+async fn mark(db: &SqlitePool, table: &str, id: &str) -> AppResult<(i64, Vec<String>)> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    // Its own even for two in one millisecond, since the rows of one deletion are found by it.
+    let at: i64 = sqlx::query_scalar("SELECT MAX(?1, COALESCE((SELECT MAX(deleting_at) FROM chats), 0) + 1, COALESCE((SELECT MAX(deleting_at) FROM projects), 0) + 1)")
+        .bind(crate::commands::now_ts()).fetch_one(&mut *tx).await?;
+    let top = if table == "projects" { "project_id" } else { "id" };
+    if table == "projects" {
+        let done = sqlx::query("UPDATE projects SET deleting_at = ?2 WHERE id = ?1 AND deleting_at IS NULL").bind(id).bind(at).execute(&mut *tx).await?;
+        if done.rows_affected() == 0 {
+            return Err(AppError::NotFound(format!("project {id}")));
+        }
+    }
+    // A competition's candidates go with their chat (`compete::run::delete_chats_of`).
+    let gone: Vec<String> = sqlx::query_scalar(&format!(
+        "UPDATE chats SET deleting_at = ?2 WHERE deleting_at IS NULL AND ({top} = ?1
+            OR (work_dir IS NOT NULL AND initiated_by_zone_id IS NOT NULL AND parent_chat_id IN (SELECT id FROM chats WHERE {top} = ?1 AND deleting_at IS NULL)))
+         RETURNING id"
+    ))
+    .bind(id).bind(at).fetch_all(&mut *tx).await?;
+    if table == "chats" && !gone.iter().any(|c| c == id) {
+        return Err(AppError::NotFound(format!("chat {id}")));
+    }
+    tx.commit().await?;
+    Ok((at, gone))
+}
+
+/// Hides a chat, or (`table` "projects") a project and its chats, and deletes them in `seconds` unless brought back.
+/// Whether the caller may delete it was asked before.
+pub async fn hide(app: &AppHandle, state: &AppState, table: &str, id: &str, seconds: u32) -> AppResult<()> {
+    let (at, chats) = mark(&state.db, table, id).await?;
+    for chat in &chats {
+        crate::commands::messages::cancel_chat(app, &state.active_streams, &state.tool_approvals, chat).await;
+        crate::chat_lock::close_everywhere(chat);
+        crate::commands::mirror::unmirror_chat_best_effort(&state.db, chat).await;
+    }
+    crate::remote::share::chat_deleted(); // a guest reading it is out now
+    // Every window keeps what was typed there and not sent until the time is over.
+    let _ = app.emit("chats-changed", serde_json::json!({ "deleted": chats, "undoSeconds": seconds }));
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(seconds.into())).await;
+        finish(&app, Some(at)).await;
+    });
+    Ok(())
+}
+
+/// Really deletes what is hidden: one deletion's, or (None) all of it.
+pub async fn finish(app: &AppHandle, at: Option<i64>) {
+    let _one = ONE.lock().await;
+    let state = app.state::<AppState>();
+    let hidden = |table: &str| format!("SELECT id FROM {table} WHERE deleting_at IS NOT NULL AND (?1 IS NULL OR deleting_at = ?1)");
+    let chats: Vec<String> = sqlx::query_scalar(&hidden("chats")).bind(at).fetch_all(&state.db).await.unwrap_or_default();
+    let projects: Vec<String> = sqlx::query_scalar(&hidden("projects")).bind(at).fetch_all(&state.db).await.unwrap_or_default();
+    for id in &chats {
+        match crate::commands::chats::delete_now(app, &state, id).await {
+            // A competition's candidate went with its chat a moment ago.
+            Ok(()) | Err(AppError::NotFound(_)) => {}
+            Err(e) => tracing::warn!("a deleted chat stays hidden until the next start: {e}"),
+        }
+    }
+    for id in &projects {
+        if let Err(e) = crate::commands::projects::remove_row(&state.db, id).await {
+            tracing::warn!("a deleted project stays hidden until the next start: {e}");
+        }
+    }
+    if !projects.is_empty() {
+        crate::knowledge::watcher::resync().await;
+    }
+}
+
+/// Brings back all that was deleted together with `table`'s row `id`: its chats.
+async fn unmark(db: &SqlitePool, table: &str, id: &str) -> AppResult<Vec<String>> {
+    let _one = ONE.lock().await;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let at: Option<i64> = sqlx::query_scalar(&format!("SELECT deleting_at FROM {table} WHERE id = ?1")).bind(id).fetch_optional(&mut *tx).await?.flatten();
+    let Some(at) = at else { return Err(AppError::NotFound(format!("a deleted {} {id}: the time for Undo is over", table.trim_end_matches('s')))) };
+    let chats: Vec<String> = sqlx::query_scalar("UPDATE chats SET deleting_at = NULL WHERE deleting_at = ?1 RETURNING id").bind(at).fetch_all(&mut *tx).await?;
+    sqlx::query("UPDATE projects SET deleting_at = NULL WHERE deleting_at = ?1").bind(at).execute(&mut *tx).await?;
+    for chat in &chats {
+        crate::sync::unlocked(&mut tx, chat).await?; // what a sync passed over meanwhile
+    }
+    tx.commit().await?;
+    Ok(chats)
+}
+
+async fn bring_back(app: &AppHandle, db: &SqlitePool, table: &str, id: &str) -> AppResult<()> {
+    let chats = unmark(db, table, id).await?;
+    crate::chat_lock::changed();
+    for chat in &chats {
+        crate::commands::mirror::mirror_chat_best_effort(db, chat).await;
+    }
+    let _ = app.emit("chats-changed", serde_json::json!({}));
+    Ok(())
+}
+
+/// In a list of chats, what hangs under a hidden one stands on its own, as it will once that is really deleted, and shows
+/// the lock it is under through it.
+pub async fn cut_loose(db: &SqlitePool, rows: &mut [crate::db::models::Chat]) -> AppResult<()> {
+    let hidden: std::collections::HashMap<String, Option<String>> =
+        sqlx::query_as::<_, (String, Option<String>)>("SELECT id, lock_kind FROM chats WHERE deleting_at IS NOT NULL").fetch_all(db).await?.into_iter().collect();
+    for c in rows.iter_mut().filter(|_| !hidden.is_empty()) {
+        if let Some(kind) = c.parent_chat_id.as_ref().and_then(|p| hidden.get(p)) {
+            c.parent_chat_id = None;
+            if c.lock_kind.is_none() {
+                c.lock_kind = match kind {
+                    Some(k) => Some(k.clone()),
+                    None => crate::chat_lock::own_root(db, &c.id).await?.map(|_| crate::chat_lock::KIND_APP.into()),
+                };
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Undo of `delete_chat` with `undo_seconds`.
+#[tauri::command(root = "crate")]
+pub async fn restore_chat(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
+    bring_back(&app, &state.db, "chats", &id).await
+}
+
+/// Undo of `delete_project` with its chats and `undo_seconds`.
+#[tauri::command(root = "crate")]
+pub async fn restore_project(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
+    bring_back(&app, &state.db, "projects", &id).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat_lock;
+
+    async fn db() -> SqlitePool {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', 'P', 0, 0)").execute(&db).await.unwrap();
+        for (id, project, parent, lock) in [("a", None, None, None), ("b", Some("p"), None, None), ("c", Some("p"), None, None), ("l", None, None, Some("app")), ("l-branch", None, Some("l"), None)] {
+            sqlx::query("INSERT INTO chats (id, title, project_id, parent_chat_id, lock_kind, created_at, updated_at) VALUES (?1, ?1, ?2, ?3, ?4, 0, 0)")
+                .bind(id).bind(project).bind(parent).bind(lock).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m-' || ?1, ?1, 'user', '[{\"type\":\"text\",\"text\":\"plums\"}]', 0)")
+                .bind(id).execute(&db).await.unwrap();
+        }
+        db
+    }
+
+    async fn found(db: &SqlitePool) -> Vec<String> {
+        let mut v: Vec<String> = crate::search::search_messages(db, "plums").await.unwrap().into_iter().map(|h| h.chat_id).collect();
+        v.sort();
+        v
+    }
+
+    async fn sent(db: &SqlitePool, since: i64) -> Vec<String> {
+        crate::sync::changes(db, since, None, i64::MAX).await.unwrap().changes.into_iter().filter(|c| c.tbl == "messages").map(|c| c.id).collect()
+    }
+
+    #[tokio::test]
+    async fn a_hidden_chat_is_gone_for_everyone_and_comes_back_whole() {
+        let db = db().await;
+        assert_eq!(found(&db).await, ["a", "b", "c"]);
+        let (_, chats) = mark(&db, "chats", "a").await.unwrap();
+        assert_eq!(chats, ["a"]);
+        assert_eq!(found(&db).await, ["b", "c"]);
+        assert!(!sent(&db, 0).await.contains(&"m-a".into()), "sync doesn't send it");
+        for r in [chat_lock::ensure_open(&db, "a").await, chat_lock::ensure_reachable(&db, Some("b"), "a").await, chat_lock::ensure_may_delete(&db, "a", None).await] {
+            assert!(matches!(r, Err(AppError::NotFound(_))), "{r:?}");
+        }
+        assert!(matches!(mark(&db, "chats", "a").await, Err(AppError::NotFound(_))), "deleted twice");
+        let head: i64 = sqlx::query_scalar("SELECT MAX(seq) FROM sync_log").fetch_one(&db).await.unwrap();
+        assert_eq!(unmark(&db, "chats", "a").await.unwrap(), ["a"]);
+        assert_eq!(found(&db).await, ["a", "b", "c"]);
+        assert_eq!(sent(&db, head).await, ["m-a"], "and what a sync passed over goes out after all");
+        assert!(matches!(unmark(&db, "chats", "a").await, Err(AppError::NotFound(_))), "nothing to bring back");
+    }
+
+    #[tokio::test]
+    async fn a_project_comes_back_with_the_chats_that_went_with_it_and_no_others() {
+        let db = db().await;
+        mark(&db, "chats", "b").await.unwrap();
+        let (_, chats) = mark(&db, "projects", "p").await.unwrap();
+        assert_eq!(chats, ["c"], "b went before, on its own");
+        assert_eq!(unmark(&db, "projects", "p").await.unwrap(), ["c"]);
+        assert_eq!(found(&db).await, ["a", "c"]);
+        assert_eq!(unmark(&db, "chats", "b").await.unwrap(), ["b"]);
+    }
+
+    #[tokio::test]
+    async fn a_locked_chat_stays_locked_and_so_does_what_hangs_under_it() {
+        let db = db().await;
+        chat_lock::tests_support::open_session("l");
+        assert!(chat_lock::ensure_open(&db, "l").await.is_ok());
+        mark(&db, "chats", "l").await.unwrap();
+        chat_lock::close_everywhere("l");
+        assert!(chat_lock::ensure_open(&db, "l").await.is_err());
+        assert_eq!(chat_lock::lock_root(&db, "l-branch").await.unwrap().as_deref(), Some("l"));
+        assert_eq!(chat_lock::own_root(&db, "l").await.unwrap().as_deref(), Some("l"), "what the real delete hands down");
+        unmark(&db, "chats", "l").await.unwrap();
+        assert!(matches!(chat_lock::ensure_open(&db, "l").await, Err(AppError::Invalid(_))), "its password is asked for again");
+    }
+}

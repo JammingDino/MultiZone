@@ -388,7 +388,7 @@ async fn agents(db: &SqlitePool, session: &str) -> AppResult<Vec<Value>> {
                 CASE WHEN c.parent_chat_id IS NULL THEN 0 ELSE 1 END AS is_sub
            FROM chats c LEFT JOIN zones z ON z.id = c.zone_id
           WHERE c.id = ?1
-             OR (c.parent_chat_id = ?1 AND c.initiated_by_zone_id IS NOT NULL)
+             OR (c.parent_chat_id = ?1 AND c.initiated_by_zone_id IS NOT NULL AND c.deleting_at IS NULL)
           ORDER BY is_sub ASC, c.created_at ASC",
     )
     .bind(session)

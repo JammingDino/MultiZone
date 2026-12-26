@@ -342,8 +342,9 @@ export const setChatSubagents = (chatId: string, zoneIds: string[]) =>
 /** The leader→sub-agent(→nested) call tree for a chat (0.6.1 stack tracer). */
 export const getSubchatTree = (chatId: string) =>
   invoke<SubchatNode[]>("get_subchat_tree", { chatId });
-/** A chat under a closed lock needs its password (or the app password) to be deleted. */
-export const deleteChat = (id: string, password?: string) => goneIsDone(invoke<void>("delete_chat", { id, password }));
+/** A chat under a closed lock needs its password (or the app password) to be deleted. With `undoSeconds` it can be brought back (`restoreChat`) for that long. */
+export const deleteChat = (id: string, password?: string, undoSeconds?: number) => goneIsDone(invoke<void>("delete_chat", { id, password, undoSeconds }));
+export const restoreChat = (id: string) => invoke<void>("restore_chat", { id });
 /**
  * Fork a chat at `messageId` into a new chat copying history up to that point.
  * `solo` follows a single participant out of a multi-responder chat: the branch
@@ -368,9 +369,10 @@ export const upsertProject = (project: Partial<Project> & { name: string; archiv
   project = { ...project, updatedAt: readAt };
   return invoke<Project>("upsert_project", { project });
 };
-/** Delete a project. `deleteChats` false (default) moves its chats out of it; true deletes them too. */
-export const deleteProject = (id: string, deleteChats = false) =>
-  goneIsDone(invoke<void>("delete_project", { id, deleteChats }));
+/** Delete a project. `deleteChats` false (default) moves its chats out of it; true deletes them too, with Undo (`restoreProject`) for `undoSeconds`. */
+export const deleteProject = (id: string, deleteChats = false, undoSeconds?: number) =>
+  goneIsDone(invoke<void>("delete_project", { id, deleteChats, undoSeconds }));
+export const restoreProject = (id: string) => invoke<void>("restore_project", { id });
 
 // Projects set up by the model (name, icon, colour, folder) from a first message.
 export const setupNewProject = (
@@ -1512,9 +1514,10 @@ export function onLimitResumeChanged(handler: (e: { chatId: string }) => void): 
 export function onSchedulesChanged(handler: () => void): Promise<UnlistenFn> {
   return listen("schedules-changed", () => handler());
 }
-/** Emitted when the chat list changes server-side (e.g. a subchat was spawned). `synced`: a phone's sync wrote it, messages and tags too. */
-export function onChatsChanged(handler: (e: { synced?: boolean }) => void): Promise<UnlistenFn> {
-  return listen<{ synced?: boolean }>("chats-changed", (e) => handler(e.payload ?? {}));
+/** Emitted when the chat list changes server-side (e.g. a subchat was spawned). `synced`: a phone's sync wrote it, messages and tags too. `deleted`: chats deleted with Undo on offer for `undoSeconds`. */
+export type ChatsChanged = { synced?: boolean; deleted?: string[]; undoSeconds?: number };
+export function onChatsChanged(handler: (e: ChatsChanged) => void): Promise<UnlistenFn> {
+  return listen<ChatsChanged>("chats-changed", (e) => handler(e.payload ?? {}));
 }
 /**
  * Which window this page is (docs/MULTI_WINDOW.md): `main`, or an extra
@@ -1531,7 +1534,7 @@ export const WINDOW: string = (() => {
 })();
 /** An event for one window; one that names none is the main window's. */
 const forMe = (w?: string) => (w ?? "main") === WINDOW;
-export type ShowTab = { tab: string; show: "tab" | "beside" | "window" | "close" | "maximize" | "restore"; fromChatId?: string; source?: string; window?: string };
+export type ShowTab = { tab: string; show: "tab" | "beside" | "window" | "close" | "maximize" | "restore" | "reopen" | "leave"; fromChatId?: string; source?: string; window?: string };
 /**
  * Open, float or close a tab (0.21.0): asked for over the API, or by a model
  * for a sub-agent it started (`fromChatId` is then the chat that started it).

@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExterna
 import { ArchivedLine } from "@/components/common/ArchivedLine";
 import { bringBack } from "@/lib/archiveActions";
 import { goneChats } from "@/lib/archive";
+import { holdDeleted } from "@/lib/deletedChats";
 import { focusBack } from "@/lib/keyboard";
 import { serverOfTool, withMcpToolRule } from "@/lib/mcpToolRule";
 import { closeFind, openFind } from "@/lib/chatFind";
@@ -249,7 +250,8 @@ export function ChatPanel() {
     void useApp.getState().refreshPlanUsage();
     refreshLockStatus();
     watchIdle();
-    api.onChatsChanged(({ synced }) => {
+    api.onChatsChanged(({ synced, deleted, undoSeconds }) => {
+      if (deleted) holdDeleted(deleted, undoSeconds ?? 0);
       // A subchat was spawned (or the chat list otherwise changed) — refresh so
       // the sidebar shows it nested under its parent live.
       refreshChatsSoon();
@@ -280,9 +282,10 @@ export function ChatPanel() {
       // is on screen, and the user's own chat keeps the composer and the
       // workspace panel.
       const s = useApp.getState();
+      if (show === "reopen") return void s.reopenTab();
       // Overlays, not tabs: the session replay, the projects panel, and Settings on a page.
       const [kind, arg] = [tab.split(":")[0], tab.slice(tab.indexOf(":") + 1)];
-      const open = show !== "close";
+      const open = show !== "close" && show !== "leave";
       if (kind === "@replay") return open ? s.openReplay(arg) : s.closeReplay();
       // `@find:<chat id>[:words]`: the chat's find bar, on those words.
       if (kind === "@find") {
@@ -307,7 +310,7 @@ export function ChatPanel() {
       }
       s.updateTabLayout((l) => {
         const next =
-          show === "close" ? closeTab(l, tab)
+          show === "close" || show === "leave" ? closeTab(l, tab)
           // POST /api/boards/:id/desk: the source with its board beside it.
           : source && boardOf(tab) ? deskLayout(l, source, tab)
           : show === "window" ? floatTab(l, tab)
@@ -316,6 +319,8 @@ export function ChatPanel() {
           : navigate(l, tab, show === "beside" ? "right" : "tab");
         return fromChatId ? focusGroup(next, keep) : next;
       });
+      // It is open in another window now, not closed: nothing to bring back here.
+      if (show === "leave") useApp.setState((st) => ({ closedTabs: st.closedTabs.filter((c) => c.tabs.join() !== tab) }));
       if (show === "maximize") afterPaint(() => maximizeTab(tab, true));
     }).then((u) => {
       if (cancelled) u();

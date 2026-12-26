@@ -1085,7 +1085,7 @@ async fn project_of(db: &SqlitePool, named: Option<&str>, folder: &Path) -> AppR
     }
     // By the folder itself, not its text: git writes `C:/Work/tides` for a project kept as `C:\Work\tides`. Of two on one folder the last here wins: one that isn't archived, then the oldest.
     let all: Vec<(String, String, String)> =
-        sqlx::query_as("SELECT id, name, directory FROM projects WHERE TRIM(COALESCE(directory, '')) <> '' ORDER BY archived_at IS NULL, created_at DESC").fetch_all(db).await?;
+        sqlx::query_as("SELECT id, name, directory FROM projects WHERE TRIM(COALESCE(directory, '')) <> '' AND deleting_at IS NULL ORDER BY archived_at IS NULL, created_at DESC").fetch_all(db).await?;
     let folder = folder.canonicalize().map_or_else(|_| folder.to_path_buf(), |f| crate::grants::strip_verbatim(&f));
     Ok(crate::grants::best_project(&folder, &all).filter(|p| p.exact).map(|p| p.project_id))
 }

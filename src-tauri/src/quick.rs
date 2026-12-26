@@ -263,7 +263,7 @@ pub async fn chat(db: &SqlitePool) -> AppResult<Chat> {
     let tag = tag_id(db).await?;
     let empty: Option<String> = sqlx::query_scalar(
         "SELECT c.id FROM chats c JOIN chat_tags t ON t.chat_id = c.id AND t.tag_id = ?1
-          WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id)
+          WHERE c.deleting_at IS NULL AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id)
           ORDER BY c.created_at DESC LIMIT 1",
     )
     .bind(&tag)

@@ -308,7 +308,7 @@ const VISIBLE: &str = "(m.src_kind <> 'chat' OR m.src_id IN (SELECT c.id FROM ch
         WHERE b.project_id IS NULL OR b.project_id NOT IN (SELECT id FROM brain_optout WHERE kind = 'project')))";
 
 fn sql(body: &str) -> String {
-    format!("{} {}", crate::chat_lock::LOCKED_CTE, body.replace("{visible}", VISIBLE))
+    format!("{} {}", crate::chat_lock::HIDDEN_CTE, body.replace("{visible}", VISIBLE))
 }
 
 async fn aliases_of(db: &SqlitePool, id: &str) -> AppResult<(Vec<String>, Vec<String>)> {

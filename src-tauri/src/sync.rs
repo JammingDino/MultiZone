@@ -133,9 +133,9 @@ async fn row_json(db: &SqlitePool, tbl: &str, cols: &[(String, i64, bool)], id: 
     Ok(q.fetch_optional(db).await?.map(|s| serde_json::from_str(&s)).transpose()?)
 }
 
-/// Every chat under a lock, its own or the one it hangs under.
+/// Every chat under a lock, its own or the one it hangs under, and those deleted a moment ago.
 async fn locked_chats(c: &mut sqlx::SqliteConnection) -> AppResult<HashSet<String>> {
-    let ids: Vec<String> = sqlx::query_scalar(&format!("{} SELECT id FROM locked", crate::chat_lock::LOCKED_CTE)).fetch_all(c).await?;
+    let ids: Vec<String> = sqlx::query_scalar(&format!("{} SELECT id FROM locked", crate::chat_lock::HIDDEN_CTE)).fetch_all(c).await?;
     Ok(ids.into_iter().collect())
 }
 

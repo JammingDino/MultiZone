@@ -4,7 +4,7 @@ import { AlertCircle, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinu
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { liveProjects } from "@/lib/archive";
-import { archiveChat } from "@/lib/archiveActions";
+import { archiveChat, deleteChat } from "@/lib/archiveActions";
 import { useAutomationRuns } from "@/lib/automationRuns";
 import { useShallow } from "zustand/react/shallow";
 import { byId } from "@/lib/byId";
@@ -144,8 +144,8 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
     setMenu(null);
     const kept = await api.keptEdits(chatId, false).catch(() => 0);
     const goes = [kept ? keptGoes(kept) : "", lockRoot(allChats, chatId) ? "What this locked chat saved to memory goes too." : ""].filter(Boolean).join(" ");
-    if (goes && !(await askDelete({ name: allChats.find((c) => c.id === chatId)?.title || "Untitled", detail: `${goes} This can't be undone.` }))) return;
-    await api.deleteChat(chatId).then(refreshChats).catch(reportError("Couldn't delete the chat"));
+    if (goes && !(await askDelete({ name: allChats.find((c) => c.id === chatId)?.title || "Untitled", detail: goes }))) return;
+    await deleteChat(chatId).catch(reportError("Couldn't delete the chat"));
   }
 
   async function onRegenerate(chatId: string) {

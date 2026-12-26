@@ -537,6 +537,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/runs/:id", axum::routing::delete(h::delete_saved_run))
         .route("/api/runs/:id/render", post(h::render_saved_run))
         .route("/api/chats/:id", axum::routing::delete(h::delete_chat))
+        .route("/api/chats/:id/restore", post(h::restore_chat))
+        .route("/api/projects/:id/restore", post(h::restore_project))
         .route("/api/chats/:id/archive", post(h::set_chat_archived))
         .route("/api/chats/:id/lock", post(h::lock_chat))
         .route("/api/chats/:id/unlock", post(h::unlock_chat))
@@ -1151,7 +1153,7 @@ async fn auth_mw(
 ///
 /// One layer over every `/api/chats/:id/…` route rather than a check in each
 /// handler, so a route added next release is covered the day it lands. Exempt:
-/// `/lock` and `/unlock` themselves, and `DELETE /api/chats/:id` (no
+/// `/lock` and `/unlock` themselves, `/restore` (Undo of a delete: the chat comes back as locked as it was), and `DELETE /api/chats/:id` (no
 /// sub-path), which takes the lock's password in its body instead
 /// (`chat_lock::ensure_may_delete`).
 ///
@@ -1174,6 +1176,7 @@ async fn chat_lock_mw(
     if let Some(id) = chat {
         match crate::chat_lock::lock_root(&db, &id).await {
             Ok(None) => {}
+            Ok(Some(root)) if root == crate::chat_lock::DELETED => return ApiError(crate::chat_lock::gone(&id)).into_response(),
             Ok(Some(root)) if crate::chat_lock::is_unlocked_for(&holder, &root) => {}
             Ok(Some(_)) => {
                 return (
@@ -1191,7 +1194,7 @@ async fn chat_lock_mw(
 /// The chat a path reads or acts inside, when the lock applies to it: its id decoded, as the handler gets it.
 fn lock_checked_chat(path: &str) -> Option<std::borrow::Cow<'_, str>> {
     let (id, rest) = path.strip_prefix("/api/chats/")?.split_once('/')?;
-    (!id.is_empty() && !rest.is_empty() && rest != "lock" && rest != "unlock").then(|| percent_encoding::percent_decode_str(id).decode_utf8_lossy())
+    (!id.is_empty() && !rest.is_empty() && rest != "lock" && rest != "unlock" && rest != "restore").then(|| percent_encoding::percent_decode_str(id).decode_utf8_lossy())
 }
 
 /// The same for a path that names something of a chat by its own id: its table, and that id.
@@ -1340,7 +1343,7 @@ async fn list_projects(
     // leave this route failing to decode rows — which it did, from the 0.14.5
     // check commands until study mode noticed.
     let rows = sqlx::query_as::<_, Project>(&format!(
-        "SELECT {} FROM projects WHERE id != ?1 AND id != ?2 ORDER BY name",
+        "SELECT {} FROM projects WHERE id != ?1 AND id != ?2 AND deleting_at IS NULL ORDER BY name",
         crate::commands::projects::PROJECT_COLS
     ))
     .bind(crate::knowledge::GLOBAL_KB_ID)
@@ -1369,12 +1372,13 @@ async fn list_chats(
 ) -> ApiResult<Json<Vec<Chat>>> {
     let archived = archived_query(&q)?;
     let rows = sqlx::query_as::<_, Chat>(&format!(
-        "SELECT {CHAT_COLS} FROM chats ORDER BY updated_at DESC"
+        "SELECT {CHAT_COLS} FROM chats WHERE deleting_at IS NULL ORDER BY updated_at DESC"
     ))
     .fetch_all(&st.db)
     .await
     .map_err(AppError::from)?;
     let mut rows = rows;
+    crate::undelete::cut_loose(&st.db, &mut rows).await?;
     if let Some(a) = archived {
         let gone: std::collections::HashSet<String> = sqlx::query_scalar(&format!("{}SELECT id FROM gone", crate::archive::GONE))
             .fetch_all(&st.db)

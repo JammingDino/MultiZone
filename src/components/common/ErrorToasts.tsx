@@ -27,10 +27,11 @@ function Toast({ item }: { item: Reported }) {
   const [ms] = useState(() => (item.undo && lastPress.key ? 30_000 : 10_000));
   const [held, setHeld] = useState(false);
   useEffect(() => {
-    if (held) return;
-    const t = setTimeout(() => dismiss(item.id), ms);
+    const wait = Math.min(held ? Infinity : ms, item.until ? item.until - Date.now() : Infinity);
+    if (wait === Infinity) return;
+    const t = setTimeout(() => dismiss(item.id), wait);
     return () => clearTimeout(t);
-  }, [held, item.id, dismiss, ms]);
+  }, [held, item.id, item.until, dismiss, ms]);
 
   if (item.undo) {
     const { undo } = item;

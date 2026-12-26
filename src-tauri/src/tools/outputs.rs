@@ -61,7 +61,7 @@ pub async fn allow(zone_config: &mut Value, db: &SqlitePool, chat: &str) {
              ), near(id) AS (
                SELECT id FROM up UNION SELECT c.id FROM chats c JOIN near n ON c.parent_chat_id = n.id WHERE c.initiated_by_zone_id IS NOT NULL
              )
-             SELECT id FROM near WHERE id != ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
+             SELECT id FROM near WHERE id != ?1 AND id NOT IN (SELECT value FROM json_each(?2)) AND id NOT IN (SELECT id FROM chats WHERE deleting_at IS NOT NULL)",
         )
         .bind(chat)
         .bind(hidden)

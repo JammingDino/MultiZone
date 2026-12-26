@@ -319,9 +319,9 @@ pub fn is_unlocked(root: &str) -> bool {
 
 /// Close `root` everywhere: locking, "Lock now" and removing a lock are about
 /// the chat, not one screen.
-fn close_everywhere(root: &str) {
+pub fn close_everywhere(root: &str) {
     sessions(|s| s.close_root(root));
-    LOCK_GEN.fetch_add(1, Ordering::Relaxed);
+    changed();
     kick();
 }
 
@@ -401,6 +401,11 @@ pub async fn seal_on_exit(db: &SqlitePool) {
 /// Bumped whenever which chats are locked changes, so a cache of lock roots
 /// (the event stream's, [`StreamGate`]) knows to start again.
 static LOCK_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Which chats are locked, or deleted for the moment, is no longer what it was.
+pub fn changed() {
+    LOCK_GEN.fetch_add(1, Ordering::Relaxed);
+}
 
 // ─── Idle relock ──────────────────────────────────────────────────────────────
 
@@ -628,6 +633,15 @@ pub const LOCKED_CTE: &str = "WITH RECURSIVE locked(id, root) AS (
         WHERE c.lock_kind IS NULL
      )";
 
+/// [`LOCKED_CTE`]'s `locked`, and with it the chats deleted a moment ago (`undelete`), under a root nobody can open: what
+/// search, Everything and sync leave out.
+pub const HIDDEN_CTE: &str = "WITH RECURSIVE under(id, root) AS (
+       SELECT id, id FROM chats WHERE lock_kind IS NOT NULL
+       UNION
+       SELECT c.id, u.root FROM chats c JOIN under u ON c.parent_chat_id = u.id
+        WHERE c.lock_kind IS NULL
+     ), locked(id, root) AS (SELECT id, root FROM under UNION ALL SELECT id, '' FROM chats WHERE deleting_at IS NOT NULL)";
+
 /// chat id → the lock root covering it, for every locked chat.
 pub async fn locked_chats(db: &SqlitePool) -> Result<HashMap<String, String>, sqlx::Error> {
     let rows: Vec<(String, String)> =
@@ -637,9 +651,21 @@ pub async fn locked_chats(db: &SqlitePool) -> Result<HashMap<String, String>, sq
     Ok(rows.into_iter().collect())
 }
 
+/// The root of a chat deleted with Undo still on offer (`undelete`): no session ever holds it open.
+pub const DELETED: &str = "";
+
 /// The chat whose lock covers `chat_id` — itself or its nearest locked
-/// ancestor — or `None` when nothing does.
+/// ancestor — or `None` when nothing does. [`DELETED`] for one deleted a moment ago.
 pub async fn lock_root(db: &SqlitePool, chat_id: &str) -> Result<Option<String>, sqlx::Error> {
+    let deleted = sqlx::query_scalar::<_, i64>("SELECT 1 FROM chats WHERE id = ?1 AND deleting_at IS NOT NULL").bind(chat_id).fetch_optional(db).await?;
+    if deleted.is_some() {
+        return Ok(Some(DELETED.into()));
+    }
+    own_root(db, chat_id).await
+}
+
+/// [`lock_root`], of a deleted chat too: the lock its rows are under.
+pub async fn own_root(db: &SqlitePool, chat_id: &str) -> Result<Option<String>, sqlx::Error> {
     // Bounded depth, so a parent cycle (which nothing should create) cannot spin.
     sqlx::query_scalar(
         "WITH RECURSIVE up(id, parent, kind, depth) AS (
@@ -662,7 +688,7 @@ pub async fn lock_root(db: &SqlitePool, chat_id: &str) -> Result<Option<String>,
 /// lock of its own takes the lock it was under — with its keys, since what the
 /// child holds may be encrypted under them.
 pub async fn hand_down(db: &SqlitePool, chat_id: &str) -> crate::error::AppResult<()> {
-    let Some(root) = lock_root(db, chat_id).await? else { return Ok(()) };
+    let Some(root) = own_root(db, chat_id).await? else { return Ok(()) };
     // What was remembered in it stays behind its lock only while it is here to be locked.
     let own: Vec<String> = sqlx::query_scalar("SELECT id FROM memories WHERE origin_chat_id = ?1").bind(chat_id).fetch_all(db).await?;
     for id in own {
@@ -700,10 +726,16 @@ pub async fn copy_lock(db: &SqlitePool, from: &str, to: &str) -> Result<(), sqlx
     Ok(())
 }
 
+/// What a chat deleted a moment ago answers, as one that is really gone.
+pub fn gone(chat_id: &str) -> AppError {
+    AppError::NotFound(format!("chat {chat_id}"))
+}
+
 /// For the window's own reads and for turns: refuse unless the chat is unlocked
 /// for this session (or not locked at all).
 pub async fn ensure_open(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
     match lock_root(db, chat_id).await? {
+        Some(root) if root == DELETED => Err(gone(chat_id)),
         Some(root) if !is_unlocked(&root) => Err(AppError::Invalid(LOCKED_MESSAGE.into())),
         _ => Ok(()),
     }
@@ -729,6 +761,9 @@ pub async fn chat_of(db: &SqlitePool, table: &'static str, id: &str) -> Result<O
 /// sub-agents — never from another chat, even while the user has it open.
 pub async fn ensure_reachable(db: &SqlitePool, from: Option<&str>, target: &str) -> AppResult<()> {
     let Some(root) = lock_root(db, target).await? else { return Ok(()) };
+    if root == DELETED {
+        return Err(gone(target));
+    }
     let from_root = match from {
         Some(f) => lock_root(db, f).await?,
         None => None,
@@ -1063,6 +1098,9 @@ pub async fn unlock_as(db: &SqlitePool, holder: &Holder, chat_id: &str, password
         return Err(AppError::Invalid(NOT_FOR_THE_TOKEN.into()));
     }
     let Some(root) = lock_root(db, chat_id).await? else { return Ok(true) };
+    if root == DELETED {
+        return Err(gone(chat_id));
+    }
     let _g = CRYPT.lock().await;
     let Some(key) = password_checks(db, holder, &root, password).await? else { return Ok(false) };
     // Decrypted before the unlock opens, so no reader meets ciphertext; a
@@ -1112,6 +1150,9 @@ pub const DELETE_NEEDS_PASSWORD: &str = "This chat is locked: deleting it needs 
 pub async fn ensure_may_delete(db: &SqlitePool, chat_id: &str, password: Option<&str>) -> AppResult<()> {
     let holder = current_holder();
     let Some(root) = lock_root(db, chat_id).await? else { return Ok(()) };
+    if root == DELETED {
+        return Err(gone(chat_id));
+    }
     if is_unlocked_for(&holder, &root) {
         return Ok(());
     }

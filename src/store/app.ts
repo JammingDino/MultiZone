@@ -44,12 +44,14 @@ import type { PendingAttachment } from "@/lib/attachFiles";
 import { errorText, isGuestsLimit } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import {
-  HOME_TAB, activeChat, restoredChat, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, keptOutputOf, navigate, openBeside, openTab,
+  HOME_TAB, activeChat, restoredChat, boardOf, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, keptOutputOf, navigate, openBeside, openTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, allGroups, dockPanel, ensureHome, isPanelTab, revealSection, sectionOf, sectionTab,
   isShowing, parseLayout, type TabLayout, SETTINGS_TAB, settingsOpensIn,
   TAB_LAYOUT_KEY,
 } from "@/lib/tabLayout";
 import { afterPaint } from "@/lib/afterPaint";
+import { closedBy, pushClosed, reopenLast, reopened, type Closed } from "@/lib/closedTabs";
+import { onceOver, undoOffered } from "@/lib/deletedChats";
 import { askedOf } from "@/components/Message/visuals/families";
 import { phoneNow } from "@/lib/mobileLayout";
 import { rereadAutomationRuns } from "@/lib/automationRuns";
@@ -173,6 +175,13 @@ function readWorkspaceOpen(): boolean {
 }
 
 const INITIAL_LAYOUT = readTabLayout();
+
+/** Not a chat or board deleted since, nor a chat under a closed lock. */
+function mayReopen(s: AppStore, tab: string): boolean {
+  const chat = chatOf(tab) ?? planOf(tab) ?? keptOutputOf(tab), board = boardOf(tab);
+  if (chat) return s.chats.some((c) => c.id === chat) && !isLockedNow(s.chats, chat, useChatLocks.getState().unlocked);
+  return !board || s.boards.some((b) => b.id === board);
+}
 
 /** The sections of the workspace panel, for "open the panel on this one". */
 export type WorkspaceSection = "chat" | "plan" | "study" | "terminals" | "files" | "context" | "research" | "review" | "browser";
@@ -961,6 +970,13 @@ interface AppStore {
    * active chat — the one the workspace panel and shortcuts act on.
    */
   updateTabLayout: (fn: (l: TabLayout) => TabLayout) => void;
+  /** The tabs closed last (lib/closedTabs.ts), newest at the end. */
+  closedTabs: Closed[];
+  canReopenTab: () => boolean;
+  /** Ctrl+Shift+T: the tab closed last, back where it was; again, the one before it. False: none is left to bring back. */
+  reopenTab: () => boolean;
+  /** The tabs these chats had when they were deleted, after Undo. */
+  reopenTabsOf: (chatIds: string[]) => void;
   /** Dock the sidebar and the workspace sections back at the window's edges (0.21.0). */
   resetPanels: () => void;
   /** Signal the active composer to take keyboard focus. */
@@ -1750,14 +1766,23 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const first = !get().chatsLoaded;
     // A deleted chat's cached state goes with it, messages included.
     const deleted = new Set(get().chats.map((c) => c.id).filter((id) => !ids.has(id)));
+    const locked = new Set([...deleted].filter((id) => lockRoot(get().chats, id)));
     if (chats !== get().chats || !get().chatsLoaded) set({ chats, chatsLoaded: true, ...pruneChatMaps(get(), deleted) });
     rememberLocked(chats);
     forgetAnswers((id) => !keepable(chats, id));
-    deleted.forEach((id) => outbox.drop(id)); // a held message for a deleted chat has nowhere to go
+    // With Undo on offer, what was typed there stays until the time is over; never a locked chat's.
+    const gone = new Set([...deleted].filter((id) => !undoOffered(id) || locked.has(id)));
+    gone.forEach((id) => outbox.drop(id)); // a held message for a deleted chat has nowhere to go
     outbox.again(); // one for a chat locked since goes from the device, and one held before the list was here is kept
     if (first) void heldSender.run();
-    dropStaged((box) => deleted.has(box) || deleted.has(box.split(":")[1]));
-    pruneDrafts((id) => deleted.has(id) || !!lockRoot(chats, id), (id) => deleted.has(id) || isLockedNow(chats, id, useChatLocks.getState().unlocked)); // not every chat this list lacks: another computer's are not here either
+    dropStaged((box) => gone.has(box) || gone.has(box.split(":")[1]));
+    pruneDrafts((id) => gone.has(id) || !!lockRoot(chats, id), (id) => gone.has(id) || isLockedNow(chats, id, useChatLocks.getState().unlocked)); // not every chat this list lacks: another computer's are not here either
+    if (first) onceOver((ids) => {
+      const over = new Set([...ids].filter((id) => !get().chats.some((c) => c.id === id)));
+      over.forEach((id) => outbox.drop(id));
+      dropStaged((box) => over.has(box) || over.has(box.split(":")[1]));
+      pruneDrafts((id) => over.has(id));
+    });
     // And so does its tab, wherever it was.
     // A chat's plan tab and its saved command output too.
     get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t) ?? planOf(t) ?? keptOutputOf(t); return c !== null && !ids.has(c); }));
@@ -3229,7 +3254,25 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const next = sides && homed.sides !== sides ? { ...homed, sides } : homed;
     writeTabLayout(next);
     const chatId = activeChat(next, get().activeChatId);
+    const closed = empty ? [] : closedBy(cur, next);
+    if (closed.length) set({ closedTabs: pushClosed(get().closedTabs, { tabs: closed, was: cur, after: next }) });
     set({ tabLayout: next, ...(phoneNow() ? {} : panelFlags(next)), ...(chatId !== get().activeChatId ? { activeChatId: chatId } : {}) });
+  },
+  closedTabs: [],
+  canReopenTab: () => !!reopenLast(get().closedTabs, get().tabLayout, (t) => mayReopen(get(), t)),
+  reopenTab: () => {
+    const back = reopenLast(get().closedTabs, get().tabLayout, (t) => mayReopen(get(), t));
+    if (!back) return false;
+    get().updateTabLayout(() => back.layout);
+    set({ closedTabs: back.rest });
+    const chat = chatOf(focusedGroup(get().tabLayout).active);
+    if (chat) void get().setActiveChat(chat, "tab"); // reads it, as a click on its row does
+    return true;
+  },
+  reopenTabsOf: (chatIds) => {
+    const mine = (t: string) => chatIds.includes(chatOf(t) ?? planOf(t) ?? keptOutputOf(t) ?? "") && mayReopen(get(), t);
+    for (const c of get().closedTabs.filter((c) => c.tabs.some(mine)).reverse()) get().updateTabLayout((l) => reopened(l, c, mine));
+    set({ closedTabs: get().closedTabs.filter((c) => !c.tabs.some(mine)) });
   },
   toggleSidebar: () => get().setSidebarOpen(!get().sidebarOpen),
   focusComposer: () => set((s) => ({ focusComposerNonce: s.focusComposerNonce + 1 })),

@@ -1553,7 +1553,7 @@ pub(super) async fn build_leader_preamble(
                   WHERE m.chat_id = c.id AND m.zone_id IS NULL
                     AND m.role IN ('user', 'assistant')) AS turns
            FROM chats c LEFT JOIN zones z ON z.id = c.zone_id
-          WHERE c.parent_chat_id = ?1 AND c.initiated_by_zone_id IS NOT NULL
+          WHERE c.parent_chat_id = ?1 AND c.initiated_by_zone_id IS NOT NULL AND c.deleting_at IS NULL
           ORDER BY c.created_at ASC",
     )
     .bind(chat_id)

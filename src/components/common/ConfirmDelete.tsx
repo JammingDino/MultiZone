@@ -96,7 +96,7 @@ export function DeleteProjectDialog({
               {chatCount > 0 ? `Delete project and ${chatLabel}` : "Delete project"}
             </span>
             {chatCount > 0 && (
-              <span className="text-xs opacity-80">Permanently removes the chats and their messages{all.length > chatCount && ", and their agents' chats"}</span>
+              <span className="text-xs opacity-80">Removes the chats and their messages{all.length > chatCount && ", and their agents' chats"}</span>
             )}
           </button>
         </div>

@@ -205,12 +205,18 @@ fn overlay_problem(tab: &str) -> Option<String> {
 
 /// Open, float or close one tab: `tab` (beside what is open), `beside` (a
 /// pane of its own), `window` (floating over everything), `maximize` (open, its pane filling the
-/// window), `restore` (that pane back to its own size) or `close`.
+/// window), `restore` (that pane back to its own size) or `close`. `reopen` names no tab: it brings back the one closed last.
 #[tauri::command(root = "crate")]
 pub async fn show_tab(app: AppHandle, tab: String, show: Option<String>, window: Option<String>) -> AppResult<()> {
     let show = show.unwrap_or_else(|| "tab".into());
+    if show == "reopen" {
+        let label = label_of(window);
+        target_takes_it(&app, &label)?;
+        emit_show(&app, "", &show, &label);
+        return Ok(());
+    }
     if !matches!(show.as_str(), "tab" | "beside" | "window" | "close" | "maximize" | "restore") {
-        return Err(AppError::Invalid(format!("show must be tab, beside, window, maximize, restore or close, not {show}")));
+        return Err(AppError::Invalid(format!("show must be tab, beside, window, maximize, restore, reopen or close, not {show}")));
     }
     if !is_tab_id(&tab) && !is_overlay(&tab) {
         return Err(AppError::Invalid(format!("`{tab}` is not a tab. {TABS}")));
@@ -242,7 +248,7 @@ pub async fn open_window(app: AppHandle, tabs: Vec<String>) -> AppResult<String>
     let label = format!("{PREFIX}{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
     for t in &tabs {
         if let Some(h) = holder(t) {
-            emit_show(&app, t, "close", &h);
+            emit_show(&app, t, "leave", &h);
         }
     }
     LAYOUTS.lock().unwrap().insert(label.clone(), (one_pane(&label, &tabs), vec![]));
@@ -266,7 +272,7 @@ pub async fn move_tab(app: AppHandle, tab: String, window: String) -> AppResult<
     target_takes_it(&app, &to)?;
     match holder(&tab) {
         Some(h) if h == to => return Ok(to),
-        Some(h) => emit_show(&app, &tab, "close", &h),
+        Some(h) => emit_show(&app, &tab, "leave", &h),
         None => {}
     }
     emit_show(&app, &tab, "tab", &to);

@@ -127,6 +127,7 @@ mod tts_api;
 #[cfg(desktop)]
 mod startup_failure;
 #[cfg(desktop)]
+mod undelete;
 mod updater_access;
 mod updater_token;
 #[cfg(desktop)]
@@ -479,6 +480,8 @@ pub fn run() {
                     notebook::sweep(&handle);
                     // Encrypts locked chats nobody has open (0.21), first of all
                     // any a crash left decrypted.
+                    // Deleted, and the app was closed by force before the time for Undo was over.
+                    tauri::async_runtime::spawn({ let h = handle.clone(); async move { undelete::finish(&h, None).await } });
                     chat_lock::start_sealer(handle.clone());
                     // A SIGTERM (logout, `kill`, a service manager) ends the process
                     // without Tauri's Exit event, leaving terminals running; quit the
@@ -663,6 +666,7 @@ fn close_up(app: &tauri::AppHandle) {
         if let Err(e) = tauri::async_runtime::block_on(commands::messages::partial::recover(&st.db)) {
             tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
         }
+        tauri::async_runtime::block_on(undelete::finish(app, None));
         tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
     }
     local_stt::shutdown();
@@ -732,6 +736,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::zones::thinking_profile,
         commands::chats::list_chats,
         archive::set_chat_archived,
+        undelete::restore_chat,
+        undelete::restore_project,
         commands::chats::home_chats,
         commands::search::search_messages,
         commands::brain::brain_search,

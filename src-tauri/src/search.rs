@@ -109,7 +109,7 @@ pub async fn search_messages(db: &SqlitePool, query: &str) -> Result<Vec<SearchH
          WHERE messages_fts MATCH ?1
          ORDER BY bm25(messages_fts), m.created_at DESC
         "#,
-        crate::chat_lock::LOCKED_CTE
+        crate::chat_lock::HIDDEN_CTE
     ))
     .bind(&match_query)
     .bind(LIMIT)

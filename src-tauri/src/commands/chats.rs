@@ -31,11 +31,12 @@ async fn knowledge_default_setting(db: &sqlx::SqlitePool) -> bool {
 #[tauri::command(root = "crate")]
 pub async fn list_chats(state: State<'_, AppState>) -> AppResult<Vec<Chat>> {
     let rows = sqlx::query_as::<_, Chat>(&format!(
-        "SELECT {CHAT_COLS} FROM chats ORDER BY updated_at DESC"
+        "SELECT {CHAT_COLS} FROM chats WHERE deleting_at IS NULL ORDER BY updated_at DESC"
     ))
     .fetch_all(&state.db)
     .await?;
     let mut rows = rows;
+    crate::undelete::cut_loose(&state.db, &mut rows).await?;
     crate::chat_lock::redact(&state.db, &mut rows, true).await?;
     Ok(rows)
 }
@@ -1126,14 +1127,22 @@ pub async fn remove_answer(db: &sqlx::SqlitePool, chat_id: &str, zone_id: Option
 }
 
 #[tauri::command(root = "crate")]
-pub async fn delete_chat(app: AppHandle, state: State<'_, AppState>, id: String, password: Option<String>) -> AppResult<()> {
+pub async fn delete_chat(app: AppHandle, state: State<'_, AppState>, id: String, password: Option<String>, undo_seconds: Option<u32>) -> AppResult<()> {
     crate::chat_lock::ensure_may_delete(&state.db, &id, password.as_deref()).await?;
-    crate::chat_lock::hand_down(&state.db, &id).await?;
-    crate::archive::hand_down(&state.db, &id).await?;
+    match crate::undelete::asked(undo_seconds) {
+        Some(seconds) => crate::undelete::hide(&app, &state, "chats", &id, seconds).await,
+        None => delete_now(&app, &state, &id).await,
+    }
+}
+
+/// Delete a chat whose deletion was asked for and allowed.
+pub(crate) async fn delete_now(app: &AppHandle, state: &AppState, id: &str) -> AppResult<()> {
+    crate::chat_lock::hand_down(&state.db, id).await?;
+    crate::archive::hand_down(&state.db, id).await?;
     // A running turn would otherwise keep waiting on an approval no window can show any more.
-    stop_before_delete(&app, &state, &id).await;
-    let gone = delete_row(&state.db, &id).await?;
-    after_delete(&state.db, &id).await;
+    stop_before_delete(app, state, id).await;
+    let gone = delete_row(&state.db, id).await?;
+    after_delete(&state.db, id).await;
     crate::db::empty_log(&state.db).await;
     if !gone {
         return Err(AppError::NotFound(format!("chat {id}")));
@@ -1788,7 +1797,7 @@ pub async fn home_chats_in(db: &SqlitePool, limit: i64) -> AppResult<Vec<HomeCha
     // Sub-agents' chats are their leader's work, not a place to carry on from.
     let rows: Vec<(String, i64, Option<String>)> = sqlx::query_as(&format!(
         "{}SELECT c.id, c.updated_at, c.project_id FROM chats c
-          WHERE c.initiated_by_zone_id IS NULL AND c.id NOT IN gone AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id)
+          WHERE c.initiated_by_zone_id IS NULL AND c.deleting_at IS NULL AND c.id NOT IN gone AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id)
           ORDER BY c.updated_at DESC LIMIT ?1",
         crate::archive::GONE
     ))
