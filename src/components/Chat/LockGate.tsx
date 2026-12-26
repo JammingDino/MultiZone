@@ -100,7 +100,11 @@ const REPORT_EVERY_MS = 30_000;
 /** When any window or tab of this app was last used: an unlock is theirs together, so one left alone doesn't close it for the one in use. */
 const ACTIVE = "ui.lockActive";
 let lastShared = 0;
-const usedAnywhere = () => { try { return Math.max(lastActive, Number(localStorage.getItem(ACTIVE)) || 0); } catch { return lastActive; } };
+const usedAnywhere = () => {
+  const now = Date.now();
+  lastActive = Math.min(lastActive, now); // the clock was put back: a time still to come would keep every lock open until then
+  try { const other = Number(localStorage.getItem(ACTIVE)) || 0; return other > now ? lastActive : Math.max(lastActive, other); } catch { return lastActive; }
+};
 
 export function watchIdle() {
   if (watching || typeof window === "undefined") return;
@@ -112,8 +116,8 @@ export function watchIdle() {
     if (e instanceof PointerEvent && e.type === "pointermove" && !e.movementX && !e.movementY) return;
     lastActive = Date.now();
     if (!anyOpen()) return;
-    if (lastActive - lastShared > 1000) try { localStorage.setItem(ACTIVE, String((lastShared = lastActive))); } catch { /* storage is off */ }
-    if (lastActive - lastReport > REPORT_EVERY_MS) {
+    if (Math.abs(lastActive - lastShared) > 1000) try { localStorage.setItem(ACTIVE, String((lastShared = lastActive))); } catch { /* storage is off */ }
+    if (Math.abs(lastActive - lastReport) > REPORT_EVERY_MS) {
       lastReport = lastActive;
       api.chatLockActivity(false).catch(() => {});
     }

@@ -1349,6 +1349,12 @@ pub enum Merge {
     TestsFailed(String),
 }
 
+/// The files a merge under way conflicts in, by the names they have (git escapes one that isn't Latin unless told `-z`).
+async fn clashing(dir: &Path) -> String {
+    let files = git(dir, &["diff", "--name-only", "--diff-filter=U", "-z"]).await.unwrap_or_default();
+    files.split('\0').filter(|f| !f.is_empty()).collect::<Vec<_>>().join(", ")
+}
+
 /// Starts [`merge_item`]'s error when the check never ran, which is no verdict on the item's work.
 const CANT_CHECK: &str = "the project's check can't be run: ";
 
@@ -1370,15 +1376,15 @@ pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str
     let stat = git(goal_dir, &["diff", "--shortstat", &format!("HEAD...{branch}")]).await.unwrap_or_default();
     // Committed only once the check has passed: a crash during it must not leave an unchecked merge on the goal branch.
     if let Err(e) = git_id(goal_dir, &["merge", "--no-ff", "--no-commit", "-q", branch]).await {
-        let files = git(goal_dir, &["diff", "--name-only", "--diff-filter=U"]).await.unwrap_or_default();
+        let files = clashing(goal_dir).await;
         let _ = git(goal_dir, &["merge", "--abort"]).await;
         if matches!(e, AppError::Invalid(_)) {
             return Err(e); // the project's git settings, not a clash of two changes
         }
-        if files.trim().is_empty() {
+        if files.is_empty() {
             return Err(e); // git itself failed: a full disk, say
         }
-        return Ok(Merge::Conflict(files.split_whitespace().collect::<Vec<_>>().join(", ")));
+        return Ok(Merge::Conflict(files));
     }
     if let Some(cmd) = test_command.map(str::trim).filter(|c| !c.is_empty()) {
         let run = crate::compete::run_tests(goal_dir, cmd, limit, zone_config).await;
@@ -1411,7 +1417,8 @@ async fn commit_left(dir: &Path, branch: &str, message: &str) -> AppResult<bool>
     let status = ["status", "--porcelain", "--untracked-files=normal"]; // said, or a user's config can hide the new files
     let clean = |s: AppResult<String>| s.is_ok_and(|s| s.trim().is_empty());
     if !clean(git(dir, &status).await) {
-        if head.trim() != format!("refs/heads/{branch}") {
+        // As git has it: on a Mac it keeps an "é" given in two characters as one.
+        if head.trim() != git(dir, &["for-each-ref", "--format=%(refname)", &format!("refs/heads/{branch}")]).await?.trim() {
             return Ok(false);
         }
         match git(dir, &["add", "-A"]).await {
@@ -2690,11 +2697,10 @@ pub async fn merge_into(folder: &Path, base: &str, branch: &str) -> AppResult<us
         return no(format!("You have uncommitted changes the merge would touch: {}{more}. Commit or set them aside, then merge. Nothing changed.", mine[..mine.len().min(5)].join(", ")));
     }
     if let Err(e) = git_id(folder, &["merge", "--no-ff", "-q", "-m", &format!("Merge {branch}"), branch]).await {
-        let clash = git(folder, &["diff", "--name-only", "--diff-filter=U"]).await.unwrap_or_default();
+        let clash = clashing(folder).await;
         if git(folder, &["rev-parse", "--verify", "-q", "MERGE_HEAD"]).await.is_ok() {
             git(folder, &["merge", "--abort"]).await?;
         }
-        let clash = clash.split_whitespace().collect::<Vec<_>>().join(", ");
         return no(if clash.is_empty() {
             format!("git couldn't merge, and nothing changed: {e}")
         } else {
@@ -3484,6 +3490,18 @@ mod tests {
         assert_eq!(at.format("%H:%M").to_string(), "09:00", "resumed at any hour, it checks in when it was told to");
     }
 
+    /// A Mac's git keeps the "é" of a title copied from a file name as one character, not the two it is given.
+    #[tokio::test]
+    async fn work_is_saved_on_a_branch_named_in_two_characters() {
+        let t = tempfile::tempdir().unwrap();
+        let (repo, wt, branch) = (t.path().join("repo"), t.path().join("wt"), "goal/re\u{301}sume\u{301}");
+        std::fs::create_dir(&repo).unwrap();
+        sh(&repo, "git init -q -b main && git config user.email t@t && git config user.name t && git commit -q --allow-empty -m init");
+        add_worktree(&repo, &wt, &["-b", branch, &wt.to_string_lossy(), "main"]).await.unwrap();
+        std::fs::write(wt.join("a.txt"), "a").unwrap();
+        assert!(commit_left(&wt, branch, "left").await.unwrap());
+    }
+
     #[tokio::test]
     async fn a_cancel_commits_what_an_item_had_not() {
         let (base, repo, root) = item_tree("cancel");
@@ -4052,6 +4070,12 @@ mod tests {
         // "bad" branched before "good" merged, so it conflicts on a.txt.
         assert_eq!(merge_item(&gdir, "bad", check, limit, &Value::Null).await.unwrap(), Merge::Conflict("a.txt".into()));
         assert_eq!(head(&gdir), before, "a conflict leaves the goal branch as it was");
+        // A name git would write in escapes and a space would split in two.
+        item("theirs", "日本 語.txt", "one\\n");
+        item("ours", "日本 語.txt", "two\\n");
+        assert!(matches!(merge_item(&gdir, "theirs", check, limit, &Value::Null).await.unwrap(), Merge::Merged(_)));
+        assert_eq!(merge_item(&gdir, "ours", check, limit, &Value::Null).await.unwrap(), Merge::Conflict("日本 語.txt".into()));
+        let before = head(&gdir);
 
         sh(&repo, "git checkout -q -b breaks goal/x && printf 'nope\\n' > a.txt && git commit -qam breaks && git checkout -q main");
         assert!(matches!(merge_item(&gdir, "breaks", check, limit, &Value::Null).await.unwrap(), Merge::TestsFailed(_)));

@@ -76,7 +76,7 @@ class PdfCtx extends SvgCtx {
     if (FOREIGN.test(t)) { // 漢字, Ω, an emoji: set by the window's own fonts and put in as a picture, as it is on the board
       const k = (this.k * this.dpi) / 72, pad = size * 0.3, W = w + 2 * pad, H = size * 1.8, p = document.createElement("canvas"), g = p.getContext("2d")!;
       p.width = Math.max(1, Math.min(4096, Math.ceil(W * k))); p.height = Math.max(1, Math.min(4096, Math.ceil(H * k)));
-      g.scale(p.width / W, p.height / H); g.font = this.s.font; g.fillStyle = this.s.fillStyle; g.fillText(t, pad, size * 1.3);
+      g.scale(p.width / W, p.height / H); g.font = this.s.font; g.fillStyle = this.s.fillStyle; g.textAlign = "left"; g.direction = this.direction; g.fillText(t, pad, size * 1.3);
       this.drawImage(p, x + dx - pad, y + dy - size * 1.3, W, H);
       return;
     }

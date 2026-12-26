@@ -113,7 +113,9 @@ async fn search_inside(db: &SqlitePool, query: &str) -> Result<Vec<SearchHit>, s
         return Ok(Vec::new());
     }
     let like = r"messages_fts.body LIKE ? ESCAPE '\'";
-    let every = vec![format!("({like} OR {like} OR {like})"); words.len()].join(" AND ");
+    // Each way of writing it is another look at every message's whole text: only Korean has more than one.
+    let ways: Vec<Vec<String>> = words.iter().map(|w| { let mut v = crate::util::names::hangul(w).to_vec(); v.sort(); v.dedup(); v }).collect();
+    let every = ways.iter().map(|v| format!("({})", vec![like; v.len()].join(" OR "))).collect::<Vec<_>>().join(" AND ");
     let sql = format!(
         "{} SELECT m.id AS message_id, m.chat_id, c.title AS chat_title, c.parent_chat_id, m.role, messages_fts.body AS snippet, m.created_at
            FROM messages_fts JOIN messages m ON m.rowid = messages_fts.rowid JOIN chats c ON c.id = m.chat_id
@@ -122,13 +124,13 @@ async fn search_inside(db: &SqlitePool, query: &str) -> Result<Vec<SearchHit>, s
         crate::chat_lock::HIDDEN_CTE
     );
     let mut q = sqlx::query_as::<_, SearchHit>(&sql);
-    for w in words.iter().flat_map(|w| crate::util::names::hangul(w)) {
+    for w in ways.iter().flatten() {
         q = q.bind(format!("%{}%", w.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_")));
     }
     let mut hits = q.fetch_all(db).await?;
     for h in &mut hits {
-        let found = crate::util::names::hangul(words[0]).into_iter().find(|w| h.snippet.contains(w.as_str()));
-        h.snippet = around(&h.snippet, found.as_deref().unwrap_or(words[0]));
+        let found = ways[0].iter().find(|w| h.snippet.contains(w.as_str()));
+        h.snippet = around(&h.snippet, found.map_or(words[0], |w| w));
     }
     Ok(hits)
 }
