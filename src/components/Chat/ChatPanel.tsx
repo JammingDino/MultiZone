@@ -279,7 +279,11 @@ export function ChatPanel() {
       else unlistenTriggers = u;
     });
     // POST /api/boards/:id/cards/open: the board may only now be coming to the front, so its tab picks this up when it is there.
-    api.onBoardCard((card) => useBoardOptions.setState({ card })).then((u) => {
+    // One that never got there is let go of, or it would open by itself whenever that board is next looked at.
+    api.onBoardCard((card) => {
+      useBoardOptions.setState({ card });
+      setTimeout(() => { if (useBoardOptions.getState().card === card) useBoardOptions.setState({ card: null }); }, 30_000);
+    }).then((u) => {
       if (cancelled) u();
       else unlistenCard = u;
     });
