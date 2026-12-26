@@ -2720,10 +2720,23 @@ pub async fn merge_goal(app: &AppHandle, id: &str) -> AppResult<Value> {
     Ok(json!({ "into": goal.base_branch, "from": goal.goal_branch, "files": files }))
 }
 
+/// When a goal that goes on checks in next: as its schedule was set, "every day at 9" included.
+async fn next_checkin(db: &SqlitePool, goal: &Goal) -> i64 {
+    let run = match &goal.schedule_id {
+        Some(sid) => crate::schedule::get(db, sid).await.ok().flatten(),
+        None => None,
+    };
+    run.and_then(|r| {
+        let days: Vec<u32> = r.weekdays.and_then(|d| serde_json::from_str(&d).ok()).unwrap_or_default();
+        crate::schedule::next_after(&r.repeat, r.interval_minutes, r.time_of_day.as_deref(), &days, chrono::Local::now())
+    })
+    .unwrap_or_else(|| now_ts() + goal.checkin_minutes * 60_000)
+}
+
 async fn enable_schedule(app: &AppHandle, goal: &Goal, on: bool) {
     let Some(sid) = &goal.schedule_id else { return };
     let db = app.state::<AppState>().db.clone();
-    let next = on.then(|| now_ts() + goal.checkin_minutes * 60_000);
+    let next = if on { Some(next_checkin(&db, goal).await) } else { None };
     let _ = crate::schedule::set_clock(&db, sid, next).await;
     let _ = app.emit("schedules-changed", json!({ "id": sid }));
 }
@@ -3452,8 +3465,12 @@ mod tests {
         assert_eq!(get(&db, "g").await.unwrap().checkin_minutes, 60, "no schedule: what the goal was given");
         crate::schedule::upsert(&db, clock("interval", Some(90), None)).await.unwrap();
         assert_eq!(get(&db, "g").await.unwrap().checkin_minutes, 90);
+        let every_90 = next_checkin(&db, &get(&db, "g").await.unwrap()).await - now_ts();
+        assert!((89 * 60_000..=90 * 60_000).contains(&every_90), "{every_90}");
         crate::schedule::upsert(&db, clock("daily", None, Some("09:00"))).await.unwrap();
         assert_eq!(get(&db, "g").await.unwrap().checkin_minutes, 1440);
+        let at = chrono::DateTime::from_timestamp_millis(next_checkin(&db, &get(&db, "g").await.unwrap()).await).unwrap().with_timezone(&chrono::Local);
+        assert_eq!(at.format("%H:%M").to_string(), "09:00", "resumed at any hour, it checks in when it was told to");
     }
 
     #[tokio::test]
