@@ -275,6 +275,11 @@ pub fn command_name(name: &str) -> String {
     NOT_NAME.split(name).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-")
 }
 
+/// The same name, whatever its case in any script: the page marks `/überblick` as the skill "Überblick".
+fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
 /// `project`: the chat's project folder, whose own skills it may load too.
 pub async fn run(args: &Value, db: &SqlitePool, project: Option<&Path>) -> AppResult<String> {
     let asked = args.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -284,11 +289,7 @@ pub async fn run(args: &Value, db: &SqlitePool, project: Option<&Path>) -> AppRe
         None
     } else {
         let names: Vec<String> = catalog_entries(db, project).await.into_iter().map(|(n, _, _)| n).collect();
-        if names.iter().any(|n| n.eq_ignore_ascii_case(asked)) {
-            None
-        } else {
-            names.into_iter().find(|n| command_name(n).eq_ignore_ascii_case(asked))
-        }
+        names.iter().find(|n| same(n, asked)).or_else(|| names.iter().find(|n| same(&command_name(n), asked))).cloned()
     };
     let name = resolved.as_deref().unwrap_or(asked);
     let file = args.get("file").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -359,7 +360,7 @@ pub async fn run(args: &Value, db: &SqlitePool, project: Option<&Path>) -> AppRe
     // rather than reading as unknown.
     if !name.is_empty() && file.is_empty() {
         if let Some((off_name, how)) = turned_off(db, project).await.into_iter().find(|(n, _)| {
-            n.eq_ignore_ascii_case(name) || command_name(n).eq_ignore_ascii_case(name)
+            same(n, name) || same(&command_name(n), name)
         }) {
             return Ok(json!({
                 "status": "off",
@@ -614,6 +615,11 @@ mod tests {
         let out: Value =
             serde_json::from_str(&run(&json!({ "name": "release-notes" }), &pool, None).await.unwrap()).unwrap();
         assert_eq!(out["name"], "release-notes");
+
+        // Whatever the case of a letter that isn't Latin's plain ones, as the page marks it.
+        sqlx::query("INSERT INTO skills (id, name, content, enabled, created_at, updated_at) VALUES ('s3', 'Überblick Ärzte', 'Kurz.', 1, 0, 0)").execute(&pool).await.unwrap();
+        let out: Value = serde_json::from_str(&run(&json!({ "name": "überblick-ärzte" }), &pool, None).await.unwrap()).unwrap();
+        assert_eq!(out["name"], "Überblick Ärzte");
     }
 
     /// A DB with the real schema, plus a temp folder registered as the managed

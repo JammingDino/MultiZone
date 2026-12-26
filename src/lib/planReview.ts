@@ -12,9 +12,9 @@ export function mergeSteps<S extends { id: string }>(was: S[], mine: S[], now: S
   const moved = !same(was.filter((s) => m.has(s.id)).map((s) => s.id), mine.filter((s) => w.has(s.id)).map((s) => s.id));
   const [lead, other] = moved ? [mine, now] : [now, mine];
   const ids = lead.map((s) => s.id).filter(stays);
-  // A step only the other list has goes after the one before it there.
+  // A step only the other list has goes after the nearest one before it there that stays.
   other.forEach((s, i) => {
-    if (stays(s.id) && !ids.includes(s.id)) ids.splice(i ? ids.indexOf(other[i - 1].id) + 1 || ids.length : 0, 0, s.id);
+    if (stays(s.id) && !ids.includes(s.id)) ids.splice(ids.indexOf(other.slice(0, i).reverse().find((p) => ids.includes(p.id))?.id ?? "") + 1, 0, s.id);
   });
   return ids.map((id) => {
     const [a, b, c] = [w.get(id), m.get(id), n.get(id)];

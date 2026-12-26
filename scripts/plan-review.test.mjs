@@ -88,6 +88,7 @@ test("a step open here keeps what is typed, and a change made on another screen 
   // One step, two fields; a step taken out here; one added here, one taken out there unless it was changed here.
   assert.deepEqual(mergeSteps(was, [st("a", "One", "typed")], [st("a", "One there"), was[1], was[2]]), [st("a", "One there", "typed")]);
   assert.deepEqual(mergeSteps(was, [was[0], st("n", "New"), was[1], was[2]], [was[0], was[2]]).map((s) => s.id), ["a", "n", "c"]);
+  assert.deepEqual(mergeSteps(was, [was[0], was[1], st("n", "New"), was[2]], [was[0], was[2]]).map((s) => s.id), ["a", "n", "c"], "the step before it went");
   assert.deepEqual(mergeSteps(was, [st("a", "One, typed"), was[1], was[2]], [was[1], was[2]]).map((s) => s.id), ["a", "b", "c"]);
   // Moved here: this order, with what was added there in its place.
   assert.deepEqual(mergeSteps(was, [was[1], was[0], was[2]], [was[0], st("d", "Added"), was[1], was[2]]).map((s) => s.id), ["b", "a", "d", "c"]);

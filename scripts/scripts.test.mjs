@@ -21,6 +21,12 @@ test("a right-to-left name keeps its place; a command keeps its order", () => {
   assert.ok(startsRtl("`(2) שלום") && !startsRtl("src/ראשי"));
 });
 
+test("a name in an approval's heading is cut when long, in any script", () => {
+  const mark = "\u0301", heading = (name) => askTitle("read", JSON.stringify({ path: `/a/${name}` }));
+  assert.equal(heading("कि".repeat(60)), `Read “${"कि".repeat(24)}…${"कि".repeat(14)}”`);
+  assert.ok(heading(`e${mark.repeat(5000)}.txt`).length < 50);
+});
+
 test("lines wrap inside Japanese and Thai, between words elsewhere", () => {
   assert.deepEqual(breakable("two words"), ["two ", "words"]);
   const ja = "今日は「東京」に行きました。";

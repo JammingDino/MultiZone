@@ -1104,7 +1104,12 @@ fn key_act(key: &str) -> Option<Act> {
 
 /// A page's own words, for the card: no quote marks to close ours with, nothing unseen or right-to-left.
 fn clean(text: &str) -> String {
-    crate::util::names::isolated(&clean_to(text, 60, &['"', '“', '”', '„', '«', '»']), false)
+    crate::util::names::isolated(&said(text), false)
+}
+
+/// The same words for the model, and to compare: no character of ours in them.
+fn said(text: &str) -> String {
+    clean_to(text, 60, &['"', '“', '”', '„', '«', '»'])
 }
 
 /// Text that isn't the app's, on one line, at most `most` characters, without `marks` (what we quote it with) and what can't be seen
@@ -1447,7 +1452,7 @@ impl Session {
         if matches!(facts.tag.as_str(), "iframe" | "frame") {
             return Err(());
         }
-        let words = clean(Some(&facts.text).filter(|t| !t.is_empty()).unwrap_or(&facts.label));
+        let words = said(Some(&facts.text).filter(|t| !t.is_empty()).unwrap_or(&facts.label));
         let card = classify(act, &facts).map(|kind| card(act, kind, &facts, &page));
         // Only a press that needs a yes pays for this.
         let spot = if card.is_some() { Some(self.spot(&frame, &el).await.ok_or(())?) } else { None };

@@ -18,7 +18,7 @@ import { readAskedBefore } from "@/lib/askedBefore";
 import { whenSeen } from "@/lib/appActivity";
 
 let primed = false;
-const tagsSoon = whenSeen(() => readList("tags", useApp.getState().refreshTags));
+const tagsSoon = whenSeen(coalesce(() => readList("tags", () => useApp.getState().refreshTags())));
 /** A settings row to what reads it again; a burst of writes (a slider) is read once or twice. */
 const ROWS = new Map(Object.entries({
   theme: coalesce(() => readList("theme", () => useApp.getState().loadThemeFromBackend())),

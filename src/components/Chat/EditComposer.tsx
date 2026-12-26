@@ -110,12 +110,12 @@ export function EditComposer({
   useEffect(() => {
     const turn = taRef.current?.closest("[data-msg]")?.getAttribute("data-msg");
     return () => {
-      // Its message was replaced or taken out on another screen, and this box with it: the words are not lost with them.
+      // Its message was replaced or taken out, here or on another screen, and this box with it: the words are not lost with them.
       const [, of, id] = box.split(":"), { messagesByChat, chats } = useApp.getState(), words = typed.current.trim();
       if (!saved.current && words && words !== initialText.trim() && messagesByChat[of] && !messagesByChat[of].some((m) => m.id === id)) {
         forget();
         giveToBox(of, words, keepable(chats, of) ? keepDraft : holdDraft);
-        reportError("The message you were editing was changed somewhere else")("Your words are in the message box.");
+        reportError("The message you were editing is gone")("Your words are in the message box.");
       }
       if (turn && !saved.current) focusBack(`[data-msg="${turn}"] [aria-label="Edit"]`);
       const chat = useApp.getState().activeChatId;

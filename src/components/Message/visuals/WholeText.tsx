@@ -31,11 +31,12 @@ export function Ordered({ text }: { text: string }) {
   return <>{orderedPieces(text).map((s, i) => (i % 2 ? <bdi key={i}>{s}</bdi> : s))}</>;
 }
 
-/** What is being approved, whole. */
+/** What is being approved, whole. The marks `inOrder` put round a name are the app's own (`plainly` spells out any other): here
+ *  they become an element, so that a command copied from the card holds nothing that can't be seen. */
 export function WholeText({ text, className = "", testid, command }: { text: string; className?: string; testid?: string; command?: boolean }) {
   return (
     <ScrollBox testid={testid} className={`rounded bg-[var(--color-bg)] ${className}`}>
-      <pre className="whitespace-pre-wrap px-2 py-1.5 font-mono leading-relaxed [overflow-wrap:anywhere]">{command ? <Ordered text={text} /> : text}</pre>
+      <pre className="whitespace-pre-wrap px-2 py-1.5 font-mono leading-relaxed [overflow-wrap:anywhere]">{command ? <Ordered text={text} /> : text.split(/\u2068([^\u2069]*)\u2069/).map((s, i) => (i % 2 ? <bdi key={i}>{s}</bdi> : s))}</pre>
     </ScrollBox>
   );
 }

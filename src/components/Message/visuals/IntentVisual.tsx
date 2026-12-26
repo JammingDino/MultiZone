@@ -1,9 +1,8 @@
 import { Terminal, FileText, FolderTree, Search, Globe, Send, Users, Plug, Wrench } from "lucide-react";
 import { commandKey, familyOf, fieldLines, pathsOf, plainly, variablesOf } from "./families";
-import { WholeText } from "./WholeText";
+import { Ordered, WholeText } from "./WholeText";
 import { humanizeTool, useToolName } from "@/lib/useToolName";
 
-import { inOrder } from "@/lib/scripts";
 /**
  * What a tool call is *about to do*, drawn from its arguments alone (0.14.3).
  *
@@ -145,7 +144,7 @@ function Frame({
         {/* Whole, never cut: it is the path or address being approved. */}
         {subtitle && (
           <span className="min-w-0 flex-1 text-right font-mono [overflow-wrap:anywhere] text-2xs text-[var(--color-text-muted)]">
-            {inOrder(subtitle)}
+            <Ordered text={subtitle} />
           </span>
         )}
       </div>

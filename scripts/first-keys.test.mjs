@@ -30,6 +30,13 @@ test("held keys are let go by themselves when what was asked for never comes", (
   assert.equal(press(page, "z"), false);
 });
 
+test("held keys are let go by a press somewhere else", () => {
+  const page = new EventTarget();
+  holdKeys(page);
+  page.dispatchEvent(new Event("pointerdown"));
+  assert.equal(press(page, "z"), false);
+});
+
 test("what opens takes the keys in the same commit, not only a frame later", () => {
   assert.match(src("lib/useDialogFocus.ts"), /useLayoutEffect\(\(\) => \{ if \(active && ref\.current\) take\(ref\.current, true\)/);
   assert.match(src("components/Sidebar/Sidebar.tsx"), /useLayoutEffect\(\(\) => \{[^\n]*\n\s*if \(searchNonce === searchAsked\)/);

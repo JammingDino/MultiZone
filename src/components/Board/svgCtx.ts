@@ -25,6 +25,7 @@ export class SvgCtx {
   // what the painting code sets and this ignores
   shadowColor = ""; shadowBlur = 0; shadowOffsetY = 0; imageSmoothingQuality = "high"; filter = "none";
   canvas = { width: 0, height: 0 };
+  direction: CanvasDirection = "ltr"; // paint.ts `say` sets it for one line and puts it back
 
   get fillStyle() { return this.s.fillStyle; } set fillStyle(v: string) { this.s.fillStyle = v; }
   get strokeStyle() { return this.s.strokeStyle; } set strokeStyle(v: string) { this.s.strokeStyle = v; }
@@ -97,8 +98,9 @@ export class SvgCtx {
   fillText(t: string, x: number, y: number) {
     const up = (base: CanvasTextBaseline) => { this.measure.font = this.s.font; this.measure.textBaseline = base; return this.measure.measureText("x").fontBoundingBoxAscent; };
     const [a, b, c, d, e, f] = mul(this.s.m, [1, 0, 0, 1, x, y + up("alphabetic") - up(this.s.textBaseline)]); // set on its letters' baseline: what "top" means differs between a canvas and SVG
-    const anchor = this.s.textAlign === "center" ? "middle" : this.s.textAlign === "right" || this.s.textAlign === "end" ? "end" : "start";
-    this.clipped(`<text transform="matrix(${[a, b, c, d, e, f].map((v) => +v.toFixed(4)).join(" ")})" style="font:${esc(this.s.font)}" text-anchor="${anchor}" fill="${esc(this.s.fillStyle)}"${this.faint} xml:space="preserve">${esc(t)}</text>`);
+    const rtl = this.direction === "rtl", right = this.s.textAlign === "right" || this.s.textAlign === "end";
+    const anchor = this.s.textAlign === "center" ? "middle" : right !== rtl ? "end" : "start"; // a line that runs right to left starts at its right
+    this.clipped(`<text transform="matrix(${[a, b, c, d, e, f].map((v) => +v.toFixed(4)).join(" ")})" style="font:${esc(this.s.font)}" text-anchor="${anchor}"${rtl ? ' direction="rtl"' : ""} fill="${esc(this.s.fillStyle)}"${this.faint} xml:space="preserve">${esc(t)}</text>`);
   }
   drawImage(img: CanvasImageSource, ...v: number[]) {
     const [x, y, w, h] = v.length >= 8 ? v.slice(4, 8) : v.length >= 4 ? v : [v[0]!, v[1]!, (img as HTMLImageElement).width, (img as HTMLImageElement).height];

@@ -87,3 +87,15 @@ test("a window left alone doesn't close an unlock that another window is using",
   t.mock.timers.setTime(Date.now() + 15 * 60_000);
   assert.equal(check(), 0);
 });
+
+test("idle time counts from no later than now", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 3e12 });
+  setUnlocked("own", false);
+  setUnlocked("own", true);
+  const check = () => (seen.visibilitychange.forEach((f) => f()), useChatLocks.getState().unlocked.length);
+  stored["ui.lockActive"] = String(Date.now());
+  t.mock.timers.setTime(2e12);
+  assert.equal(check(), 1);
+  t.mock.timers.setTime(2e12 + 15 * 60_000);
+  assert.equal(check(), 0);
+});
