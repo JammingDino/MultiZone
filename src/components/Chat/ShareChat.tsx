@@ -11,6 +11,7 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { PersonAvatar } from "@/components/Message/PersonAvatar";
 import { Modal, ModalTitle } from "@/components/common/Modal";
+import { More } from "@/components/common/ClampText";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText, plainError } from "@/lib/errors";
@@ -40,9 +41,13 @@ export function noteHostTyping(chatId: string) {
 /** "board:<id>" names a board's share; anything else is a chat id. */
 const boardOf = (key: string) => (key.startsWith("board:") ? key.slice(6) : null);
 
+/** Each share as last read, so the dialog opens at its full height from what its button knows, then reads it again. */
+const lastRead = new Map<string, ChatShare | null>();
+
 /** The chat's (or board's) share, kept current by the share-presence event. */
 export function useShare(chatId: string): [ChatShare | null, (s: ChatShare | null) => void, () => void] {
-  const [share, setShare] = useState<ChatShare | null>(null);
+  const [share, put] = useState<ChatShare | null>(() => lastRead.get(chatId) ?? null);
+  const setShare = (s: ChatShare | null) => { lastRead.set(chatId, s); put(s); };
   const board = boardOf(chatId);
   const reload = () => void (board ? api.getBoardShare(board) : api.getChatShare(chatId)).then(setShare).catch(() => {});
   useEffect(() => {
@@ -308,7 +313,7 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
   );
 }
 
-const CAN_ASK = "When a guest asks, the agent goes by the messages they can see and the zone's prompt, not by your files, attachments, earlier tool results or project notes. When you ask, it goes by all of those, and guests see that answer too.";
+const CAN_ASK = "When a guest asks, the agent goes only by the messages they can see and the zone's prompt. When you ask, it also goes by your files, attachments, earlier tool results and project notes, and guests see that answer too.";
 
 function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => void }) {
   const [share, setShare, reload] = useShare(key);
@@ -397,16 +402,16 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
                 </div>
               )}
             </div>
-            <div className="rounded-md border border-[var(--color-border)] px-3 py-2 text-xs" data-share-public={share.public ? "on" : "off"}>
+            <div className="rounded-md border border-[var(--color-border)] px-3 py-2 text-xs coarse:pb-3 coarse:pt-1" data-share-public={share.public ? "on" : "off"}>
               <label className="flex items-center gap-2 font-medium coarse:min-h-10">
                 <input type="checkbox" checked={!!share.public} disabled={busy} onChange={(e) => { const on = e.target.checked; void run(() => api.updateChatShare(chatId, { public: on })); }} />
                 Public link, for friends without Tailscale
                 {busy && <Loader2 size={12} className="animate-spin" />}
               </label>
-              <p className={`mt-1 ${share.public ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>
+              <p className={`mt-1 coarse:mt-0 ${share.public ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>
                 {share.public
-                  ? "On: anyone with the link can join from the internet (Tailscale Funnel). It reaches only this share's guest page. Goes off when you switch off, stop sharing or quit."
-                  : "Off. On opens this share to the internet via Tailscale Funnel: anyone with the link can join. Needs Tailscale with Funnel allowed. Guests can bring their own API key."}
+                  ? "On: anyone with the link can join from the internet (Tailscale Funnel). It reaches only this share's guest page, and goes off when you stop sharing or quit."
+                  : "Off. When on, anyone with the link can join from the internet. Needs Tailscale with Funnel allowed. Guests can bring their own API key."}
               </p>
             </div>
             <div>
@@ -448,10 +453,10 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               </button>
             </label>
             <div className={`text-xs ${share.capped ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"}`} data-share-spent>
-              Guests have used ${(share.spentUsd ?? 0).toFixed(2)} of ${(share.capUsd ?? 0).toFixed(2)} today{share.capped ? ": limit reached" : ""}. This counts guests you removed.
+              Guests have used ${(share.spentUsd ?? 0).toFixed(2)} of ${(share.capUsd ?? 0).toFixed(2)} today{share.capped ? ": limit reached" : ""}.
             </div>
             <div className="text-xs text-[var(--color-text-muted)]" data-share-limits>{CAN_ASK}</div>
-            <div className="text-xs text-[var(--color-text-muted)]">What the agent may do here: {[...new Set((share.guestTools ?? []).map((t) => toolLabel(t).toLowerCase()))].join(", ") || "only answer"}.</div>
+            <More className="-mt-2">What the agent may do here: {[...new Set((share.guestTools ?? []).map((t) => toolLabel(t).toLowerCase()))].join(", ") || "only answer"}. The daily limit counts guests you removed too.</More>
           </>
         )}
         {error && <div className="text-xs text-[var(--color-danger-ink)]">{error}</div>}

@@ -103,7 +103,7 @@ export function UpdatePrompt() {
       <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-4">
         {(() => {
           const t = u.stage === "ready"
-            ? { icon: <CheckCircle2 size={20} />, tile: "bg-emerald-500/15 text-emerald-500", head: `MultiZone ${u.version} is ${installsOnRestart() ? "ready to install" : "installed"}`, sub: "Restart to finish. Words in a chat's box or in a file are kept. A message you are editing, words in a locked chat, files attached to an unsent message and a board's recording that isn't saved yet are not, and running turns stop." }
+            ? { icon: <CheckCircle2 size={20} />, tile: "bg-emerald-500/15 text-emerald-500", head: `MultiZone ${u.version} is ${installsOnRestart() ? "ready to install" : "installed"}`, sub: "Restart to finish. Words in a chat's box or in a file are kept." }
             : u.stage === "error"
               ? { icon: <AlertTriangle size={20} />, tile: "bg-amber-500/15 text-amber-500", head: "The update didn't finish", sub: null }
               : { icon: <Download size={20} />, tile: "bg-[var(--color-accent)]/15 text-[var(--color-accent)]", head: downloading ? `Downloading MultiZone ${u.version}` : `MultiZone ${u.version} is available`, sub: currentVersion ? `You have ${currentVersion}` : null };
@@ -116,6 +116,17 @@ export function UpdatePrompt() {
                   {t.sub && <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{t.sub}</div>}
                 </div>
               </div>
+              {u.stage === "ready" && (
+                <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-3 text-[0.8125rem] leading-relaxed">
+                  <div className="font-medium">Finish these first: a restart loses them</div>
+                  <ul className="mt-1 list-disc pl-4 text-[var(--color-text-muted)] marker:text-[var(--color-border-strong)]">
+                    <li>A message you are editing, or words in a locked chat</li>
+                    <li>Files attached to an unsent message</li>
+                    <li>A board's recording that isn't saved yet</li>
+                    <li>Turns still running: they stop</li>
+                  </ul>
+                </div>
+              )}
               {u.error && (
                 <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-3 text-[0.8125rem] leading-relaxed">{u.error}</div>
               )}
@@ -174,6 +185,7 @@ export function UpdatePrompt() {
               Skip this version
             </button>
             <button
+              autoFocus // it opens by itself: a key pressed just then must not skip the version
               onClick={() => setDismissed(true)}
               className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[0.78125rem] coarse:min-h-11 font-medium transition hover:bg-[var(--color-panel-hover)]"
             >
@@ -190,7 +202,7 @@ export function UpdatePrompt() {
 
         {downloading && (
           <span className="text-[0.78125rem] text-[var(--color-text-muted)] narrow:text-center">
-            {installsOnRestart() ? "You choose when to restart." : "Installing — this window closes on restart."}
+            You choose when to restart.
           </span>
         )}
 

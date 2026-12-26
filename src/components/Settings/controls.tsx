@@ -418,7 +418,7 @@ export function Field({ label, children }: { label: string; children: React.Reac
 export function EditBox({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => ref.current?.firstElementChild?.scrollIntoView({ block: "nearest" }), []);
-  return <section ref={ref} className="rounded border border-[var(--color-border)] p-3 [&>:first-child]:scroll-mt-4">{children}</section>;
+  return <section ref={ref} className="rounded border border-[var(--color-border)] p-3 narrow:rounded-none narrow:border-x-0 narrow:px-0 [&>:first-child]:scroll-mt-4">{children}</section>;
 }
 
 /** Above Save, when what the form edits was changed while it was open (`useEditForm`). */

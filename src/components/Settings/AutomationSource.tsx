@@ -17,7 +17,7 @@ import { ProblemNote } from "./ProblemNote";
 export const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none coarse:min-h-11 focus:border-[var(--color-accent)]";
 /** Beside a select: as tall as it. */
 const BESIDE = INPUT.replace("py-1.5", "py-2");
-export const BTN = "flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)]";
+export const BTN = "flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-sm transition hover:border-[var(--color-accent)] disabled:opacity-50 coarse:min-h-11";
 
 /** `datetime-local` wants local wall-clock time without a zone. */
 const toLocalInput = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);

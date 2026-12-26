@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Square, Swords, X } from "lucide-react";
 import type { CompeteCandidate, CompeteRun } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
-import { CHROME_QUIET } from "@/lib/chrome";
+import { CHROME_ACTIVE, CHROME_OUTLINED, CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
 import { usePoll } from "@/lib/usePoll";
 import { useApp } from "@/store/app";
@@ -158,7 +158,7 @@ function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate
         {canPick && (
           <button
             onClick={() => void api.pickCompete(run.id, c.k).catch(reportError("Couldn't apply that candidate"))}
-            className={`shrink-0 rounded px-1 ${CHROME_QUIET}`}
+            className={`shrink-0 rounded px-1.5 ${rank === 1 && run.status === "ranked" ? CHROME_ACTIVE : CHROME_OUTLINED}`}
             title={run.status === "applied" ? "Take the applied change off and put this one on. Restore undoes it" : "Apply this candidate's change to the project. Restore undoes it"}
           >
             {run.status === "applied" ? "Use this one instead" : "Use this one"}
@@ -207,7 +207,7 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
       data-testid="compete-strip"
       className="mx-auto mb-2 max-w-3xl rounded-lg border border-[var(--color-accent)]/35 bg-[var(--color-panel)] px-2.5 py-1.5 text-xs"
     >
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 narrow:flex-wrap narrow:gap-y-0">
         <button
           onClick={setExpanded}
           aria-expanded={expanded}
@@ -217,7 +217,8 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
           <Chevron size={12} />
         </button>
         <Swords size={13} className="shrink-0 text-[var(--color-accent)]" />
-        <span className="min-w-0 truncate font-medium" title={run.task}>
+        {/* On a phone the task has a line of its own under the buttons. */}
+        <span className="min-w-0 truncate font-medium narrow:order-last narrow:line-clamp-2 narrow:basis-full narrow:whitespace-normal narrow:px-1" title={run.task}>
           {run.task || "Compete"}
         </span>
         <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]" data-testid="compete-status">
