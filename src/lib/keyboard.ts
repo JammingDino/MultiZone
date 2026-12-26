@@ -248,8 +248,10 @@ export function holdKeys(page: EventTarget = window, cancel?: () => void) {
     k.preventDefault(); k.stopImmediatePropagation();
     if (esc) cancel!();
   };
+  const press = () => { over = true; }; // on to something else meanwhile: what is typed next is for that
   page.addEventListener("keydown", hold, true);
-  return () => { clearTimeout(limit); page.removeEventListener("keydown", hold, true); };
+  page.addEventListener("pointerdown", press, true);
+  return () => { clearTimeout(limit); page.removeEventListener("keydown", hold, true); page.removeEventListener("pointerdown", press, true); };
 }
 
 /**

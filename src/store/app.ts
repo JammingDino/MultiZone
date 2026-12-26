@@ -1837,6 +1837,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       speed.finish(timed);
       readLately = [id, ...readLately.filter((c) => c !== id)].slice(0, KEEP_READ);
       forgetClosed();
+      // Behind its unlock screen these would be refused; the panel reads them once it is open.
+      if (isLockedNow(get().chats, id, useChatLocks.getState().unlocked)) return;
       if (!get().tagsByChat[id]) await get().loadChatTags(id);
       await get().loadChatZones(id);
     }
