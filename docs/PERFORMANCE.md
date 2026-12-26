@@ -20,6 +20,33 @@ Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit 
 
 **18 December:** a long chat draws only the turns on screen and a screen around them. Scrolling the 2,000-message chat misses the 4.17 ms frame about half as often, the page holds 11,300 elements instead of 35,000, and a chat has its own find bar. See [Long chats draw only what is on screen](#long-chats-draw-only-what-is-on-screen-18-december).
 
+## The coming version against 0.23.13 (T359, 26-27 December)
+
+**In short: nothing a person would feel got slower, and nothing grows while it is open.** One small thing was: listing goals (13.5 to 19.5 ms with 60 goals), half of which is won back.
+
+**How.** A debug build of each with the page inside, on the same made-up library (10,000 chats, one of 3,000 messages, 60 goals, 40 automations with 6,000 runs, 3,000 attachments, 6 locked chats), made by 0.23.13 and migrated by the new one. In turns through the heavy lock; load average 2 to 24, noted per run. `scripts/perf/perf.mjs` (Chromium, laptop screen, CPU slowed 3x) and `resources.mjs`, plus one-off scripts for goals, automations, Everything, big boards, API routes and memory.
+
+| Milliseconds unless said, median (range over rounds) | 0.23.13 | 0.23.14 |
+|---|---|---|
+| Start, page: first paint (4 rounds of 3) | 514 (510-572) | **468** (460-481) |
+| Start, page: chat shown | 490 (480-556) | **434** (429-450) |
+| Start, page: main thread busy | 133 (130-145) | 145 (141-151) |
+| First start on the old library, API answering (5) | 300-590 | 404-710, one 3.3 s (the new program's very first launch) |
+| Changing chats, scrolling, typing, streaming, Settings, palette, boards (4 rounds) | | level: every median within its range |
+| Goals, a goal's page, Everything (full speed, 2 rounds of 5) | 7-11 | 11-23, under two frames |
+| `GET /api/goals`, 60 goals (4 rounds of 30) | 13.4-14.1 | 19.4-22.1, **now 16.7-17.0** |
+| `GET /api/chats`, 10,000 chats, not compressed | 190-202 | 206-209 |
+| The same list as a phone gets it | 5.4 MB | **204 KB** |
+| The page's files, not compressed (a browser on this computer), first and again | 4.62 MB, 4.62 MB | 4.73 MB, **1.5 KB** |
+| App's memory, 30 to 180 s after start | 121-124 MB | 77-96 MB (but about 180 MB in the first seconds, against 121) |
+| After 60 rounds of 7 pages: app, page's own memory | 105 MB, 60 MB | 105 MB, 61 MB; neither still growing |
+
+**Open and idle** (2 rounds of 30 s: home, a long chat, a Grid, Settings, hidden, a goal waiting, a helper waiting for a limit, Undo pending): 0 frames (home about 2 a second), page 0 to 1% of a core, app 0.1 to 0.9%, and 4 to 10 timers a minute, the same in both. Both versions sometimes wake about 90 times a second in any state; which state it lands in changes from run to run. Not traced. 0.23.13 has no waiting goal (its item just fails) and no Undo, so those two have nothing to compare with.
+
+**Also looked at.** The new SQL (`EXPLAIN QUERY PLAN`): no new full read of messages or attachments; finding what is locked or being deleted reads `chats` once (12 ms at 10,000). Chat search for Japanese, Chinese, Thai, Arabic or emoji reads every message's text: 11 ms for 43,000 messages of 11 MB, about 170 ms at 127 MB. Its full-name-on-hover check took 0.1 ms on the long chat. Over a plain HTTP connection the new compression costs a debug build 50 ms on the 5.4 MB list; a release build compresses optimised, and this was not timed on one.
+
+**Not measured:** a release build, Windows, a real phone, an hour on a fast clock (repeated actions instead), 4K, the real window's processor use (Chromium stands in).
+
 ## Switching chats (16 December)
 
 w3, branch `work/w3-switch` at `cdfff96c` against `efc2ff36`, the 0.23.8 line before this work. 4K, CPU slowed 3 times, two rounds each side in turns, no compiler running. Milliseconds from the click until **the first frame that shows the chat**, before → **after**.
