@@ -80,7 +80,7 @@
     sidebarScroller: () => $('[aria-label="Projects and chats"]'),
     board: () => $$("[data-board-tab] canvas").some(shown),
     send: () => { app.composer().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true })); },
-    streaming: () => $$('button[title="Stop generating"]').some(shown),
+    streaming: () => $$('button[title="Stop the answer"]').some(shown),
   };
   const A = () => Object.assign(app, window.__mzPerfAdapter ?? {});
 

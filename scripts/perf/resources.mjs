@@ -184,6 +184,7 @@ const STATES = [
   ["hidden, still", () => open(["chat:rp-1"]), "hidden"],
   ["hidden, streaming", async () => { await open(["chat:rp-2"]); talk("rp-2"); }, "hidden"],
   ["hidden, an automation every 10 s", async () => { await open(["@home"]); await often(); }, "hidden"],
+  ["goal page", () => open(["goal:rp-g-0"])],
   ["settings", () => open(["@settings"])],
 ];
 /** The lock, held for one state. */
