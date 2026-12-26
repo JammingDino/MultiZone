@@ -573,6 +573,10 @@ impl Policy {
 
     /// Decide one call, as [`Self::decide_asked`] does, except that an autonomous chat is not asked.
     pub fn decide(&self, tool: &str, arguments: &str, danger: u8, project_dir: Option<&str>) -> Decision {
+        // The question is itself what the user is asked: a card before it asked them twice.
+        if tool == "ask_user" {
+            return Decision::Auto;
+        }
         // Acting outside in the user's name: no category, rule or autonomy waves it through.
         if crate::tools::always_asks(tool) {
             return Decision::Ask;
@@ -1756,6 +1760,15 @@ mod tests {
             scratch: None,
             compete_auto_pick: false,
             autonomous: false,
+        }
+    }
+
+    #[test]
+    fn a_question_to_the_user_needs_no_card_and_everything_else_still_asks() {
+        let p = policy(&[("read", false), ("state", false)], &[], &[]);
+        assert_eq!(p.decide("ask_user", r#"{"question":"Which?"}"#, 0, None), Decision::Auto);
+        for tool in ["read", "ask_everything", "save_memory", "bash", "write", "smart_fetch", "mcp__x__ask_user", "ask_user2"] {
+            assert_eq!(p.decide(tool, "{}", 0, None), Decision::Ask, "{tool}");
         }
     }
 
