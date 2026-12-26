@@ -83,8 +83,8 @@ test("a goal that ended with nothing done does not say Done; waiting cards are s
   assert.equal(goalStatus({ status: "done", items: [{ status: "failed" }] }), "Nothing finished");
   assert.equal(goalStatus({ status: "done", items: [{ status: "done" }] }), "Done");
   assert.equal(goalStatus({ status: "running", itemsMerged: 0 }), "Running");
-  assert.equal(readyWord([card("a", 0), card("b", 0)]), "2 waiting for you");
-  assert.equal(readyWord([card("a", 0)], true), "1 waiting");
+  assert.equal(readyWord([card("a", 0), card("b", 0)]), "2 to look over");
+  assert.equal(readyWord([card("a", 0)], true), "1 to look over");
   // A question among finished work is said first: it may be what the goal stands still for.
   assert.equal(readyWord([card("a", 0), card("q", 0, { kind: "question" })]), "1 question for you, 1 to look over");
   assert.equal(readyWord([card("a", 0), card("q", 0, { kind: "question" })], true), "1 question");

@@ -675,6 +675,10 @@ async fn set_status(db: &SqlitePool, id: &str, status: &str, note: Option<&str>)
         .bind(now_ts())
         .execute(db)
         .await?;
+    if status == "cancelled" {
+        // Nobody would read an answer any more.
+        sqlx::query("UPDATE goal_cards SET answered_at = ?2, fed_back_at = ?2 WHERE goal_id = ?1 AND kind = 'question' AND answered_at IS NULL").bind(id).bind(now_ts()).execute(db).await?;
+    }
     Ok(())
 }
 
@@ -2412,12 +2416,8 @@ async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> App
         format!("{merged} of {} items done. The results and their sources are on the goal's board.", total)
     } else {
         format!(
-            "{merged} of {} items merged into {}. When you're happy, press Merge into {} on the goal's page (or `git merge {}` in {}).",
-            total,
-            goal.goal_branch,
-            goal.base_branch,
-            goal.goal_branch,
-            goal.folder
+            "{merged} of {} items merged into {}. When you're happy, press **Merge into {}** on the goal's page.",
+            total, goal.goal_branch, goal.base_branch
         )
     };
     let why = if goal.has_copy() { format!("{why} {}", copy_summary(app, goal).await) } else { why };
@@ -3582,7 +3582,10 @@ mod tests {
         retry_in(&db, "g", &its[0].id, Some(5.0)).await.unwrap();
         let g = get(&db, "g").await.unwrap();
         assert_eq!((g.status.as_str(), g.cap_usd), ("running", Some(5.0)));
-        sqlx::query("UPDATE goals SET status = 'cancelled' WHERE id = 'g'").execute(&db).await.unwrap();
+        add_card(&db, "g", None, "question", "Which?", "", Some("Blue or red?")).await.unwrap();
+        assert_eq!(summary(&db, &get(&db, "g").await.unwrap()).await.unwrap()["openQuestions"], 1);
+        set_status(&db, "g", "cancelled", None).await.unwrap();
+        assert_eq!(summary(&db, &get(&db, "g").await.unwrap()).await.unwrap()["openQuestions"], 0, "a cancelled goal asks nothing");
         sqlx::query("UPDATE goal_items SET status = 'failed' WHERE id = ?1").bind(&its[0].id).execute(&db).await.unwrap();
         assert!(retry_in(&db, "g", &its[0].id, None).await.is_err(), "a cancelled goal's items stay as they are");
     }

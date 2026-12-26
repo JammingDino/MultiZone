@@ -150,7 +150,7 @@ export const cardOpen = (c: GoalCard) => c.answeredAt == null && (c.kind === "it
 /** What waits for the user, in words. The questions come first: the goal may stand still for those, never for work to look over. `short`: for little room. */
 export function waitWord(open: number, questions = 0, short = false): string {
   if (!open) return "";
-  if (!questions) return `${open} waiting${short ? "" : " for you"}`;
+  if (!questions) return `${open} to look over`;
   const q = `${questions} question${questions === 1 ? "" : "s"}`;
   return short ? q : `${q} for you${open > questions ? `, ${open - questions} to look over` : ""}`;
 }

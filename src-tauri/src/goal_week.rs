@@ -50,7 +50,7 @@ pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) ->
     .bind(goal)
     .fetch_all(db)
     .await?;
-    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_items WHERE status IN ('pending', 'working') AND (?1 IS NULL OR goal_id = ?1)").bind(goal).fetch_one(db).await?;
+    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_items WHERE status IN ('pending', 'working') AND goal_id NOT IN (SELECT id FROM goals WHERE status = 'cancelled') AND (?1 IS NULL OR goal_id = ?1)").bind(goal).fetch_one(db).await?;
     let cards: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_cards WHERE answered_at IS NULL AND kind IN ('item', 'question') AND (?1 IS NULL OR goal_id = ?1)").bind(goal).fetch_one(db).await?;
     let done = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM goals WHERE status = 'done' AND finished_at >= ?1 AND finished_at < ?2 AND (?3 IS NULL OR id = ?3)")
         .bind(from)
@@ -234,6 +234,11 @@ mod tests {
         assert_eq!(s["estimate"]["timeOverPct"].as_i64(), Some(100)); // (0% + 200%) / 2
         assert_eq!(s["goals"][0]["failed"].as_i64(), Some(1));
         assert!(summary(&db, Some("other"), Some("2026-W51")).await.unwrap()["finished"] == 0);
+        // What a cancelled goal had left isn't open: nobody is going to do it.
+        item(&db, "d", "pending", 0, 0, 0, 0, None).await;
+        assert_eq!(summary(&db, None, Some("2026-W51")).await.unwrap()["open"], 1);
+        sqlx::query("UPDATE goals SET status = 'cancelled' WHERE id = 'g'").execute(&db).await.unwrap();
+        assert_eq!(summary(&db, None, Some("2026-W51")).await.unwrap()["open"], 0);
     }
 
     #[tokio::test]
