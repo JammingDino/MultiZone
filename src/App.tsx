@@ -20,7 +20,7 @@ import { ReminderToasts } from "@/components/common/ReminderToasts";
 import { ConnectionBanner } from "@/components/Remote/ConnectionBanner";
 import { ApprovalQueue } from "@/components/Remote/ApprovalQueue";
 import { useRemote } from "@/lib/remote/useRemote";
-import { isLocalBrowser } from "@/lib/remote/transport";
+import { isLocalBrowser, missedEvents } from "@/lib/remote/transport";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { useApp } from "./store/app";
 import { useGlobalShortcuts } from "./lib/useGlobalShortcuts";
@@ -120,9 +120,9 @@ export default function App() {
   useEffect(() => {
     if (remote.needsPairing) setPairingOpen(true);
   }, [remote.needsPairing]);
-  // Each time a remote's stream comes (back) up, catch up on what it missed.
+  // Each time a remote's stream comes (back) up, catch up on what it missed, if anything.
   useEffect(() => {
-    if (remote.session && remote.connection === "live") void useApp.getState().resyncAfterReconnect();
+    if (remote.session && remote.connection === "live" && missedEvents()) void useApp.getState().resyncAfterReconnect();
   }, [remote.session, remote.connection]);
   const providersLoaded = useApp((s) => s.providersLoaded);
   const providers = useApp((s) => s.providers);

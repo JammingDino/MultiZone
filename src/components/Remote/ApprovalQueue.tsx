@@ -32,7 +32,7 @@ import { ScrollBox, WholeText } from "@/components/Message/visuals/WholeText";
 import { approvalsHere, queueForBar, setChatsInBar } from "@/lib/approvalHere";
 import { formatRemaining, recordDeadlines, useJustShown } from "@/lib/approvalClock";
 import { usePoll } from "@/lib/usePoll";
-import { onConnectionChange } from "@/lib/remote/transport";
+import { connection, onConnectionChange } from "@/lib/remote/transport";
 import { humanizeTool, parseMcpName } from "@/lib/useToolName";
 
 /** What a call would do, as the end of "wants to …", where there are words for it. */
@@ -81,10 +81,6 @@ export function ApprovalQueue() {
   const where = (item: PendingApproval) =>
     item.chatId === activeChatId ? "" : ` in “${chats.find((c) => c.id === item.chatId)?.title ?? "another chat"}”`;
 
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
   const glimpsed = useRef(new Set<string>());
   const look = useCallback(() => setHere([...approvalsHere(glimpsed.current)].sort().join("\n")), []);
   // Checked against the page itself (hidden tab, covered or collapsed pane, a full-screen view): the layout can change with no event of ours.
@@ -101,7 +97,10 @@ export function ApprovalQueue() {
   const asked = useApp((s) => Object.entries(s.pendingApprovalByChat).flatMap(([c, l]) => (l?.length ? `${c}:${l.map((a) => a.requestedAt)}` : [])).join());
   useEffect(() => { void refresh(); }, [asked, refresh]);
   // One asked while the link was down had its event then.
-  useEffect(() => onConnectionChange((state) => { if (state === "live") void refresh(); }), [refresh]);
+  useEffect(() => {
+    let was = connection(); // told of at once as well, though the read above has just asked
+    return onConnectionChange((state) => { if (state === "live" && was !== "live") void refresh(); was = state; });
+  }, [refresh]);
 
   usePoll(refresh, all.length ? POLL_MS : BACKSTOP_MS, anyLive || all.length > 0);
 

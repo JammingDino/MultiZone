@@ -673,6 +673,7 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
       return ask();
     });
   } catch (e) {
+    if (method === "GET") missed = true; // a list that didn't come is read again once the stream is up
     // Worded as the browser words a dead network, which `classifyUnreachable` reads.
     throw controller.signal.aborted ? new TypeError("Failed to fetch") : e;
   } finally {
@@ -797,6 +798,22 @@ export type ConnectionState = "connecting" | "live" | "offline";
 let connectionState: ConnectionState = "connecting";
 const connectionWatchers = new Set<(s: ConnectionState) => void>();
 
+/**
+ * Whether something may have changed since the page read it with no event heard of it. The stream has no replay, so any
+ * connection but the page's first says yes. The first says no when the computer sent nothing since the page began: catching
+ * up then read every list a second time, 5 MB of chats with 10,000 of them.
+ */
+let missed = false;
+/** The app has asked, so its listeners are there: an event nobody hears from here on is one nobody wants. */
+let caughtUp = false;
+/** For the app, each time the stream is up: whether to read everything again. Says yes once. */
+export function missedEvents(): boolean {
+  const was = missed;
+  missed = false;
+  caughtUp = true;
+  return was;
+}
+
 export function onConnectionChange(fn: (s: ConnectionState) => void): () => void {
   connectionWatchers.add(fn);
   fn(connectionState);
@@ -865,10 +882,13 @@ async function runEventStream() {
   // the machine, and `wake()` above covers the pocket case.
   let delay = 1000;
   const run = streamRun;
+  let first = run === 0;
 
   while (streamStarted && session && run === streamRun) {
     const controller = new AbortController();
     streamController = controller;
+    if (!first) missed = true;
+    first = false;
     // Only the *connect* is deadlined. Once the headers are in, the stream is
     // meant to stay open for hours with nothing but keep-alives on it.
     const deadline = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
@@ -904,7 +924,6 @@ async function runEventStream() {
       }
       if (!res.ok || !res.body) throw new Error(`events: ${res.status}`);
 
-      setConnectionState("live");
       void refreshMac();
       delay = 1000;
       await consumeEventStream(res.body);
@@ -955,7 +974,14 @@ function dispatchFrame(frame: string) {
   if (data.length === 0) return;
 
   // "ready" and "lagged" are the stream talking about itself, not app events.
-  if (name === "ready") return;
+  if (name === "ready") {
+    let quiet: unknown;
+    try { quiet = JSON.parse(data.join("\n")).quietMs; } catch { /* an older computer */ }
+    // By the wall clock, which goes on while a phone sleeps.
+    if (typeof quiet !== "number" || quiet <= Date.now() - performance.timeOrigin) missed = true;
+    setConnectionState("live");
+    return;
+  }
   if (name === "lagged") {
     // The client fell behind and events were dropped. Anything cached from
     // before is now suspect, so tell the app to re-read rather than let it
@@ -975,6 +1001,7 @@ function dispatchFrame(frame: string) {
 
 function deliver(name: string, payload: unknown) {
   const set = handlers.get(name);
+  if (!set && !caughtUp) missed = true;
   if (!set) return;
   for (const handler of set) {
     try {

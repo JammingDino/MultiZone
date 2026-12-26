@@ -31,6 +31,8 @@ use axum::{
 use futures_util::StreamExt;
 use serde_json::json;
 use std::convert::Infallible;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tauri::{AppHandle, Listener};
 use tokio::sync::broadcast;
 
@@ -132,28 +134,38 @@ pub struct EventBridge {
     tx: broadcast::Sender<BusEvent>,
     app: AppHandle,
     handlers: Vec<tauri::EventId>,
+    /// When the last event was sent, to anyone or no one.
+    last: Arc<Mutex<Instant>>,
 }
 
 impl EventBridge {
     pub fn start(app: AppHandle) -> Self {
         let (tx, _rx) = broadcast::channel(CHANNEL_CAPACITY);
         let mut handlers = Vec::with_capacity(FORWARDED.len());
+        let last = Arc::new(Mutex::new(Instant::now()));
 
         for name in FORWARDED {
             let tx = tx.clone();
+            let last = last.clone();
             let name = *name;
             handlers.push(app.listen(name, move |event| {
+                *last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
                 // `send` fails only when nobody is subscribed, which is the
                 // common case — no remote client is connected. Not an error.
                 let _ = tx.send(BusEvent { name, payload: event.payload().to_string() });
             }));
         }
 
-        EventBridge { tx, app, handlers }
+        EventBridge { tx, app, handlers, last }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<BusEvent> {
         self.tx.subscribe()
+    }
+
+    /// Milliseconds since the last event. Ask after [`Self::subscribe`]: whatever came before it is then counted here.
+    fn quiet_ms(&self) -> u64 {
+        self.last.lock().unwrap_or_else(|e| e.into_inner()).elapsed().as_millis() as u64
     }
 }
 
@@ -201,6 +213,7 @@ async fn told(gate: &mut crate::chat_lock::StreamGate, db: &sqlx::SqlitePool, ho
 
 pub async fn events(State(st): State<ApiState>) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
     let mut rx = st.events.subscribe();
+    let quiet_ms = st.events.quiet_ms();
     // Read now: the stream is polled after this handler has returned, outside
     // the request's scope.
     let holder = crate::chat_lock::current_holder();
@@ -217,8 +230,8 @@ pub async fn events(State(st): State<ApiState>) -> Sse<impl futures_util::Stream
         let _client = client; // counted while the stream lives
         // Named `ready` rather than left to the first real event: a client needs
         // to know the subscription is live before it starts fetching, or it
-        // races its own initial load against the events it just missed.
-        yield Ok(Event::default().event("ready").data(json!({ "events": FORWARDED }).to_string()));
+        // races its own initial load against the events it just missed. `quietMs` tells it whether there were any.
+        yield Ok(Event::default().event("ready").data(json!({ "events": FORWARDED, "quietMs": quiet_ms }).to_string()));
 
         // A locked chat's turn goes only to the device that unlocked it (0.21).
         let mut gate = crate::chat_lock::StreamGate::default();
