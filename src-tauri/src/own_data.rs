@@ -328,7 +328,7 @@ pub fn named_in(v: &Value) -> Option<String> {
             _ => None,
         }
     }
-    find(&held(), &crate::secret_places::own_home(|v| std::env::var_os(v)).unwrap_or_default(), v)
+    find(&held(), &crate::secret_places::own_home(|v| std::env::var_os(v), cfg!(windows)).unwrap_or_default(), v)
 }
 
 /// The file a `file:` address opens, `view-source:` or not.

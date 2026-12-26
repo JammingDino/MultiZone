@@ -112,12 +112,14 @@ pub fn home() -> PathBuf {
     #[cfg(test)]
     return test_home();
     #[cfg(not(test))]
-    own_home(|v| std::env::var_os(v)).unwrap_or_else(|| PathBuf::from("/var/empty"))
+    own_home(|v| std::env::var_os(v), cfg!(windows)).unwrap_or_else(|| PathBuf::from("/var/empty"))
 }
 
-/// Windows' own name for it first: HOME is set there only by the user or a program, and can be another folder.
-pub(crate) fn own_home(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
-    ["USERPROFILE", "HOME"].iter().find_map(|v| var(v).filter(|h| !h.is_empty())).map(PathBuf::from)
+/// On Windows its own name for it first: HOME is set there only by the user or a program, and can be another folder. Elsewhere HOME,
+/// as USERPROFILE can come along from Windows (WSL).
+pub(crate) fn own_home(var: impl Fn(&str) -> Option<std::ffi::OsString>, windows: bool) -> Option<PathBuf> {
+    let names = if windows { ["USERPROFILE", "HOME"] } else { ["HOME", "USERPROFILE"] };
+    names.iter().find_map(|v| var(v).filter(|h| !h.is_empty())).map(PathBuf::from)
 }
 
 /// Shutting one of these would shut far more than a secret: a file linked to `/dev/null`, a folder linked to the home folder.
@@ -432,11 +434,13 @@ mod tests {
     }
 
     #[test]
-    fn the_home_folder_on_windows_is_windows_own_name_for_it() {
-        let home = |set: &'static [(&str, &str)]| own_home(|v| set.iter().find(|(k, _)| *k == v).map(|(_, p)| p.into()));
-        assert_eq!(home(&[("HOME", "H:/"), ("USERPROFILE", "C:/Users/me")]), Some("C:/Users/me".into()));
-        assert_eq!(home(&[("HOME", "/Users/me"), ("USERPROFILE", "")]), Some("/Users/me".into()));
-        assert_eq!(home(&[]), None);
+    fn the_home_folder_goes_by_the_systems_own_name_for_it() {
+        let home = |set: &'static [(&str, &str)], windows| own_home(|v| set.iter().find(|(k, _)| *k == v).map(|(_, p)| p.into()), windows);
+        let both = &[("HOME", "/home/me"), ("USERPROFILE", "C:/Users/me")];
+        assert_eq!((home(both, true), home(both, false)), (Some("C:/Users/me".into()), Some("/home/me".into())));
+        assert_eq!(home(&[("HOME", "/home/me"), ("USERPROFILE", "")], true), Some("/home/me".into()));
+        assert_eq!(home(&[("HOME", ""), ("USERPROFILE", "C:/Users/me")], false), Some("C:/Users/me".into()));
+        assert_eq!((home(&[], true), home(&[], false)), (None, None));
     }
 
     #[test]
