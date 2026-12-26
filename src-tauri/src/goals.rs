@@ -663,11 +663,11 @@ async fn retry_in(db: &SqlitePool, goal_id: &str, item_id: &str, cap_usd: Option
 pub async fn summary(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
     let (spent, _) = spend(db, goal).await;
     let all = items(db, &goal.id).await?;
-    let open_cards: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_cards WHERE goal_id = ?1 AND answered_at IS NULL AND kind IN ('item', 'question')")
+    // One read for both counts: the sidebar asks for every goal at each step of one at work.
+    let (open_cards, questions): (i64, i64) = sqlx::query_as("SELECT COUNT(*), COUNT(CASE WHEN kind = 'question' THEN 1 END) FROM goal_cards WHERE goal_id = ?1 AND answered_at IS NULL AND kind IN ('item', 'question')")
         .bind(&goal.id)
         .fetch_one(db)
         .await?;
-    let questions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_cards WHERE goal_id = ?1 AND answered_at IS NULL AND kind = 'question'").bind(&goal.id).fetch_one(db).await?;
     let mut goal = goal.clone();
     let shut = results::goal_shut(db, &goal).await;
     if shut {
