@@ -1,6 +1,7 @@
 import type { BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit } from "./types.ts";
 import { SYMBOL_KINDS, labelAt, pinsOf } from "./symbols.ts";
 
+import { breakable, cut } from "./scripts.ts";
 /** How far an item is turned about its middle: a box shape or a symbol (radians clockwise); 0 for anything else. */
 export const turnOf = (it: BoardItem): number => (it.t === "shape" || it.t === "symbol") && it.rot ? it.rot : 0;
 
@@ -96,7 +97,7 @@ export function wrapText(s: string, width: number, measure: (t: string) => numbe
   const out: string[] = [];
   for (const para of s.split("\n")) {
     let line = "";
-    for (const word of para.split(/(?<= )/)) {
+    for (const word of breakable(para)) {
       if (line && measure(line + word) > width) { out.push(line.trimEnd()); line = word; } else line += word;
     }
     out.push(line.trimEnd());
@@ -106,7 +107,7 @@ export function wrapText(s: string, width: number, measure: (t: string) => numbe
 
 /** The words of `s`, a list for each line typed, each with its width: measured once, then set at any size by adding up. */
 export type Measured = { s: string; w: number }[][];
-export const measured = (s: string, measure: (t: string) => number): Measured => s.split("\n").map((l) => l.split(/(?<= )/).map((t) => ({ s: t, w: measure(t) })));
+export const measured = (s: string, measure: (t: string) => number): Measured => s.split("\n").map((l) => breakable(l).map((t) => ({ s: t, w: measure(t) })));
 
 /**
  * How a note's words are set when it is seen from far out: at `far`, the size (in board units) that is easy to read from here, or
@@ -911,5 +912,5 @@ const ITEM_NAMES: Record<string, string> = { stroke: "drawing", shape: "shape", 
 export function itemWords(it: { t: string; s?: unknown; title?: unknown; kind?: unknown; k?: unknown }, chatTitle?: string): string {
   const name = (it.t === "shape" && typeof it.k === "string" ? it.k : ITEM_NAMES[it.t]) ?? "item";
   const words = [chatTitle, it.title, it.s, it.t === "widget" ? it.kind : undefined].find((w): w is string => typeof w === "string" && w.trim() !== "");
-  return words ? `${name}: ${words.trim().replace(/\s+/g, " ").slice(0, 80)}` : name;
+  return words ? `${name}: ${cut(words.trim().replace(/\s+/g, " "), 80)}` : name;
 }

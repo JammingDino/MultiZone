@@ -3,6 +3,7 @@ import { parseFileAttachments, mediaNote } from "@/lib/attachmentParts";
 import type { ContentPart, Message, ToolCall } from "@/lib/types";
 import { resultStatus } from "@/lib/stepSummary";
 
+import { cut } from "./scripts.ts";
 /**
  * The export trace model (0.9.8).
  *
@@ -466,7 +467,7 @@ function shortPath(path: string): string {
 
 function truncate(s: string, max: number): string {
   const flat = s.replace(/\s+/g, " ").trim();
-  return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
+  return flat.length <= max ? flat : `${cut(flat, max - 1)}…`;
 }
 
 function plural(n: number, one: string, many = `${one}s`): string {

@@ -187,7 +187,7 @@ pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<Schedule
     }
     // A run into a chat is answered by that chat, whatever zone it names.
     crate::commands::zones::none_of_a_chat(db, input.zone_id.as_deref().filter(|_| target == "new_chat").as_slice()).await?;
-    let name = if name.is_empty() { prompt.chars().take(40).collect() } else { name };
+    let name = if name.is_empty() { crate::util::names::cut(&prompt, 40).to_string() } else { name };
     let id = crate::commands::id_or_new(input.id.clone());
     let run_at = input.run_at.filter(|_| matches!(repeat.as_str(), "once" | "interval"));
     // A null takes the key out: what else its settings hold (`waitForPlan`) stays.

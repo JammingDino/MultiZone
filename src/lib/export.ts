@@ -1693,6 +1693,7 @@ export async function buildChatPrintHtml(
   .text :is(p, li, h1, h2, h3, h4, h5, h6, th, td) { unicode-bidi: plaintext; }
   .text :is(ul, ol):dir(rtl) > li { text-align: right; }
   .text :is(p, li, h1, h2, h3, h4, h5, h6) { text-align: start; }
+  .text :is(.katex, code, pre) { direction: ltr; unicode-bidi: isolate; }
   .text ul, .text ol { margin: 0 0 8px; padding-inline-start: 22px; }
   .text li { margin: 2px 0; }
   .text a { color: ${accent}; text-decoration: underline; }

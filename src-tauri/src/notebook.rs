@@ -281,10 +281,10 @@ fn is_default_title(t: &str) -> bool {
 fn title_from_write_up(s: &Value) -> Option<String> {
     let t = s["title"].as_str().map(str::to_string).unwrap_or_else(|| {
         let first = s["summary"].as_str().unwrap_or("").split(|c| c == '.' || c == '\n').next().unwrap_or("").trim().to_string();
-        if first.chars().count() > 50 { format!("{}…", first.chars().take(49).collect::<String>().trim_end()) } else { first }
+        if first.chars().count() > 50 { format!("{}…", crate::util::names::cut(&first, 49).trim_end()) } else { first }
     });
     let t = t.trim().trim_matches('"').trim().to_string();
-    (!t.is_empty()).then(|| t.chars().take(60).collect())
+    (!t.is_empty()).then(|| crate::util::names::cut(&t, 60).to_string())
 }
 
 /// A photo or a reading added at the bench (phase 2), stamped when it was added.
@@ -734,7 +734,7 @@ async fn set_status(app: &AppHandle, id: &str, status: &str, progress: &str, err
 fn with_pages(pages: &Value, tag: &str, title: &str) -> Value {
     let mut p = pages.as_array().cloned().unwrap_or_default();
     if p.is_empty() { p.push(json!({ "id": "p1", "name": "" })); }
-    let short: String = title.chars().take(24).collect();
+    let short = crate::util::names::cut(&title, 24);
     for (id, name) in [(SUMMARY_PAGE, "Summary"), (TRANSCRIPT_PAGE, "Transcript")] {
         let (id, name) = (format!("{id}{tag}"), if tag.is_empty() { name.to_string() } else { format!("{name}: {short}") });
         match p.iter_mut().find(|x| x["id"] == id.as_str()) {
@@ -1002,7 +1002,7 @@ pub async fn update(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebook>
     if let Some(t) = v.get("title").and_then(Value::as_str) {
         let t = t.trim();
         if t.is_empty() { return Err(AppError::Invalid("a notebook needs a title".into())); }
-        sqlx::query("UPDATE notebooks SET title = ? WHERE id = ?").bind(t.chars().take(200).collect::<String>()).bind(id).execute(db).await?;
+        sqlx::query("UPDATE notebooks SET title = ? WHERE id = ?").bind(crate::util::names::cut(&t, 200)).bind(id).execute(db).await?;
     }
     if let Some(given) = v.get("speakers").filter(|s| !s.is_null()) {
         let given = given.as_object().ok_or_else(|| AppError::Invalid("speakers must be {\"0\": \"a name\"}, by speaker number from 0".into()))?;

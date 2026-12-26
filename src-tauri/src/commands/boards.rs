@@ -318,7 +318,7 @@ fn clean_title(title: &str) -> AppResult<String> {
     if t.is_empty() {
         return Err(AppError::Invalid("a board needs a title".into()));
     }
-    Ok(t.chars().take(200).collect())
+    Ok(crate::util::names::cut(&t, 200).to_string())
 }
 
 #[cfg(test)]
@@ -1286,7 +1286,7 @@ pub async fn copy_joined(db: &SqlitePool, id: &str) -> AppResult<Board> {
     }
     let b = get(db, id).await?;
     let items = crate::remote::joined::clean_items(&b.items.clone().unwrap_or_else(|| json!([])));
-    create(db, &json!({ "title": format!("{} (copy)", b.title.chars().take(190).collect::<String>()), "items": items, "pages": b.pages, "paper": b.paper, "paperColor": b.paper_color, "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale })).await
+    create(db, &json!({ "title": format!("{} (copy)", crate::util::names::cut(&b.title, 190)), "items": items, "pages": b.pages, "paper": b.paper, "paperColor": b.paper_color, "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale })).await
 }
 
 const MAX_AUDIO_BYTES: usize = 24 * 1024 * 1024;

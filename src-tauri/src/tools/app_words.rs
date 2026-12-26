@@ -258,7 +258,7 @@ pub async fn of(db: &SqlitePool, arguments: &str, chat: &str) -> Value {
 fn quoted(text: &str, most: usize, marks: &[char]) -> (String, bool) {
     let shown = crate::browser::clean_to(text, most, marks);
     let same = shown == text;
-    (format!("“{shown}”"), same)
+    (format!("“{}”", crate::util::names::isolated(&shown, false)), same)
 }
 const SHORT: usize = 60;
 const LONG: usize = 240;

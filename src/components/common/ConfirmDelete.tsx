@@ -2,6 +2,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import type { Chat, Project } from "@/lib/types";
 
+import { isolated } from "@/lib/scripts";
 /**
  * "Delete “Name”?" before a delete that can't be undone (sweep 15): a zone,
  * provider, skill, device or schedule went in one click. The same dialog as a
@@ -25,7 +26,7 @@ export function ConfirmDelete({
   onCancel: () => void;
 }) {
   return (
-    <Modal onClose={onCancel} header={<ModalTitle>{action} “{name}”?</ModalTitle>} size="dialog" className="w-[23.75rem]">
+    <Modal onClose={onCancel} header={<ModalTitle>{action} “{isolated(name)}”?</ModalTitle>} size="dialog" className="w-[23.75rem]">
       <div className="p-4">
         <p className="mb-4 text-xs text-[var(--color-text-muted)]">{detail ?? "This can't be undone."}</p>
         <div className="flex justify-end gap-2">
@@ -69,7 +70,7 @@ export function DeleteProjectDialog({
   const them = chatCount === 1 ? "it" : "them";
   return (
     // The shared dialog (0.21), for Escape, focus kept inside it and given back.
-    <Modal onClose={onCancel} header={<ModalTitle>Delete “{project.name}”?</ModalTitle>} size="dialog" className="w-[23.75rem]">
+    <Modal onClose={onCancel} header={<ModalTitle>Delete “{isolated(project.name)}”?</ModalTitle>} size="dialog" className="w-[23.75rem]">
       <div className="p-4">
         <p className="mb-4 text-xs text-[var(--color-text-muted)]">
           {chatCount === 0

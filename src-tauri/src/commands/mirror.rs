@@ -105,16 +105,9 @@ fn fmt_date(ms: i64) -> String {
         .unwrap_or_default()
 }
 
-/// The name of a chat's file, from its title in any script (as exportText.ts `fileSlug`). At most 150 bytes: the id, "(your edit …)"
-/// and ".md" go after it, and a file system takes 255.
+/// The name of a chat's file, from its title in any script. The id, "(your edit …)" and ".md" go after it.
 fn slugify(title: &str) -> String {
-    static NOT_WORDS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?:[^\p{L}\p{M}\p{N}]\p{M}*)+").unwrap());
-    let mut slug: String = NOT_WORDS.replace_all(&title.to_lowercase(), "-").trim_matches('-').chars().take(60).collect();
-    while slug.len() > 150 {
-        slug.pop();
-    }
-    let slug = slug.trim_end_matches('-');
-    if slug.is_empty() { "chat".to_string() } else { slug.to_string() }
+    Some(crate::util::names::slug(title, 60)).filter(|s| !s.is_empty()).unwrap_or_else(|| "chat".into())
 }
 
 /// The same as apps before 0.23.15 make it: a file with this name keeps it.

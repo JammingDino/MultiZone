@@ -47,6 +47,86 @@ pub fn shown(name: &str) -> String {
     if line.chars().all(unseen) { String::new() } else { line.trim().to_string() }
 }
 
+/// The first `max` characters of `s`, never ending inside a letter and its marks or inside an emoji (scripts.ts `cut`).
+pub fn cut(s: &str, max: usize) -> &str {
+    let Some((hard, _)) = s.char_indices().nth(max) else { return s };
+    let mut at = hard;
+    while at > 0 && joined(&s[..at], &s[at..]) {
+        at -= s[..at].chars().next_back().map_or(1, char::len_utf8);
+    }
+    &s[..if at == 0 { hard } else { at }] // a pile of marks longer than the room is cut anyway
+}
+
+/// The last `max` characters of `s`, never starting inside one.
+pub fn cut_tail(s: &str, max: usize) -> &str {
+    let mut at = s.char_indices().rev().take(max).last().map_or(s.len(), |(i, _)| i);
+    while at > 0 && at < s.len() && joined(&s[..at], &s[at..]) {
+        at += s[at..].chars().next().map_or(1, char::len_utf8);
+    }
+    &s[at..]
+}
+
+/// Do the two sides of a cut belong to one thing as it is seen?
+fn joined(before: &str, after: &str) -> bool {
+    static GOES_ON: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^[\p{M}\x{200C}\x{200D}\x{1160}-\x{11FF}\x{0E33}\x{0EB3}\x{FF9E}\x{FF9F}\x{1F3FB}-\x{1F3FF}\x{E0020}-\x{E007F}]").unwrap());
+    let Some(next) = after.chars().next() else { return false };
+    let flag = |c: &char| matches!(*c, '\u{1F1E6}'..='\u{1F1FF}');
+    GOES_ON.is_match(after)
+        || before.ends_with('\u{200D}')
+        // An Indian virama ties the next letter to the one before.
+        || (next.is_alphabetic() && before.ends_with(['\u{94D}', '\u{9CD}', '\u{A4D}', '\u{ACD}', '\u{B4D}', '\u{C4D}', '\u{CCD}', '\u{D4D}', '\u{1039}', '\u{17D2}']))
+        || (flag(&next) && before.chars().rev().take_while(flag).count() % 2 == 1)
+}
+
+/// A name inside the app's own sentence: whatever it is written in, the words round it keep their order (scripts.ts `isolated`).
+/// `ltr` for a file or address, whose ending then stays at the right end.
+pub fn isolated(name: &str, ltr: bool) -> String {
+    if !name.chars().any(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFC | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF)) {
+        return name.to_string();
+    }
+    let inner: String = name.chars().filter(|c| !matches!(c, '\u{2066}'..='\u{2069}')).collect();
+    let inner = if ltr { inner.replace('/', "\u{200E}/").replace('\\', "\u{200E}\\") } else { inner };
+    format!("{}{inner}\u{2069}", if ltr { '\u{2066}' } else { '\u{2068}' })
+}
+
+/// A title in any script as part of a file's or a branch's name (exportText.ts `fileSlug`), at most `max` characters and 150
+/// bytes: ids and endings go after it. Empty when nothing of it is a letter or a number.
+pub fn slug(title: &str, max: usize) -> String {
+    static NOT_WORDS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?:[^\p{L}\p{M}\p{N}]\p{M}*)+").unwrap());
+    let all = NOT_WORDS.replace_all(&title.to_lowercase(), "-").into_owned();
+    let mut s = cut(all.trim_matches('-'), max);
+    while s.len() > 150 {
+        s = cut(s, s.chars().count() - 1);
+    }
+    s.trim_end_matches('-').to_string()
+}
+
+/// `word` as typed and, for Korean, with its syllables whole and in their parts: text from a Mac's file names and some
+/// documents holds the parts, a keyboard types the whole.
+pub fn hangul(word: &str) -> [String; 3] {
+    let (mut parts, mut whole) = (String::new(), String::new());
+    for c in word.chars() {
+        let n = c as u32;
+        if (0xAC00..=0xD7A3).contains(&n) {
+            let s = n - 0xAC00;
+            parts.extend([0x1100 + s / 588, 0x1161 + s % 588 / 28].into_iter().chain((s % 28 > 0).then(|| 0x11A7 + s % 28)).filter_map(char::from_u32));
+        } else {
+            parts.push(c);
+        }
+        let last = whole.chars().next_back().map_or(0, |c| c as u32);
+        let joined = match n {
+            0x1161..=0x1175 if (0x1100..=0x1112).contains(&last) => Some(0xAC00 + (last - 0x1100) * 588 + (n - 0x1161) * 28),
+            0x11A8..=0x11C2 if (0xAC00..=0xD7A3).contains(&last) && (last - 0xAC00) % 28 == 0 => Some(last + n - 0x11A7),
+            _ => None,
+        };
+        match joined.and_then(char::from_u32) {
+            Some(j) => { whole.pop(); whole.push(j) }
+            None => whole.push(c),
+        }
+    }
+    [word.to_string(), parts, whole]
+}
+
 /// Is `rel` a relative path of [`plain`] names, with `/` between them? A long one that is there already is one too.
 pub fn is_plain_path(rel: &str) -> bool {
     rel.split('/').all(|n| plain_on(n, cfg!(windows)) == n)
@@ -55,6 +135,21 @@ pub fn is_plain_path(rel: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn korean_is_looked_for_whole_and_in_parts() {
+        let parts = "\u{1109}\u{1165}\u{110B}\u{116E}\u{11AF}";
+        assert_eq!(hangul("서울"), ["서울".to_string(), parts.to_string(), "서울".to_string()]);
+        assert_eq!(hangul(parts)[2], "서울");
+    }
+
+    #[test]
+    fn any_script_is_cut_whole_named_and_set_apart() {
+        assert_eq!((cut("ab👨‍👩‍👧", 4), cut("ab👍🏽", 3), cut("कि", 1), cut("xक्ष", 3), cut("🇳🇿🇯🇵", 3)), ("ab", "ab", "क", "x", "🇳🇿"));
+        assert_eq!((cut_tail("x👨‍👩‍👧z", 2), cut_tail("abc", 2)), ("z", "bc"));
+        assert_eq!((slug("東京 の Plan!", 30), slug("❤️ list", 30), slug("🙂", 30)), ("東京-の-plan".into(), "list".into(), String::new()));
+        assert_eq!((isolated("a.txt", true), isolated("א\u{2069}.txt", true)), ("a.txt".into(), "\u{2066}א.txt\u{2069}".into()));
+    }
 
     #[test]
     fn a_name_from_outside_is_one_file_on_every_system() {

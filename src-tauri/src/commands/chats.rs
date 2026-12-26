@@ -1687,7 +1687,7 @@ fn truncate_chars(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }
-    s.chars().take(max).collect::<String>() + "…"
+    crate::util::names::cut(s, max).to_string() + "…"
 }
 
 /// Best-effort plain text out of a stored message's JSON content parts.

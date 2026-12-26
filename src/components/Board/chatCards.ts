@@ -50,6 +50,7 @@ import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
 import { zoneById } from "@/lib/zoneById";
 
+import { cut } from "@/lib/scripts";
 type Layer = { el: HTMLDivElement; S: View };
 interface Card extends Face {
   key: string;
@@ -400,8 +401,8 @@ const WEEK_FIRST = ["needs", "done", "failed", "working"];
 function approvalLine(name: string, args: string): string {
   const a = askedOf(name, args), does = !a.said && a.does && !a.does.whole ? a.does : null;
   const what = (does ? [wantsTo(name, args), does.line].filter(Boolean).join(". ") : a.said || a.call).replace(/\s+/g, " ").trim();
-  if (does) return `Wants to ${what.length > 140 ? what.slice(0, 139) + "…" : what}`;
-  return `Wants to ${name === "bash" ? "run" : toolWord(name)}${what ? `: ${what.length > 140 ? what.slice(0, 139) + "…" : what}` : ""}`;
+  if (does) return `Wants to ${what.length > 140 ? cut(what, 139) + "…" : what}`;
+  return `Wants to ${name === "bash" ? "run" : toolWord(name)}${what ? `: ${what.length > 140 ? cut(what, 139) + "…" : what}` : ""}`;
 }
 
 export class ChatCards {

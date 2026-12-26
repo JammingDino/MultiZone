@@ -65,6 +65,7 @@ import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
 import { caughtUp, withPiece, type Ahead, type Writing } from "@/lib/catchUp";
 
 // The sidebar and the workspace became panes in the layout in 0.21.0. A
+import { cut, isolated } from "@/lib/scripts";
 // layout saved before that has neither, so they are docked once, open or not
 // as the old switches had them; after that the layout alone says.
 const PANELS_KEY = "ui.layoutPanels";
@@ -1982,7 +1983,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     {
       const s = get();
       const chat = s.chats.find((c) => c.id === chatId);
-      const where = chat?.title || "a chat";
+      const where = isolated(chat?.title || "a chat");
       // Without previews a notice says what happened, not where or what the
       // answer was (0.18.3).
       const { notifyPreview: preview, notifyFlashTaskbar: flash } = s.appSettings;
@@ -2562,7 +2563,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           ).length;
           const title = text
             ? text.length > 80
-              ? text.slice(0, 77) + "…"
+              ? cut(text, 77) + "…"
               : text
             : images === 1
               ? "Image"

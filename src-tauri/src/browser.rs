@@ -1104,7 +1104,7 @@ fn key_act(key: &str) -> Option<Act> {
 
 /// A page's own words, for the card: no quote marks to close ours with, nothing unseen or right-to-left.
 fn clean(text: &str) -> String {
-    clean_to(text, 60, &['"', '“', '”', '„', '«', '»'])
+    crate::util::names::isolated(&clean_to(text, 60, &['"', '“', '”', '„', '«', '»']), false)
 }
 
 /// Text that isn't the app's, on one line, at most `most` characters, without `marks` (what we quote it with) and what can't be seen
@@ -1118,7 +1118,7 @@ pub(crate) fn clean_to(text: &str, most: usize, marks: &[char]) -> String {
     let kept: String = text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !odd(*c)).collect();
     let kept = kept.split_whitespace().collect::<Vec<_>>().join(" ");
     if kept.chars().count() > most {
-        kept.chars().take(most - 1).chain(['…']).collect()
+        format!("{}…", crate::util::names::cut(&kept, most - 1))
     } else {
         kept
     }

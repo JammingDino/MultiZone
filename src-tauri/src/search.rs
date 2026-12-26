@@ -112,7 +112,8 @@ async fn search_inside(db: &SqlitePool, query: &str) -> Result<Vec<SearchHit>, s
     if words.is_empty() {
         return Ok(Vec::new());
     }
-    let every = vec![r"messages_fts.body LIKE ? ESCAPE '\'"; words.len()].join(" AND ");
+    let like = r"messages_fts.body LIKE ? ESCAPE '\'";
+    let every = vec![format!("({like} OR {like} OR {like})"); words.len()].join(" AND ");
     let sql = format!(
         "{} SELECT m.id AS message_id, m.chat_id, c.title AS chat_title, c.parent_chat_id, m.role, messages_fts.body AS snippet, m.created_at
            FROM messages_fts JOIN messages m ON m.rowid = messages_fts.rowid JOIN chats c ON c.id = m.chat_id
@@ -121,12 +122,13 @@ async fn search_inside(db: &SqlitePool, query: &str) -> Result<Vec<SearchHit>, s
         crate::chat_lock::HIDDEN_CTE
     );
     let mut q = sqlx::query_as::<_, SearchHit>(&sql);
-    for w in &words {
+    for w in words.iter().flat_map(|w| crate::util::names::hangul(w)) {
         q = q.bind(format!("%{}%", w.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_")));
     }
     let mut hits = q.fetch_all(db).await?;
     for h in &mut hits {
-        h.snippet = around(&h.snippet, words[0]);
+        let found = crate::util::names::hangul(words[0]).into_iter().find(|w| h.snippet.contains(w.as_str()));
+        h.snippet = around(&h.snippet, found.as_deref().unwrap_or(words[0]));
     }
     Ok(hits)
 }
@@ -134,9 +136,9 @@ async fn search_inside(db: &SqlitePool, query: &str) -> Result<Vec<SearchHit>, s
 /// The stretch of `body` around `word` (case aside as `LIKE` has it), marked as `snippet()` marks a hit.
 fn around(body: &str, word: &str) -> String {
     let Some(at) = body.to_ascii_lowercase().find(&word.to_ascii_lowercase()) else { return body.chars().take(60).collect() };
-    let start = body[..at].char_indices().rev().nth(23).map_or(0, |(i, _)| i);
+    let start = at - crate::util::names::cut_tail(&body[..at], 24).len();
     let (word, rest) = body[at..].split_at(word.len());
-    let end = rest.char_indices().nth(40).map_or(rest.len(), |(i, _)| i);
+    let end = crate::util::names::cut(rest, 40).len();
     let cut = |yes: bool| if yes { "…" } else { "" };
     format!("{}{}\u{2}{word}\u{3}{}{}", cut(start > 0), &body[start..at], &rest[..end], cut(end < rest.len()))
 }
@@ -148,7 +150,7 @@ pub async fn search_messages(db: &SqlitePool, query: &str) -> Result<Vec<SearchH
     let match_query = to_match_query(query);
     // The index's words end at a space, so it can't find one inside a run of Japanese, Chinese or Thai,
     // behind an Arabic or Hebrew prefix, or made of emoji alone: those are looked for letter by letter.
-    if query.chars().any(joined) || (match_query.is_none() && !query.is_ascii()) {
+    if query.chars().any(|c| joined(c) || matches!(c as u32, 0x1100..=0x11FF)) || (match_query.is_none() && !query.is_ascii()) {
         return search_inside(db, query).await;
     }
     let Some(match_query) = match_query else {
