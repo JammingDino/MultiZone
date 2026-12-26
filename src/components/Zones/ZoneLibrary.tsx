@@ -890,7 +890,7 @@ function TeamCard({
               </span>
               {m.isLeader && <Crown size={10} className="text-amber-500" />}
               <span className="max-w-[11.875rem] truncate">{m.name}</span>
-              <span className="font-mono text-2xs text-[var(--color-text-muted)]">{m.temperature === null ? "—" : m.temperature.toFixed(1)}</span>
+              {m.temperature !== null && <span className="whitespace-nowrap text-[var(--color-text-muted)]">Temperature {m.temperature.toFixed(1)}</span>}
               {on && <Check size={10} className="text-green-500" />}
             </button>
           );

@@ -7,6 +7,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
+import { changeZone } from "@/lib/changeZone";
 import { ModelCombobox } from "@/components/common/ModelCombobox";
 import { MediaInputs } from "@/components/common/VisionOverrideSelect";
 import { resolveBaseProvider } from "@/lib/baseZone";
@@ -50,7 +51,7 @@ export function ProvidersTab() {
   async function followTheChat() {
     setFollowing(true);
     try {
-      for (const z of pinned) await api.upsertZone({ ...z, providerId: null, model: "" });
+      for (const z of pinned) await changeZone(z, () => ({ providerId: null, model: "" }));
     } catch (e) {
       reportError("Couldn't unpin every zone")(e);
     } finally {

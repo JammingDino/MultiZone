@@ -367,7 +367,8 @@ export const listProjects = () => invoke<Project[]>("list_projects");
 export const setChatArchived = (chatId: string, archived: boolean) => invoke<void>("set_chat_archived", { chatId, archived });
 /** Tokens and cost by project over the last `days` days; null: all time. */
 export const usageByProject = (days: number | null) => invoke<ProjectUsage>("usage_by_project", { days });
-export const upsertProject = (project: Partial<Project> & { name: string; archived?: boolean }, readAt?: number) => {
+/** One that is there already keeps what is left out, its name too. */
+export const upsertProject = (project: Partial<Project> & ({ id: string } | { name: string }) & { archived?: boolean }, readAt?: number) => {
   project = { ...project, updatedAt: readAt };
   return invoke<Project>("upsert_project", { project });
 };

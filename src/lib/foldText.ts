@@ -1,5 +1,6 @@
-/** Text as a search box compares it: case and Latin accents aside, however the accent was typed. Japanese and Thai marks stay. */
-export const fold = (s: string): string => /^[\0-\x7f]*$/.test(s) ? s.toLowerCase() : s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/ς/g, "σ").normalize("NFC");
+/** Text as a search box compares it: case and Latin accents aside, however the accent was typed. Japanese and Thai marks stay, and й and ї are letters of their own; only ё is е, as in the search of all chats (`search.rs`). */
+export const fold = (s: string): string => /^[\0-\x7f]*$/.test(s) ? s.toLowerCase()
+  : s.normalize("NFC").replace(/[^\u0400-\u04ff]+/g, (part) => part.normalize("NFD").replace(/[\u0300-\u036f]/g, "")).toLowerCase().replace(/ς/g, "σ").replace(/ё/g, "е").normalize("NFC");
 
 /** Where any of `words` is in `text` as `fold` sees it, as [from, to) in `text` itself, so a mark never leaves its letter. A space matches any run of them, but not a blank line: what is either side of one is drawn apart. */
 export function foundIn(text: string, words: readonly string[]): [number, number][] {

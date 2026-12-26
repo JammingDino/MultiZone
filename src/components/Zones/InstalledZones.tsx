@@ -4,6 +4,7 @@ import { openPacks } from "@/lib/packs";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
+import { changeZone } from "@/lib/changeZone";
 import type { Zone } from "@/lib/types";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { exportZoneJson, zoneTeamName } from "@/lib/zoneLibrary";
@@ -93,7 +94,7 @@ export function useZoneActions({
     setRenamingId(null);
     if (!next || next === zone.name) return;
     try {
-      await api.upsertZone({ ...zone, name: next });
+      await changeZone(zone, () => ({ name: next }));
       await refreshZones();
       onNotify?.(`Renamed to “${next}”`);
     } catch (e) {

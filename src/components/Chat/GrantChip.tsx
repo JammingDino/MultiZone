@@ -135,7 +135,7 @@ export function FilesNeedZone({ quick, project, onUse }: { quick: Zone | null; p
       </button>
       {able && project && !project.defaultZoneId && (
         <button type="button" title={`New chats in ${project.name} start with ${able.name}. Change it on the project's page`} className="text-[var(--color-accent)] hover:underline coarse:min-h-10 coarse:px-2"
-          onClick={() => { onUse(able.id); void api.upsertProject({ id: project.id, name: project.name, defaultZoneId: able.id }).then(() => useApp.getState().refreshProjects(), reportError("Couldn't change the project")); }}>
+          onClick={() => { onUse(able.id); void api.upsertProject({ id: project.id, defaultZoneId: able.id }).then(() => useApp.getState().refreshProjects(), reportError("Couldn't change the project")); }}>
           Always in {project.name}
         </button>
       )}

@@ -124,10 +124,13 @@ test("a meeting notebook in a small picture: who spoke in their colours, the wri
   }
 });
 
-test("a row with its sub-agents folded knows of one below, at any depth, that waits for the plan limit", () => {
+test("a row with its sub-agents folded knows of one below, at any depth, that waits", () => {
   const { kids } = chatTree([chat("lead", 9), chat("helper", 8, { parentChatId: "lead" }), chat("deep", 7, { parentChatId: "helper" }), chat("other", 6)]);
-  assert.equal(under(kids, "lead", { deep: {} }), true);
-  assert.equal(under(kids, "lead", { helper: {} }), true);
-  assert.equal(under(kids, "lead", { lead: {}, other: {} }), false);
-  assert.equal(under(kids, "other", { deep: {} }), false);
+  const waits = (id, ...ids) => under(kids, id, (k) => ids.includes(k));
+  assert.equal(waits("lead", "deep"), true);
+  assert.equal(waits("lead", "helper"), true);
+  assert.equal(waits("helper", "deep"), true);
+  assert.equal(waits("lead", "lead", "other"), false);
+  assert.equal(waits("lead"), false, "answered");
+  assert.equal(waits("other", "deep"), false);
 });

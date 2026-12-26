@@ -482,6 +482,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "The window",
     "description": "",
     "keywords": [
+      "tray",
       "Close to the tray",
       "Agents keep running. Quit from the tray icon.",
       "Reopen where it was"
@@ -620,6 +621,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Pen",
     "description": "The tool a board opens with, and how a line is drawn.",
     "keywords": [
+      "drawing",
       "round nib",
       "chisel nib",
       "fast ink",
@@ -1259,7 +1261,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Automations",
     "description": "Things MultiZone does by itself while it is open: at a set time, or when something happens.",
     "keywords": [
-      "schedule",
+      "schedules",
       "scheduled runs",
       "daily",
       "every day",

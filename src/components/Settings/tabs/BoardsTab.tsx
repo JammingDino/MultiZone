@@ -64,7 +64,7 @@ export function BoardsTab() {
         </div>
       </section>
       <PenSetups />
-      <section data-search="round nib|chisel nib|fast ink|scrub over a drawing">
+      <section data-search="drawing|round nib|chisel nib|fast ink|scrub over a drawing">
         <h3 className="mb-1 text-sm font-medium">Pen</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">The tool a board opens with, and how a line is drawn.</p>
         <div className="flex flex-col gap-2">

@@ -6,6 +6,7 @@ import { saveTextFile } from "@/lib/saveFile";
  * zone back into the library.
  */
 import * as api from "@/lib/tauri";
+import { changeZone } from "@/lib/changeZone";
 import type { LibraryEntry, Zone } from "@/lib/types";
 import { DEFAULT_ZONES, curatedId } from "@/lib/defaultZones";
 import { asEffort } from "@/lib/thinkingPicker";
@@ -220,7 +221,7 @@ export async function saveZoneToLibrary(zone: Zone): Promise<LibraryEntry> {
   });
   // A zone linked to no entry is linked to its snapshot, or the library would
   // offer to install it again (a zone made since 075 no longer matches by name).
-  if (!zone.libraryEntryId) await api.upsertZone({ ...zone, libraryEntryId: entry.id });
+  if (!zone.libraryEntryId) await changeZone(zone, () => ({ libraryEntryId: entry.id }));
   return entry;
 }
 
