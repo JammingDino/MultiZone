@@ -20,6 +20,38 @@ Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit 
 
 **18 December:** a long chat draws only the turns on screen and a screen around them. Scrolling the 2,000-message chat misses the 4.17 ms frame about half as often, the page holds 11,300 elements instead of 35,000, and a chat has its own find bar. See [Long chats draw only what is on screen](#long-chats-draw-only-what-is-on-screen-18-december).
 
+## The next version against 0.23.14 (T388, 27 December)
+
+**In short: it started a little later than 0.23.14, and now starts sooner; Ctrl+K opens in two thirds of the time. Everything else was level.**
+
+Debug builds with the page inside, T359's library (10,000 chats) and a small one (200), Chromium at the laptop's size slowed 3x, `perf.mjs`, 3 rounds of 5 a side with the order turned each round, load 2 to 3. Medians (range), milliseconds.
+
+| | 0.23.14 | Next version | After T388 |
+|---|---|---|---|
+| Start, chat shown, 200 chats | 153 (149-154) | 166 (164-172) | **131** (130-156) |
+| Start, chat shown, 10,000 chats | 430 (430-431) | 449 (437-452) | **407** (404-414) |
+| Start, main thread busy, 200 and 10,000 chats | 79, 140 | 75, 136 | **65, 117** |
+| Ctrl+K, first time, 10,000 chats | 37 (37-40) | 37 (34-38) | **26** (25-26) |
+| Ctrl+K again, 200 and 10,000 chats | 34, 34 | 34, 34 | **22, 23** |
+| Settings, first time, 10,000 chats | 33 (31-37) | 32 (31-34) | **26** (25-31) |
+| A new chat, from the press | 47 (44-50) | 46 (44-61) | **40** (40-41) |
+| Back to the 3,000-message chat, from the press | 22 (22-22) | 22 (22-22) | 19 (19-22) |
+| A small board again, from the press | 40 (39-40) | 53 (40-59) | 36 (34-36) |
+| Scrolling up the long chat, p95 of a frame | 22.5 (22.4-22.6) | 22.7 (22.3-24.6) | **18.9** (18.7-21.5) |
+| A key in the long chat; while it answers | 0.9, 3.1 | 1.0, 3.1 | 0.9, 2.9 |
+
+Next version only, against 0.23.14, 10,000 chats, full speed: a goal's page, Everything, Settings, a full board (330 ms the first time) and Ctrl+K to its first result (28 and 30 ms) are level. So is **open and idle** (2 rounds of 2 minutes in Chromium, 2 of 90 s in the window: a long chat, a board of live cards, a goal page): no frames, page 0 to 0.3% of a core, app at most 0.9%, the page's memory within 5 MB. The app's 90 wakes a second are the web view's, as T367 found.
+
+**The slower start.** The page wrote the height of the bars at the top (approvals, "no connection") on `<html>`, also when there are none, and that restyles everything below it, just before anything is seen. It always did; since T367 the lists are read once at the start, and from then on it met 2,547 elements instead of 533 (put the second read back and it is 533 again; why was not traced further). It is now written only when it isn't 0 already.
+
+**A third of all styling was for Find.** `::highlight(mz-find)` with nothing before it makes Chromium work out a highlight style for each element of the page, all the time. The two rules now count only in a chat whose Find has words in it; a test (`css-cost.test.mjs`) keeps such rules out. On its own: 2.05 to 1.35 ms to style a long chat's 1,156 elements.
+
+**Tried or looked at, and dropped.** Moving about 200 rules that Chromium can't file under a class (1.35 to 1.1 ms at best, half of them from Tailwind and Trellis). Reading only the changed chat after each answer rather than the whole list: at 10,000 chats that read is about 23 ms of script in small pieces, never one long task. Tracing 20 everyday actions for another restyle of the whole page: none.
+
+**The harness.** `perf.mjs` waited for a stop button that had been renamed, so "send to first token" and "switch while another chat streams" had been failing; `resources.mjs` has a goal page now.
+
+**Not measured:** Windows, a release build, a real phone, 4K; goal pages, Everything, full boards and idle after T388's own changes (nothing in them runs while idle).
+
 ## The coming version against 0.23.13 (T359, 26-27 December)
 
 **In short: nothing a person would feel got slower, and nothing grows while it is open.** One small thing was: listing goals (13.5 to 19.5 ms with 60 goals), half of which is won back.
