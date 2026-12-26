@@ -898,12 +898,13 @@ fn start_background(
             };
             let next_ov = agent_turn(); // before the queue is taken: a Stop later than that finds nothing in it to hold
             let settled = settle(&chat_id, state, &tx);
-            crate::commands::pending::sync_chat(&ctx.db, &chat_id).await;
+            let going = settled.as_ref().map(|(_, _, ov)| ov.from_queue.as_slice()).unwrap_or_default();
+            crate::commands::pending::sync_chat_but(&ctx.db, &chat_id, going).await;
             match settled {
-                Some((next, asked, TurnOverride { asks_first, zone_id, model, .. })) => {
+                Some((next, asked, TurnOverride { asks_first, zone_id, model, from_queue, .. })) => {
                     keep_reply(&ctx.db, &chat_id, asked).await;
                     parts = next;
-                    ov = TurnOverride { asks_first, zone_id, model, ..next_ov };
+                    ov = TurnOverride { asks_first, zone_id, model, from_queue, ..next_ov };
                 }
                 None => break,
             }

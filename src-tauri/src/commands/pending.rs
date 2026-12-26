@@ -202,9 +202,10 @@ pub async fn forget(db: &SqlitePool, ids: &[String]) {
 }
 
 /// A path that takes messages out without a db in hand (a background sub-agent's `settle`) leaves
-/// their rows behind: drop every row of the chat that the registry no longer holds.
-pub async fn sync_chat(db: &SqlitePool, chat_id: &str) {
-    let live: Vec<String> = list(chat_id).into_iter().map(|p| p.id).collect();
+/// their rows behind: drop every row of the chat that the registry no longer holds, but those `going` into its next
+/// turn, which drops them as it saves them.
+pub async fn sync_chat_but(db: &SqlitePool, chat_id: &str, going: &[Pending]) {
+    let live: Vec<String> = list(chat_id).iter().chain(going).map(|p| p.id.clone()).collect();
     // One still encrypted is in the table alone: the registry gets it when its chat is opened.
     let rows: Vec<String> = sqlx::query_scalar(&format!("SELECT id FROM pending_messages WHERE chat_id = ?1 AND NOT {}", sealed_sql("text")))
         .bind(chat_id)
@@ -212,6 +213,11 @@ pub async fn sync_chat(db: &SqlitePool, chat_id: &str) {
         .await
         .unwrap_or_default();
     forget(db, &rows.into_iter().filter(|id| !live.contains(id)).collect::<Vec<_>>()).await;
+}
+
+#[cfg(test)]
+pub async fn sync_chat(db: &SqlitePool, chat_id: &str) {
+    sync_chat_but(db, chat_id, &[]).await;
 }
 
 /// A stop or failure left these behind.
@@ -408,7 +414,6 @@ pub async fn discard_pending_message(app: AppHandle, state: State<'_, AppState>,
 #[tauri::command(root = "crate")]
 pub async fn send_pending_message(app: AppHandle, state: State<'_, AppState>, chat_id: String, pid: String) -> AppResult<()> {
     let p = take_held(&chat_id, &pid).ok_or_else(|| crate::error::AppError::NotFound(format!("held message {pid}")))?;
-    forget(&state.db, &[pid.clone()]).await;
     let sink = StreamSink::tauri(app);
     sink.emit(&chat_id, StreamPayload::PendingCleared { ids: vec![pid] });
     let ctx = EngineCtx::from_state(&state);
@@ -667,6 +672,18 @@ mod tests {
         hold(&chat, q);
         sync_chat(&db, &chat).await;
         assert_eq!(rows(&db, &chat).await.len(), 1);
+    }
+
+    /// A background sub-agent's turn takes its queued message before it is saved: killed there, it was gone.
+    #[tokio::test]
+    async fn a_message_on_its_way_into_the_chat_keeps_its_row() {
+        let db = db().await;
+        let chat = format!("sub-{}", new_id());
+        push(&chat, Some("a".into()), "mine".into(), vec![], Mode::Next);
+        persist(&db, &chat, "a").await;
+        let going = take_all(&chat); // `settle`: it goes into the next turn
+        sync_chat_but(&db, &chat, &going).await;
+        assert_eq!(rows(&db, &chat).await.len(), 1, "until the message is saved");
     }
 
     #[tokio::test]
