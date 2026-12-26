@@ -640,8 +640,9 @@ export function CardView({ card, ended, onSaved, dated, onRetry }: { card: GoalC
             <textarea className={`${INPUT} min-h-[2.25rem] flex-[1_1_12rem]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder={card.kind === "question" ? "Your answer for the lead" : "A comment for the lead"} aria-label="Comment"
               onKeyDown={(e) => { if (isModEnter(e)) { e.preventDefault(); if (comment !== (card.comment ?? "")) answer({ comment }); } }} />
             <button type="button" className={BTN} disabled={comment === (card.comment ?? "")} onClick={() => answer({ comment })}>Send</button>
-            {onRetry && <button type="button" className={`${BTN} whitespace-nowrap`} onClick={onRetry}><RefreshCw size={13} /> Try again</button>}
           </div>
+          {/* Its own line, in words: beside Send it read as a second way to answer. */}
+          {onRetry && <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-[var(--color-text-muted)]">Or, without answering, start the item again: <button type="button" className={`${BTN} whitespace-nowrap`} onClick={onRetry}><RefreshCw size={13} /> Try again</button></p>}
           {card.answeredAt && (card.comment || card.rating || card.ticked) && <p className="text-2xs text-[var(--color-text-muted)]">{card.fedBackAt ? "The lead has read this." : ended ? "Kept here. The goal has ended, so the lead won't read it." : "The lead reads this at the next check-in."}</p>}
         </div>
       )}

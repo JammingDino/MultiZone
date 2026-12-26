@@ -242,7 +242,8 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
         {kids.length > 0 && branchesOpen && (
           // Indent is capped (#12): a deep sub-agent tree otherwise walked the
           // title off the right-hand edge one level at a time.
-          <div className={depth < 4 ? "ml-[calc(0.75rem+var(--row-in,0rem))]" : ""}>{kids.map((k) => renderChat(k, depth + 1))}</div>
+          // Under a row with a mark, sub-agents start where its title does: the mark's slot and gap, less the bar and padding.
+          <div className={depth === 0 && mark !== "none" ? "ml-[calc(1.3125rem-2px+var(--row-in,0rem))]" : depth < 4 ? "ml-[calc(0.75rem+var(--row-in,0rem))]" : ""}>{kids.map((k) => renderChat(k, depth + 1))}</div>
         )}
       </div>
     );
