@@ -98,7 +98,7 @@ export function ActivityRail({
     errors > 0
       ? steps.length === 1 ? "Failed" : `${errors}/${steps.length} steps failed`
       : unanswered.length > 0
-        ? (steps.length === 1 ? "Nobody answered in time" : `${unanswered.length}/${steps.length} steps waited for approval and didn't run`)
+        ? (steps.length === 1 ? "Not answered" : `${unanswered.length}/${steps.length} steps waited for approval and didn't run`)
         : declined === warnings ? (steps.length === 1 ? "Declined" : `${declined}/${steps.length} steps declined`)
         : steps.length === 1 ? "Needs setup" : `${warnings}/${steps.length} steps needed setup`;
 
