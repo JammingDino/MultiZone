@@ -39,6 +39,7 @@ import {
   buildRequest,
   changesList,
   errorMessage,
+  olderVersion,
   isBrowserRemote,
   normalizeBaseUrl,
   parsePairingLink,
@@ -246,6 +247,18 @@ if (localBrowser || browserRemote) {
 /** What the computer at this address says of itself, before any pairing. */
 export async function aboutComputer(baseUrl: string): Promise<{ version?: string; machine?: string; clientAddress?: string | null }> {
   return ((await heard(`${baseUrl}/api/health`)).body ?? {}) as { version?: string; machine?: string; clientAddress?: string | null };
+}
+
+const newEnough = new Set<string>(); // told once is enough: a delete should not wait for the network twice each time
+/** An older computer drops what it doesn't know of a request without a word: ask before offering something that rides on it. */
+export async function computerOlderThan(version: string): Promise<boolean> {
+  if (!session || localBrowser) return false;
+  const { baseUrl } = session, key = `${baseUrl} ${version}`;
+  if (newEnough.has(key)) return false;
+  const has = (await aboutComputer(baseUrl).catch(() => ({ version: undefined }))).version;
+  if (olderVersion(has, version)) return true;
+  if (has) newEnough.add(key);
+  return false;
 }
 
 async function appVersion(): Promise<string> {

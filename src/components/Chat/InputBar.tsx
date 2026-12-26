@@ -11,7 +11,7 @@ import { refreshChatsSoon, useApp } from "@/store/app";
 import { sendsMessage } from "@/lib/keyboard";
 import { byId } from "@/lib/byId";
 import { classifyUnreachable } from "@/lib/unreachable";
-import { connection } from "@/lib/remote/transport";
+import { computerOlderThan, connection } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
 import { useTts } from "@/store/tts";
 import { ModelCombobox } from "@/components/common/ModelCombobox";
@@ -594,6 +594,8 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
     try {
       // A `/skill` in a queued message loads like one sent directly.
       const skills = await skillParts(commandsIn(body, tokens.skillNames), chatId);
+      // A computer before 0.23.14 would answer it with the chat's own zone and model.
+      if (picked && (await computerOlderThan("0.23.14"))) throw new Error("Your computer needs a newer MultiZone to use another zone or model for a waiting message. Update it there, or send it when the answer is done.");
       const accepted = await queuePendingMessage(chatId, body, research || picked ? "next" : queueMode, skills.map((p) => p.text), pick);
       // The turn finished between the keystroke and the call — there is nothing
       // left to queue behind, so send it as an ordinary message.

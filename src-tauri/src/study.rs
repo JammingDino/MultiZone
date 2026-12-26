@@ -1591,7 +1591,7 @@ pub async fn sets_to_delete(db: &SqlitePool, chat_id: &str, answer: Option<&str>
     match (sets.len(), answer) {
         (0, _) | (_, Some("keep")) => Ok(vec![]),
         (_, Some("delete")) => Ok(sets),
-        (n, None) => Err(AppError::Invalid(format!("{n} study set{} came from this locked chat. Delete {} too, or keep {} for anyone to see? (studySets: \"delete\" or \"keep\")", if n == 1 { "" } else { "s" }, if n == 1 { "it" } else { "them" }, if n == 1 { "it" } else { "them" }))),
+        (n, None) => Err(AppError::Invalid(format!("{n} study set{} came from this locked chat. Delete {} too, or keep {} for anyone to see? Not asked on this device: update MultiZone there. (studySets: \"delete\" or \"keep\")", if n == 1 { "" } else { "s" }, if n == 1 { "it" } else { "them" }, if n == 1 { "it" } else { "them" }))),
         _ => Err(AppError::Invalid("studySets is \"delete\" or \"keep\"".into())),
     }
 }
@@ -1838,7 +1838,7 @@ mod tests {
         let set = create_cheatsheet(&db, "p", Some("shut"), "S", "words").await.unwrap().set.id;
         create_cheatsheet(&db, "p", Some("open"), "O", "words").await.unwrap();
         let asked = sets_to_delete(&db, "shut", None, None).await.unwrap_err().to_string();
-        assert!(asked.contains("1 study set came from this locked chat") && !asked.contains("words"), "{asked}");
+        assert!(asked.contains("1 study set came from this locked chat") && !asked.contains("words") && asked.contains("update MultiZone there"), "{asked}");
         assert!(sets_to_delete(&db, "shut", Some("yes"), None).await.is_err());
         assert_eq!(sets_to_delete(&db, "shut", Some("delete"), None).await.unwrap(), [set]);
         for (chat, answer, but) in [("shut", Some("keep"), None), ("shut", None, Some("p")), ("open", None, None), ("open", Some("delete"), None), ("bare", None, None)] {

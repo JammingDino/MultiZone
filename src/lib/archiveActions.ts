@@ -2,6 +2,7 @@
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { reportError, undoNotice, useReported } from "@/lib/reportError";
+import { computerOlderThan } from "@/lib/remote/transport";
 import { holdDeleted, letGo } from "@/lib/deletedChats";
 import { lockRoot } from "@/lib/chatLock";
 import { runsIn } from "@/lib/archive";
@@ -54,6 +55,9 @@ export function archiveProject(project: Project) {
   }, reportError("Couldn't archive the project"));
 }
 
+/** A computer before 0.23.14 deletes at once, whatever Undo it is asked for. */
+export const canUndoDelete = async () => !(await computerOlderThan("0.23.14"));
+
 /** How long a deleted chat can be brought back, in seconds; the notice is gone a little before. */
 const UNDO_SECONDS = 60;
 
@@ -85,6 +89,10 @@ async function bringAllBack(all: typeof deletions) {
 export async function deleteChat(chatId: string, password?: string, studySets?: "delete" | "keep") {
   const { chats } = useApp.getState(), at = Date.now();
   const name = lockRoot(chats, chatId) ? "a locked chat" : title(chats.find((c) => c.id === chatId)?.title);
+  if (!(await canUndoDelete())) {
+    await api.deleteChat(chatId, password, undefined, studySets);
+    return useApp.getState().refreshChats();
+  }
   holdDeleted([chatId], UNDO_SECONDS);
   try { await api.deleteChat(chatId, password, UNDO_SECONDS, studySets); } catch (e) { letGo([chatId]); throw e; }
   await deleted({ chats: [chatId], name, at, back: () => api.restoreChat(chatId) });
@@ -93,8 +101,9 @@ export async function deleteChat(chatId: string, password?: string, studySets?: 
 /** Delete a project with its chats, with Undo; or without them (they stay), at once. */
 export async function deleteProject(project: Project, withChats: boolean) {
   const at = Date.now(), chats = withChats ? useApp.getState().chats.filter((c) => c.projectId === project.id).map((c) => c.id) : [];
-  holdDeleted(chats, UNDO_SECONDS);
-  try { await api.deleteProject(project.id, withChats, chats.length ? UNDO_SECONDS : undefined); } catch (e) { letGo(chats); throw e; }
-  if (chats.length) await deleted({ chats, name: `“${project.name}” and its chats`, at, back: () => api.restoreProject(project.id) });
+  const undo = chats.length > 0 && (await canUndoDelete());
+  if (undo) holdDeleted(chats, UNDO_SECONDS);
+  try { await api.deleteProject(project.id, withChats, undo ? UNDO_SECONDS : undefined); } catch (e) { letGo(chats); throw e; }
+  if (undo) await deleted({ chats, name: `“${project.name}” and its chats`, at, back: () => api.restoreProject(project.id) });
   else await useApp.getState().refreshChats();
 }
