@@ -97,9 +97,10 @@ function SidebarSlot() {
 function TopBars({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const el = ref.current!, seen = new ResizeObserver(() => {
-      const r = el.getBoundingClientRect();
-      document.documentElement.style.setProperty("--mz-bars", `${r.height ? Math.ceil(r.bottom) : 0}px`);
+    const el = ref.current!, root = document.documentElement.style, seen = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect(), now = r.height ? Math.ceil(r.bottom) : 0;
+      // Unwritten is 0: writing it restyles every element, which at each start was before anything had been seen.
+      if (now !== (parseInt(root.getPropertyValue("--mz-bars")) || 0)) root.setProperty("--mz-bars", `${now}px`);
     });
     seen.observe(el);
     return () => seen.disconnect();
