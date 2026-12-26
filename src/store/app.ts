@@ -1557,6 +1557,8 @@ function putReview(set: (fn: (s: AppStore) => Partial<AppStore>) => void, r: Rev
 export const readList = createReads(() => connection() === "offline");
 
 const resuming = new Set<string>();
+/** Reads of the chat list, counted as they are asked, and the newest that came. */
+let chatsAsked = 0, chatsRead = 0;
 
 export interface UnsentSend { parts: InputPart[]; opts?: { zoneId?: string | null; model?: string | null; clientId?: string }; text: string; attachments?: PendingAttachment[]; at: number; filesGone?: boolean }
 
@@ -1760,7 +1762,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set({ zones: await api.listZones() });
   },
   async refreshChats() {
-    const read = await api.listChats();
+    const mine = ++chatsAsked, read = await api.listChats();
+    if (mine < chatsRead) return; // one asked later is here already: by this one a chat made since would be deleted, and what was typed in it
+    chatsRead = mine;
     const chats = reuseRows(get().chats, read);
     const ids = new Set(chats.map((c) => c.id));
     const first = !get().chatsLoaded;

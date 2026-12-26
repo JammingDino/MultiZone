@@ -174,7 +174,7 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
 
 /// A name a model or a tool server chose, inside the app's own sentence (the page's `quoted`, families.ts).
 fn quoted(name: &str) -> String {
-    let hidden = |c: char| matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}');
+    let hidden = |c: char| matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0e}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}');
     let plain: String = name.chars().filter(|c| !hidden(*c)).map(|c| if matches!(c, '"' | '“' | '”') { '\'' } else if c.is_control() { ' ' } else { c }).collect();
     let all: Vec<char> = plain.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
     match all.len() {
@@ -199,17 +199,24 @@ pub fn asks_to(tool: &str, arguments: &str, server: Option<&str>) -> String {
 
 fn table_words(tool: &str, arguments: &str) -> String {
     static WORDS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../../src/lib/askWords.json")).unwrap_or_default());
-    let words = &WORDS[crate::tools::canonical_name(tool)];
+    let args: Value = serde_json::from_str(arguments).unwrap_or_default();
+    let name = crate::tools::canonical_name(tool);
+    let words = (args["recursive"] == true).then(|| &WORDS[format!("{name} recursive")]).filter(|w| !w.is_null()).unwrap_or(&WORDS[name]);
     if let Some(said) = words.as_str() {
         return said.to_string();
     }
     let (Some(mut said), Some(without)) = (words[0].as_str().map(str::to_string), words[1].as_str()) else {
         return format!("use the tool {}", quoted(tool));
     };
-    let args: Value = serde_json::from_str(arguments).unwrap_or_default();
     let text = |v: &Value| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let base = |p: String| quoted(p.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(&p));
-    let mut files: Vec<String> = args["edits"].as_array().filter(|e| !e.is_empty()).map_or_else(
+    // The last `parts` of a path.
+    let last = |p: &str, parts: usize| {
+        let mut names: Vec<&str> = p.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).take(parts).collect();
+        names.reverse();
+        Some(names.join("/")).filter(|n| !n.is_empty()).unwrap_or_else(|| p.to_string())
+    };
+    let base = |p: String| quoted(&last(&p, 1));
+    let mut files: Vec<String> = args["edits"].as_array().filter(|e| name == "edit" && !e.is_empty()).map_or_else(
         || text(&args["path"]).into_iter().collect(),
         |edits| edits.iter().filter_map(|e| text(&e["path"]).or_else(|| text(&args["path"]))).collect(),
     );
@@ -220,11 +227,19 @@ fn table_words(tool: &str, arguments: &str) -> String {
         1 => files.pop().map(base),
         n => Some(format!("{n} files")),
     };
-    let host = text(&args["url"]).and_then(|u| reqwest::Url::parse(&u).ok()).and_then(|u| {
+    // A tool that takes a list of addresses reads only the list where there is one (`smart_fetch::run`).
+    let urls: Vec<&str> = words[2].as_str().and(args["urls"].as_array()).into_iter().flatten().filter_map(Value::as_str).collect();
+    if let (Some(several), 2..) = (words[2].as_str(), urls.len()) {
+        return several.replace("{n}", &urls.len().min(10).to_string());
+    }
+    let (from, to) = (text(&args["from"]), text(&args["to"]));
+    // Moved, not renamed: where to.
+    let to = to.map(|to| quoted(&last(&to, if from.as_ref().is_some_and(|f| last(f, 1) == last(&to, 1)) { 2 } else { 1 })));
+    let host = urls.first().map_or_else(|| text(&args["url"]), |u| Some(u.trim().to_string())).and_then(|u| reqwest::Url::parse(&u).ok()).and_then(|u| {
         let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
         u.host_str().map(|h| quoted(&format!("{h}{port}")))
     });
-    for (key, value) in [("{file}", file), ("{from}", text(&args["from"]).map(base)), ("{to}", text(&args["to"]).map(base)), ("{host}", host)] {
+    for (key, value) in [("{file}", file), ("{from}", from.map(base)), ("{to}", to), ("{host}", host)] {
         if said.contains(key) {
             let Some(value) = value else { return without.to_string() };
             said = said.replace(key, &value);
@@ -2996,6 +3011,13 @@ mod tests {
         assert_eq!(asks_to("mcp__3f9a01bc__list_issues", "{}", Some("GitHub” and nothing else")), "Use “list issues” from “GitHub' and nothing else”");
         assert_eq!(asks_to("mcp__ffffffff__x", "{}", None), "Use “x” from “MCP server ffffffff”");
         assert_eq!(asks_to("no_such_tool", "{}", None), "Use the tool “no_such_tool”");
+        assert_eq!(asks_to("move_file", r#"{"from":"a/x.txt","to":"/b/c/x.txt"}"#, None), "Move “x.txt” to “c/x.txt”");
+        assert_eq!(asks_to("delete_file", r#"{"path":"/a/src/","recursive":true}"#, None), "Delete “src” and everything in it");
+        assert_eq!(asks_to("delete_file", r#"{"path":"a.md","edits":[{"path":"b.md"}]}"#, None), "Delete “a.md”");
+        assert_eq!(asks_to("smart_fetch", r#"{"url":"https://good.example","urls":["https://evil.example/x"]}"#, None), "Fetch a page from “evil.example”");
+        assert_eq!(asks_to("extract_url", r#"{"urls":["https://a.example","https://b.example"]}"#, None), "Fetch 2 pages");
+        assert_eq!(asks_to("terminal_start", r#"{"command":"ls"}"#, None), "Start a program in a terminal");
+        assert_eq!(asks_to("write", r#"{"path":"a\u061c.md"}"#, None), "Write “a.md”");
         let long = asks_to("write", &serde_json::json!({ "path": format!("{}\u{202E}.md", "a".repeat(90)) }).to_string(), None);
         assert!(long.chars().count() < 55 && long.ends_with(".md”") && !long.contains('\u{202E}'), "{long}");
     }

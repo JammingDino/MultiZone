@@ -238,6 +238,12 @@ test("a call that asks is named in plain words, and no name in it can pass for t
   assert.equal(askTitle("mcp__3f9a01bc__list_issues", "{}", servers), "Use “list issues” from “GitHub' and nothing else”");
   assert.equal(askTitle("mcp__ffffffff__x", "{}"), "Use “x” from “MCP server ffffffff”");
   assert.equal(askTitle("no_such_tool", "{}"), "Use the tool “no_such_tool”");
+  assert.equal(askTitle("move_file", '{"from":"a/x.txt","to":"/b/c/x.txt"}'), "Move “x.txt” to “c/x.txt”");
+  assert.equal(askTitle("delete_file", '{"path":"/a/src/","recursive":true}'), "Delete “src” and everything in it");
+  assert.equal(askTitle("delete_file", '{"path":"a.md","edits":[{"path":"b.md"}]}'), "Delete “a.md”");
+  assert.equal(askTitle("smart_fetch", '{"url":"https://good.example","urls":["https://evil.example/x"]}'), "Fetch a page from “evil.example”");
+  assert.equal(askTitle("extract_url", '{"urls":["https://a.example","https://b.example"]}'), "Fetch 2 pages");
+  assert.equal(askTitle("terminal_start", '{"command":"ls"}'), "Start a program in a terminal");
   const long = askTitle("write", JSON.stringify({ path: `${"a".repeat(90)}\u202E.md` }));
   assert.ok(long.length < 55 && long.endsWith(".md”") && !long.includes("\u202E"), long);
 });

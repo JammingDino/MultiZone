@@ -319,7 +319,7 @@ export function quoted(name: string): string {
   const all = [...plainly(name).replace(/["“”]/g, "'").replace(/\s+/g, " ").trim()];
   return `“${(all.length > 40 ? [...all.slice(0, 24), "…", ...all.slice(-14)] : all).join("")}”`;
 }
-const baseName = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+const baseName = (p: string, parts = 1) => p.replace(/[\\/]+$/, "").split(/[\\/]/).slice(-parts).join("/") || p;
 
 /** The words for a call that has none of its own from the app (`askWords.json`, which Rust reads too for the phone's notification).
  *  The heading only: the whole path and command are shown under it. */
@@ -329,19 +329,23 @@ function askWords(tool: string, raw: string, servers: ReadonlyArray<{ id: string
     const server = servers.find((s) => s.id.replace(/-/g, "").slice(0, 8) === mcp[1])?.name ?? `MCP server ${mcp[1]}`;
     return `use ${quoted(mcp[2]!.replace(/[_-]+/g, " "))} from ${quoted(server)}`;
   }
-  const words = (ASKS as Record<string, string | string[]>)[canonicalToolName(tool)];
-  if (!words) return `use the tool ${quoted(tool)}`;
-  if (typeof words === "string") return words;
   let args: Record<string, unknown> = {};
   try { args = Object(readJson(raw)); } catch { /* not JSON: the words without a name */ }
+  const table = ASKS as Record<string, string | string[]>, name = canonicalToolName(tool);
+  const words = (args.recursive === true && table[`${name} recursive`]) || table[name];
+  if (!words) return `use the tool ${quoted(tool)}`;
+  if (typeof words === "string") return words;
   const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string).trim() : "");
-  const files = pathsOf(args);
+  const files = pathsOf(name === "edit" ? args : { path: args.path }); // no other tool takes `edits`
+  // A tool that takes a list of addresses reads only the list where there is one (Rust `smart_fetch::run`).
+  const urls = words[2] && Array.isArray(args.urls) ? args.urls.filter((u): u is string => typeof u === "string") : [];
+  if (urls.length > 1) return words[2]!.replace("{n}", `${Math.min(urls.length, 10)}`);
   let host = "";
-  try { host = new URL(str("url")).host; } catch { /* no address to name */ }
+  try { host = new URL(urls.length ? urls[0]!.trim() : str("url")).host; } catch { /* no address to name */ }
   const names: Record<string, string> = {
     file: files.length > 1 ? `${files.length} files` : files.length ? quoted(baseName(files[0]!)) : "",
     from: str("from") && quoted(baseName(str("from"))),
-    to: str("to") && quoted(baseName(str("to"))),
+    to: str("to") && quoted(baseName(str("to"), baseName(str("to")) === baseName(str("from")) ? 2 : 1)), // moved, not renamed: where to
     host: host && quoted(host),
   };
   let missing = false;

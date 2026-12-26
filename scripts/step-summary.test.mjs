@@ -115,6 +115,10 @@ test("a call that waits for approval is not said to run, nor are those after it"
   assert.deepEqual([...held.later], [steps[2].key]);
   assert.deepEqual(heldSteps(steps, undefined), { waits: null, later: new Set() });
   assert.equal(heldSteps(steps, { name: "write" }).waits, null, "another's call");
+  const cut = { ...open("bash", { command: "echo cut off" }), messageId: "earlier" };
+  assert.equal(heldSteps([cut, ...steps], { name: "bash" }).waits, steps[1].key, "one a crash cut off is not the one that asks");
+  assert.equal(summarizeRun([cut, ...steps]).current, steps[1]);
+  assert.equal(askLabel("Wants", "bash", JSON.stringify({ command: "echo \u202Ehello\nls" }), []), "Wants to run this command · echo <U+202E>hello …");
   assert.equal(askLabel("Wants", "bash", JSON.stringify({ command: "echo hello" }), []), "Wants to run this command · echo hello");
   assert.equal(askLabel("Wanted", "write", JSON.stringify({ path: "docs/notes.md" }), []), "Wanted to write “notes.md”");
   assert.equal(summarizeRun(steps).current, steps[1], "calls run in order: the first without an answer is the one on now");
