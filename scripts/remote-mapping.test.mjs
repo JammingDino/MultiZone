@@ -18,6 +18,7 @@ import {
   fillPath,
   leftoverArgs,
   normalizeBaseUrl,
+  olderVersion,
   parsePairingLink,
   isBrowserRemote,
   browserDeviceName,
@@ -346,4 +347,9 @@ test("a change made in the computer's own window is told to phones and other win
   for (const c of ["upsert_zone", "delete_zone", "upsert_project", "upsert_tag", "upsert_skill", "set_skill_enabled", "upsert_provider", "upsert_mcp_server", "delete_mcp_server"])
     assert.ok(changesList(ROUTE_MAP[c]), c);
   for (const c of ["list_zones", "list_projects", "list_mcp_servers", "send_message", "no_such_command"]) assert.equal(changesList(ROUTE_MAP[c]), null, c);
+});
+
+test("a computer older than a feature is told apart, so the page does not offer what it would ignore", () => {
+  for (const v of ["0.23.13", "0.23.9", "0.9.99"]) assert.equal(olderVersion(v, "0.23.14"), true, v);
+  for (const v of ["0.23.14", "0.23.100", "0.24.0", "1.0.0", "", undefined]) assert.equal(olderVersion(v, "0.23.14"), false, String(v));
 });

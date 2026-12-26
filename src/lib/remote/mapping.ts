@@ -226,6 +226,10 @@ export function parsePairingLink(
   }
 }
 
+/** Whether a computer on version `has` is from before `than`. Unknown counts as not. */
+export const olderVersion = (has: string | undefined, than: string): boolean =>
+  !!has && has.localeCompare(than, undefined, { numeric: true }) < 0;
+
 /**
  * Turn a failed response into the message a Tauri command would have thrown, so
  * every `catch (e) { e.message }` in the app keeps working unchanged.

@@ -4,7 +4,7 @@ import { AlertCircle, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinu
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { liveProjects } from "@/lib/archive";
-import { archiveChat, deleteChat } from "@/lib/archiveActions";
+import { archiveChat, canUndoDelete, deleteChat } from "@/lib/archiveActions";
 import { useGoalsWaiting } from "@/lib/goalsWaiting";
 import { useAutomationRuns } from "@/lib/automationRuns";
 import { useShallow } from "zustand/react/shallow";
@@ -144,7 +144,8 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
   async function onDelete(chatId: string) {
     setMenu(null);
     const kept = await api.keptEdits(chatId, false).catch(() => 0);
-    const goes = [kept ? keptGoes(kept) : "", lockRoot(allChats, chatId) ? "What this locked chat saved to memory goes too." : ""].filter(Boolean).join(" ");
+    const undo = await canUndoDelete();
+    const goes = [undo ? "" : "This can't be undone: your computer needs a newer MultiZone for Undo. Update it there.", kept ? keptGoes(kept) : "", lockRoot(allChats, chatId) ? "What this locked chat saved to memory goes too." : ""].filter(Boolean).join(" ");
     if (goes && !(await askDelete({ name: allChats.find((c) => c.id === chatId)?.title || "Untitled", detail: goes }))) return;
     await deleteChat(chatId).catch((e) => {
       const sets = setsAsked(e);

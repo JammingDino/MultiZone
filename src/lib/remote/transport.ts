@@ -39,6 +39,7 @@ import {
   buildRequest,
   changesList,
   errorMessage,
+  olderVersion,
   isBrowserRemote,
   normalizeBaseUrl,
   parsePairingLink,
@@ -246,6 +247,12 @@ if (localBrowser || browserRemote) {
 /** What the computer at this address says of itself, before any pairing. */
 export async function aboutComputer(baseUrl: string): Promise<{ version?: string; machine?: string; clientAddress?: string | null }> {
   return ((await heard(`${baseUrl}/api/health`)).body ?? {}) as { version?: string; machine?: string; clientAddress?: string | null };
+}
+
+/** An older computer drops what it doesn't know of a request without a word: ask before offering something that rides on it. */
+export async function computerOlderThan(version: string): Promise<boolean> {
+  if (!session || localBrowser) return false;
+  return olderVersion((await aboutComputer(session.baseUrl).catch(() => ({ version: undefined }))).version, version);
 }
 
 async function appVersion(): Promise<string> {
