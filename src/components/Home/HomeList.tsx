@@ -51,7 +51,7 @@ export function useHomeFeed(on: boolean) {
     let live = true;
     const load = () => {
       void Promise.all(liveProjects(projects).filter((p) => p.studyMode).map((p) =>
-        api.studyOverview(p.id).then((o) => ({ projectId: p.id, due: o.dueCount, at: Date.now() }), () => null),
+        api.studyOverview(p.id, false).then((o) => ({ projectId: p.id, due: o.dueCount, at: Date.now() }), () => null),
       )).then((l) => { if (live) setStudy(l.filter((x) => x !== null)); });
     };
     load();
