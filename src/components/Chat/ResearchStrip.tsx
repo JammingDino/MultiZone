@@ -4,6 +4,7 @@ import type { ResearchRun } from "@/lib/types";
 import { teamProgress } from "@/lib/teamProgress";
 import { budgetLine, researchWait } from "@/lib/researchLine";
 import { reportError } from "@/lib/reportError";
+import { useIsNarrow } from "@/lib/useIsNarrow";
 import { CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
@@ -181,12 +182,15 @@ export function ResearchStrip({ chatId }: { chatId: string }) {
   const queued = useApp((s) => s.queuedByChat[chatId]);
   const awaiting = useApp((s) => s.streamingByChat[chatId]?.firstTokenAt === null);
   const focusWorkspace = useApp((s) => s.focusWorkspace);
-  const [open, setOpen] = useState(true);
+  const narrow = useIsNarrow();
+  const [picked, setPicked] = useState<boolean | null>(null);
   const [, rerender] = useState(0);
   const run = runs[0];
   if (!run || hidden.has(run.id) || (!live(run) && !heard.has(run.id))) return null;
   // Running with no turn going, as loaded: the app quit mid-run. Close closes it (the backend's "interrupted").
   const orphan = !heard.has(run.id) && run.status === "running" && !streaming;
+  // On a phone a finished run folds to its line: its details would cover a third of the answer it wrote.
+  const open = picked ?? !(narrow && !live(run));
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <div
@@ -195,7 +199,7 @@ export function ResearchStrip({ chatId }: { chatId: string }) {
     >
       <div className="flex items-center gap-2">
         <button
-          onClick={() => setOpen((o) => !o)}
+          onClick={() => setPicked(!open)}
           aria-expanded={open}
           aria-label={open ? "Hide the research details" : "Show the research details"}
           className={`shrink-0 rounded p-0.5 ${CHROME_QUIET}`}
@@ -203,7 +207,8 @@ export function ResearchStrip({ chatId }: { chatId: string }) {
           <Chevron size={12} />
         </button>
         <Telescope size={13} className="shrink-0 text-[var(--color-accent)]" />
-        <span className="min-w-0 truncate font-medium" title={run.question}>
+        {/* No room for both on a phone; while it runs the question is right above. */}
+        <span className={`min-w-0 truncate font-medium ${live(run) ? "max-sm:hidden" : ""}`} title={run.question}>
           {run.question}
         </span>
         <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">

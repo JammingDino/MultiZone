@@ -4,7 +4,7 @@ import type { ReactElement, ReactNode } from "react";
 import { ArrowDown, ArrowUp, BarChart3, Check, Copy, Quote, Search, X } from "lucide-react";
 import { ChartBlock } from "./ChartBlock";
 import { type ChartData, type ChartType, toChartData } from "@/lib/chart";
-import { isBlankCell, readColumn, sortRows } from "@/lib/tableValues";
+import { columnWidths, isBlankCell, readColumn, sortRows } from "@/lib/tableValues";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { useApp } from "@/store/app";
 
@@ -183,6 +183,8 @@ export function MarkdownTable({ node, children, ...rest }: any) {
 
   const numeric = useMemo(() => (matrix ? numericColumns(matrix) : []), [matrix]);
 
+  const widths = useMemo(() => (matrix ? columnWidths(matrix.headers, matrix.rows) : []), [matrix]);
+
   /** Row indices in display order: filtered, then sorted. */
   const order = useMemo(() => {
     if (!matrix) return [];
@@ -227,16 +229,16 @@ export function MarkdownTable({ node, children, ...rest }: any) {
 
   return (
     <div className="mz-datatable my-2">
-      <div className="mb-1 flex items-center gap-1 text-2xs text-[var(--color-text-muted)]">
+      <div className="mb-1 flex items-center gap-1 [&_svg]:shrink-0 text-2xs text-[var(--color-text-muted)]">
         {matrix.rows.length >= FILTER_THRESHOLD && (
-          <div className="relative flex items-center">
+          <div className="relative flex min-w-0 items-center">
             <Search size={11} className="pointer-events-none absolute left-1.5 opacity-70" />
             <input
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               placeholder="filter"
               aria-label="Filter the rows"
-              className="w-28 rounded border border-[var(--color-border)] bg-[var(--color-bg)] py-0.5 pl-6 pr-1.5 text-2xs outline-none focus:border-[var(--color-accent)]"
+              className="w-28 min-w-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] py-0.5 pl-6 pr-1.5 text-2xs outline-none focus:border-[var(--color-accent)]"
             />
             {filter !== "" && (
               <button type="button" aria-label="Clear the filter" title="Clear the filter" onClick={() => setFilter("")} className="absolute right-1 opacity-70 hover:opacity-100">
@@ -298,7 +300,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
               {headerCells.map((th, i) =>
                 cloneElement(
                   th,
-                  { key: i, "aria-sort": sort?.col === i ? (sort.dir === "asc" ? "ascending" : "descending") : undefined },
+                  { key: i, style: { ...th.props.style, minWidth: `calc(${widths[i] ?? 0}ch + 1.3em)` }, "aria-sort": sort?.col === i ? (sort.dir === "asc" ? "ascending" : "descending") : undefined },
                   <button
                     onClick={() => toggleSort(i)}
                     title="Sort by this column"

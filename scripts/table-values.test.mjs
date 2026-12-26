@@ -1,7 +1,7 @@
 // What a table's cells are worth when it is sorted or charted (src/lib/tableValues.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readColumn, sortRows } from "../src/lib/tableValues.ts";
+import { columnWidths, readColumn, sortRows } from "../src/lib/tableValues.ts";
 
 const sorted = (cells, dir = "asc") => sortRows(cells.map((_, i) => i), cells, dir).map((i) => cells[i]);
 
@@ -33,4 +33,8 @@ test("blanks come last both ways, in words as in numbers", () => {
 
 test("a unit that is any word, and a number past all counting", () => {
   assert.deepEqual(readColumn(["5 constructor", "7 ms", "7e50123"]), [5, 0.007, null]);
+});
+
+test("a column is squeezed no narrower than its longest cell, up to 14 characters", () => {
+  assert.deepEqual(columnWidths(["Paint", "Notes"], [["Paint 45", ""], ["Paint 1", "Needs a primer first on bare wood"], ["x"]]), [8, 14]);
 });

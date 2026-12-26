@@ -65,3 +65,11 @@ export function sortRows(idx: number[], cells: string[], dir: "asc" | "desc"): n
   return [...idx].sort((a, b) =>
     rank(a) - rank(b) || (values[a] !== null ? (values[a] - values[b]!) * sign : cells[a].localeCompare(cells[b], undefined, { numeric: true }) * sign));
 }
+
+/**
+ * How narrow each column may be squeezed, in characters: its longest cell, up to 14. Without it a wide table on a phone
+ * is squeezed to a word a line, five lines a row, before it starts to scroll sideways.
+ */
+export function columnWidths(headers: string[], rows: string[][]): number[] {
+  return headers.map((h, i) => Math.min(14, rows.reduce((n, r) => Math.max(n, (r[i] ?? "").trim().length), h.trim().length)));
+}
