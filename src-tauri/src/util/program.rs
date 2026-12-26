@@ -115,13 +115,23 @@ pub const POWERSHELL: [&str; 4] = [
     "-NoProfile",
     "-NonInteractive",
     "-Command",
-    "$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8; . ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))))",
+    "$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8; . ([ScriptBlock]::Create([Regex]::Unescape([Console]::In.ReadToEnd())))",
 ];
 
-/// `script` for the standard input of [`POWERSHELL`], ending with the exit code of its last command.
+/// `script` for the standard input of [`POWERSHELL`], ending with the exit code of its last command: plain ASCII, whatever letters the
+/// console has, with the rest written as `[Regex]::Unescape` reads it. Not base64: virus scanners take that for something hidden.
 pub fn powershell_script(script: &str) -> String {
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD.encode(format!("{script}\n\nif ($?) {{ exit 0 }} elseif ($LASTEXITCODE) {{ exit $LASTEXITCODE }} else {{ exit 1 }}"))
+    let whole = format!("{script}\n\nif ($?) {{ exit 0 }} elseif ($LASTEXITCODE) {{ exit $LASTEXITCODE }} else {{ exit 1 }}");
+    whole.encode_utf16().fold(String::with_capacity(whole.len()), |mut out, unit| {
+        match unit {
+            0x5C => out.push_str(r"\\"),
+            0x0A => out.push_str(r"\n"),
+            0x0D => out.push_str(r"\r"),
+            0x20..=0x7E => out.push(unit as u8 as char),
+            _ => out.push_str(&format!("\\u{unit:04X}")),
+        }
+        out
+    })
 }
 
 /// Run a script for a test. On Windows with the `sh` that comes with git, which isn't on its PATH; a path in it goes in single
@@ -159,9 +169,10 @@ mod tests {
         use std::io::Write;
         let shell = std::env::var("MZ_PWSH").ok().or_else(|| cfg!(windows).then(|| "powershell".into()));
         let block = "if ($true) {\n  \"a é\"\n\n  \"b\"\n}";
-        assert!(powershell_script(block).is_ascii());
+        assert!(powershell_script("a\\b\r\n\té😀").starts_with(r"a\\b\r\n\u0009\u00E9\uD83D\uDE00\n\nif "));
         let Some(shell) = shell else { return };
-        for (script, out, code) in [(block, "a é b", 0), ("exit 5", "", 5), ("\"x\"\nthrow 'no'", "x", 1), ("param($a = 3)\n\"a=$a\" # end", "a=3", 0), ("if (", "", 1)] {
+        for (script, out, code) in [(block, "a é b", 0), ("exit 5", "", 5), ("\"x\"\nthrow 'no'", "x", 1), ("param($a = 3)\n\"a=$a\" # end", "a=3", 0), ("if (", "", 1),
+            ("@'\n😀 \\u0041 \\n C:\\new\\table\\\n'@\n'\\\\x'", r"😀 \u0041 \n C:\new\table\ \\x", 0)] {
             let mut c = std::process::Command::new(&shell);
             no_window(&mut c).args(POWERSHELL).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
             let mut child = c.spawn().unwrap();
