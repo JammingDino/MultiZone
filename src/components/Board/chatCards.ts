@@ -336,7 +336,7 @@ function autoFar(t: Trigger): FarWords {
   const STEP: Record<string, CardState> = { working: "working", done: "finished", failed: "failed", waiting: "needs" };
   const tone: CardState = !run ? "idle" : ({ running: "working", waiting: "needs", failed: "failed", done: "finished" } as Record<string, CardState>)[run.status] ?? "idle";
   return { icon: AUTO_ICON, title: t.name || "Untitled automation", tone: t.enabled || live ? tone : "idle", word: `${t.enabled ? "On" : "Off"}, ${run ? (RUN_WORD[run.status] ?? run.status).toLowerCase() : "not run yet"}`,
-    rows: f.steps.map((s) => { const d = did[s.id]; return { title: nameOf(f, s), state: STEP[d?.state ?? ""] ?? "idle", word: d?.word ?? "Not run yet" }; }) };
+    rows: f.steps.map((s) => { const d = did[s.id]; return { title: nameOf(f, s, Infinity), state: STEP[d?.state ?? ""] ?? "idle", word: d?.word ?? "Not run yet" }; }) };
 }
 const NOTE_ICON = '<path d="M4 2.5h8.5v11H4z"/><path d="M2.5 5h2M2.5 8h2M2.5 11h2M7 5.5h3M7 8h3"/>';
 const AUTO_ICON = '<path d="M9 1.8 3.5 9h4l-.8 5.2L12.5 7h-4z"/>';
@@ -664,9 +664,9 @@ export class ChatCards {
     const z = this.V?.z ?? 1;
     return this.items?.find((it) => { const b = it as Box, h = b.w && x >= b.x && x <= b.x + b.w && y > b.y + b.h ? this.drawnH(it, z) : 0; return h > b.h && y <= b.y + h; });
   }
-  /** Every card, a goal's own and the review cards too, as drawn at zoom `z` (board units): what a jump should not leave cut. */
+  /** Every card and note, a goal's own and the review cards too, as drawn at zoom `z` (board units): what a jump should not leave cut. */
   boxes(z: number): Box[] {
-    return [...(this.items ?? []).filter(isPlace).map((it) => { const b = it as Box; return { x: b.x, y: b.y, w: b.w, h: this.drawnH(it, z) }; }), ...(this.reviewItems(z) as Box[])];
+    return [...(this.items ?? []).filter((it) => isPlace(it) || it.t === "note").map((it) => { const b = it as Box; return { x: b.x, y: b.y, w: b.w, h: this.drawnH(it, z / this.ui) }; }), ...(this.reviewItems(z) as Box[])];
   }
   /** The waiting card drawn at screen point (x, y), where it is bigger than its place on the board. */
   waitingAt(px: number, py: number): BoardChat | undefined {

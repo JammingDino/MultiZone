@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { firstView, leftFar, placesOf, placeView } from "../src/lib/boardPlaces.ts";
+import { firstView, leftFar, placesOf, placeView, wholeCards } from "../src/lib/boardPlaces.ts";
+import { fitClear } from "../src/lib/board.ts";
 import { emptyFills } from "../src/components/Board/emptyFills.ts";
 
 const c = (x, y, w = 440, h = 320) => ({ t: "chat", chat: `${x},${y}`, x, y, w, h });
@@ -38,4 +39,16 @@ test("where a board opens: readable on a phone, a few things large, never lost f
   assert.equal(firstView([c(0, 0), note(500)], 2460, 1900, none, 1.3).v.z, 1.3, "a drawing is never blown up");
   assert.ok(leftFar({ x: 0, y: 0, z: 0.2 }, [c(0, 0)], 860, 900, none) && !leftFar({ x: 0, y: 0, z: 0.6 }, [c(0, 0)], 860, 900, none) && !leftFar({ x: 0, y: 0, z: 0.2 }, [c(0, 0), c(4000, 0)], 860, 900, none));
   assert.equal(leftFar({ x: 0, y: 0, z: 0.01 }, [], 860, 900, none), false, "an empty board is left as it was");
+});
+
+test("a jump leaves its card whole, and the cards round it whole or out of sight", () => {
+  const cards = [0, 1, 2, 3].flatMap((x) => [0, 1, 2].map((y) => ({ x: x * 480, y: y * 360, w: 440, h: 320 })));
+  const W = 1000, H = 760, bars = { l: 0, t: 8, r: 0, b: 80 }, on = (v, b) => [v.x + b.x * v.z, v.y + b.y * v.z, v.x + (b.x + b.w) * v.z, v.y + (b.y + b.h) * v.z];
+  const cut = (v) => cards.filter((b) => { const [x, y, X, Y] = on(v, b); return X > 0 && Y > 0 && x < W && y < H && (x < 0 || y < 0 || X > W || Y > H); }).length;
+  const it = cards[4], to = fitClear([{ t: "chat", ...it }], W, H, bars, 20, 1), v = wholeCards(to, cards, W, H, bars, it, 0.7), [x, y, X, Y] = on(v, it);
+  assert.ok(cut(to) >= 6 && cut(v) === 0, `${cut(to)} cut before, ${cut(v)} after`);
+  assert.ok(x >= 12 && y >= 20 && X <= W - 12 && Y <= H - 92 && v.z >= 0.7, "what it goes to is whole and clear of the bars");
+  assert.equal(wholeCards(to, [it], W, H, bars, it, 0.5), to, "nothing cut: it lands where it was going");
+  const by = { x: 130, y: -200, z: 1 }, z = wholeCards(by, cards, W, H, bars);
+  assert.ok(z.z === 1 && Math.abs(z.x - by.x) <= 400 && Math.abs(z.y - by.y) <= 269 && cut(z) < cut(by), "a zoom button's zoom is as asked, and what was in the middle stays in sight");
 });

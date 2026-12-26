@@ -1794,6 +1794,7 @@ html[data-splash="out"] :is(#root, .mz-overlay) { transition: opacity 260ms cubi
 .mz-far-rows { display: grid; grid-auto-flow: column; column-gap: 1.2em; min-width: 0; }
 .mz-far-row { display: flex; align-items: center; gap: .5em; min-width: 0; height: 1.7em; } .mz-far-row > span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+.mz-far-rows[data-two] > .mz-far-row { height: auto; min-height: 1.7em; padding: .12em 0; } .mz-far-rows[data-two] > .mz-far-row > span:last-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
 .mz-far-row:is([data-tone="idle"], .more) { color: var(--mute); }
 .mz-auto[data-far] .mz-auto-body { visibility: hidden; }
 [data-cards="glance"] .mz-far[data-first="1"] > .mz-far-foot { order: -1; }

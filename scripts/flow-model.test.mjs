@@ -2,7 +2,7 @@
 // is still missing, and where the steps lie. The engine's half is in src-tauri/src/triggers/path_tests.rs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { connect, fromTrigger, full, givable, landing, missing, move, needs, newId, NODE, order, outY, places, put, runId, take, toInput } from "../src/components/Board/flow/model.ts";
+import { connect, fromTrigger, full, givable, landing, missing, move, nameOf, needs, newId, NODE, order, outY, places, put, runId, take, toInput } from "../src/components/Board/flow/model.ts";
 
 const base = { id: "t", name: "Mail", kind: "imap", config: { host: "h", username: "u" }, prompt: "Sum up {{body}}", zoneId: "z1", projectId: null, retries: 1, steps: [], enabled: true, carryOn: false, catchUp: false, maxPerHour: null, backoffSeconds: null, dailyCapUsd: null };
 const again = (t) => { const i = toInput(fromTrigger(t), t); return { ...t, ...i, zoneId: i.zoneId, steps: i.steps }; };
@@ -19,6 +19,11 @@ test("an automation as it is now is a flow, and is saved as it was", () => {
   assert.equal(i.prompt, old.prompt); assert.equal(i.zoneId, "z1"); assert.equal(i.retries, 1); assert.equal(i.unfinished, undefined);
   assert.deepEqual(i.steps, old.steps.map((s, n) => ({ ...s, id: `s${n + 2}` })), "only the ids it always had are written down");
   assert.deepEqual(again(i).steps, i.steps);
+});
+test("a step without a name is called by its first words: four, or as many as there is room for", () => {
+  const f = fromTrigger({ ...base, prompt: "Compare the low items with last week's. Then stop." });
+  const s = f.steps.find((x) => x.kind === "run");
+  assert.equal(nameOf(f, s), "Compare the low items"); assert.equal(nameOf(f, s, Infinity), "Compare the low items with last week's");
 });
 test("two ways and a join, there and back", () => {
   const i = again(two);

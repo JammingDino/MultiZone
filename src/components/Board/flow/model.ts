@@ -58,15 +58,15 @@ export const stepOf = (f: Flow, id: string) => f.steps.find((s) => s.id === id);
 export const into = (f: Flow, id: string) => f.lines.filter((l) => l.to === id);
 export const outOf = (f: Flow, id: string, port?: Port) => f.lines.filter((l) => l.from === id && (port === undefined || l.port === port));
 export const portsOf = (s: Step): Port[] => (s.kind === "split" ? ["yes", "no"] : [""]);
-/** What a step is called: its name, else what it does in a few words. */
-export function nameOf(f: Flow, s: Step | undefined): string {
+/** What a step is called: its name, else what it does in its first `most` words. */
+export function nameOf(f: Flow, s: Step | undefined, most = 4): string {
   if (!s) return "A step that was taken out";
   if (s.name.trim()) return s.name;
   if (s.kind === "on") return ON[f.on].name;
   if (s.kind === "split") return "Yes or no?";
   if (s.kind === "ask") return "Ask you";
   const words = (s.prompt ?? "").replace(TOKEN, "").split(/[.\n:?!]/).map((x) => x.trim()).find(Boolean)?.split(/\s+/) ?? [];
-  return words.length ? words.slice(0, 4).join(" ").replace(/[,;]$/, "") : "New step";
+  return words.length ? words.slice(0, most).join(" ").replace(/[,;]$/, "") : "New step";
 }
 
 /** Everything that comes before step `id`, nearest first. */
