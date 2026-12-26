@@ -1,4 +1,4 @@
-import { typeahead, wrapTab } from "@/lib/keyboard";
+import { markFinger, typeahead, wrapTab } from "@/lib/keyboard";
 import { useDropOpeningPress } from "@/components/common/Popover";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
@@ -60,6 +60,7 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
     const next = letter ? typeahead(e, items, i) ?? i : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? (i + 1) % items.length : (i <= 0 ? items.length - 1 : i - 1);
     e.preventDefault(); e.stopPropagation(); items[next]?.focus();
   };
+  useLayoutEffect(() => markFinger(ref.current), [ring]); // before it is measured
   // Kept wholly inside the board: measured once it is drawn, and again when a sub-menu changes its size.
   useLayoutEffect(() => {
     const el = ref.current, parent = el?.offsetParent as HTMLElement | null;

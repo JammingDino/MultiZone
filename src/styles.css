@@ -5,6 +5,14 @@
    questions: a touchscreen laptop wants bigger targets at any width, and a
    half-width desktop window does not want them at all. */
 @custom-variant coarse (@media (pointer: coarse));
+/* `hover:` counts the row a finger tapped last, and not the button it left lit (lib/touchLaptop.ts). */
+@custom-variant hover {
+  &:is(:hover:where(:not([data-tapped])), [data-near]) {
+    @media (hover: hover) {
+      @slot;
+    }
+  }
+}
 /* `dark:` follows the app's theme, not the computer's: amber text picked for a light window was read on a dark one. */
 @custom-variant dark (&:where(.dark, .dark *));
 /* `narrow:` — the layout question, for the handful of places where a phone
@@ -360,19 +368,19 @@ select,
    provider rows, etc.) get the same affordance as <button>s. */
 /* Where something can hover: a finger leaves its last tap "hovered", lit until the next one. */
 @media (hover: hover) {
-  button:not(:disabled):hover,
-  [role="button"]:not([aria-disabled="true"]):hover,
-  summary:hover,
-  .cursor-pointer:hover,
-  label:has(> input[type="checkbox"]):hover,
-  label:has(> input[type="radio"]):hover {
+  button:not(:disabled):hover:where(:not([data-tapped])),
+  [role="button"]:not([aria-disabled="true"]):hover:where(:not([data-tapped])),
+  summary:hover:where(:not([data-tapped])),
+  .cursor-pointer:hover:where(:not([data-tapped])),
+  label:has(> input[type="checkbox"]):hover:where(:not([data-tapped])),
+  label:has(> input[type="radio"]):hover:where(:not([data-tapped])) {
     filter: brightness(1.22);
   }
 
-  html.light button:not(:disabled):hover,
-  html.light [role="button"]:not([aria-disabled="true"]):hover,
-  html.light summary:hover,
-  html.light .cursor-pointer:hover {
+  html.light button:not(:disabled):hover:where(:not([data-tapped])),
+  html.light [role="button"]:not([aria-disabled="true"]):hover:where(:not([data-tapped])),
+  html.light summary:hover:where(:not([data-tapped])),
+  html.light .cursor-pointer:hover:where(:not([data-tapped])) {
     /* On light backgrounds brightness goes toward white, which is the wrong direction.
        Use a darken + saturate combo instead. */
     filter: brightness(0.93) saturate(1.15);
@@ -591,7 +599,7 @@ input[type="color"]:hover { border-color: var(--color-accent); }
   transition: opacity 150ms ease;
   pointer-events: none;
 }
-.msg-row:hover .msg-actions,
+.msg-row:is(:hover, [data-near]) .msg-actions,
 .msg-row:focus-within .msg-actions,
 .msg-row .msg-actions:hover,
 .msg-row .msg-actions:has([data-note]) { /* what an undo left as found is told, pointed at or not */
@@ -602,6 +610,7 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 @media (hover: none) {
   .mz-thread [data-msg]:last-child .msg-actions { opacity: 1; pointer-events: auto; }
 }
+html[data-finger] .mz-thread [data-msg]:last-child .msg-actions { opacity: 1; pointer-events: auto; }
 
 /* ===== Turn gutters =====
    Both sides of the conversation square up with the message column, and hang
@@ -1287,9 +1296,10 @@ html:not(.shadows) .trellis .trellis-menu {
   .trellis :is([data-trellis-part="tab-close"], [data-trellis-part="panel-menu"]) { position: relative; width: 1.75rem; height: 1.75rem; }
   .trellis :is([data-trellis-part="tab-close"], [data-trellis-part="panel-menu"])::before { content: ""; position: absolute; inset: -0.5rem; }
 }
-/* Every menu's row is a finger tall when a finger or pen pressed last (lib/focusKeep.ts): here once, over the rows'
-   own padding, so a new menu can't come out short. The board's ring has sizes of its own. */
-html[data-finger] :is([data-mz-popover], [data-board-menu]:not([data-ring]), .trellis .trellis-menu) [role^="menuitem"] { min-height: 2.75rem; }
+/* Every menu's row is a finger tall when a finger or pen opened it (`markFinger`, lib/keyboard.ts): here once, over the rows'
+   own padding, so a new menu can't come out short. The board's ring has sizes of its own. Not `data-finger`: a rule that
+   ends in [role] under that name has every row in the page styled again when <html> gets it. */
+[data-tall]:is([data-mz-popover], [data-board-menu]:not([data-ring])) [role^="menuitem"], html[data-finger] .trellis .trellis-menu-item { min-height: 2.75rem; }
 /* A control that must stay small beside its neighbours (a header row) takes a 44 px tall press by touch. */
 @media (pointer: coarse) {
   .mz-hit { position: relative; }
@@ -1367,7 +1377,7 @@ html .mz-composer:focus-within {
   transition: transform 160ms ease, opacity 160ms ease;
   transition-delay: 400ms;
 }
-.mz-chrome:is(:hover, :focus-within, [data-pinned]) .mz-chrome-reveal {
+.mz-chrome:is(:hover, [data-near], :focus-within, [data-pinned]) .mz-chrome-reveal {
   transform: none;
   opacity: 1;
   transition-delay: 0ms;

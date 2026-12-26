@@ -206,8 +206,10 @@ export function holdBrowserKeys(page: EventTarget) {
   }, true);
 }
 
-/** Whether the last thing pressed was a key or the mouse, not a pen or finger (`keepFocus` keeps it). */
-export const lastPress = { key: false, mouse: false };
+/** Whether the last thing pressed was a key or the mouse, and whether the last pointer was a pen or finger (`keepFocus` keeps it). */
+export const lastPress = { key: false, mouse: false, finger: false };
+/** A menu opened by a finger or pen has rows a finger tall (styles.css) until it closes: they must not move under a press by the other. */
+export const markFinger = (menu: Element | null) => { menu?.toggleAttribute("data-tall", lastPress.finger); };
 
 /** After a press that removes its own button, focus falls to the page. For someone at the keyboard,
  * put it back on the first of these that shows; with `move`, also from where it is now. After a click only the message

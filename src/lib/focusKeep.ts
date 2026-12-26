@@ -68,9 +68,11 @@ export function keepFocus() {
   let trail: Spot<HTMLElement>[] = [];
   let timer = 0;
   addEventListener("pointerdown", (e) => {
-    // A touch laptop's screen is not `pointer: coarse` (its trackpad is), so menus size their rows by what pressed last.
-    document.documentElement.toggleAttribute("data-finger", e.pointerType !== "mouse");
-    lastPress.key = false; lastPress.mouse = e.pointerType === "mouse"; trail = []; clearTimeout(timer); }, true);
+    lastPress.key = false; lastPress.mouse = e.pointerType === "mouse"; lastPress.finger = !lastPress.mouse;
+    // For what has no component to ask `lastPress`. Not with a pane's menu open: its rows would grow or shrink under the
+    // press, which then lands on another. styles.css keys only class names on it: with `[role]` it restyled the whole page (4 ms).
+    if (!document.querySelector(".trellis-menu")) document.documentElement.toggleAttribute("data-finger", lastPress.finger);
+    trail = []; clearTimeout(timer); }, true);
   addEventListener("keydown", (e) => {
     lastPress.key = true;
     clearTimeout(timer);

@@ -11,6 +11,7 @@ import { holdBrowserKeys, holdSecondEnter, imeKey } from "./lib/keyboard";
 import { showFullNames } from "./lib/fullNames";
 import { IS_MAC } from "./lib/shortcuts";
 import { keepFocus } from "./lib/focusKeep";
+import { touchLaptop } from "./lib/touchLaptop";
 import { installLinkClicks } from "./lib/linkClicks";
 import { openPath } from "./lib/tauri";
 import { reportError } from "./lib/reportError";
@@ -27,6 +28,7 @@ addEventListener("focusout", (e) => { (e.target as HTMLElement).removeAttribute(
 addEventListener("pointerdown", () => { delete document.documentElement.dataset.keys; document.activeElement?.removeAttribute("data-kbring"); }, true);
 
 keepFocus();
+touchLaptop();
 showFullNames();
 installLinkClicks((url) => void openPath(url).catch(reportError("Couldn't open it")));
 

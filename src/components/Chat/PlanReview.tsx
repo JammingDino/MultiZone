@@ -623,7 +623,7 @@ function CompactRow({
       </button>
       <SkipToggle skipped={step.status === "skipped"} index={index} onToggle={onSkip} />
       <RiskChip risk={step.risk} />
-      <div className="mz-reveal flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+      <div className="mz-reveal flex shrink-0 items-center gap-0.5 opacity-0 transition coarse:opacity-100 group-hover:opacity-100">
         <IconBtn label="Move up" onClick={() => onMove(-1)} disabled={index === 0}>
           <ArrowUp size={11} />
         </IconBtn>
