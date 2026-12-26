@@ -172,6 +172,24 @@ export const imeEnter = (e: { key: string; isComposing?: boolean; keyCode?: numb
 export const browserKey = (e: { key: string; ctrlKey: boolean; altKey: boolean }): boolean =>
   ["F3", "F5", "F7"].includes(e.key) || (e.ctrlKey && !e.altKey && "fgpr".includes(e.key.toLowerCase()));
 
+/**
+ * Keeps those keys from the web view once all of the app has had them: what listens on the page later than this still hears the
+ * key first (a chat's find leaves one alone that is already taken), and a box that stops a key on its way, as a board's do,
+ * doesn't hand it to the web view.
+ */
+export function holdBrowserKeys(page: EventTarget) {
+  page.addEventListener("keydown", (ev) => {
+    const e = ev as KeyboardEvent;
+    if (!browserKey(e)) return;
+    const hold = () => e.preventDefault();
+    for (const stop of ["stopPropagation", "stopImmediatePropagation"] as const) {
+      const was = e[stop];
+      e[stop] = () => { page.removeEventListener("keydown", hold); hold(); was.call(e); };
+    }
+    page.addEventListener("keydown", hold, { once: true }); // now, so behind every other one
+  }, true);
+}
+
 /** Whether the last thing pressed was a key or the mouse, not a pen or finger (`keepFocus` keeps it). */
 export const lastPress = { key: false, mouse: false };
 

@@ -7,7 +7,7 @@ import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import "./styles.css";
 import "katex/dist/katex.min.css";
 import { mark } from "./lib/perf";
-import { browserKey, imeEnter } from "./lib/keyboard";
+import { holdBrowserKeys, imeEnter } from "./lib/keyboard";
 import { IS_MAC } from "./lib/shortcuts";
 import { keepFocus } from "./lib/focusKeep";
 import { installLinkClicks } from "./lib/linkClicks";
@@ -31,9 +31,8 @@ installLinkClicks((url) => void openPath(url).catch(reportError("Couldn't open i
 // Kept from every handler in the app (composer, palette, menus), so ending a composition never sends or picks.
 window.addEventListener("keydown", (e) => { if (imeEnter(e)) e.stopPropagation(); }, true);
 
-// Last of all, so whatever in the app uses the key has had it. A browser keeps its keys, and so does a developer.
-if (!IS_MAC && !import.meta.env.DEV && "__TAURI_INTERNALS__" in window && !isLocalBrowser() && !isRemoteShell())
-  window.addEventListener("keydown", (e) => { if (browserKey(e)) e.preventDefault(); });
+// A browser keeps its keys, and so does a developer.
+if (!IS_MAC && !import.meta.env.DEV && "__TAURI_INTERNALS__" in window && !isLocalBrowser() && !isRemoteShell()) holdBrowserKeys(window);
 
 // The phone's "Connect to my computer" mode, as its HTTP API may have set it.
 void syncPhoneMode();

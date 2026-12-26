@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceleratorOf, browserKey, rovingIndex, rovingTab, shortcutFires, typeahead, typeaheadIndex, imeEnter, isModEnter } from "../src/lib/keyboard.ts";
+import { acceleratorOf, browserKey, holdBrowserKeys, rovingIndex, rovingTab, shortcutFires, typeahead, typeaheadIndex, imeEnter, isModEnter } from "../src/lib/keyboard.ts";
 
 const none = { settings: false, zones: false, projects: false, palette: false, help: false };
 
@@ -120,4 +120,21 @@ test("the keys Edge would answer are known, and typing and the app's other keys 
   for (const key of ["f", "r", "F2", "F6", "F10", "Enter"]) assert.ok(!k(key), key);
   for (const key of ["c", "v", "x", "z", "a", "Control", "Enter"]) assert.ok(!k(key, { ctrlKey: true }), key);
   assert.ok(!k("r", { ctrlKey: true, altKey: true }));
+});
+
+test("a browser's key is held after all of the app has had it, also when a box stops it on its way", () => {
+  const press = (key, listen, ctrlKey = true) => {
+    const page = new EventTarget(), e = Object.assign(new Event("keydown", { cancelable: true }), { key, ctrlKey, altKey: false });
+    holdBrowserKeys(page);
+    const seen = [];
+    page.addEventListener("keydown", (ev) => { seen.push(ev.defaultPrevented); listen?.(ev); });
+    page.dispatchEvent(e);
+    const next = Object.assign(new Event("keydown", { cancelable: true }), { key: "a", ctrlKey: false, altKey: false });
+    page.dispatchEvent(next); // nothing stays behind for the next key
+    return [seen[0], e.defaultPrevented, next.defaultPrevented];
+  };
+  assert.deepEqual(press("f"), [false, true, false], "a listener added later still finds it free");
+  assert.deepEqual(press("F5", (e) => e.stopPropagation(), false), [false, true, false]);
+  assert.deepEqual(press("F5", (e) => e.stopImmediatePropagation(), false), [false, true, false]);
+  assert.deepEqual(press("c"), [false, false, false]);
 });
