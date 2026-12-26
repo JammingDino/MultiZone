@@ -9,12 +9,12 @@ import { CHROME_QUIET } from "@/lib/chrome";
 import { footClear } from "@/lib/footClear";
 
 /** Where `reportError` failures appear: at the right, above modals, high enough to leave a chat's Send and a board's bars
- *  alone. On a phone, under the tabs, but Undo at the foot (under the tabs it covered the top of the home screen). With a phone's `drawer` out they stand in it, above its places: its list gives way,
+ *  alone. On a phone, under the tabs, but Undo at the foot (under the tabs it covered the top of the home screen), unless a dialog is open: a phone's has its buttons there. With a phone's `drawer` out they stand in it, above its places: its list gives way,
  *  and New chat stays in reach. Not under a dialog opened over it, such as Settings. */
 export function ErrorToasts({ drawer = false }: { drawer?: boolean }) {
   const items = useReported((s) => s.items), out = useApp((s) => s.sidebarOpen), covered = useReported((s) => s.dialogs > 0), narrow = useIsNarrow();
   if (items.length === 0 || (narrow && out && !covered) !== drawer) return null;
-  const foot = narrow && !drawer ? items.filter((i) => i.undo) : [], rest = items.filter((i) => !foot.includes(i));
+  const foot = narrow && !drawer && !covered ? items.filter((i) => i.undo) : [], rest = items.filter((i) => !foot.includes(i));
   return (<>
     {foot.length > 0 && <Foot items={foot} />}
     {rest.length > 0 && <div className={drawer ? "flex shrink-0 flex-col gap-2 p-2" : "pointer-events-none fixed bottom-32 right-4 narrow:bottom-auto narrow:top-[min(max(5.25rem,var(--mz-bars,0px)+3rem),100dvh-9rem)] z-[61] flex w-[22.5rem] max-w-[calc(100vw-32px)] flex-col gap-2"}>
