@@ -49,6 +49,7 @@ test("a jump leaves its card whole, and the cards round it whole or out of sight
   assert.ok(cut(to) >= 6 && cut(v) === 0, `${cut(to)} cut before, ${cut(v)} after`);
   assert.ok(x >= 12 && y >= 20 && X <= W - 12 && Y <= H - 92 && v.z >= 0.7, "what it goes to is whole and clear of the bars");
   assert.equal(wholeCards(to, [it], W, H, bars, it, 0.5), to, "nothing cut: it lands where it was going");
-  const by = { x: 130, y: -200, z: 1 }, z = wholeCards(by, cards, W, H, bars);
-  assert.ok(z.z === 1 && Math.abs(z.x - by.x) <= 400 && Math.abs(z.y - by.y) <= 269 && cut(z) < cut(by), "a zoom button's zoom is as asked, and what was in the middle stays in sight");
+  const many = Array.from({ length: 900 }, (_, i) => ({ x: (i % 30) * 97, y: Math.floor(i / 30) * 71 + (i % 7) * 3, w: 90, h: 64 })), start = performance.now();
+  wholeCards({ x: -900, y: -600, z: 1 }, many, W, H, bars, many[450], 0.5);
+  assert.ok(performance.now() - start < 300, "found at once on a board of 900 cards");
 });

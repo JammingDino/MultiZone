@@ -854,21 +854,13 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (Math.hypot(to.x / to.z - a.x / a.z, to.y / to.z - a.y / a.z) * z > 4 * (cv?.clientWidth ?? 0)) view.current = to; else view.glide(to, tau);
     redraw();
   };
-  /** `to`, with the cards round `keep` (what it goes to) whole or out of sight: for a jump the app makes, never for a view moved by hand. It comes no further out than `keep` reads at, or `least`. */
-  const land = (to: View, keep?: { x: number; y: number; w: number; h: number }, least = 0): View => {
+  /** `to`, with the cards round `keep` (what it goes to) whole or out of sight: for a jump the app makes, never for a view moved by hand or by the zoom buttons. It comes no further out than `keep` reads at, or `least`. */
+  const land = (to: View, keep: { x: number; y: number; w: number; h: number }, least = 0): View => {
     const cv = canvasRef.current, c = cards.current, k = openZoom();
-    return cv && c && !presenting.current ? wholeCards(to, c.boxes(to.z), cv.clientWidth, cv.clientHeight, clear.current(), keep, keep && Math.min(to.z, Math.max(least, (READ_MIN[0] * k) / keep.w, (READ_MIN[1] * k) / keep.h))) : to;
+    return cv && c && !presenting.current ? wholeCards(to, c.boxes(to.z), cv.clientWidth, cv.clientHeight, clear.current(), keep, Math.min(to.z, Math.max(least, (READ_MIN[0] * k) / keep.w, (READ_MIN[1] * k) / keep.h))) : to;
   };
-  /** The last zoom by button or key: where it landed, and the board point it was about, so the next goes on from that point and there and back is the same place. */
-  const zoomed = useRef<{ v: View; at: [number, number] } | null>(null);
   /** Zoom by `f` about the middle, on from where the last press will have got to. */
-  const zoomMid = (f: number) => {
-    const cv = canvasRef.current; if (!cv) return;
-    const v = view.end, x = cv.clientWidth / 2, y = cv.clientHeight / 2, at = zoomed.current?.v === v ? zoomed.current.at : toBoard(v, x, y);
-    const to = land(zoomAt({ z: v.z, x: x - at[0] * v.z, y: y - at[1] * v.z }, x, y, f));
-    go(to);
-    zoomed.current = { v: view.end, at };
-  };
+  const zoomMid = (f: number) => { const cv = canvasRef.current; if (cv) go(zoomAt(view.end, cv.clientWidth / 2, cv.clientHeight / 2, f)); };
 
   // KaTeX's fonts come in when first used, one by one, so a first size can be of the fallback font: measure again as each is in.
   useEffect(() => {
