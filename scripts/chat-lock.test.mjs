@@ -56,10 +56,11 @@ test("a list of 2,000 chats is walked once per list, and a new list is read afre
   assert.equal(lockRoot(unlockedList, "c5"), null, "a changed list is not read from the old one's map");
 });
 
-test("on a phone with no app password, Lock chat says it is set at the computer and offers only the chat's own", async () => {
+test("on a phone or in a browser, Lock chat offers no password of its own (the lock route refuses one), and says where the app's is set", async () => {
   const { readFileSync } = await import("node:fs");
   const s = readFileSync(new URL("../src/components/Chat/LockGate.tsx", import.meta.url), "utf8");
-  assert.match(s, /const atComputer = !appPasswordSet && isRemote\(\);/);
-  assert.match(s, /const mode = atComputer \? "chat" : /);
+  assert.match(s, /const remote = isRemote\(\), atComputer = !appPasswordSet && remote;/);
+  assert.match(s, /const making = !remote && /);
+  assert.match(s, /const ready = making \? [^;]+ : !atComputer;/);
   assert.match(s, /\{atComputer \? \([\s\S]{0,120}lock-at-computer/);
 });
