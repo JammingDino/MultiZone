@@ -3495,7 +3495,7 @@ dependencies = [
 
 [[package]]
 name = "multizone"
-version = "0.23.13"
+version = "0.23.14"
 dependencies = [
  "async-stream",
  "axum",
