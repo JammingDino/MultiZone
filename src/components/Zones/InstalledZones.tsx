@@ -76,10 +76,14 @@ export function useZoneActions({
   const [menu, setMenu] = useState<{ zone: Zone; x: number; y: number } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  // The library shows two lists of the same zones. One rename box only: two take the focus from each other, which finishes the rename at once.
+  const [renamingCompact, setRenamingCompact] = useState(true);
   const [ask, dialog] = useConfirmDelete();
 
-  function openMenu(zone: Zone, ev: React.MouseEvent) {
+  /** `compact`: which list the menu came from. A card's rename box is the rail's. */
+  function openMenu(zone: Zone, ev: React.MouseEvent, compact = true) {
     ev.preventDefault();
+    setRenamingCompact(compact);
     setMenu({ zone, x: ev.clientX, y: ev.clientY });
   }
 
@@ -142,6 +146,7 @@ export function useZoneActions({
     openMenu,
     menuElement,
     renamingId,
+    renamingCompact,
     renameValue,
     setRenameValue,
     commitRename,
@@ -195,7 +200,7 @@ export function InstalledZones({
           {group.zones.map((z) => {
             const Icon = getZoneIcon(z.icon);
             const accent = z.accentColor ?? "var(--color-accent)";
-            if (actions.renamingId === z.id) {
+            if (actions.renamingId === z.id && actions.renamingCompact === compact) {
               return (
                 <div key={z.id} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5">
                   <span
@@ -230,7 +235,7 @@ export function InstalledZones({
                 <button
                   key={z.id}
                   onClick={() => onOpen(z.id)}
-                  onContextMenu={(e) => actions.openMenu(z, e)}
+                  onContextMenu={(e) => actions.openMenu(z, e, compact)}
                   // Rail items, so the arrows reach them and Tab passes them in one
                   // stop: as Tab stops, 200 zones stood between the rail and the editor.
                   data-nav-item={`zone:${z.id}`}
@@ -254,7 +259,7 @@ export function InstalledZones({
               <button
                 key={z.id}
                 aria-current={activeZoneId === z.id || undefined} onClick={() => onOpen(z.id)}
-                onContextMenu={(e) => actions.openMenu(z, e)}
+                onContextMenu={(e) => actions.openMenu(z, e, compact)}
                 className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left coarse:min-h-12 hover:bg-[var(--color-panel-hover)] ${
                   activeZoneId === z.id ? "bg-[var(--color-panel-hover)]" : ""
                 }`}
@@ -315,7 +320,7 @@ export function ZoneContextMenu({
       zIndex={70}
       className="min-w-[10rem] rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-2xl"
     >
-      <div>
+      <div role="menu" aria-label="Zone">
         <MenuItem icon={<SettingsIcon size={13} />} label="Edit" onClick={onEdit} />
         <MenuItem icon={<Pencil size={13} />} label="Rename" onClick={onRename} />
         <MenuItem icon={<Download size={13} />} label="Export to a file" onClick={onExport} />
@@ -339,6 +344,7 @@ function MenuItem({
 }) {
   return (
     <button
+      role="menuitem"
       onClick={onClick}
       className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-[0.8125rem] hover:bg-[var(--color-panel-hover)] ${danger ? "text-[var(--color-danger-ink)]" : ""}`}
     >

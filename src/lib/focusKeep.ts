@@ -67,7 +67,10 @@ function front() {
 export function keepFocus() {
   let trail: Spot<HTMLElement>[] = [];
   let timer = 0;
-  addEventListener("pointerdown", (e) => { lastPress.key = false; lastPress.mouse = e.pointerType === "mouse"; trail = []; clearTimeout(timer); }, true);
+  addEventListener("pointerdown", (e) => {
+    // A touch laptop's screen is not `pointer: coarse` (its trackpad is), so menus size their rows by what pressed last.
+    document.documentElement.toggleAttribute("data-finger", e.pointerType !== "mouse");
+    lastPress.key = false; lastPress.mouse = e.pointerType === "mouse"; trail = []; clearTimeout(timer); }, true);
   addEventListener("keydown", (e) => {
     lastPress.key = true;
     clearTimeout(timer);

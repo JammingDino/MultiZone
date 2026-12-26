@@ -34,7 +34,7 @@ export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove,
         style={cut ? { maskImage: `linear-gradient(to right, ${cut.includes("l") ? "transparent, black 20px" : "black"}, ${cut.includes("r") ? "black calc(100% - 20px), transparent" : "black"})` } : undefined}
         className="flex min-w-0 gap-0.5 overflow-x-auto [scrollbar-width:none]">
         {pages.map((p, i) => i === cur && renaming ? (
-          <input key={p.id} autoFocus aria-label="Page name" defaultValue={p.name} placeholder={`Page ${i + 1}`} maxLength={100}
+          <input key={p.id} autoFocus onFocus={(e) => e.target.select()} aria-label="Page name" defaultValue={p.name} placeholder={`Page ${i + 1}`} maxLength={100}
             onBlur={(e) => done(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.currentTarget.value = p.name; e.currentTarget.blur(); } }}
             className="w-28 rounded border border-[var(--color-accent)] bg-[var(--color-bg)] px-1.5 outline-none" />
         ) : (
