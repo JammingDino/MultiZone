@@ -14,7 +14,7 @@
 //! is ~180 routes, and pasting it into a tool schema would bill every request
 //! for a list that is already one call away.
 
-use crate::api::FromAgent;
+use crate::api::{credentials::provider_moved, FromAgent};
 use crate::commands::messages::{EngineCtx, StreamSink};
 use crate::error::AppResult;
 use crate::llm::types::{Tool, ToolFunction};
@@ -253,10 +253,27 @@ pub async fn read(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppResult
 
 pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, agent: &FromAgent, alone: bool) -> AppResult<String> {
     match prepare(args, ctx, agent, alone).await {
-        Ok((method, path, body)) => call(ctx, sink, agent, &method, &path, body).await,
+        Ok((method, path, body)) => {
+            // Whatever way the call came, the user said yes to this very address.
+            if let Some(moved) = provider_moved(&ctx.db, &method, &path, body.as_ref()).await? {
+                if !super::take_approval(&agent.chat, MOVED, &json!(moved)) {
+                    return Ok(json!({ "error": "giving a provider another address needs the user's yes to it, and there is none. Nothing was saved.", "error_kind": "denied" }).to_string());
+                }
+            }
+            call(ctx, sink, agent, &method, &path, body).await
+        }
         Err(refused) => Ok(refused),
     }
 }
+/// What the user's yes to a provider's new address is kept under.
+pub const MOVED: &str = "provider address";
+
+/// The question for the user when an `app_control` call would give one of their providers another address.
+pub async fn moves_provider(args: &Value, db: &sqlx::SqlitePool) -> AppResult<Option<String>> {
+    let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+    provider_moved(db, &text("method").trim().to_uppercase(), &normalize(text("path")), args.get("body")).await
+}
+
 
 /// The result of an `app_control` call that can only be refused, whatever the user presses: asked before its approval
 /// card, by the same code that would refuse it after. None: it may go through, so ask.

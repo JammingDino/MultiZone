@@ -66,7 +66,7 @@ pub const ROUTES: &[RouteDef] = &[
 
     // Providers & zones
     r("GET", "/api/providers", "Configured model providers. An agent reads a set apiKey as \"(hidden: set)\""),
-    r("POST", "/api/providers", "Create or update a provider: {id?, name, baseUrl, apiKey?, defaultModel?, maxParallel?}. From an agent, apiKey left out or \"(hidden: set)\" keeps the stored key (\"\" clears it), and a new baseUrl needs its own apiKey. maxParallel is how many model requests unattended runs (schedules, triggers, goal workers) may have open on it at once, the rest wait (\"Waiting for <provider>\" in the run's events and the goal item's note): absent keeps it, null = by address (1 for a local or private address, else no limit), 0 = no limit, n = n. Your own chats are never queued. `updatedAt` (optional): the one you read; 409 \"stale: …\" and nothing saved when it was changed or deleted since. Left out, it is written over"),
+    r("POST", "/api/providers", "Create or update a provider: {id?, name, baseUrl, apiKey?, defaultModel?, maxParallel?}. From an agent, apiKey left out or \"(hidden: set)\" keeps the stored key (\"\" clears it), and a new baseUrl needs its own apiKey; the user is always asked before an existing provider gets another address. maxParallel is how many model requests unattended runs (schedules, triggers, goal workers) may have open on it at once, the rest wait (\"Waiting for <provider>\" in the run's events and the goal item's note): absent keeps it, null = by address (1 for a local or private address, else no limit), 0 = no limit, n = n. Your own chats are never queued. `updatedAt` (optional): the one you read; 409 \"stale: …\" and nothing saved when it was changed or deleted since. Left out, it is written over"),
     r("DELETE", "/api/providers/:id", "Delete a provider"),
     r("GET", "/api/providers/:id/models", "Models the provider advertises; 502 when it can't be reached or answers an error"),
     r("GET", "/api/zones", "Your zones. ?all=true adds those that belong to one chat ({chatId}; see POST /api/chats/:id/models)"),
@@ -1486,6 +1486,11 @@ async fn refused_early(st: &ApiState, agent: &crate::api::FromAgent, method: &st
             if let Some(mut zone) = read::<commands::zones::ZoneInput>(&body) {
                 agent_zone_check(&st.db, &mut zone).await?;
             }
+        ("POST", "/api/providers") => {
+            if let Some(mut provider) = read::<commands::providers::ProviderInput>(&body) {
+                rules::provider_input(&st.db, &mut provider).await?;
+            }
+        }
         }
         ("DELETE", "/api/zones/:id") => rules::zone_deleted(&st.db, &id).await?,
         ("POST", "/api/projects") => {
@@ -4917,7 +4922,7 @@ pub async fn export_settings_selected(
 }
 
 /// `{bundle: …}` as the window sends it, or the export file itself.
-fn bundle_of(body: Value) -> Result<Value, ApiError> {
+pub(crate) fn bundle_of(body: Value) -> Result<Value, ApiError> {
     let raw = match body {
         Value::Object(mut m) if !m.contains_key("kind") && m.contains_key("bundle") => m.remove("bundle").unwrap_or_default(),
         other => other,
