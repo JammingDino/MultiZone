@@ -50,10 +50,10 @@ export function farPlan(w: number, h: number, has: FarHas): FarPlan {
   plan.bar = take(has.bar && (plan.big || !has.big), 7);
   if (has.rows) { // its steps, each with its name: side by side where their names fit whole, or as many as it takes to show them all while a name still reads
     const step = s * ((has.long ?? 0) * 0.54 + 3.05); // a mark, the longest name and the gap after it
-    const tall = Math.floor((left - gap) / (s * 1.7)), across = clamp(1, Math.floor(iw / (has.now ? 140 : 88)), 6);
+    const tall = Math.floor((left - gap) / (s * 1.7)), across = clamp(1, Math.floor(iw / (has.now ? 140 : left - gap >= s * 2.95 ? 88 : s * 10)), 6); // on one line a narrow one is three letters and "…"
     if (tall > 0 && (!has.now || tall * across >= has.rows)) { // where they would be cut, what it is at now says more
       plan.cols = clamp(1, Math.max(Math.ceil(has.rows / tall), Math.min(3, Math.floor((iw + s * 1.2) / Math.max(180, step)))), across); plan.rows = Math.min(tall, Math.ceil(has.rows / plan.cols));
-      plan.two = plan.cols * step > iw + s * 1.2 && plan.rows * plan.cols >= has.rows && plan.rows * s * 2.95 + gap <= left;
+      plan.two = plan.cols * step > iw + s * 1.2 && plan.rows * s * 2.95 + gap <= left;
       left -= plan.rows * s * (plan.two ? 2.95 : 1.7) + gap;
     }
   }
