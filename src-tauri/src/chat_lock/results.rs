@@ -11,7 +11,7 @@ use crate::goals::Goal;
 use crate::triggers::TriggerRun;
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 // ─── At rest ──────────────────────────────────────────────────────────────────
@@ -312,6 +312,12 @@ pub async fn ensure_goal_open(db: &SqlitePool, id: &str) -> AppResult<()> {
 /// Woken when a chat is unlocked: a goal that waited for it goes on.
 pub static OPENED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
+/// The goals whose lock was taken off since: nothing says any more that they waited for it.
+pub fn freed() -> std::sync::MutexGuard<'static, HashSet<String>> {
+    static F: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    F.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
+}
+
 fn held() -> &'static Mutex<HashMap<String, usize>> {
     static H: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
     H.get_or_init(Default::default)
@@ -360,7 +366,6 @@ pub async fn hold_goal(db: &SqlitePool, id: &str) -> AppResult<Option<Held>> {
 mod tests {
     use super::*;
     use crate::chat_lock::{self as lock, tests_support::open_session, KIND_CHAT};
-    use std::collections::HashSet;
 
     /// Chat `root` under a lock that no one has open, leading goal `g`; automation `t` ran in it (`in`), in chat `free`
     /// (`out`), first there and then in `root` (`both`), and waits in it (`waits`).
@@ -470,6 +475,7 @@ mod tests {
         assert!(lock::remove_lock(&db, "res-seal", "pw").await.unwrap().is_some());
         assert_eq!(sqlx::query_scalar::<_, String>(all).fetch_one(&db).await.unwrap(), was);
         assert_eq!(title().await.unwrap(), "colorsteel");
+        assert!(freed().contains("g"), "it was closed, so its goal waited, and goes on");
     }
 
     async fn said_shut(db: &SqlitePool) -> String {
