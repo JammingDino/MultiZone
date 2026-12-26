@@ -94,6 +94,16 @@ export function headingMatch(q: string, heading: string): { score: number; indic
   return best;
 }
 
+/**
+ * A palette row such as "Open board: Plans", by the name a person knows it by: its exact name comes before whatever only
+ * begins with it. Part of the name stays behind what does the thing: "goal" is New goal before a board called Goals.
+ */
+export function namedScore(q: string, label: string, name?: string): number | null {
+  const l = headingMatch(q, label)?.score ?? Infinity, n = headingMatch(q, name ?? "")?.score ?? Infinity;
+  const best = Math.min(l, name?.trim().toLowerCase() === q.toLowerCase() ? n : n + 4.5);
+  return best === Infinity ? null : best;
+}
+
 /** Long lines are cut to start near their first mark, so the mark is on screen. */
 function snippet(text: string, marks: number[]): { detail: string; detailMarks: number[] } {
   const first = Math.min(...marks);

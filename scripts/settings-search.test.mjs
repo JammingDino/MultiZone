@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { OUTPUT, generate } from "./gen-settings-index.mjs";
 import { SETTINGS_INDEX } from "../src/lib/settingsIndex.generated.ts";
-import { fuzzyMatch, groupByTab, headingMatch, markRuns, scoreSetting, searchSettings, wordPrefixAt } from "../src/lib/settingsSearch.ts";
+import { fuzzyMatch, groupByTab, headingMatch, markRuns, namedScore, scoreSetting, searchSettings, wordPrefixAt } from "../src/lib/settingsSearch.ts";
 
 test("the checked-in settings index matches the Settings tabs", () => {
   assert.equal(readFileSync(OUTPUT, "utf8"), generate(), `${OUTPUT} is stale — run: node scripts/gen-settings-index.mjs`);
@@ -149,4 +149,12 @@ test("every Settings path in the app and the guides exists", () => {
     });
   }
   assert.deepEqual(wrong, []);
+});
+
+test("the palette puts a board's exact name before a chat that begins with it, and New goal and New chat before part of a name", () => {
+  const board = (q, name) => namedScore(q, `Open board: ${name}`, name);
+  assert.ok(board("board 1041", "Board 1041") < namedScore("board 1041", "Board 1041 · shared board"));
+  assert.ok(namedScore("goal", "New goal…") < board("goal", "Goals") && namedScore("chat", "New chat") < board("chat", "Chat ideas"));
+  assert.ok(board("goals", "Goals") < namedScore("goals", "Goals for the year"));
+  assert.equal(board("xyz", "Plans"), null);
 });

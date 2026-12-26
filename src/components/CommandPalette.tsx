@@ -54,7 +54,7 @@ import { TABS } from "@/components/Workspace/WorkspacePanel";
 import { EmptyState } from "@/components/common/EmptyState";
 import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
-import { headingMatch, scoreSetting } from "@/lib/settingsSearch";
+import { headingMatch, namedScore, scoreSetting } from "@/lib/settingsSearch";
 import { importWorkings, newBoard, newNotebook, openBoard, openTheGrid } from "@/components/Sidebar/BoardList";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { reportError } from "@/lib/reportError";
@@ -85,6 +85,8 @@ type Item = {
   id: string;
   /** What the user types against. */
   label: string;
+  /** The name in it, where the label leads in to one ("Open board: …"). */
+  name?: string;
   /** Second line, and also matched — a zone's model, a chat's project. */
   detail?: string;
   group: string;
@@ -236,7 +238,7 @@ function Palette() {
     );
 
     for (const b of s.boards) {
-      out.push({ id: `board:${b.id}`, label: `Open board: ${b.title}`, detail: "Boards", group: "Boards", icon: <PenLine size={14} />, run: go(() => openBoard(b.id)), boardId: b.id });
+      out.push({ id: `board:${b.id}`, label: `Open board: ${b.title}`, name: b.title, detail: "Boards", group: "Boards", icon: <PenLine size={14} />, run: go(() => openBoard(b.id)), boardId: b.id });
     }
 
     // Chats, most-recent first. Sub-agents and branches are included — they are
@@ -281,6 +283,7 @@ function Palette() {
       out.push({
         id: `run:${r.id}`,
         label: `Run: ${r.name}`,
+        name: r.name,
         detail: r.description ?? undefined,
         group: "Saved runs",
         icon: <Play size={14} />,
@@ -333,7 +336,7 @@ function Palette() {
         // Score the label and the detail separately and keep the better of the
         // two, so a zone found by its model name still ranks on that match
         // rather than on a poor read of its title.
-        const a = fuzzyScore(q, it.label);
+        const a = namedScore(q, it.label, it.name);
         const b = it.detail ? fuzzyScore(q, it.detail) : null;
         const best = Math.min(a ?? Infinity, b === null ? Infinity : b + 3);
         return best === Infinity ? null : { it, score: best };
