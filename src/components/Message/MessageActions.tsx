@@ -2,7 +2,7 @@ import { createContext, useContext, useMemo, useRef, useState } from "react";
 import { backToComposer } from "@/lib/keyboard";
 import { Copy, Check, RotateCcw, BarChart3, Pencil, GitBranch, History, Redo2, Volume2, Pause, Play, Square, TriangleAlert } from "lucide-react";
 import type { Checkpoint, RestoreReport } from "@/lib/types";
-import { useApp } from "@/store/app";
+import { refreshChatsSoon, useApp } from "@/store/app";
 import { byId, indexOfId } from "@/lib/byId";
 import { useTts, zoneVoice } from "@/store/tts";
 import * as api from "@/lib/tauri";
@@ -114,7 +114,6 @@ function ActionBar({
     (s) => Object.keys(s.perspectiveStreamsByChat[chatId] ?? {}).length > 0,
   );
   const isBusy = primaryStreaming || perspStreaming;
-  const refreshChats = useApp((s) => s.refreshChats);
   const branchFromMessage = useApp((s) => s.branchFromMessage);
 
   async function onCopy() {
@@ -185,7 +184,7 @@ function ActionBar({
     try {
       // Re-runs only this participant. Its old answer goes when the turn begins (`answer_removed`); refused, it stays.
       await api.regenerateParticipant(chatId, regenerateZoneId);
-      refreshChats();
+      void refreshChatsSoon();
     } catch (e) {
       reportError("Couldn't get a new answer")(e);
     } finally {

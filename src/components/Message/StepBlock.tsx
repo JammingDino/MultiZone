@@ -34,7 +34,7 @@ import { familyIcon } from "./visuals/familyIcon";
 import { ToolChangedFiles, useToolChangeCount } from "./TurnChanges";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
-import { useApp } from "@/store/app";
+import { refreshChatsSoon, useApp } from "@/store/app";
 import { useDictation, MicButton, DictationMeter } from "@/components/Chat/useDictation";
 import { prettyJson } from "@/lib/exactJson";
 import { CHROME_OUTLINED, PRIMARY_ACTION } from "@/lib/chrome";
@@ -624,7 +624,6 @@ export function AskUserCard({
   useEffect(() => { if (questionId) typedFor.set(questionId, { answers, picks, idx }); }, [questionId, answers, picks, idx]);
   const [sent, setSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const refreshChats = useApp((s) => s.refreshChats);
   const isStreamingNow = useApp((s) => Boolean(s.streamingByChat[chatId]));
   // A paused turn is streaming by definition; only a card for a finished turn waits for it to end.
   const isStreaming = isStreamingNow && !questionId;
@@ -697,7 +696,7 @@ export function AskUserCard({
           .join("\n\n");
       }
       await api.sendMessage(chatId, [{ type: "text", text }]);
-      refreshChats();
+      void refreshChatsSoon();
     } catch (e) {
       reportError("Your answer wasn't sent")(e);
       setSent(false);
@@ -723,7 +722,7 @@ export function AskUserCard({
       setSent(true);
       try {
         await api.sendMessage(chatId, [{ type: "text", text: opt }]);
-        refreshChats();
+        void refreshChatsSoon();
       } catch (e) {
         reportError("Your answer wasn't sent")(e);
         setSent(false);

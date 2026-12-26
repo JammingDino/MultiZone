@@ -40,7 +40,7 @@ import { EditComposer } from "@/components/Chat/EditComposer";
 import { unlessArrived } from "@/lib/unreachable";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
-import { useApp } from "@/store/app";
+import { refreshChatsSoon, useApp } from "@/store/app";
 import { CardView, usePaneChatId, useRows } from "@/lib/paneChat";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
@@ -194,7 +194,6 @@ function UserMessageImpl({ message }: { message: Message }) {
   const [editing, setEditing] = useKept("edit", false);
   const [preview, setPreview] = useState<MessagePreview | null>(null);
   const resending = useRef(false);
-  const refreshChats = useApp((s) => s.refreshChats);
   // In a subchat, user-role turns are the owning zone's prompts — render them
   // with that zone's avatar instead of the generic user avatar.
   const subchatZone = useApp((s) => {
@@ -270,7 +269,7 @@ function UserMessageImpl({ message }: { message: Message }) {
       }
       await unlessArrived(api.sendMessage(chatId, next, { replaces: message.id, clientId: crypto.randomUUID() }), async () => (await api.getMessages(chatId)).some((m) => m.id === message.id));
       backToComposer(chatId); // the old turn, and the pressed button, are gone
-      refreshChats();
+      void refreshChatsSoon();
     } finally {
       resending.current = false;
     }
