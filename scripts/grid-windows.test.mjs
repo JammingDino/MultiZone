@@ -4,7 +4,7 @@
 // remote/joined.rs and commands/boards.rs tests.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pictureItems, ripen, windowChat, windowOf } from "../src/lib/gridCards.ts";
+import { pictureItems, ripen, windowChat, windowOf, winPicturesToDrop } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText } from "../src/lib/board.ts";
 
 test("any tab but a board, home, the sidebar, Settings and a chat can be a window", () => {
@@ -20,6 +20,12 @@ test("any tab but a board, home, the sidebar, Settings and a chat can be a windo
   assert.equal(windowChat({ tab: "@ws:terminals", chat: "c1" }), "c1", "a section is its chat's, locked with it");
   assert.equal(windowChat({ tab: "plan:c2" }), "c2");
   assert.equal(windowChat({ tab: "goal:g1", chat: "c1" }), null);
+});
+
+test("windows' pictures: an open board's stay, a locked or deleted chat's go at once, the rest go oldest first past the limit (T340)", () => {
+  const pics = new Map([["shown", 1], ["old", 2], ["newer", 4], ["again", 3], ["locked", 5]].map(([k, at]) => [k, { at, parts: 5_000 }]));
+  assert.deepEqual(winPicturesToDrop(pics, new Set(["shown", "locked"]), (k) => k === "locked"), ["locked", "old"], "the two seen last fit, and nothing on an open board is drawn again for it");
+  assert.deepEqual(winPicturesToDrop(new Map([["a", { at: 1, parts: 5_000 }]]), new Set(), () => false), [], "under the limit nothing goes");
 });
 
 const live = (key, shown) => ({ key, shown });

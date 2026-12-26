@@ -629,6 +629,14 @@ export function windowOf(tab: string): { kind: WindowKind; name: string; section
 /** The chat a window's tab belongs to, if any: a workspace section's (stored beside it) or a plan's. Locked with it. */
 export const windowChat = (w: { tab: string; chat?: string }): string | null => (w.tab.startsWith("@ws:") ? w.chat || null : w.tab.startsWith("plan:") ? w.tab.slice(5) : null);
 
+/** Elements of windows' pictures kept for going back to a board: about 25 windows of a usual size, near 20 MB. */
+const KEEP_PARTS = 12_000;
+/** The windows' pictures to let go of: those `gone` (their chat locked or deleted), and past KEEP_PARTS the ones taken longest ago. One an open board shows (`shown`) stays. */
+export function winPicturesToDrop(pictures: ReadonlyMap<string, { at: number; parts: number }>, shown: ReadonlySet<string>, gone: (key: string) => boolean): string[] {
+  let parts = 0;
+  return [...pictures].sort((a, b) => b[1].at - a[1].at).filter(([key, p]) => gone(key) || (!shown.has(key) && (parts += p.parts) > KEEP_PARTS)).map(([key]) => key);
+}
+
 /**
  * Which ready windows to make real now that the view is still: those in sight at reading size, nearest the middle first, as
  * many as there is room for under `max` beside those already real and shown (and the one you are in). The real ones out of
