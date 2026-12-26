@@ -136,6 +136,7 @@ async fn one_proposal(
                 Current::Text(s) => Some(s),
                 Current::Binary => return Err("binary".into()),
             };
+            let after = before.as_deref().map(|b| crate::tools::filesystem::in_its_lines(b, &after).into_owned()).unwrap_or(after);
             Ok(Proposal { path, display, before, after })
         }
         _ => {
@@ -778,6 +779,10 @@ mod tests {
         assert_eq!(d.added, 1);
         assert_eq!(d.removed, 1);
         assert_eq!(d.hunks.len(), 1);
+
+        std::fs::write(&file, "name = \"old\"\r\nport = 8080\r\n").unwrap();
+        let d = preview(&db, "c", "write", &args.to_string(), &anywhere(), None).await.unwrap().unwrap();
+        assert_eq!((d.added, d.removed), (1, 1), "a file with Windows line ends keeps them");
 
         // A tool with no reviewable change has no preview rather than an empty one.
         assert!(preview(&db, "c", "bash", "{}", &anywhere(), None).await.unwrap().is_none());

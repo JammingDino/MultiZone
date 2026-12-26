@@ -1444,6 +1444,10 @@ pub async fn create_file(
         }
         Ok(Fresh::Same) => {}
     }
+    let content = &*match current.as_deref().map(String::from_utf8_lossy) {
+        Some(before) => in_its_lines(&before, content),
+        None => content.into(),
+    };
     if let Some(before) = current.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
         if let Some(why) = syntax_regression(&p, before, content) {
             return Ok(syntax_refusal(&p, &why));
@@ -2250,6 +2254,12 @@ fn edit_pair(v: &Value) -> (&str, &str) {
 
 fn is_crlf(s: &str) -> bool {
     s.contains("\r\n") && !s.replace("\r\n", "").contains('\n')
+}
+
+/// `content` with the line ends of the file it replaces, when all of that file's are CRLF: a model writes `\n`, and every line would
+/// show as changed. As `edit` does, and as other agents' own write does.
+pub(crate) fn in_its_lines<'a>(before: &str, content: &'a str) -> std::borrow::Cow<'a, str> {
+    if is_crlf(before) { content.replace("\r\n", "\n").replace('\n', "\r\n").into() } else { content.into() }
 }
 
 /// 1-based line of a byte offset.
@@ -3809,6 +3819,18 @@ mod tests {
         sb.write("min.js", &"x".repeat(200_000));
         let out = create_file(&json!({ "path": "min.js", "content": "y" }), &sb.zone_config(), sb.dir(), CHAT).await.unwrap();
         assert!(out.len() < 5_000, "a minified line is not echoed whole: {} chars", out.len());
+    }
+
+    /// A file with Windows line ends, written whole by a model that sends `\n`, showed every line as changed.
+    #[tokio::test]
+    async fn a_write_over_a_crlf_file_keeps_its_line_ends() {
+        let sb = Sandbox::new("write_crlf");
+        for (before, content, after) in [("a\r\nb\r\n", "a\nc\n", "a\r\nc\r\n"), ("a\r\nb\r\n", "a\r\nc\n", "a\r\nc\r\n"), ("a\r\nb\n", "a\nc\n", "a\nc\n"), ("a\nb\n", "a\r\nc\r\n", "a\r\nc\r\n")] {
+            sb.write("w.txt", before);
+            note_seen(CHAT, &sb.root.join("w.txt"));
+            let out = create_file(&json!({ "path": "w.txt", "content": content }), &sb.zone_config(), sb.dir(), CHAT).await.unwrap();
+            assert_eq!(std::fs::read_to_string(sb.root.join("w.txt")).unwrap(), after, "{out}");
+        }
     }
 
     // ─── Stale edits rebase themselves (0.23.3) ──────────────────────────────
