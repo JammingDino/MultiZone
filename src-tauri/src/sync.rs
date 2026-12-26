@@ -2950,7 +2950,9 @@ mod tests {
             assert_eq!(ids(db, "SELECT items FROM boards UNION SELECT content FROM memories").await, ["[\"new\"]", "new"]);
         }
         assert_eq!(st.branched, 0);
-        run(&p, &c, &mut st).await;
+        for _ in 0..2 {
+            run(&p, &c, &mut st).await; // the first brings a chat's time up to its last message's
+        }
         assert_eq!((st.pulled + st.pushed + st.branched, st.held.len(), st.ask, st.give), (0, 0, false, false), "nothing echoes back");
     }
 
@@ -2963,8 +2965,9 @@ mod tests {
         run(&p, &c, &mut st).await;
         assert!(st.ask && ids(&p, MESSAGES).await.iter().all(|m| m != "after"));
         (st.give, st.ask) = (true, false);
-        run(&p, &c, &mut st).await;
-        run(&p, &c, &mut st).await;
+        for _ in 0..3 {
+            run(&p, &c, &mut st).await;
+        }
         for db in [&p, &c] {
             assert_eq!(ids(db, "SELECT id FROM messages WHERE chat_id = 'k'").await, ["after", "m0"]);
             assert_eq!(ids(db, "SELECT m.content FROM messages m JOIN chats c ON c.id = m.chat_id WHERE c.title = 'k (this phone)'").await, ["m0", "m1"]);
