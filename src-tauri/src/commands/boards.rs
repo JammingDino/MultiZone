@@ -1967,7 +1967,10 @@ async fn add_frame(db: &SqlitePool, id: &str, item: Value, (dw, dh): (f64, f64),
 /// results board, else a new board. Answers {board, item}, and whether a board was made.
 pub async fn show_goal(db: &SqlitePool, goal: &str, board: Option<&str>, at: &Value) -> AppResult<(Value, bool)> {
     crate::chat_lock::results::ensure_goal_open(db, goal).await?;
-    let g = crate::goals::get(db, goal).await?;
+    let mut g = crate::goals::get(db, goal).await?;
+    if crate::chat_lock::results::under_lock(db, g.lead_chat_id.as_deref()).await {
+        g.title = "Goal".into(); // a board's name shows to anyone, also once the chat is closed again
+    }
     let (id, made) = match board.filter(|b| !b.is_empty()) {
         Some("new") => (create(db, &json!({ "title": g.title })).await?.id, true),
         Some(b) => (b.to_string(), false),

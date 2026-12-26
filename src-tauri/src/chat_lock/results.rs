@@ -420,6 +420,8 @@ mod tests {
         let open = said(&db).await;
         assert!(open.matches("colorsteel").count() > 20 && !open.contains(GOAL_LOCKED) && !open.contains(RUN_LOCKED), "{open}");
         assert!(ensure_run_open(&db, "waits").await.is_ok());
+        let board = crate::commands::boards::show_goal(&db, "g", Some("new"), &json!({})).await.unwrap().0;
+        assert_eq!(board["board"]["title"], "Goal", "a new board isn't named after it");
         // An agent's own call, and the notices: never, open or not.
         let agent = lock::as_holder(lock::Holder::Nobody, said(&db)).await;
         assert!(!agent.contains("colorsteel"), "{agent}");

@@ -7,12 +7,12 @@ import * as api from "@/lib/tauri";
 
 const count = (n: number, one: string, many: string) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
 
-/** "2 chats and 1 board: “Trip”, “Budget” and more" */
+/** "2 chats and 1 board (“Trip”, “Budget” and more)" */
 function heldText({ chats, boards, other, names }: api.SyncStatus["held"]): string {
   const parts = [...count(chats, "chat", "chats"), ...count(boards, "board", "boards"), ...count(other, "other thing", "other things")];
   const what = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] ?? "";
   if (!names.length) return what;
-  return `${what}: ${names.map((n) => `“${n}”`).join(", ")}${names.length < chats + boards + other ? " and more" : ""}`;
+  return `${what} (${names.map((n) => `“${n}”`).join(", ")}${names.length < chats + boards + other ? " and more" : ""})`;
 }
 
 /** What the computer no longer has after going back to an earlier copy of its data, and the two answers. */
@@ -24,15 +24,15 @@ export function GiveBack({ st, onDone }: { st: api.SyncStatus; onDone: (st: api.
   };
   return (
     <div data-testid="sync-give-back" className="text-sm">
-      <p>Your computer went back to an earlier copy of its data. This phone still has newer things it doesn't: {heldText(st.held)}.</p>
-      <p className="mt-2 text-xs text-[var(--color-text-muted)]">Giving them back deletes nothing. If a chat changed on both, both versions are kept. If you keep them only here, you can give them back later in Settings → Phone &amp; remote.</p>
+      <p>Your computer went back to an earlier copy of its data. This phone still has what it lost: {heldText(st.held)}.</p>
+      <p className="mt-2 text-xs text-[var(--color-text-muted)]">Giving them back deletes nothing. If a chat changed on both, both versions are kept.{st.ask && " If you keep them only here, you can give them back later in Settings → Phone & remote."}</p>
       <div className="mt-3 flex flex-wrap justify-end gap-2">
         {st.ask && (
           <button disabled={busy} onClick={() => say(false)} className="mz-tap rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">
             Keep only on this phone
           </button>
         )}
-        <button disabled={busy} onClick={() => say(true)} className={`mz-tap ${PRIMARY_ACTION}`}>
+        <button disabled={busy} onClick={() => say(true)} className={`mz-tap rounded px-3 py-1.5 text-sm ${PRIMARY_ACTION}`}>
           Give them back
         </button>
       </div>
@@ -53,7 +53,7 @@ export function SyncGiveBack() {
   const [closed, setClosed] = useState(false);
   if (!st?.ask || closed) return null;
   return (
-    <Modal size="dialog" className="w-[460px]" onClose={() => setClosed(true)} header={<ModalTitle>Give your computer its newer chats back?</ModalTitle>}>
+    <Modal size="dialog" className="w-[28rem]" onClose={() => setClosed(true)} header={<ModalTitle>Give newer chats back?</ModalTitle>}>
       <div className="p-4"><GiveBack st={st} onDone={setSt} /></div>
     </Modal>
   );
