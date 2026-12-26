@@ -364,6 +364,10 @@ pub fn run() {
             {
                 let h = handle.clone();
                 tauri::Manager::resources_table(app).add(AtEnd(std::sync::Arc::new(move || {
+                    // An ordinary quit has done it all, and its main thread waits here: asking a window would wait for ever.
+                    if CLOSED.load(std::sync::atomic::Ordering::SeqCst) {
+                        return;
+                    }
                     commands::layout::windows::quitting();
                     window_bounds::save(&h);
                     close_up(&h);
@@ -616,29 +620,32 @@ pub fn run() {
         });
 }
 
+#[cfg(desktop)]
+static CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// What quitting does last, once.
 #[cfg(desktop)]
 fn close_up(app: &tauri::AppHandle) {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        util::children::quitting();
-        tauri::async_runtime::block_on(tools::terminal::shutdown_all());
-        // The agent's browsers go too, and their throwaway profiles with them.
-        tauri::async_runtime::block_on(browser::close_all());
-        // A chat left unlocked must not stay decrypted on disk after quitting.
-        if let Some(st) = app.try_state::<AppState>() {
-            if let Err(e) = tauri::async_runtime::block_on(commands::messages::partial::recover(&st.db)) {
-                tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
-            }
-            tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
+    if CLOSED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    util::children::quitting();
+    tauri::async_runtime::block_on(tools::terminal::shutdown_all());
+    // The agent's browsers go too, and their throwaway profiles with them.
+    tauri::async_runtime::block_on(browser::close_all());
+    // A chat left unlocked must not stay decrypted on disk after quitting.
+    if let Some(st) = app.try_state::<AppState>() {
+        if let Err(e) = tauri::async_runtime::block_on(commands::messages::partial::recover(&st.db)) {
+            tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
         }
-        local_stt::shutdown();
-        util::children::stop_all();
-        // A public link must not outlive the app.
-        remote::funnel::off_on_exit();
-        // Nor the web app's tailnet address: only the serve config the app added.
-        remote::tailnet::off_on_exit();
-    });
+        tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
+    }
+    local_stt::shutdown();
+    util::children::stop_all();
+    // A public link must not outlive the app.
+    remote::funnel::off_on_exit();
+    // Nor the web app's tailnet address: only the serve config the app added.
+    remote::tailnet::off_on_exit();
 }
 
 /// Runs its closure when tauri clears its resources. On Windows the updater ends the app without `RunEvent::Exit`,
@@ -650,8 +657,13 @@ impl<F: Fn() + Send + Sync + 'static> tauri::Resource for AtEnd<F> {}
 #[cfg(desktop)]
 impl<F: Fn() + Send + Sync + 'static> Drop for AtEnd<F> {
     fn drop(&mut self) {
-        let end = self.0.clone();
-        let _ = std::thread::spawn(move || end()).join();
+        let (end, (done, wait)) = (self.0.clone(), std::sync::mpsc::channel());
+        std::thread::spawn(move || {
+            end();
+            let _ = done.send(());
+        });
+        // A step that hangs must not hold up the update for ever.
+        let _ = wait.recv_timeout(std::time::Duration::from_secs(20));
     }
 }
 
