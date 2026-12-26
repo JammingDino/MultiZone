@@ -1393,7 +1393,7 @@ pub async fn delete_entry(app: &AppHandle, id: &str, eid: &str) -> AppResult<Not
         if eid.starts_with("say-") { es[at].state = "gone".into(); } else { es.remove(at); }
         Ok(())
     }).await?;
-    sqlx::query("DELETE FROM notebook_photos WHERE id = ?").bind(eid).execute(db).await?;
+    sqlx::query("DELETE FROM notebook_photos WHERE id = ? AND notebook_id = ?").bind(eid).bind(id).execute(db).await?;
     changed(app, id).await
 }
 
