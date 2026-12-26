@@ -187,7 +187,7 @@ function UnlockScreen({ root, chatId }: { root: string; chatId: string }) {
         <p className="text-xs text-[var(--color-text-muted)]">
           {perChat && appPasswordSet
             ? "Forgot it? The app password opens this chat too."
-            : "A forgotten password can't be recovered; the chat can still be deleted."}
+            : "A forgotten password can't be recovered. Without it this chat can't be opened or deleted."}
           {" "}It locks again when you lock it, after idling, or on restart.
         </p>
         {full !== undefined && <p role="status" className="text-xs text-[var(--color-danger-ink)]">Not encrypted yet. {notEncryptedText(full)}</p>}

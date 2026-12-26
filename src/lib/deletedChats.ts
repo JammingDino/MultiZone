@@ -4,7 +4,7 @@
  * start lets go of it.
  */
 const KEY = "ui.deletedChats";
-const held = new Set<string>();
+const held = new Map<string, object>(); // with the hold it is in: deleted again meanwhile, its time starts anew
 let over: (ids: Set<string>) => void = () => {};
 
 const stored = (): string[] => { try { const v = JSON.parse(localStorage.getItem(KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; } };
@@ -14,11 +14,11 @@ export const undoOffered = (id: string) => held.has(id);
 
 /** `ids` are hidden for `seconds`. Told by the window that deletes them, and by the server to every other. */
 export function holdDeleted(ids: string[], seconds: number) {
-  const fresh = ids.filter((id) => !held.has(id));
-  if (!fresh.length) return;
-  fresh.forEach((id) => held.add(id));
-  store([...new Set([...stored(), ...fresh])]);
-  setTimeout(() => letGo(fresh), seconds * 1000);
+  if (!ids.length) return;
+  const time = {};
+  ids.forEach((id) => held.set(id, time));
+  store([...new Set([...stored(), ...ids])]);
+  setTimeout(() => letGo(ids.filter((id) => held.get(id) === time)), seconds * 1000);
 }
 
 /** The time is over, or they came back (then the list has them, and nothing is dropped). */
@@ -33,5 +33,5 @@ export function letGo(ids: string[]) {
 export function onceOver(drop: (ids: Set<string>) => void) {
   over = drop;
   const left = stored().filter((id) => !held.has(id));
-  if (left.length) { store([...held]); drop(new Set(left)); }
+  if (left.length) { store([...held.keys()]); drop(new Set(left)); }
 }
