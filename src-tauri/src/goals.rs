@@ -54,6 +54,8 @@ pub const FINISH_TOOL: &str = "goal_finish";
 const MAX_FINISH_CHECKS: i64 = 3;
 /// A lead that says nothing useful this many times running stops the goal: every try costs.
 const MAX_LEAD_MISSES: u32 = 3;
+/// This many items failed one after another stop the goal.
+const STOP_AFTER: usize = 3;
 /// The most items a plan may come to, ended ones included: a lead that keeps adding work doesn't go on for ever.
 const MAX_ITEMS: usize = 60;
 /// How often a goal that waits for its folder or the disk looks again.
@@ -936,10 +938,10 @@ async fn wait_out(app: &AppHandle, goal: &Goal, why: &str, until: Option<i64>, n
     set_note(&db, &goal.id, Some(&w.note())).await;
     let mut notice = None;
     if w.card.is_none() && (needs_user || w.until - w.since >= goal_wait::WORTH_TELLING) {
-        if let Ok(card) = add_card(&db, &goal.id, None, "note", &format!("Waiting since {}", goal_wait::clock(w.since)), &format!("Why: {why}. Nothing is lost: it goes on by itself from where it stopped."), None).await {
+        if let Ok(card) = add_card(&db, &goal.id, None, "note", &format!("Waiting since {}", goal_wait::clock(w.since)), &format!("{}. Nothing is lost: it goes on by itself from where it stopped.", upper_first(why)), None).await {
             goal_wait::told(&goal.id, card);
         }
-        notice = Some((format!("{}: waiting", goal.title), format!("{why}. It goes on by itself; next try at {}.", goal_wait::clock(w.until))));
+        notice = Some((format!("{}: waiting", goal.title), format!("{}. It goes on by itself; next try at {}.", upper_first(why), goal_wait::clock(w.until))));
     }
     announce(app, &db, goal, notice).await;
 }
@@ -964,6 +966,11 @@ async fn stop_for(app: &AppHandle, goal: &Goal, title: &str, why: &str, question
     own_question(&db, &goal.id, title, why, question).await?;
     announce(app, &db, goal, Some((format!("{}: paused, it needs you", goal.title), format!("{title}. {question}")))).await;
     Ok(())
+}
+
+fn upper_first(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 fn lower_first(s: &str) -> String {
@@ -994,7 +1001,29 @@ pub(crate) async fn over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
         .await
         .ok()??;
     let (spent, _) = spend(db, &goal).await;
-    (pace(spent, goal.cap_usd, 0, None, 0) == Pace::Stop).then(|| format!("Stopped: the goal is at its spending limit (${spent:.2} of ${:.2}). It goes on when you raise it on the goal's page.", goal.cap_usd.unwrap_or_default()))
+    let own: i64 = sqlx::query_scalar("SELECT reported_cost_micros FROM chat_usage WHERE chat_id = ?1").bind(chat_id).fetch_optional(db).await.ok().flatten().unwrap_or(0);
+    let next = step_cost(&mut last_steps().lock().unwrap(), chat_id, own) as f64 / 1e6;
+    let cap = goal.cap_usd.unwrap_or_default();
+    let at_it = pace(spent, goal.cap_usd, 0, None, 0) == Pace::Stop;
+    (at_it || (cap > 0.0 && spent + next > cap)).then(|| {
+        let near = if at_it { String::new() } else { format!(", and the next step would pass it (the last cost ${next:.2})") };
+        format!("Stopped: the goal is at its spending limit: ${spent:.2} of ${cap:.2}{near}. It goes on when you raise the limit on the goal's page.")
+    })
+}
+
+/// What each chat had cost at its last step, and what that step cost.
+fn last_steps() -> &'static std::sync::Mutex<HashMap<String, (i64, i64)>> {
+    static MAP: OnceLock<std::sync::Mutex<HashMap<String, (i64, i64)>>> = OnceLock::new();
+    MAP.get_or_init(Default::default)
+}
+
+/// What the chat's next step is likely to cost: as much as its last. 0: not known yet.
+fn step_cost(map: &mut HashMap<String, (i64, i64)>, chat: &str, total: i64) -> i64 {
+    let seen = map.entry(chat.into()).or_insert((total, 0));
+    if total > seen.0 {
+        *seen = (total, total - seen.0);
+    }
+    seen.1
 }
 
 /// What became of a turn that ended in an error, or at a limit.
@@ -1038,7 +1067,7 @@ async fn way_on(app: &AppHandle, goal: &Goal, chat: &str, since: i64, error: Opt
     }
     let Some(error) = error else {
         // Loop detection ends a turn as if it were done: what it left is not a finished item.
-        return Ok(event_since(&db, chat, "runaway", since).await.map(|(l, _)| Way::Own(format!("it went round in circles ({})", lower_first(l.trim_start_matches("Stopped: "))))));
+        return Ok(event_since(&db, chat, "runaway", since).await.map(|(l, _)| Way::Own(format!("{CIRCLES} ({})", lower_first(l.trim_start_matches("Stopped: "))))));
     };
     if event_since(&db, chat, "zone_fallback", since).await.is_some_and(|(_, d)| d["limit"] == true) {
         return Ok(Some(Way::Again));
@@ -1098,6 +1127,15 @@ fn lead_missed(goal_id: &str) -> u32 {
     *n += 1;
     *n
 }
+
+/// What the user is told of a turn that came to nothing.
+fn failed_words(who: &str, error: &str) -> String {
+    match error.strip_prefix(CIRCLES) {
+        Some(what) => format!("{who} was stopped: it went round in circles{what}."),
+        None => format!("{who}'s turn failed: {error}"),
+    }
+}
+const CIRCLES: &str = "it went round in circles";
 
 /// How the lead's turn ended.
 enum Lead {
@@ -1700,7 +1738,7 @@ async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
                 changed(app, &goal.id, None);
                 return Ok(());
             }
-            Lead::Failed(e) => format!("The lead's turn failed: {e}"),
+            Lead::Failed(e) => failed_words("The lead", &e),
             Lead::Said(_) => "The lead wrote no plan.".to_string(),
         };
         // Said once, not at every check-in; and it doesn't go on trying (and spending) for ever.
@@ -1814,7 +1852,8 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
             c
         }
         None => {
-            let sub = new_id();
+            // Deleted by the user: made again under its own id, which what it has cost goes by.
+            let sub = it.chat_id.clone().unwrap_or_else(new_id);
             let now = now_ts();
             // Filed as the lead's chat is, so the project's instructions reach the worker too.
             sqlx::query(
@@ -2036,8 +2075,21 @@ async fn fail_item(app: &AppHandle, goal: &Goal, it: &GoalItem, why: &str, reply
         body.push_str(&format!("\n\nThe worker said:\n{}", reply.trim()));
     }
     add_card(&db, &goal.id, Some(&it.id), "question", &format!("Couldn't finish: {}", it.title), &body, Some(question)).await?;
+    let all = items(&db, &goal.id).await?;
+    let n = failed_in_a_row(&all);
+    // One after another: likely the same reason for all of them, so the rest isn't paid for until the user has looked.
+    if n > 0 && n % STOP_AFTER == 0 && all.iter().any(|i| i.status == "pending") {
+        return stop_for(app, goal, &format!("The last {n} items couldn't be finished"), &format!("The latest: {why}"), "Look at their cards: the model, the check or the plan may be at fault. Then press Resume to go on with the rest.").await;
+    }
     announce(app, &db, goal, notify.then(|| (format!("{}: an item needs you", goal.title), format!("Couldn't finish: {}", it.title)))).await;
     Ok(())
+}
+
+/// How many items failed since the last one that worked.
+fn failed_in_a_row(all: &[GoalItem]) -> usize {
+    let mut ended: Vec<_> = all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "done" | "failed")).collect();
+    ended.sort_by_key(|i| std::cmp::Reverse(i.finished_at));
+    ended.iter().take_while(|i| i.status == "failed").count()
 }
 
 fn leftovers(it: &GoalItem) -> String {
@@ -2114,7 +2166,7 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
             return Ok(());
         }
         Merge::NoChange => match turn_error {
-            Some(e) => (format!("Your turn failed ({e}). Finish the item and commit it."), format!("The worker's turn failed: {e}")),
+            Some(e) => (format!("Your turn failed ({e}). Finish the item and commit it."), failed_words("The worker", &e)),
             None => ("You made no commit on your branch. Do the item, then commit it.".to_string(), "The worker stopped without changing any files.".to_string()),
         },
         Merge::Conflict(files) => (
@@ -2158,7 +2210,7 @@ async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: 
     let reply = reply.trim();
     if turn_error.is_some() || reply.is_empty() {
         let (back, why) = match &turn_error {
-            Some(e) => (format!("Your turn failed ({e}). Do the item again and reply with the result and its sources."), format!("The worker's turn failed: {e}")),
+            Some(e) => (format!("Your turn failed ({e}). Do the item again and reply with the result and its sources."), failed_words("The worker", e)),
             None => ("You gave no result. Do the item and reply with the result and a \"Sources:\" list.".to_string(), "The worker stopped without giving a result.".to_string()),
         };
         if it.attempts < MAX_ATTEMPTS {
@@ -2292,7 +2344,7 @@ async fn finish_check(app: &AppHandle, goal: &Goal) -> AppResult<()> {
         Some(Verdict::NotMet(m)) => stop_for(app, &goal, "The finish line isn't met yet", &format!("The lead judged the results short of the finish line:\n\n{m}"), "Add items, or press Resume to let the lead try again.").await,
         None => {
             let why = match end {
-                Lead::Failed(e) => format!("The lead's turn failed: {e}"),
+                Lead::Failed(e) => failed_words("The lead", &e),
                 _ => "The lead's answer held no verdict.".to_string(),
             };
             stop_for(app, &goal, "The lead couldn't judge the results", &format!("{why}\n\nThe results are all there, on the goal's board."), "Press Resume to let it try again, or read the results yourself and cancel the goal to keep them.").await
@@ -2572,7 +2624,23 @@ pub async fn check_in(app: &AppHandle, id: &str, asked: bool) -> AppResult<(Stri
         kick(app, id);
         return Ok((lead, None));
     }
-    let Some(_busy) = Busy::take(&lead) else { return Ok((lead, None)) };
+    let pressed = now_ts();
+    let _busy = loop {
+        if let Some(b) = Busy::take(&lead) {
+            break b;
+        }
+        // The lead is planning or judging: the clock comes again, but what the user pressed isn't dropped.
+        if !asked {
+            return Ok((lead, None));
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    // Pressed twice: the first has read it all. Or the goal ended meanwhile.
+    let goal = get(&db, id).await?;
+    if goal.last_checkin_at.is_some_and(|at| at >= pressed) || !matches!(goal.status.as_str(), "planning" | "running") {
+        return Ok((lead, None));
+    }
+    let (all, feedback) = (items(&db, id).await?, new_feedback(&db, id).await?);
     let start = now_ts();
     let (spent, _) = spend(&db, &goal).await;
     let mut note = board_note(&goal, &all, &feedback, &decided(&db, id).await?, spent);
@@ -2591,9 +2659,9 @@ pub async fn check_in(app: &AppHandle, id: &str, asked: bool) -> AppResult<(Stri
             let n = lead_missed(id);
             if n >= MAX_LEAD_MISSES {
                 lead_misses().lock().unwrap().remove(id);
-                stop_for(app, &goal, "The lead can't go on", &format!("Its last {n} check-ins failed. The lead's turn failed: {e}"), "Look at the lead's chat or its zone's model, then press Resume.").await?;
+                stop_for(app, &goal, "The lead can't go on", &format!("Its last {n} check-ins failed. {}", failed_words("The lead", &e)), "Look at the lead's chat or its zone's model, then press Resume.").await?;
             } else if n == 1 {
-                add_card(&db, id, None, "checkin", &check_in_title(), &format!("The lead's turn failed: {e}"), None).await?;
+                add_card(&db, id, None, "checkin", &check_in_title(), &failed_words("The lead", &e), None).await?;
             }
             drop(_busy);
             kick(app, id);
@@ -3569,6 +3637,11 @@ mod tests {
         assert!(over_cap(&db, "someone's").await.is_none());
         sqlx::query("UPDATE goals SET cap_usd = 2").execute(&db).await.unwrap();
         assert!(over_cap(&db, "w").await.is_none());
+        // A step that would pass the limit isn't taken: the last one cost $0.60, and $0.44 is left.
+        sqlx::query("UPDATE chat_usage SET reported_cost_micros = 1560000").execute(&db).await.unwrap();
+        assert!(over_cap(&db, "w").await.unwrap().contains("the last cost $0.60"));
+        assert!(over_cap(&db, "w").await.is_some(), "nor when it is tried again");
+        assert!(over_cap(&db, "lead").await.is_none(), "the lead's own steps are cheaper");
     }
 
     #[tokio::test]
@@ -3599,6 +3672,20 @@ mod tests {
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'lead', 'assistant', '[{\"type\":\"text\",\"text\":\"Planned.\"}]', 10)").execute(&db).await.unwrap();
         assert_eq!(crate::tools::subchat::last_response(&db, "lead").await.unwrap(), "Planned.");
         assert_eq!(crate::tools::subchat::response_since(&db, "lead", 11).await.unwrap(), "");
+    }
+
+    #[tokio::test]
+    async fn items_that_fail_one_after_another_are_counted() {
+        let db = with_goal().await;
+        let mut l = apply_plan(&db, "g", &[json!("A"), json!("B"), json!("C"), json!("D")]).await.unwrap();
+        for (i, (status, at)) in [("failed", 1), ("merged", 2), ("failed", 3), ("failed", 4)].into_iter().enumerate() {
+            (l[i].status, l[i].finished_at) = (status.into(), Some(at));
+        }
+        assert_eq!(failed_in_a_row(&l), 2);
+        l[1].status = "failed".into();
+        assert_eq!(failed_in_a_row(&l), 4);
+        assert_eq!(failed_words("The worker", "it went round in circles (x)"), "The worker was stopped: it went round in circles (x).");
+        assert_eq!(failed_words("The lead", "503"), "The lead's turn failed: 503");
     }
 
     #[tokio::test]
