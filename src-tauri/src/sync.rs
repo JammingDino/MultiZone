@@ -1602,8 +1602,18 @@ async fn take_answer(db: &SqlitePool, st: &mut SyncState) -> Option<String> {
 /// Sync now, unless one is running or this device does not sync. Never errors:
 /// a failure is recorded in the status.
 pub async fn run_now(app: &tauri::AppHandle) -> Value {
+    use tauri::Manager;
+    run_quietly(app).await;
+    match app.try_state::<crate::state::AppState>() {
+        Some(state) => status(&state.db).await,
+        None => json!({}),
+    }
+}
+
+/// [`run_now`] with nobody to read the status, which weighs every big board: each is read whole, several times its size.
+async fn run_quietly(app: &tauri::AppHandle) {
     use tauri::{Emitter, Manager};
-    let Some(state) = app.try_state::<crate::state::AppState>() else { return json!({}) };
+    let Some(state) = app.try_state::<crate::state::AppState>() else { return };
     let db = state.db.clone();
     if let Ok((base, token, me)) = gate(&db).await {
         if RUNNING.swap(true, Ordering::SeqCst) {
@@ -1645,14 +1655,13 @@ pub async fn run_now(app: &tauri::AppHandle) -> Value {
             }
         }
     }
-    status(&db).await
 }
 
 /// Sync in the background (start, reconnect, after a turn). Never blocks.
 pub fn kick(app: &tauri::AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        run_now(&app).await;
+        run_quietly(&app).await;
     });
 }
 
