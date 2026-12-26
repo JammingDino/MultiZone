@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createReads } from "../src/lib/readAgain.ts";
 
 const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
@@ -28,4 +29,16 @@ test("a list that didn't come is asked for again, less and less often, until it 
   off = true;
   await pass(60);
   assert.deepEqual(asked.zones, [0], "out of reach: the reconnect reads it");
+});
+
+test("a chat list that comes after a newer one is not used: it would take away a chat made since, and what was typed there (T378)", () => {
+  const src = readFileSync(new URL("../src/store/app.ts", import.meta.url), "utf8");
+  assert.match(src, /const mine = \+\+chatsAsked, read = await api\.listChats\(\);\s+if \(mine < chatsRead\) return;/);
+});
+
+test("a pasted Korean page fits in the address a phone searches at, and no letter is cut in half (T378)", () => {
+  const [, most, half] = /search_messages", \{ query: query\.slice\(0, ([\d_]+)\)\.replace\((\/.+\/), ""\)/.exec(readFileSync(new URL("../src/lib/tauri.ts", import.meta.url), "utf8"));
+  const cut = Number(most.replace("_", "")), sent = (q) => q.slice(0, cut).replace(new RegExp(half.slice(1, -1)), "");
+  assert.ok(encodeURIComponent(sent("한".repeat(20_000))).length < 65_000);
+  assert.ok(sent("a".repeat(cut - 1) + "😀").isWellFormed());
 });

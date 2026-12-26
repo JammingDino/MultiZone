@@ -240,9 +240,9 @@ export const listChats = () => invoke<Chat[]>("list_chats");
 /** The home screen's latest chats with words in them, each with its last line (null where it may not show). */
 export const homeChats = (limit?: number) => invoke<{ id: string; line: string | null; at: number }[]>("home_chats", { limit });
 /** Cross-chat message search (0.15.0). Safe to call on every keystroke. */
-/** The start of a very long paste says which message it is; all of it would be too long an address to ask at. */
+/** The start of a very long paste says which message it is; all of it would be too long an address to ask at (64 KB, nine bytes to a Korean letter). */
 export const searchMessages = (query: string) =>
-  invoke<SearchHit[]>("search_messages", { query: query.slice(0, 10_000) });
+  invoke<SearchHit[]>("search_messages", { query: query.slice(0, 7_000).replace(/[\uD800-\uDBFF]$/, "") });
 /** Everything, the second brain (docs/SECOND_BRAIN.md). */
 export const brainSearch = (opts: { q?: string; kinds?: string; from?: number; to?: number; projectId?: string; sort?: "relevance" | "date"; limit?: number; entities?: string }) =>
   invoke<BrainHit[]>("brain_search", opts);
