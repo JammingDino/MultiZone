@@ -1003,6 +1003,21 @@ pub fn room_for_another(running: usize) -> bool {
     running < MAX_RUNNING_CHILDREN
 }
 
+/// Every helper under a chat, running or not, at every depth.
+pub async fn helpers_of(db: &SqlitePool, chat_id: &str) -> Vec<String> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE d(id) AS (
+            SELECT ?1
+            UNION
+            SELECT c.id FROM chats c JOIN d ON c.parent_chat_id = d.id WHERE c.initiated_by_zone_id IS NOT NULL
+         ) SELECT id FROM d WHERE id != ?1",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default()
+}
+
 /// How many generations of background subagents cancellation walks. The depth
 /// limit setting caps nesting well below this; the bound only exists so a cyclic
 /// parent link can't make the walk spin.

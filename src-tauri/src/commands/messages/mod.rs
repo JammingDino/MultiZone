@@ -674,6 +674,25 @@ pub async fn answer_question(id: String, answers: Option<Vec<Value>>, skip: Opti
         .ok_or_else(|| AppError::NotFound("no such question is waiting: it was already answered, or its answer ended (GET /api/questions lists what is)".into()))
 }
 
+/// Chats whose latest turn an agent asked for: a helper's work for its lead, a continue after a usage limit too, which
+/// no list of running helpers has. Kept past the turn's end, so one decided and not yet begun hears a Stop as well.
+static LEADS_TURNS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
+/// The helpers Stop must reach that are not on the list of running ones, at every depth: those waiting for a usage limit,
+/// whose waits end, and those whose turn the lead asked for.
+async fn detached_helpers(app: Option<&AppHandle>, db: &SqlitePool, chat_id: &str) -> Vec<String> {
+    let mut found = crate::limit_resume::end_helpers_waits(db, chat_id).await.unwrap_or_default();
+    for id in &found {
+        if let Some(app) = app {
+            crate::limit_resume::changed(app, id);
+        }
+    }
+    let below = crate::tools::subchat::helpers_of(db, chat_id).await;
+    let led = LEADS_TURNS.lock().unwrap();
+    found.extend(below.into_iter().filter(|id| led.contains(id)));
+    found
+}
+
 /// Stop a chat's turn and everything it started. Shared by the window and the
 /// HTTP API, which used to only flip the flag — leaving an approval prompt and
 /// every background sub-agent running behind a "stopped" chat.
@@ -731,10 +750,7 @@ pub async fn cancel_chat(
     }
     // A helper waiting for a usage limit to reset would go on by itself: its wait ends, and it is stopped like a running
     // one, so a continue already on its way hears it.
-    for id in crate::limit_resume::end_helpers_waits(&db, chat_id).await.unwrap_or_default() {
-        crate::limit_resume::changed(app, &id);
-        targets.push(id);
-    }
+    targets.extend(detached_helpers(Some(app), &db, chat_id).await);
     stop_turns(active_streams, &mut targets).await;
     // Deny every pending tool approval for the cancelled chats — the primary
     // (keyed by chat id) and any perspective zones (keyed `chat_id::zone_id`) —
@@ -1280,6 +1296,14 @@ impl Held {
         }));
     }
 
+    /// Whether an agent asked for this turn: then Stop of a chat above reaches it.
+    /// A goal's own turns (`autonomous`) keep the goal's rules.
+    fn asked_by(&self, ov: &TurnOverride) {
+        if (ov.agent_driven || ov.for_lead) && !ov.autonomous {
+            LEADS_TURNS.lock().unwrap().insert(self.chat_id.clone());
+        }
+    }
+
     /// A Stop from before this turn was there to hear it.
     fn heeds(&self, stops_before: Option<u64>) {
         if stops_before.is_some_and(|n| stopped_since(&self.chat_id, n)) {
@@ -1323,6 +1347,8 @@ async fn take_turn(streams: &Streams, chat_id: &str) -> Option<Held> {
 fn hold(streams: &Streams, held: &mut HashMap<String, Arc<AtomicBool>>, chat_id: &str) -> Held {
     let cancel = Arc::new(AtomicBool::new(false));
     held.insert(chat_id.to_string(), cancel.clone());
+    // Yours until the claimer says an agent asked (`asked_by`).
+    LEADS_TURNS.lock().unwrap().remove(chat_id);
     Held { streams: streams.clone(), chat_id: chat_id.to_string(), cancel, lost: None }
 }
 
@@ -1613,10 +1639,9 @@ pub async fn run_send_entry(
                 let mode = crate::commands::pending::Mode::Next;
                 let pick = crate::commands::pending::Pick::new(ov.zone_id.clone(), ov.model.clone());
                 let tell = |id: &str| sink.emit(chat_id, StreamPayload::PendingQueued { id: id.into(), text: text.clone(), mode, pick: pick.clone() });
-                let Some(id) = crate::commands::pending::push_if_running(&ctx.active_streams, chat_id, None, text.clone(), hidden, mode, pick.clone(), asks, ov.agent_driven, ov.stops_before, tell).await else {
+                if crate::commands::pending::queue_if_running(&ctx.db, &ctx.active_streams, chat_id, None, text.clone(), hidden, mode, pick.clone(), asks, ov.agent_driven, ov.stops_before, tell).await.is_none() {
                     continue; // the turn ended meanwhile: this one is ours
-                };
-                crate::commands::pending::persist(&ctx.db, chat_id, &id).await;
+                }
                 // Queued again under a new id (another turn got there first): the old row would offer it twice.
                 let old: Vec<String> = ov.from_queue.iter().map(|p| p.id.clone()).collect();
                 crate::commands::pending::forget(&ctx.db, &old).await;
@@ -1628,6 +1653,7 @@ pub async fn run_send_entry(
             }
         };
         held.tells(ctx, sink);
+        held.asked_by(&ov);
         held.heeds(ov.stops_before);
         let cancel = held.cancel.clone();
         crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
@@ -7262,6 +7288,57 @@ mod save_sent_tests {
         save_sent(&db, "c", &ov, "q", 60, "[]", false).await.unwrap();
         assert_eq!(rows().await.unwrap(), 0);
         db.close().await;
+    }
+}
+
+#[cfg(test)]
+mod helper_stop_tests {
+    use super::*;
+
+    /// A helper's continue after a usage limit is not on the list of running helpers, so the lead's Stop passed it by.
+    #[tokio::test]
+    async fn stop_reaches_a_helpers_turn_the_lead_asked_for_and_not_yours() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            "INSERT INTO providers (id, name, base_url, default_model, created_at) VALUES ('p', 'p', 'u', 'm', 0)",
+            "INSERT INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES ('z', 'z', 'p', 'm', 0, 0)",
+            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('hs', 't', 0, 0)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        for (id, parent) in [("hs-idle", "hs"), ("hs-deep", "hs-idle"), ("hs-next", "hs"), ("hs-yours", "hs"), ("hs-again", "hs"), ("hs-worker", "hs")] {
+            sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES (?1, 't', ?2, 'z', 0, 0)")
+                .bind(id).bind(parent).execute(&db).await.unwrap();
+        }
+        let streams: Streams = Default::default();
+        let claim = |id: &'static str, agent_driven: bool, autonomous: bool| {
+            let streams = streams.clone();
+            async move {
+                let held = take_turn(&streams, id).await.unwrap();
+                held.asked_by(&TurnOverride { agent_driven, autonomous, ..Default::default() });
+                held
+            }
+        };
+        let deep = claim("hs-deep", true, false).await;
+        let yours = claim("hs-yours", false, false).await;
+        let worker = claim("hs-worker", true, true).await;
+        // Over, its carry-on on the fallback zone decided and not yet begun.
+        let asked = stops_so_far();
+        drop(claim("hs-next", true, false).await);
+        // The lead's once, then answered again by you (a regenerate claims the chat and says nothing).
+        drop(claim("hs-again", true, false).await);
+        streams.write().await.remove("hs-again"); // as the turn's end does
+        streams.write().await.remove("hs-next");
+        let again = take_turn(&streams, "hs-again").await.unwrap();
+
+        let mut targets = vec!["hs".to_string()];
+        targets.extend(detached_helpers(None, &db, "hs").await);
+        stop_turns(&streams, &mut targets).await;
+        assert!(deep.cancel.load(Ordering::SeqCst), "the lead's, two down");
+        assert!(stopped_since("hs-next", asked), "and the one about to begin");
+        assert!(!yours.cancel.load(Ordering::SeqCst) && !again.cancel.load(Ordering::SeqCst), "yours go on");
+        assert!(!worker.cancel.load(Ordering::SeqCst), "a goal's worker keeps the goal's rules");
     }
 }
 
