@@ -26,16 +26,13 @@ pub fn topics() -> Vec<Topic> {
         .collect()
 }
 
-/// Topics whose title or text holds every word of `query` (all of them when it is empty).
+/// Topics whose title or text holds every word of `query`, those with it in the title first (all of them when it is empty).
 pub fn search(query: &str) -> Vec<Topic> {
     let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
-    topics()
-        .into_iter()
-        .filter(|t| {
-            let hay = format!("{} {}", t.title, t.body).to_lowercase();
-            words.iter().all(|w| hay.contains(w))
-        })
-        .collect()
+    let has = |s: &str| words.iter().all(|w| s.to_lowercase().contains(w));
+    let mut found: Vec<Topic> = topics().into_iter().filter(|t| has(&format!("{} {}", t.title, t.body))).collect();
+    found.sort_by_key(|t| !has(&t.title));
+    found
 }
 
 #[tauri::command(root = "crate")]
@@ -56,6 +53,7 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, "phone-and-pairing");
         assert!(search("zzzz-not-there").is_empty());
+        assert_eq!(search("phone")[0].id, "phone-and-pairing");
         assert_eq!(search("").len(), all.len());
         // Every id is what the page's own split makes of the title (no doubled dashes).
         assert!(all.iter().all(|t| !t.id.contains("--") && !t.id.starts_with('-') && !t.id.ends_with('-')));
