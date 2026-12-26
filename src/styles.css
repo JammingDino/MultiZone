@@ -269,6 +269,11 @@ html[data-unseen] :is(.animate-spin, .animate-pulse), html.backdrop-motion[data-
   background: var(--color-text-muted);
 }
 
+/* Where both bars meet: the engine's own is a white square on every theme. */
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 /* Horizontal strips (tag bars, chip rows) that scroll without a visible bar. */
 .hide-scrollbar {
   scrollbar-width: none;

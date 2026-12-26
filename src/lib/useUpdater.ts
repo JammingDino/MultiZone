@@ -123,11 +123,12 @@ export function useUpdater() {
     [set],
   );
 
+  const say = useCallback((patch: Partial<UpdaterState>) => { set(patch); useInstall.setState(patch); }, [set]);
+
   /** Download the offered bundle and (on Windows, at Restart) install it, reporting progress as it goes. */
   const downloadAndInstall = useCallback(async () => {
     const update = updateRef.current;
     if (!update || useInstall.getState().stage === "downloading") return;
-    const say = (patch: Partial<UpdaterState>) => { set(patch); useInstall.setState(patch); };
     say({ stage: "downloading", version: update.version, progress: null, error: null });
     try {
       let total = 0;
@@ -166,7 +167,7 @@ export function useUpdater() {
     } catch (e) {
       say({ stage: "error", error: explainUpdate(e, true) });
     }
-  }, [set]);
+  }, [say]);
 
   /**
    * Restart into the installed version. Deliberately never automatic — the app
@@ -174,16 +175,16 @@ export function useUpdater() {
    * from under a running agent to save the user one click is a bad trade.
    */
   const restart = useCallback(async () => {
-    set({ error: null });
+    say({ error: null });
     try {
       // The Windows installer starts the app again itself.
       if (waiting) await waiting.install();
       else await relaunch();
     } catch (e) {
       // Still "ready": the update is installed, so Restart must stay on offer. "error" would say it didn't finish.
-      set({ error: errorText(e) });
+      say({ error: errorText(e) });
     }
-  }, [set]);
+  }, [say]);
 
   return { ...state, checkForUpdate, downloadAndInstall, restart };
 }
