@@ -16,7 +16,7 @@ import { loadOptouts, optedOut, setOptout } from "@/lib/everything";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { dragIntoTiles } from "@/components/Chat/Tiles";
 import { boardTab, chatTab, focusedGroup, isOwnPlace, openTab } from "@/lib/tabLayout";
-import { shortTime, type SideRow } from "@/lib/sideList";
+import { shortTime, under, type SideRow } from "@/lib/sideList";
 import { phoneNow } from "@/lib/mobileLayout";
 import { lockRoot, useChatLocks } from "@/lib/chatLock";
 import { warmMarkdown } from "@/components/Renderers/Markdown";
@@ -210,7 +210,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
         interrupted={interrupted && interrupted.reason !== "stopped" && !awaitingApproval ? (interrupted.reason === "outage" ? "outage" : "closed") : null}
         running={runningIds.has(chat.id)}
         asked={(questionsByChat[chat.id]?.length ?? 0) > 0}
-        limitWaits={!!limitResumeByChat[chat.id]}
+        limitWaits={limitResumeByChat[chat.id] ? "Waiting for the plan limit" : !branchesOpen && under(childrenByParent, chat.id, limitResumeByChat) ? "A chat folded under this one is waiting for the plan limit" : null}
         goalWaits={goalsWaiting.includes(chat.id)}
         when={shortTime(chat.updatedAt, now)}
         pinned={mark !== "project" && !!chat.pinnedAt}
@@ -528,7 +528,8 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
   /** It asked something and waits for the answer. */
   asked: boolean;
   /** It waits for a plan's usage limit to reset. */
-  limitWaits: boolean;
+  /** What the hourglass says. */
+  limitWaits: string | null;
   /** It leads a goal with something for the user to answer or look over. */
   goalWaits: boolean;
   when: string;
@@ -644,7 +645,7 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
         </span>
       )}
       {limitWaits && !running && !awaitingApproval && !asked && !goalWaits && (
-        <span role="img" aria-label="Waiting for the plan limit" title="Waiting for the plan limit" className="shrink-0">
+        <span role="img" aria-label={limitWaits} title={limitWaits} className="shrink-0">
           <Hourglass size={13} className="text-amber-500" />
         </span>
       )}

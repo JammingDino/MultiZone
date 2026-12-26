@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { thumbBox, tileNote } from "../src/lib/thumbBox.ts";
-import { byProject, chatTree, holdStill, mix, pinsFirst, projectOpen, projectSections, recentSections, shortTime } from "../src/lib/sideList.ts";
+import { byProject, chatTree, holdStill, mix, pinsFirst, projectOpen, projectSections, recentSections, shortTime, under } from "../src/lib/sideList.ts";
 
 const at = (d, h = 12, m = 0) => new Date(2026, 11, d, h, m).getTime(); // December 2026: the 21st is a Monday
 const NOW = at(23, 14); // Wednesday
@@ -122,4 +122,12 @@ test("a meeting notebook in a small picture: who spoke in their colours, the wri
     assert.equal(colours.includes("#aa0000") && colours.includes("#00aa00"), h > 100);
     assert.ok(tileNote({ ...it, keep: undefined }, c).every((s) => s.c === "#999999"), "nothing said yet: no colours");
   }
+});
+
+test("a row with its sub-agents folded knows of one below, at any depth, that waits for the plan limit", () => {
+  const { kids } = chatTree([chat("lead", 9), chat("helper", 8, { parentChatId: "lead" }), chat("deep", 7, { parentChatId: "helper" }), chat("other", 6)]);
+  assert.equal(under(kids, "lead", { deep: {} }), true);
+  assert.equal(under(kids, "lead", { helper: {} }), true);
+  assert.equal(under(kids, "lead", { lead: {}, other: {} }), false);
+  assert.equal(under(kids, "other", { deep: {} }), false);
 });
