@@ -28,6 +28,34 @@ export function pruneChatMaps(state: object, deleted: Set<string>, only?: readon
 export const REREAD_ON_OPEN = ["messagesByChat", "checkpointsByChat", "turnChangesByChat", "reviewsByChat", "rewindByChat"] as const;
 /** Chats read last that keep their messages though no tab shows them: going back to one of these draws it at once. */
 export const KEEP_READ = 12;
+/** What those may hold together, in bytes; the last few stay whatever they hold. */
+export const KEEP_READ_BYTES = 150e6;
+export const KEEP_READ_ALWAYS = 3;
+
+const weighed = new WeakMap<object, number>();
+/** About the memory a value read for a chat holds: its strings (two bytes a letter once one is beyond Latin-1), and a little per field. */
+function weigh(v: unknown): number {
+  if (typeof v === "string") return /[^\x00-\xff]/.test(v) ? v.length * 2 : v.length;
+  if (!v || typeof v !== "object") return 0;
+  let bytes = weighed.get(v);
+  if (bytes === undefined) {
+    bytes = 0;
+    for (const x of Object.values(v)) bytes += 8 + weigh(x);
+    weighed.set(v, bytes);
+  }
+  return bytes;
+}
+
+/** Of the chats read last (newest first), those that may stay: the last few, then as many as fit in `limit`. */
+export function keepWithin(s: Record<(typeof REREAD_ON_OPEN)[number], Record<string, unknown>>, recent: readonly string[], limit = KEEP_READ_BYTES): string[] {
+  let held = 0;
+  return recent.filter((id, i) => {
+    const size = REREAD_ON_OPEN.reduce((sum, key) => sum + weigh(s[key][id]), 0);
+    if (i >= KEEP_READ_ALWAYS && held + size > limit) return false;
+    held += size;
+    return true;
+  });
+}
 
 /**
  * Chats whose messages can be let go: read before, not open in any tab, not among the `recent` ones, and with nothing

@@ -22,7 +22,7 @@ import { goneIsDone } from "@/lib/goneIsDone";
 import { connection, forgetAnswers, onConnectionChange, tellMissed } from "@/lib/remote/transport";
 import { setUi, getUi } from "@/lib/uiState";
 import { whenAway, whenSeen } from "@/lib/appActivity";
-import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
+import { chatsToForget, KEEP_READ, keepUnchangedMaps, keepWithin, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
 import { forgetKept } from "@/lib/kept";
 import { watchedChats } from "@/lib/streamDrain";
 // Dictation goes through its own seam: the microphone is on this device, and
@@ -306,7 +306,9 @@ let readLately: string[] = [];
 whenAway(() => { readLately = []; forgetClosed(); });
 /** Lets go of what is read again on opening, for every chat that is neither open nor read lately. */
 function forgetClosed() {
-  const s = useApp.getState(), gone = chatsToForget(s, allGroups(s.tabLayout).flatMap((g) => g.tabs), [...readLately, ...watchedChats(), s.activeChatId ?? ""]);
+  const s = useApp.getState();
+  readLately = keepWithin(s, readLately);
+  const gone = chatsToForget(s, allGroups(s.tabLayout).flatMap((g) => g.tabs), [...readLately, ...watchedChats(), s.activeChatId ?? ""]);
   if (gone.size) { forgetKept(gone); useApp.setState(pruneChatMaps(s, gone, REREAD_ON_OPEN)); }
 }
 let forgetSoon: ReturnType<typeof setTimeout> | undefined;
