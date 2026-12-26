@@ -34,6 +34,7 @@ import {
   SplitSquareHorizontal,
   Archive,
   FileDown,
+  Undo2,
 } from "lucide-react";
 import { startSideBySide } from "@/components/Home/SideBySide";
 import { openGoals } from "@/components/Goals/openGoals";
@@ -222,6 +223,7 @@ function Palette() {
       ...(s.activeChatId ? [{ id: "act:share", label: "Share this chat…", detail: "Invite someone on your network or Tailscale; they see it live and can ask the agent", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(s.activeChatId)) }] : []),
       { id: "act:zones", label: "Zone library", detail: "Zones", group: "Actions", icon: <Layers size={14} />, run: go(() => s.openZoneLibrary()) },
       { id: "act:projects", label: "Projects", group: "Actions", icon: <FolderKanban size={14} />, run: go(() => s.openProjectsPanel()) },
+      ...(s.canReopenTab() ? [{ id: "act:reopen", label: "Reopen closed tab", detail: "The one closed last, back where it was (Ctrl+Shift+T)", group: "Actions" as const, icon: <Undo2 size={14} />, run: go(() => void s.reopenTab()) }] : []),
       { id: "act:sidebar", label: "Show or hide the sidebar", group: "Actions", icon: <PanelLeft size={14} />, run: go(s.toggleSidebar) },
       { id: "act:help", label: "Help", detail: "Short guides to the main features", group: "Actions", icon: <Keyboard size={14} />, run: go(() => s.openHelp()) },
       ...HELP_TOPICS.map((t) => ({ id: `help:${t.id}`, label: `Help: ${t.title}`, group: "Actions" as const, icon: <Keyboard size={14} />, run: go(() => s.openHelp(t.id)) })),

@@ -1606,24 +1606,25 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
       </div>
 
       <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
+        {/* At the other end from Create: that button gives way to these as the zone is made, and a second click landed on Delete. */}
+        {zone && (
+          <button
+            onClick={() => setAskDelete(true)}
+            className="mr-auto flex shrink-0 items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 coarse:min-h-11 text-xs text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)] hover:text-white"
+          >
+            <Trash2 size={12} /> Delete
+          </button>
+        )}
         {zone && (saveError ? (
-          <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger-ink)]" />
+          <ErrorNote error={saveError} context="Not saved" className="text-2xs text-[var(--color-danger-ink)]" />
         ) : (
-          <span className="mr-auto text-2xs text-[var(--color-text-muted)]">
+          <span className="text-2xs text-[var(--color-text-muted)]">
             {saving ? "Saving…" : "Changes save as you make them"}
           </span>
         ))}
         {templateDialog}
         {askDelete && zone && (
           <ConfirmDelete name={zone.name} detail={ZONE_GOES} onConfirm={() => { setAskDelete(false); void handleDelete().catch(reportError("Couldn't delete the zone")); }} onCancel={() => setAskDelete(false)} />
-        )}
-        {zone && (
-          <button
-            onClick={() => setAskDelete(true)}
-            className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 coarse:min-h-11 text-xs text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)] hover:text-white"
-          >
-            <Trash2 size={12} /> Delete
-          </button>
         )}
         {!zone && (
           <button

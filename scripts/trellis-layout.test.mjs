@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chatTab, initialLayout, navigate, openTab, studySetTab } from "../src/lib/tabLayout.ts";
+import { allGroups, chatTab, closeTab, focusGroup, initialLayout, navigate, openTab, parseLayout, stillFull, studySetTab } from "../src/lib/tabLayout.ts";
 import { dropZone, evenPanels, focusAfter, fromDocument, kindOf, nearDivider, onScreen, paneMinimums, resizePanel, tabBarMetrics, toDocument } from "../src/lib/trellisLayout.ts";
 import { layoutRects } from "@danfessler/trellis";
 
@@ -173,4 +173,19 @@ test("a tab dragged to a pane of its own is in front there; one not in front, or
   assert.equal(focusAfter(was, toDocument(now), "one"), "a");
   assert.equal(focusAfter(was, toDocument(now), null), "a");
   assert.equal(focusAfter({ ...now, focused: "a" }, toDocument(now), "two"), "a", "a change of the app's own keeps its own pane in front");
+});
+
+test("the maximized pane is part of the layout, and goes only when another pane is what was opened", () => {
+  const two = navigate(navigate(initialLayout(), A), B, "right"), [a, b] = allGroups(two).map((g) => g.id);
+  const l = { ...two, full: b };
+  assert.deepEqual(toDocument(l).navigation, { frame: [b] });
+  assert.deepEqual(fromDocument(toDocument(l), l.focused), l);
+  assert.equal(parseLayout(JSON.parse(JSON.stringify(l))).full, b, "read back at the next start");
+  assert.equal(parseLayout({ ...l, full: "gone" }).full, undefined);
+  assert.equal(stillFull(l, focusGroup(l, a)), b);
+  assert.equal(stillFull(l, openTab(l, "/x")), b);
+  assert.equal(stillFull(l, openTab(focusGroup(l, a), "/x")), undefined);
+  assert.equal(stillFull(l, closeTab(l, B)), undefined);
+  assert.equal(stillFull(l, { ...l, full: "" }), undefined);
+  assert.equal(stillFull(l, { ...l, full: a }), a);
 });

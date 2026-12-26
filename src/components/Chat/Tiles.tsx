@@ -234,9 +234,7 @@ export function Tiles({ renderTab, renderBar }: {
     // breakpoint now has panes to show.
     const drawn = { ...fromDocument(ws.getDocument(), shown.focused), sides: shown.sides };
     if (!sameLayout(drawn, shown)) {
-      // Something opened in the maximized pane leaves it maximized; opened in another, all the panes come back.
-      const kept = ws.navigation.framed === focusedGroup(shown).id ? ws.getDocument().navigation : undefined;
-      ws.setDocument({ ...toDocument(shown), navigation: kept }, { animate: !samePanes(drawn, shown) });
+      ws.setDocument(toDocument(shown), { animate: !samePanes(drawn, shown) });
     }
     // A change the tiles made already has focus where the user put it.
     if (layout === fromTiles.current) return;
@@ -413,7 +411,9 @@ export function Tiles({ renderTab, renderBar }: {
             : e.id === "move" ? { ...e, label: "Move tab to" }
             // The keymap entry is off (paneKeys has it), which took its hint with it.
             : e.id === "maximize" ? { ...e, shortcut: formatCombo("Mod+Shift+Enter") }
-            : e), ...windowEntries(ctx.panelId, ctx.view.id), ...boardPutEntries(ctx.view.id)]}
+            : e),
+          ...(useApp.getState().canReopenTab() ? [{ label: "Reopen closed tab", shortcut: formatCombo("Mod+Shift+T"), run: () => void useApp.getState().reopenTab() }] : []),
+          ...windowEntries(ctx.panelId, ctx.view.id), ...boardPutEntries(ctx.view.id)]}
         // F6 and the zoom toggle go through paneKeys instead, which stands
         // down while a dialog or a list is open; Trellis's own binding does not.
         keymap={{ "navigation.stepOut": null, "panel.next": null, "panel.previous": null, "frame.toggle": null }}
@@ -426,7 +426,8 @@ export function Tiles({ renderTab, renderBar }: {
           const cur = useApp.getState().tabLayout;
           const view = ws?.getSnapshot().focusedView, front = focusAfter(cur, doc, view), chat = view && front !== cur.focused && chatOf(view);
           if (chat) backToComposer(chat); // dragged with the words' box in it: the move took the focus out
-          take({ ...fromDocument(doc, front), sides: (cur.sides && (doc as Patched).mzSides) ?? cur.sides });
+          const next = fromDocument(doc, front);
+          take({ ...next, sides: (cur.sides && (doc as Patched).mzSides) ?? cur.sides, full: next.full ?? "" });
         }}
         onFocus={(viewId) => {
           const l = useApp.getState().tabLayout;

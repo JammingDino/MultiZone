@@ -46,7 +46,7 @@ import { reportError } from "@/lib/reportError";
 import {
   HOME_TAB, activeChat, restoredChat, boardOf, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, keptOutputOf, navigate, openBeside, openTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, allGroups, dockPanel, ensureHome, isPanelTab, revealSection, sectionOf, sectionTab,
-  isShowing, parseLayout, type TabLayout, SETTINGS_TAB, settingsOpensIn,
+  isShowing, parseLayout, stillFull, type TabLayout, SETTINGS_TAB, settingsOpensIn,
   TAB_LAYOUT_KEY,
 } from "@/lib/tabLayout";
 import { afterPaint } from "@/lib/afterPaint";
@@ -3251,7 +3251,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const homed = empty ? navigate(initialLayout(), HOME_TAB, "tab") : ensureHome(fresh);
     // Opening, closing and moving panes says nothing about the side columns' widths: they stay.
     const sides = fresh.sides ?? cur.sides;
-    const next = sides && homed.sides !== sides ? { ...homed, sides } : homed;
+    const full = stillFull(cur, { ...homed, full: fresh.full });
+    const next = (sides && homed.sides !== sides) || homed.full !== full ? { ...homed, sides, full } : homed;
     writeTabLayout(next);
     const chatId = activeChat(next, get().activeChatId);
     const closed = empty ? [] : closedBy(cur, next);

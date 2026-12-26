@@ -15,6 +15,7 @@ import { BoardTiles } from "./BoardTiles";
 import { ChatSearch } from "./ChatSearch";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { newBoard, newNotebook } from "./BoardList";
+import { useGoalsWaiting } from "@/lib/goalsWaiting";
 import { openGoals } from "@/components/Goals/openGoals";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
@@ -177,10 +178,14 @@ export function Sidebar() {
     const front = focusedGroup(s.tabLayout).active;
     return goalOf(front) ? "Goals" : front === EVERYTHING_TAB ? "Everything" : front !== SETTINGS_TAB ? "" : s.settingsTab === "automations" ? "Automations" : "Settings";
   });
-  const foot = (icon: React.ReactNode, label: string, run: () => void) => (
-    <button {...onPress(run)} title={label} aria-current={place === label || undefined}
+  const goalsWaiting = useGoalsWaiting().length;
+  const foot = (icon: React.ReactNode, label: string, run: () => void, waits = 0) => (
+    <button {...onPress(run)} title={waits ? `${label}: ${waits} waiting for you` : label} aria-label={waits ? `${label}, ${waits} waiting for you` : undefined} aria-current={place === label || undefined}
       className={`flex min-w-0 flex-col items-center gap-[3px] rounded-lg px-0.5 py-1.5 text-[0.625rem] @[17rem]:text-2xs transition-colors coarse:min-h-11 coarse:flex-auto ${place === label ? rowTone(true) : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}>
-      {icon}
+      <span className="relative">
+        {icon}
+        {waits > 0 && <span className="absolute -right-1 -top-0.5 h-[7px] w-[7px] rounded-full bg-amber-500" />}
+      </span>
       {label}
     </button>
   );
@@ -382,7 +387,7 @@ export function Sidebar() {
       {/* Everything you have made; work that runs on its own; the app's own places. Named, always: icons alone had to be learned. */}
       <nav aria-label="Places" className="flex shrink-0 justify-between border-t border-[var(--color-border)] px-1 py-1 @[17rem]:px-2">
         {foot(<Library size={18} />, "Everything", () => { away(); openEverything(); })}
-        {foot(<Flag size={18} />, "Goals", () => openGoals())}
+        {foot(<Flag size={18} />, "Goals", () => openGoals(), goalsWaiting)}
         {!phoneStandalone() && foot(<Zap size={18} />, "Automations", () => { useApp.setState({ settingsTab: "automations" }); openSettings(); })}
         {foot(<Layers size={18} />, "Zones", () => openZoneLibrary())}
         {foot(<Settings size={18} />, "Settings", openSettings)}
