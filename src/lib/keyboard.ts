@@ -235,18 +235,41 @@ export const isModEnter = (e: { key: string; ctrlKey: boolean; metaKey: boolean;
 
 /**
  * While what was asked for by a key is still on its way (a screen's chunk, a board being made), what is typed or Enter
- * pressed is held back: it was not meant for the box behind, whose draft it would fill or send. Returns the release.
+ * pressed is held back: it was not meant for the box behind, whose draft it would fill or send. Escape calls `cancel`,
+ * where there is one, and goes no further: behind, it may stop an answer. Returns the release.
  */
-export function holdKeys(page: EventTarget = window) {
+export function holdKeys(page: EventTarget = window, cancel?: () => void) {
+  let over = false;
+  const limit = setTimeout(() => { over = true; }, 3000); // what never arrives must not leave the keyboard dead
   const hold = (e: Event) => {
     const k = e as KeyboardEvent;
-    if (k.ctrlKey || k.metaKey || k.altKey || !(k.key.length === 1 || k.key === "Enter" || k.key === "Backspace" || k.key === "Delete")) return;
+    const esc = k.key === "Escape" && !!cancel;
+    if (!esc && (over || k.ctrlKey || k.metaKey || k.altKey || !(k.key.length === 1 || k.key === "Enter" || k.key === "Backspace" || k.key === "Delete"))) return;
     k.preventDefault(); k.stopImmediatePropagation();
+    if (esc) cancel!();
   };
-  const release = () => { clearTimeout(limit); page.removeEventListener("keydown", hold, true); };
-  const limit = setTimeout(release, 3000); // what never arrives must not leave the keyboard dead
   page.addEventListener("keydown", hold, true);
-  return release;
+  return () => { clearTimeout(limit); page.removeEventListener("keydown", hold, true); };
+}
+
+/**
+ * Enter pressed twice, or held down, on something that closes onto a message box (the palette, a dialog, a menu, a
+ * rename) must not also send what waits there: that spends money. So an Enter that reaches a text box within 400 ms of
+ * one pressed somewhere else (or taken by the box's own slash menu), with nothing between, goes no further.
+ */
+export function holdSecondEnter(page: EventTarget, menuUp = () => !!document.querySelector('[role="listbox"][aria-label="Commands and skills"]')) {
+  let last: { on: EventTarget | null; menu: boolean; at: number } | null = null;
+  page.addEventListener("pointerdown", () => { last = null; }, true);
+  page.addEventListener("keydown", (e) => {
+    const k = e as KeyboardEvent, on = k.target;
+    if (k.key !== "Enter" || k.shiftKey) { if (!["Control", "Meta", "Shift", "Alt"].includes(k.key)) last = null; return; }
+    if (last && (on as HTMLElement | null)?.tagName === "TEXTAREA" && (last.menu || last.on !== on) && (k.repeat || k.timeStamp - last.at < 400)) {
+      k.preventDefault(); k.stopImmediatePropagation();
+      last.at = k.timeStamp; // a third press in the same burst too
+      return;
+    }
+    if (!k.repeat) last = { on, menu: menuUp(), at: k.timeStamp };
+  }, true);
 }
 
 /** True when focus is in a text-entry surface, where plain keys are content. */

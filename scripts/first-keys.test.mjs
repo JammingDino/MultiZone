@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { holdKeys } from "../src/lib/keyboard.ts";
+import { holdKeys, holdSecondEnter } from "../src/lib/keyboard.ts";
 
 const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
 const press = (page, key, mods = {}) => {
@@ -33,4 +33,43 @@ test("held keys are let go by themselves when what was asked for never comes", (
 test("what opens takes the keys in the same commit, not only a frame later", () => {
   assert.match(src("lib/useDialogFocus.ts"), /useLayoutEffect\(\(\) => \{ if \(active && ref\.current\) take\(ref\.current, true\)/);
   assert.match(src("components/Sidebar/Sidebar.tsx"), /useLayoutEffect\(\(\) => \{[^\n]*\n\s*if \(searchNonce === searchAsked\)/);
+});
+
+test("Escape while a dialog is on its way closes it and goes no further, however long that takes", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = new EventTarget();
+  let closed = 0;
+  holdKeys(page, () => closed++);
+  t.mock.timers.tick(5000);
+  assert.equal(press(page, "Escape"), true);
+  assert.equal(closed, 1);
+  assert.equal(press(page, "z"), false);
+});
+
+test("a second or held Enter does not reach the message box; a real one half a second later does", () => {
+  const page = new EventTarget();
+  let menu = false;
+  holdSecondEnter(page, () => menu);
+  let at = 0;
+  const enter = (on, after, mods = {}) => {
+    page.tagName = on; // the target of an event sent to `page` is the page
+    const e = Object.assign(new Event("keydown", { cancelable: true }), { key: "Enter", ...mods });
+    Object.defineProperty(e, "timeStamp", { value: (at += after) });
+    page.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  // Two elements are needed to tell "somewhere else": the box's own slash menu stands for it here.
+  menu = true;
+  assert.equal(enter("TEXTAREA", 1000), false, "the pick");
+  menu = false;
+  assert.equal(enter("TEXTAREA", 100), true, "pressed again at once");
+  assert.equal(enter("TEXTAREA", 600, { repeat: true }), true, "held down");
+  assert.equal(enter("TEXTAREA", 500), false, "half a second later");
+  assert.equal(enter("TEXTAREA", 100), false, "twice in the box itself");
+  menu = true;
+  enter("TEXTAREA", 1000);
+  press(page, "a");
+  assert.equal(enter("TEXTAREA", 100), false, "something was typed between");
+  assert.equal(enter("BUTTON", 1000), false);
+  assert.equal(enter("BUTTON", 50), false, "buttons are not held");
 });
