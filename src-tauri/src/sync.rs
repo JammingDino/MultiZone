@@ -1287,7 +1287,9 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     // Deleted here since: that goes over as ever.
     if !st.held.is_empty() {
         let gone: Vec<String> = sqlx::query_scalar("SELECT tbl || '|' || row_id FROM sync_log WHERE deleted = 1").fetch_all(db).await?;
-        gone.iter().for_each(|k| drop(st.held.remove(k)));
+        for k in &gone {
+            st.held.remove(k);
+        }
         st.ask &= !st.held.is_empty();
     }
     // The computer's own that this phone has a later version of, by the computer's own clock: it was not changed there since.
@@ -2882,22 +2884,25 @@ mod tests {
         assert!(ids(&other, "SELECT id FROM chats").await.contains(&"phones".to_string()));
     }
 
-    /// The database as it is now, as a backup of it is.
-    async fn saved(db: &SqlitePool) -> SqlitePool {
-        let file = std::env::temp_dir().join(format!("mz-sync-{}.db", uuid::Uuid::new_v4()));
-        sqlx::query("VACUUM INTO ?1").bind(file.display().to_string()).execute(db).await.unwrap();
-        let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(&file).foreign_keys(true);
-        let copy = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.unwrap();
-        let _ = std::fs::remove_file(file);
-        copy
+    /// A database in a file, which can be copied (`VACUUM INTO` can't from memory).
+    async fn on_disk(dir: &tempfile::TempDir, from: Option<&SqlitePool>) -> SqlitePool {
+        let file = dir.path().join(uuid::Uuid::new_v4().to_string());
+        if let Some(db) = from {
+            sqlx::query("VACUUM INTO ?1").bind(file.display().to_string()).execute(db).await.unwrap();
+        }
+        let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(&file).create_if_missing(true).foreign_keys(true);
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        db
     }
 
     const CHATS: &str = "SELECT id FROM chats";
     const MESSAGES: &str = "SELECT id FROM messages";
 
     /// A phone and a computer in step; the computer's data as it was before "since", "m1" and the later drawing; and the phone's state.
-    async fn went_back() -> (SqlitePool, SqlitePool, SyncState) {
-        let (p, c) = (pool().await, pool().await);
+    async fn went_back() -> (SqlitePool, SqlitePool, SyncState, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, c) = (pool().await, on_disk(&dir, None).await);
         let mut st = SyncState::default();
         chat(&c, "k", 1).await;
         chat(&c, "other", 1).await;
@@ -2905,7 +2910,7 @@ mod tests {
         sqlx::raw_sql("INSERT INTO boards (id, title, items, created_at, updated_at) VALUES ('b', 'Plan', '[\"old\"]', 1, 1); INSERT INTO memories (id, scope, content, created_at, updated_at) VALUES ('mem', 'global', 'old', 1, 1)").execute(&c).await.unwrap();
         chat(&p, "phones", 1).await;
         run(&p, &c, &mut st).await;
-        let earlier = saved(&c).await;
+        let earlier = on_disk(&dir, Some(&c)).await;
         chat(&c, "since", 2).await;
         msg(&c, "s1", "since", 2).await;
         msg(&c, "m1", "k", 2).await;
@@ -2914,13 +2919,13 @@ mod tests {
         msg(&p, "p1", "since", 3).await; // the phone's own, sent and lost there too
         run(&p, &c, &mut st).await;
         assert!(st.held.is_empty() && !st.ask && st.went_back.is_none());
-        (p, earlier, st)
+        (p, earlier, st, dir)
     }
 
     /// Before the answer nothing newer goes over or is written over, also by the older app's own later rows; the rest syncs on.
     #[tokio::test]
     async fn what_a_computer_that_went_back_lost_waits_for_the_users_yes() {
-        let (p, c, mut st) = went_back().await;
+        let (p, c, mut st, _dir) = went_back().await;
         for i in 0..30 {
             chat(&c, &format!("new{i}"), 5).await; // used since: its log is longer than it was
         }
@@ -2952,7 +2957,7 @@ mod tests {
     /// Written in on both sides after it went back: both are kept, on both devices.
     #[tokio::test]
     async fn giving_back_keeps_both_where_both_wrote() {
-        let (p, c, mut st) = went_back().await;
+        let (p, c, mut st, _dir) = went_back().await;
         msg(&c, "after", "k", 20).await;
         sqlx::raw_sql("UPDATE boards SET items = '[\"after\"]', updated_at = 20").execute(&c).await.unwrap();
         run(&p, &c, &mut st).await;
@@ -2971,7 +2976,7 @@ mod tests {
     /// No: it stays on the phone alone, whatever is written in it, until they say otherwise.
     #[tokio::test]
     async fn what_the_user_keeps_on_the_phone_stays_there() {
-        let (p, c, mut st) = went_back().await;
+        let (p, c, mut st, _dir) = went_back().await;
         run(&p, &c, &mut st).await;
         save_state(&p, &st).await;
         super::answer(&p, false).await.unwrap();
@@ -2996,7 +3001,7 @@ mod tests {
     /// Back a version and updated again before the two met: as new an app as before, and a longer log.
     #[tokio::test]
     async fn a_computer_that_went_back_and_was_updated_again_is_noticed() {
-        let (p, c, mut st) = went_back().await;
+        let (p, c, mut st, _dir) = went_back().await;
         for i in 0..30 {
             chat(&c, &format!("new{i}"), 5).await;
         }
@@ -3013,7 +3018,7 @@ mod tests {
     /// An older app on the computer: it says so itself, and what it lost still waits.
     #[tokio::test]
     async fn a_computer_with_an_older_app_is_noticed() {
-        let (p, c, mut st) = went_back().await;
+        let (p, c, mut st, _dir) = went_back().await;
         for i in 0..30 {
             chat(&c, &format!("new{i}"), 5).await;
         }
@@ -3025,11 +3030,11 @@ mod tests {
     /// The copy was put back for a chat deleted since: the phone's old delete doesn't take it again.
     #[tokio::test]
     async fn a_chat_that_came_back_with_the_earlier_copy_stays() {
-        let (p, c, mut st) = went_back().await;
+        let (p, c, mut st, _dir) = went_back().await;
         let mut now = st.clone();
         now.held.clear();
         sqlx::query("DELETE FROM chats WHERE id = 'other'").execute(&p).await.unwrap();
-        let (seq, sent) = (now.remote_seq, saved(&c).await);
+        let (seq, sent) = (now.remote_seq, on_disk(&_dir, Some(&c)).await);
         // Sent to the computer as it was, before it went back.
         set_mark(&sent, "phone1", now.mark.as_deref().unwrap()).await.unwrap();
         now.remote_seq = head(&sent).await.unwrap();
@@ -3060,6 +3065,9 @@ mod tests {
         chat(&earlier, "new", 5).await;
         run(&p, &earlier, &mut st).await;
         assert!(ids(&p, "SELECT id FROM chats").await.contains(&"new".to_string()));
+        assert_eq!(ids(&earlier, "SELECT id FROM chats").await, ["k", "new"], "the phone's own waits for the user's yes");
+        (st.ask, st.give) = (false, true);
+        run(&p, &earlier, &mut st).await;
         assert_eq!(ids(&earlier, "SELECT id FROM chats").await, ["k", "new", "phones"]);
         run(&p, &earlier, &mut st).await;
         assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");

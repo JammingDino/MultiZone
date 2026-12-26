@@ -450,7 +450,7 @@ mod tests {
         for id in ["one", "two", "three", "stays"] {
             sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 't', 0, 0)").bind(id).execute(&db).await.unwrap();
         }
-        let file = |n: &str| dir.path().join(format!("{n}.bin"));
+        let file = |n: &str| dir.path().join(format!("{n}-1f6b0c.bin")); // no word that anything else says
         let names = ["own", "own2", "own3", "branch", "goal", "board", "queued", "memory", "outside"];
         for (n, chat) in names.iter().map(|n| (*n, if *n == "own2" { "two" } else if *n == "own3" { "three" } else { "one" })).chain([("branch", "stays")]) {
             std::fs::write(file(n), n).unwrap();
@@ -458,13 +458,13 @@ mod tests {
                 .bind(new_id()).bind(chat).bind(if n == "outside" { "/usr/bin/../outside.bin".into() } else { file(n).display().to_string() })
                 .execute(&db).await.unwrap();
         }
-        std::fs::create_dir(dir.path().join("pdf")).unwrap();
-        std::fs::write(dir.path().join("pdf/page_0001.jpg"), "p").unwrap();
+        std::fs::create_dir(dir.path().join("pdf-1f6b0c")).unwrap();
+        std::fs::write(dir.path().join("pdf-1f6b0c/page_0001.jpg"), "p").unwrap();
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'one', 'user', '[]', 0)").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO attachments (id, message_id, file_name, file_type, storage_path, created_at) VALUES ('pdf', 'm', 'f', 'pdf', ?1, 0)")
-            .bind(dir.path().join("pdf").display().to_string()).execute(&db).await.unwrap();
+            .bind(dir.path().join("pdf-1f6b0c").display().to_string()).execute(&db).await.unwrap();
         for (sql, n) in [
-            ("INSERT INTO goals (id, title, created_at, updated_at) VALUES ('g', ?1, 0, 0)", "x"),
+            ("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, created_at, updated_at) VALUES ('g', ?1, '', '', '', '', 0, 0)", "x"),
             ("INSERT INTO goal_items (id, goal_id, title, position, chat_id, note, created_at, updated_at) VALUES ('i', 'g', 't', 0, 'one', ?1, 0, 0)", "goal"),
             ("INSERT INTO boards (id, title, items, created_at, updated_at) VALUES ('b', 't', ?1, 0, 0)", "board"),
             ("INSERT INTO pending_messages (id, chat_id, text) VALUES ('q', 'stays', ?1)", "queued"),
@@ -478,7 +478,7 @@ mod tests {
         for n in ["branch", "goal", "board", "queued", "memory"] {
             assert!(file(n).exists(), "{n}");
         }
-        assert!(!file("own").exists() && !dir.path().join("pdf").exists(), "nothing else uses them");
+        assert!(!file("own").exists() && !dir.path().join("pdf-1f6b0c").exists(), "nothing else uses them");
         // Deleted on the other device.
         let gone = crate::sync::Change { seq: 1, tbl: "chats".into(), id: "two".into(), chat_id: None, deleted: true, row: None };
         crate::sync::apply(&db, &[gone], Some("phone")).await.unwrap();

@@ -1813,6 +1813,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn deleting_a_locked_chat_asks_what_becomes_of_its_study_sets() {
+        let db = pool().await;
+        for (id, lock) in [("shut", Some("chat")), ("open", None), ("bare", Some("chat"))] {
+            sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES (?1, 'x', ?2, 0, 0)").bind(id).bind(lock).execute(&db).await.unwrap();
+        }
+        let set = create_cheatsheet(&db, "p", Some("shut"), "S", "words").await.unwrap().set.id;
+        create_cheatsheet(&db, "p", Some("open"), "O", "words").await.unwrap();
+        let asked = sets_to_delete(&db, "shut", None, None).await.unwrap_err().to_string();
+        assert!(asked.contains("1 study set came from this locked chat") && !asked.contains("words"), "{asked}");
+        assert!(sets_to_delete(&db, "shut", Some("yes"), None).await.is_err());
+        assert_eq!(sets_to_delete(&db, "shut", Some("delete"), None).await.unwrap(), [set]);
+        for (chat, answer, but) in [("shut", Some("keep"), None), ("shut", None, Some("p")), ("open", None, None), ("open", Some("delete"), None), ("bare", None, None)] {
+            assert!(sets_to_delete(&db, chat, answer, but).await.unwrap().is_empty(), "{chat} {answer:?} {but:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_save_too_long_to_keep_is_refused_not_cut() {
         let db = pool().await;
         let id = create_cheatsheet(&db, "p", None, "S", "short").await.unwrap().set.id;
