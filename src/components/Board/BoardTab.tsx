@@ -1466,16 +1466,6 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const id = window.setTimeout(() => { frameAt.current = framesOf(strokes.current).length ? Math.max(0, frameAt.current) : -1; setFrameN(frameAt.current); view.current = presentFit(strokes.current, frameAt.current, canvasRef.current); redraw(); }, 60);
     return () => window.clearTimeout(id);
   }, [present, redraw]);
-  useEffect(() => { // POST /api/boards/:id/cards/open: into a chat's card, or back out
-    const un = api.onBoardCard((e) => {
-      if (e.id !== boardId) return;
-      if (!e.on) { setNoteSheet(null); leaveCard(false); return; }
-      if (e.notebook) { void takeRef.current().catch(() => {}).then(() => toNote(e.notebook!, e.ms ?? undefined)); return; } // its card may have been put there just now
-      const it = withCards().find((x) => (e.tab ? x.t === "window" && x.tab === e.tab && (!e.chat || x.chat === e.chat) : x.t === "chat" && x.chat === e.chat)), key = it && cards.current?.keyOf(it);
-      if (key) enterKey(key); else setNote(e.tab ? "That window isn't on this page of the board" : "That chat isn't on this page of the board");
-    });
-    return () => { void un.then((f) => f()); };
-  });
   useEffect(() => {
     const un = api.onBoardPresent((e) => {
       if (e.id !== boardId) return;
@@ -1608,6 +1598,22 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   // An open tab nobody is looking at: its pixels (up to 320 MB at 4K) go after a while, and are painted again when it is shown.
   const inView = useInFront();
   useLayoutEffect(() => { cards.current?.sleep(!inView); if (inView) redraw(); }, [inView]); // cards stop at once behind another tab; the pixels go after a while
+  // POST /api/boards/:id/cards/open: into a chat's card, or back out. Kept by the app's shell until this board is here to take it.
+  const asked = useBoardOptions((s) => (s.card?.id === boardId ? s.card : null));
+  useEffect(() => {
+    if (!asked || (asked.on && (state !== "ready" || !inView))) return;
+    let timer = 0, tries = 0;
+    const done = () => useBoardOptions.setState({ card: null });
+    const take = () => {
+      if (!asked.on) { done(); setNoteSheet(null); leaveCard(false); return; }
+      if (asked.notebook) { done(); void takeRef.current().catch(() => {}).then(() => toNote(asked.notebook!, asked.ms ?? undefined)); return; } // its card may have been put there just now
+      const it = withCards().find((x) => (asked.tab ? x.t === "window" && x.tab === asked.tab && (!asked.chat || x.chat === asked.chat) : x.t === "chat" && x.chat === asked.chat)), key = it && cards.current?.keyOf(it);
+      if (key) { done(); enterKey(key); } else if (++tries < 20) timer = window.setTimeout(take, 150); // a goal's cards are read after the board
+      else { done(); setNote(asked.tab ? "That window isn't on this page of the board" : "That chat isn't on this page of the board"); }
+    };
+    timer = window.setTimeout(take, 60); // a board that has just come to the front is measured first
+    return () => window.clearTimeout(timer);
+  }, [asked, state, inView]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each request; what it calls reads refs
   useLayoutEffect(() => {
     if (inView) { if (asleep.current) wake.current(); return; }
     const id = window.setTimeout(() => {

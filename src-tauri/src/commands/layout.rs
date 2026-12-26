@@ -113,6 +113,18 @@ pub async fn get_layout(app: AppHandle, window: Option<String>) -> AppResult<Val
     Ok(json!({ "window": label, "layout": layout, "folded": folded, "windows": list, "tabs": TABS }))
 }
 
+/// The window something asked of `tab` is for: the one holding it, else main. `show`: brought to the front there, as
+/// POST /api/layout/show does (the native window is not raised).
+pub(crate) async fn front(app: &AppHandle, tab: &str, show: bool) -> AppResult<String> {
+    let label = holder(tab).unwrap_or_else(|| MAIN.into());
+    if show {
+        show_tab(app.clone(), tab.into(), Some("tab".into()), Some(label.clone())).await?;
+    } else {
+        target_takes_it(app, &label)?;
+    }
+    Ok(label)
+}
+
 /// A change for an extra window needs that window; one for `main` goes through `window_takes_it`.
 fn target_takes_it(app: &AppHandle, label: &str) -> AppResult<()> {
     if label == MAIN {

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { CardEvent } from "@/lib/tauri";
 import { create } from "zustand";
 import { Columns2, Copy, ImageDown, Package, Pencil, Pin, PinOff, SquarePlus, Trash2, Users } from "lucide-react";
 import { useApp } from "@/store/app";
@@ -24,8 +25,9 @@ interface Ask {
   rename?: () => void;
 }
 
-/** `exportId`: a board asked to open its export dialog, which its tab picks up once it has loaded. */
-export const useBoardOptions = create<{ ask: Ask | null; exportId: string | null }>(() => ({ ask: null, exportId: null }));
+/** `exportId`: a board asked to open its export dialog, which its tab picks up once it has loaded.
+ * `card`: POST /api/boards/:id/cards/open, picked up the same way, once the board is in front. */
+export const useBoardOptions = create<{ ask: Ask | null; exportId: string | null; card: CardEvent | null }>(() => ({ ask: null, exportId: null, card: null }));
 
 /** A right click (or a hold) on a board, wherever it is listed. */
 export function openBoardMenu(e: React.MouseEvent, id: string, rename?: () => void) {

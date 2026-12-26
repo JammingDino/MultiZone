@@ -58,7 +58,7 @@ import { getZoneIcon } from "@/lib/zoneIcons";
 import { AskUserCard } from "@/components/Message/StepBlock";
 import { useToolName } from "@/lib/useToolName";
 import { ShareButton, ShareDialogHost } from "@/components/Chat/ShareChat";
-import { BoardOptionsHost } from "@/components/Sidebar/BoardOptions";
+import { BoardOptionsHost, useBoardOptions } from "@/components/Sidebar/BoardOptions";
 import { resolveBaseModel } from "@/lib/baseZone";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import type { FileDiff, Message } from "@/lib/types";
@@ -189,6 +189,7 @@ export function ChatPanel() {
     let unlistenTriggers: (() => void) | undefined;
     let unlistenFileSync: (() => void) | undefined;
     let unlistenShow: (() => void) | undefined;
+    let unlistenCard: (() => void) | undefined;
     let unlistenBoards: (() => void) | undefined;
     let unlistenLayout: (() => void) | undefined;
     // Held and applied in bursts, by who is looking (lib/streamDrain), each burst with one notification per subscriber.
@@ -277,6 +278,11 @@ export function ChatPanel() {
       if (cancelled) u();
       else unlistenTriggers = u;
     });
+    // POST /api/boards/:id/cards/open: the board may only now be coming to the front, so its tab picks this up when it is there.
+    api.onBoardCard((card) => useBoardOptions.setState({ card })).then((u) => {
+      if (cancelled) u();
+      else unlistenCard = u;
+    });
     api.onShowTab(({ tab, show, fromChatId, source }) => {
       // Over the API, or a sub-agent the model wants watched (0.21.0). A
       // sub-agent opens beside only next to the chat that started it, if that
@@ -358,6 +364,7 @@ export function ChatPanel() {
       unlistenTriggers?.();
       unlistenFileSync?.();
       unlistenShow?.();
+      unlistenCard?.();
       unlistenBoards?.();
       unlistenLayout?.();
     };
