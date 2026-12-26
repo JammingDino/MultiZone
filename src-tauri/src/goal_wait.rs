@@ -107,6 +107,11 @@ pub fn holding(goal: &str) -> bool {
     waits().lock().unwrap().get(goal).is_some_and(|w| !w.fired)
 }
 
+/// The wait itself, until a turn works.
+pub fn current(goal: &str) -> Option<Wait> {
+    waits().lock().unwrap().get(goal).cloned()
+}
+
 /// What this goal waits for, or last did.
 pub fn why(goal: &str) -> Option<String> {
     waits().lock().unwrap().get(goal).map(|w| w.why.clone())

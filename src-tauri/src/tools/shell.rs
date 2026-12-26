@@ -81,7 +81,8 @@ pub fn definition() -> Tool {
 /// Where versions before 0.23.14 saved long output ([`super::outputs`] has it now). Still one of the file tools' allowed roots
 /// (`filesystem::allowed_roots`), so an older message's path opens for as long as its file is there.
 pub fn old_spill_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join("multizone-bash-output")
+    // A test profile doesn't know the app's own chats, so it must not count or delete what they left.
+    std::env::temp_dir().join(crate::util::profile().map_or("multizone-bash-output".into(), |p| format!("multizone-bash-output-{p}")))
 }
 
 /// Keep the tail of a long output and park the whole thing on disk, with its chat. Returns

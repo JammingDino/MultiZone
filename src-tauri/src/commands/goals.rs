@@ -1,6 +1,6 @@
 //! Goals, as the window and the API see them. The engine is [`crate::goals`].
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::goals::{self, GoalCard, GoalInput, GoalItem};
 use crate::state::AppState;
 use serde_json::Value;
@@ -112,7 +112,10 @@ pub async fn delete_goal(app: AppHandle, id: String, delete_board: Option<bool>)
 #[tauri::command(root = "crate")]
 pub async fn check_in_goal(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
     ensure_open(&app, &id).await?;
-    goals::get(&state.db, &id).await?;
+    let status = goals::get(&state.db, &id).await?.status;
+    if !matches!(status.as_str(), "planning" | "running") {
+        return Err(AppError::Invalid(format!("the goal is {status}, so there is nothing to check in on: only one that is planning or running reads its board")));
+    }
     tauri::async_runtime::spawn(async move {
         if let Err(e) = goals::check_in(&app, &id, true).await {
             tracing::warn!("goal {id} check-in: {e}");

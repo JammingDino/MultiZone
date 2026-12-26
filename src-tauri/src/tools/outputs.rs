@@ -166,7 +166,6 @@ pub struct Old {
 }
 
 /// Look through `dir` ([`super::shell::old_spill_dir`]) for them. Only plain files with a name those versions gave, no link followed.
-/// shortcut: a chat of another copy of MultiZone on this account (another profile) isn't known here.
 pub async fn old(db: &SqlitePool, dir: &Path) -> Result<Old, sqlx::Error> {
     use futures_util::TryStreamExt;
     static NAME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\b(?:out|err|mcp)-(\d{13})(?:-[0-9a-f]{8})?\.txt\b").unwrap());

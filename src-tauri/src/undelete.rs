@@ -104,8 +104,12 @@ async fn finish_by(app: &AppHandle, at: Option<i64>, end: Option<std::time::Inst
 async fn unmark(db: &SqlitePool, table: &str, id: &str) -> AppResult<Vec<String>> {
     let _one = ONE.lock().await;
     let mut tx = db.begin_with(crate::db::WRITE).await?;
-    let at: Option<i64> = sqlx::query_scalar(&format!("SELECT deleting_at FROM {table} WHERE id = ?1")).bind(id).fetch_optional(&mut *tx).await?.flatten();
-    let Some(at) = at else { return Err(AppError::NotFound(format!("a deleted {} {id}: the time for Undo is over", table.trim_end_matches('s')))) };
+    let at: Option<Option<i64>> = sqlx::query_scalar(&format!("SELECT deleting_at FROM {table} WHERE id = ?1")).bind(id).fetch_optional(&mut *tx).await?;
+    // There and not deleted: brought back already, by the same request sent again.
+    if at == Some(None) {
+        return Ok(vec![]);
+    }
+    let Some(at) = at.flatten() else { return Err(AppError::NotFound(format!("a deleted {} {id}: the time for Undo is over", table.trim_end_matches('s')))) };
     let chats: Vec<String> = sqlx::query_scalar("UPDATE chats SET deleting_at = NULL, deleting_sets = 0 WHERE deleting_at = ?1 RETURNING id").bind(at).fetch_all(&mut *tx).await?;
     sqlx::query("UPDATE projects SET deleting_at = NULL WHERE deleting_at = ?1").bind(at).execute(&mut *tx).await?;
     for chat in &chats {
@@ -190,6 +194,17 @@ mod tests {
         assert_eq!(unmark(&db, "chats", "b").await.unwrap(), ["b"]);
     }
 
+    /// Undo sent twice (a lost answer, a script that retries) says yes twice; an id that isn't there still says so.
+    #[tokio::test]
+    async fn undo_a_second_time_is_not_an_error() {
+        let db = db().await;
+        mark(&db, "chats", "a", false).await.unwrap();
+        assert_eq!(unmark(&db, "chats", "a").await.unwrap(), ["a"]);
+        assert!(unmark(&db, "chats", "a").await.unwrap().is_empty());
+        assert!(unmark(&db, "projects", "p").await.unwrap().is_empty());
+        assert!(unmark(&db, "chats", "nope").await.is_err());
+    }
+
     async fn sent(db: &SqlitePool, since: i64) -> Vec<String> {
         crate::sync::changes(db, since, None, i64::MAX).await.unwrap().changes.into_iter().filter(|c| c.tbl == "messages").map(|c| c.id).collect()
     }
@@ -210,7 +225,7 @@ mod tests {
         assert_eq!(unmark(&db, "chats", "a").await.unwrap(), ["a"]);
         assert_eq!(found(&db).await, ["a", "b", "c"]);
         assert_eq!(sent(&db, head).await, ["m-a"], "and what a sync passed over goes out after all");
-        assert!(matches!(unmark(&db, "chats", "a").await, Err(AppError::NotFound(_))), "nothing to bring back");
+        assert!(unmark(&db, "chats", "a").await.unwrap().is_empty(), "nothing left to bring back");
     }
 
     #[tokio::test]
