@@ -11,6 +11,7 @@ import { useApp } from "@/store/app";
 import { sendsMessage } from "@/lib/keyboard";
 import { byId } from "@/lib/byId";
 import { classifyUnreachable } from "@/lib/unreachable";
+import { connection } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
 import { useTts } from "@/store/tts";
 import { ModelCombobox } from "@/components/common/ModelCombobox";
@@ -591,6 +592,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
     setSending(true);
     setText("");
     if (research) setResearchArmed(false);
+    const cut = connection() !== "live"; // known before it is tried: it can't have arrived without us hearing
     try {
       // A `/skill` in a queued message loads like one sent directly.
       const skills = await skillParts(commandsIn(body, tokens.skillNames), chatId);
@@ -604,6 +606,14 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
       setOvAgents(false); // it went with this one
       setOvCompete(false);
     } catch (e) {
+      // Away from the computer: kept here like any other, and it goes when the link is back and the answer is done.
+      // Research stays in the box: only the computer's own queue arms it.
+      if (cut && !research && classifyUnreachable(e)?.kind === "computer") {
+        useApp.getState().holdUnsent(chatId, { parts: [{ type: "text", text: body }], opts: { clientId: crypto.randomUUID() }, text: words, at: Date.now() });
+        setOvAgents(false); // it went with this one
+        setOvCompete(false);
+        return;
+      }
       reportError("Couldn't hold the message for later. Try again")(e);
       setText((cur) => (cur.trim() ? cur : body));
     } finally {
