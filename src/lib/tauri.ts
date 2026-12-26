@@ -889,10 +889,14 @@ export const readOutputFile = (path: string) =>
  */
 export const readTextFile = (path: string) =>
   invoke<string>("read_output_file", { path });
+/** The files are on another computer (a phone, or another computer's browser): no app or file manager to open them in here. */
+export const filesElsewhere = () => isRemote() && !isLocalBrowser();
+/** So a file opens in a tab of this app. Imported when asked for: the store imports this module. */
+const readHere = async (path: string) => (await import("@/store/app")).useApp.getState().openWorkspaceFile(path);
 /** Open a file or URL in the OS default app / browser. A web page opens on the device in the person's hand, never on the
  *  computer it is paired with; a file is on that computer. */
 export const openPath = async (path: string): Promise<void> => {
-  if (!/^(https?|mailto|tel):/i.test(path)) return invoke<void>("open_path", { path });
+  if (!/^(https?|mailto|tel):/i.test(path)) return filesElsewhere() ? readHere(path) : invoke<void>("open_path", { path });
   if (isTauri()) return shellInvoke<void>("open_path", { path });
   window.open(path, "_blank", "noopener");
 };
@@ -901,7 +905,7 @@ export const openPath = async (path: string): Promise<void> => {
  * opening it. What a citation wants: "where did this come from" is answered by
  * the file in its folder, not by launching whatever app owns the extension.
  */
-export const revealPath = (path: string) => invoke<void>("reveal_path", { path });
+export const revealPath = (path: string) => (filesElsewhere() ? readHere(path) : invoke<void>("reveal_path", { path }));
 /** Print a page that runs no scripts from a window of its own, where a page's print() is ignored (`pagePrintWorks`). On
  *  this device always, never the paired computer: a phone's print screen is where "Save as PDF" is. */
 export const printHtml = (html: string, title: string) => shellInvoke<void>("print_html", { html, title });
@@ -1054,6 +1058,9 @@ export const chatWorkingDir = (chatId: string) =>
 export const listDir = (path: string) => invoke<DirEntry[]>("list_dir", { path });
 export const readWorkspaceFile = (path: string) =>
   invoke<FileText>("read_workspace_file", { path });
+/** A picture or PDF as a data URL, for a page on another device (`previewUrl` has no link for it). */
+export const readFileData = (path: string) =>
+  invoke<{ data: string }>("read_workspace_file", { path, as: "data" }).then((r) => r.data);
 /** `modifiedMs`: the file's time as it was read, so one changed since is refused rather than written over. */
 export const writeWorkspaceFile = (path: string, content: string, modifiedMs?: number | null) =>
   invoke<FileText>("write_workspace_file", { path, content, modifiedMs });
@@ -1090,7 +1097,7 @@ export const onChatPathsChanged = (fn: (chatId: string | null) => void): Promise
  * next to the file would resolve to the root.
  */
 export async function previewUrl(path: string, project?: string | null): Promise<string | null> {
-  if (isRemote() && !isLocalBrowser()) return null;
+  if (filesElsewhere()) return null;
   try {
     const link = await invoke<string | null>("allow_preview", { path, project: project ?? null });
     if (!link) return null;

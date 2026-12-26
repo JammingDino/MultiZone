@@ -286,7 +286,7 @@ function SkillPacksSection() {
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {root && (
+        {root && !api.filesElsewhere() && (
           <button
             onClick={() => api.openPath(root).catch(reportError("Couldn't open the folder"))}
             className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-xs transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
@@ -351,13 +351,13 @@ function SkillPacksSection() {
                 </div>
                 <div className="mz-fold-acts">
                   <span title={pack.enabled ? "On. Click to stop agents using it" : "Off. Click to let agents use it"} className="flex"><Toggle checked={pack.enabled} onChange={() => togglePack(pack).catch(reportError("Couldn't load skill packs"))} label={`${pack.name} enabled`} /></span>
-                  <button
+                  {!api.filesElsewhere() && <button
                     onClick={() => api.openPath(pack.dir).catch(reportError("Couldn't open the folder"))}
                     className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
                     title="Open folder"
                   >
                     <FolderOpen size={12} />
-                  </button>
+                  </button>}
                 </div>
               </div>
             </div>
