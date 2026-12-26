@@ -343,7 +343,7 @@ export function DaySoFar({ all, goals }: { all: { needs: HomeRow[]; rest: HomeRo
   const rows = useMemo(() => [...all.needs, ...all.rest].filter((r) => r.kind !== "study" && !(r.kind === "goal" && cards.some((c) => c.goalId === r.id))), [all, cards]);
   const groups = useMemo(() => dayLog(rows, cards, now), [rows, cards, now]);
   const waiting = all.needs.filter((n) => !(n.kind === "goal" && cards.some((c) => c.goalId === n.id))).length + cards.filter((c) => c.open).length;
-  const working = goals.filter((g) => g.status === "running" || g.status === "planning").length;
+  const working = goals.filter((g) => !g.waiting && (g.status === "running" || g.status === "planning")).length;
   const summary = [
     waiting ? `${waiting} ${waiting === 1 ? "thing needs" : "things need"} you` : "Nothing needs you",
     working ? `${working} ${working === 1 ? "goal is" : "goals are"} working` : null,

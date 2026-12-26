@@ -1,7 +1,7 @@
 // Goals (docs/GOALS.md): the review page's day groups and the goal tab's ids.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory, cancelDetail, deleteDetail, plainFailure, goalStatus, readyWord, stuckLine } from "../src/lib/goals.ts";
+import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory, cancelDetail, deleteDetail, plainFailure, goalStatus, readyWord, stuckLine, goalTone, ownModel } from "../src/lib/goals.ts";
 import { GOALS_TAB, goalOf, goalTab, isFileTab, isTabId } from "../src/lib/tabLayout.ts";
 import { kindOf } from "../src/lib/trellisLayout.ts";
 
@@ -96,4 +96,36 @@ test("why a goal stands still is one line, and nothing while it works or is over
   assert.equal(stuckLine({ status: "capped", note: "Stopped at the spending limit: $0.92 spent of $1.00. Raise the limit" }), "Stopped at the spending limit: $0.92 spent of $1.00");
   assert.equal(stuckLine({ status: "running", note: null }), null);
   assert.equal(stuckLine({ status: "done", note: "3 of 3 items merged." }), null);
+});
+
+test("a goal that waits says so, and says when it waits for the user", () => {
+  const wait = (kind) => ({ status: "running", waiting: { kind, why: "x", since: null, until: null }, openQuestions: 0 });
+  for (const kind of ["retry", "pace", "disk"]) {
+    assert.equal(goalStatus(wait(kind)), "Waiting");
+    assert.equal(goalTone(wait(kind), 0), "idle");
+  }
+  assert.equal(goalStatus(wait("you")), "Waiting for you");
+  assert.equal(goalTone(wait("you"), 0), "needs");
+  // an open question beside another wait: the list, the summary's count and the page's cards agree
+  assert.equal(goalStatus({ ...wait("retry"), openQuestions: 1 }), "Waiting for you");
+  const card = { kind: "question", answeredAt: null };
+  assert.equal(goalStatus({ ...wait("retry"), openQuestions: undefined, cards: [card] }), "Waiting for you");
+  // workers still going (spending evenly, a full disk): the count of them stays the board's tone
+  assert.equal(goalTone(wait("disk"), 2), "working");
+  // an older computer sends no `waiting`
+  assert.equal(goalStatus({ status: "running", openQuestions: 3 }), "Running");
+  assert.equal(goalStatus({ status: "paused" }), "Paused");
+  assert.equal(goalStatus({ ...wait("you"), locked: true }), "Locked");
+  assert.equal(goalTone({ status: "done", itemsMerged: 2 }, 0), "finished");
+});
+
+test("an item says its model only where it isn't the goal's worker default", () => {
+  const goal = { workerModel: "big" };
+  assert.equal(ownModel(goal, { model: null }), null);
+  assert.equal(ownModel(goal, { model: "big" }), null);
+  assert.equal(ownModel(goal, { model: "small" }), "small");
+  assert.equal(ownModel(goal, { model: "big", modelUsed: "other" }), "other");
+  assert.equal(ownModel({ workerModel: null }, { model: null }), null);
+  // the worker zone's model, run by default, is no news either
+  assert.equal(ownModel({ workerModel: null }, { model: null, modelUsed: "zone" }, "zone"), null);
 });

@@ -91,7 +91,11 @@ export type Goal = {
   kind: GoalKind; finishLine: string | null; boardId: string | null; finishChecks: number;
   /** Its lead's chat is locked and not open here: how it stands, without its words, plan or cards. */
   locked?: boolean;
+  /** Why it stands still while still on (goals.rs `standstill`); an older computer sends none. */
+  waiting?: GoalWaiting | null;
 };
+
+export type GoalWaiting = { kind: "retry" | "pace" | "disk" | "you"; why: string; since: number | null; until: number | null };
 
 /** What a folder-copy goal's workers changed in the copy, against the folder as it was copied. */
 export type GoalChanges = { folder: string; files: string[]; added: number; removed: number; patch: string; /** Names the copy as it was read: apply refuses when it changed since. */ tree?: string };
@@ -180,8 +184,20 @@ export const doneWord = (g: { kind?: string }) => (g.kind === "general" ? "done"
 export const nothingDone = (g: { status: string; itemsMerged?: number; items?: { status: string }[] }) => g.status === "done" && !finishedItems(g);
 /** What stands where the plan would, when there is none to show. */
 export const noPlan = (g: { locked?: boolean }) => (g.locked ? "Unlock its chat to see it" : "No steps planned yet");
+type Standing = { status: string; locked?: boolean; itemsMerged?: number; items?: { status: string }[]; waiting?: { kind: string } | null; openQuestions?: number; cards?: { kind: string; answeredAt: number | null }[] };
+/** Waiting, and only the user can get it on: the engine says so, or a question is open beside the wait. */
+export const waitsForYou = (g: Standing) => !!g.waiting && (g.waiting.kind === "you" || (g.openQuestions ?? g.cards?.filter((c) => c.kind === "question" && c.answeredAt == null).length ?? 0) > 0);
 /** A goal's status as the app says it. */
-export const goalStatus = (g: { status: string; locked?: boolean; itemsMerged?: number; items?: { status: string }[] }): string => (g.locked ? "Locked" : nothingDone(g) ? "Nothing finished" : STATUS_LABEL[g.status as GoalStatus] ?? g.status);
+export const goalStatus = (g: Standing): string => (g.locked ? "Locked" : nothingDone(g) ? "Nothing finished" : g.waiting ? (waitsForYou(g) ? "Waiting for you" : "Waiting") : STATUS_LABEL[g.status as GoalStatus] ?? g.status);
+/** The tone a goal's card wears; `working`: how many workers are on it now. */
+export const goalTone = (g: Standing, working: number): "working" | "needs" | "finished" | "idle" =>
+  working ? "working" : g.waiting ? (waitsForYou(g) ? "needs" : "idle") : g.status === "capped" || g.status === "paused" ? "needs" : g.status === "done" && finishedItems(g) ? "finished" : "idle";
+
+/** An item's model where it isn't the goal's worker default (`workerModel`, else the worker zone's); null says nothing. */
+export function ownModel(g: { workerModel: string | null }, it: { model: string | null; modelUsed?: string | null }, zoneModel?: string | null): string | null {
+  const m = it.modelUsed || it.model;
+  return m && m !== (g.workerModel || zoneModel) ? m : null;
+}
 
 /** `GET /api/goals/summary`: one week (Monday to Sunday, local time) of finished work, numbers only. */
 export type WeekSummary = {
