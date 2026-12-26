@@ -71,6 +71,14 @@ pub fn reset_of(error: &str, info: Option<&Value>, now: i64) -> Option<i64> {
     (m.contains("limit") && m.contains("reset")).then_some(now + UNKNOWN_RESET_MS)
 }
 
+/// When to carry on a chat whose fallback was refused too: at the first of the two resets, so whichever zone is free
+/// first takes it (the main one's probe, due at its own, brings it back). `own`: what the main zone alone would say.
+/// `last`: this is the last try, which a `guess` at the fallback's reset may not use up while the main zone's is known.
+fn soonest(fallback: Option<i64>, main: Option<i64>, own: Option<i64>, guess: i64, last: bool) -> Option<i64> {
+    let main = main.or(own.filter(|t| *t != guess));
+    fallback.map(|t| main.map_or(t, |m| if last && t == guess { m } else { m.min(t) })).or(own)
+}
+
 /// Until when a zone that failed over on a usage limit stands down (ms), its fallback answering meanwhile; `None` for any
 /// other failure. A provider answers its probe while the plan still refuses, and a CLI's reads only the plan report: asked
 /// at once, the zone went straight back into the limit and its fallback never had a turn.
@@ -255,9 +263,18 @@ pub async fn on_turn_error(
     attempt: i64,
 ) {
     let stops = stops_so_far();
-    let info =
-        crate::llm::cli::Cli::from_base_url(base_url).and_then(crate::llm::cli::plan_usage_of);
-    let Some(resets_at) = reset_of(error, info.as_ref(), now_ts()) else {
+    let now = now_ts();
+    let info = |url: &str| crate::llm::cli::Cli::from_base_url(url).and_then(crate::llm::cli::plan_usage_of);
+    let own = reset_of(error, info(base_url).as_ref(), now);
+    // Already on its fallback: that one refused, so its reset counts, or the chat's own zone's if that comes first.
+    let (answering, first) = crate::fallback::answering(zone_id, now);
+    let refused = if answering == zone_id {
+        own
+    } else {
+        let other = crate::commands::messages::load_zone_and_provider(&ctx.db, &answering).await.ok();
+        soonest(other.and_then(|(_, p)| reset_of(error, info(&p.base_url).as_ref(), now)), first, own, now + UNKNOWN_RESET_MS, attempt + 1 >= MAX_ATTEMPTS)
+    };
+    let Some(resets_at) = refused else {
         return;
     };
     // A compete candidate's turn is part of its run, which goes on without it: continued later, it would work, and
@@ -597,6 +614,18 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_chat_on_its_fallback_waits_for_whichever_resets_first() {
+        let when = |fallback, main, last| soonest(fallback, main, None, NOW + 4, last);
+        assert_eq!(when(Some(NOW + 9), Some(NOW + 5), false), Some(NOW + 5), "the main zone's");
+        assert_eq!(when(Some(NOW + 3), Some(NOW + 5), false), Some(NOW + 3), "the fallback's");
+        assert_eq!(when(Some(NOW + 3), None, false), Some(NOW + 3), "the main zone is down for another reason");
+        assert_eq!(when(None, Some(NOW + 5), false), None, "the fallback did not refuse for a limit");
+        // Its reset only guessed: tried, but not to the last try, or the chat gives up before the main zone is back.
+        assert_eq!(when(Some(NOW + 4), Some(NOW + 9), false), Some(NOW + 4));
+        assert_eq!(when(Some(NOW + 4), Some(NOW + 9), true), Some(NOW + 9));
     }
 
     // T327: a zone with a key too. Its provider answers "are you back?" while the plan still refuses.
