@@ -58,7 +58,7 @@ Three things T359 had seen and not traced. Same library (10,000 chats, a board o
 | The app's work for it, million instructions | 7,908 (7,678-8,024) | **4,033** (3,993-4,193) |
 | The page's main thread busy | 288 ms (268-1,136) | **216 ms** (205-695) |
 | App's memory 3 s after launch, a page open | 169 MB (165-174) | **116 MB** (112-118) |
-| App's memory 5 s after launch, no browser page (0.23.13: 99, 96-102) | 147 MB (141-148) | **97 MB** (95-98) |
+| App's memory 5 s after launch, no browser page (0.23.13: 99, 96-102) | 147 MB (141-148) | **96 MB** (95-98) |
 
 **Lists read twice.** The page asked for its lists, then its event stream came up, which counted as coming back after a drop, and it read them all again. The computer now says with the stream's first line how long ago it last sent an event (`quietMs`). Only if that is since the page began, or an event came before the app listened, or a read failed, or the stream had dropped, or the computer is an older one, are they read again. A chat renamed at 13 moments from 0 to 600 ms after opening the page was shown each time, and one changed while the stream was away was shown when it came back. The app's own window never read twice.
 The other repeats came from a second home screen: Trellis keeps `Workspace.Empty` in the page always, hidden, and ours was a whole home screen that read and redrew with the first. It is now there only while nothing is open. This one was in the app's window too. Left: the version (asked by two notices), MCP servers and questions (small), and goals (36 KB; home and the sidebar each keep their own).
@@ -68,7 +68,9 @@ The other repeats came from a second home screen: Trellis keeps `Workspace.Empty
 **90 wakes a second: macOS's web view, not ours; left as it is.** `sample` shows, in the app's process, only WebKit's `DisplayLink` thread ticking with the screen and its memory scavenger, while the page's own process sleeps the whole time. It starts when the page of a window that can't be seen (browser mode's hidden window, or one that is covered) changes something, and stops, or not, at the next change: that is why it moved from state to state and run to run. A 10-line Mac program with a bare `WKWebView` and one changed word does it too (101 wakes a second in one of 13 tries, 12 to 21 in the rest). It costs 0.4 to 0.8% of one core. Windows uses another web view, so nothing here says anything about it.
 In browser mode the hidden window still runs the whole app, about 100 MB. It can't simply go: it is what turns PDF pages into pictures for agents.
 
-**Not measured:** Windows, a release build, a window in plain sight (this Mac's screen has system dialogs over it).
+**No sooner on screen.** First paint 341 ms (334-366) before, 347 (334-354) after; chats and composer in the page 294 (290-320) and 289 (283-296); 10 loads each, with other work running on the Mac.
+
+**Not measured:** Windows, a release build, the end of a real answer (it makes the same call as a start), a window in plain sight (this Mac's screen has system dialogs over it).
 
 ## Switching chats (16 December)
 
