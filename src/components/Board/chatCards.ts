@@ -1903,7 +1903,8 @@ export class ChatCards {
     this.beats ||= window.setInterval(this.beat, BEAT_MS);
     if (this.drew) { this.drew = false; this.kick(); return; } // the chat handed to React a frame ago is laid out in this one: nothing else beside it
     if (still && this.liveMoved) this.placeLive(true);
-    if (still && this.aim) { this.aim = null; this.closer = false; this.kinds = []; this.early.clear(); }
+    // `laid` too: back at the very view it left (Esc straight after going into a card), what was laid out for the way there is laid out again.
+    if (still && this.aim) { this.aim = this.laid = null; this.closer = false; this.kinds = []; this.early.clear(); }
     if (!still && this.L && this.noteEls.size) {
       // A notebook's words are one size at every zoom, so as a picture they shrink to nothing on the way out of a close view:
       // laid out again each time the zoom has come a long way, and for the glide's end once that is near.
