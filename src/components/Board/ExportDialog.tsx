@@ -3,6 +3,7 @@
 // or SVG (vector, from the same painting). The choices (margin, theme, paper, PNG scale, PDF dpi, background) are app
 // settings (`boardExport…`), kept as the original keeps them in Settings → Export; a region is a box dragged out on the
 // board with the dialog out of the way, remembered while the app is open.
+import { fileBase } from "@/lib/exportText";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { type Box, type Units } from "@/lib/board";
 import { inkBox, printBox } from "./paint";
@@ -154,7 +155,7 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
   }, [format, sheets, clear, theme, fitted]); // eslint-disable-line react-hooks/exhaustive-deps -- as above
 
   const save = async () => {
-    const file = name.trim().replace(EXT, "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-").trim();
+    const file = name.trim() && fileBase(name.trim().replace(EXT, ""), "board");
     if (busy || !sheets.length || !file) return;
     setBusy(true);
     try {

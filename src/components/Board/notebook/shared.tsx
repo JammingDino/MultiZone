@@ -29,7 +29,7 @@ export const openVoiceSettings = () => void import("@/components/Settings/Settin
 export const COMPUTER = () => (phoneStandalone() ? (activeConnection() ?? listConnections()[0] ?? null) : null);
 
 /** When an entry was added: its moment in the recording, else the clock time. */
-export const when = (e: NotebookEntry) => (e.ms !== null ? clock(e.ms) : new Date(e.at).toTimeString().slice(0, 5));
+export const when = (e: NotebookEntry) => (e.ms !== null ? clock(e.ms) : new Date(e.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }));
 export const reading = (e: NotebookEntry) => [e.label, e.value ?? "", e.unit].filter((x) => x !== "").join(" ");
 /** Typed words with no number. */
 export const isNote = (e: NotebookEntry) => e.state === "ok" && e.value === null && !e.photo && !!e.text;

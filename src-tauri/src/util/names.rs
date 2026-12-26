@@ -19,11 +19,25 @@ fn plain_on(name: &str, windows: bool) -> Cow<'_, str> {
     let odd = |c: char| matches!(c, '/' | '\\' | ':') || c.is_control() || windows && matches!(c, '?' | '*' | '"' | '<' | '>' | '|');
     let end = name.trim_end_matches(['.', ' ']);
     let name = if end.contains(odd) { Cow::Owned(end.replace(odd, "-")) } else { Cow::Borrowed(end) };
+    let name = short(name);
     match &*name {
         "" => "file".into(),
         n if device(n) => format!("_{n}").into(),
         _ => name,
     }
+}
+
+/// At most 200 bytes (a file system takes 255, and copies and " (2)" need room), the ending kept.
+fn short(name: Cow<'_, str>) -> Cow<'_, str> {
+    if name.len() <= 200 {
+        return name;
+    }
+    let ext = name.rfind('.').map(|i| &name[i..]).filter(|e| e.len() <= 20).unwrap_or("");
+    let mut end = 200 - ext.len();
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{ext}", name[..end].trim_end_matches(['.', ' '])).into()
 }
 
 /// A name as it is shown, on one line: line breaks and control characters become a space, ends are trimmed, and a name with
@@ -57,6 +71,8 @@ mod tests {
             assert_eq!(plain(odd), is, "{odd:?}");
             assert_eq!(plain(is), is, "{is:?} stays");
         }
+        let long = plain(&format!("{}.pdf", "ก".repeat(100))).into_owned();
+        assert!(long.len() <= 200 && long.ends_with("ก.pdf") && plain(&long) == long, "{long}");
         for blank in ["", "   ", "\u{200b}\u{200b}\u{2060}\u{200e}", "\u{3164}", "\n\t"] {
             assert_eq!(shown(blank), "", "{blank:?}");
         }

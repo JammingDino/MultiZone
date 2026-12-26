@@ -161,6 +161,10 @@ export function acceleratorOf(e: { key: string; code: string; altKey: boolean; c
   return [...mods, key].join("+");
 }
 
+/** A key the input method is using for its own word (Enter takes it, Escape drops it, arrows and Tab pick another): not the app's. */
+export const imeKey = (e: { key: string; isComposing?: boolean; keyCode?: number }): boolean =>
+  (e.isComposing === true || e.keyCode === 229) && /^(Enter|Escape|Tab|Arrow|Page)/.test(e.key);
+
 /**
  * The Enter that confirms an IME composition (Japanese, Chinese, Korean input) belongs to the input method:
  * it is never a send, a pick or a submit. Safari reports it after the composition ends, as keyCode 229.

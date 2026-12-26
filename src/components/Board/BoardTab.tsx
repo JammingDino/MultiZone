@@ -1,3 +1,4 @@
+import { fileBase } from "@/lib/exportText";
 import { liveChats, liveProjects } from "@/lib/archive";
 import { mayAsk, pictureRules, showOnce, webSite } from "@/lib/webPictures";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
@@ -2827,7 +2828,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       lists.current[cur.current] = strokes.current;
       const out = lists.current.flatMap((items) => { const b = printBox(items); return b ? [{ items, box: [b[0] - 24, b[1] - 24, b[2] + 24, b[3] + 24] as Box }] : []; });
       if (!out.length) { setNote("There is nothing on the board to save."); return; }
-      if (await saveBytesFile(`${titleRef.current.replace(/[^\w\- ]+/g, "").trim() || "board"}.pdf`, await boardPdf(out, { paper: metaRef.current.paper, background: "#ffffff", ink: "#111827", units: metaRef.current, dpi: prefs.current.boardExportDpi }), [{ name: "PDF", extensions: ["pdf"] }])) setNote(`Saved ${out.length} page${out.length === 1 ? "" : "s"}`);
+      if (await saveBytesFile(`${fileBase(titleRef.current, "board")}.pdf`, await boardPdf(out, { paper: metaRef.current.paper, background: "#ffffff", ink: "#111827", units: metaRef.current, dpi: prefs.current.boardExportDpi }), [{ name: "PDF", extensions: ["pdf"] }])) setNote(`Saved ${out.length} page${out.length === 1 ? "" : "s"}`);
     } catch (e) { reportError("Couldn't save the board")(e); }
   };
   /** Save what is chosen (a frame: what it frames) as a PNG, or a one-page PDF the size of the paper. */
@@ -2835,7 +2836,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     try {
       const pic = await pictureOf();
       if (!pic) { setNote("There is nothing to save."); return; }
-      const base = pic.name.replace(/[^\w\- ]+/g, "").trim() || "board";
+      const base = fileBase(pic.name, "board");
       if (kind === "png") { if (await saveBytesFile(`${base}.png`, new Uint8Array(await pic.png.arrayBuffer()), [{ name: "PNG", extensions: ["png"] }])) toast("Saved"); return; }
       const bmp = await createImageBitmap(pic.png), c = document.createElement("canvas");
       c.width = bmp.width; c.height = bmp.height;

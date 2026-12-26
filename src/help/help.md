@@ -22,6 +22,8 @@ For a big task, ask the zone to plan first. A plan is a list of steps you can re
 ## Automations
 An automation starts a run by itself: at a set time (once, every day, on certain days or every so many minutes), when a file lands in a folder, a webhook is called, when new email arrives (IMAP), or on a Gmail message or a Google Calendar event. Open Automations from the button at the bottom of the sidebar, the command palette or Settings > Automations; pick when, a zone and a prompt. Schedules are here too, and so are the clocks of your goals.
 
+A set time is the computer's own, also when you set it from a phone in another time zone (the next run there shows in the phone's time). On the night clocks go forward, a time that doesn't exist runs an hour later; on the night they go back, it runs once. Notes the app writes into chats and histories use a 24-hour clock and English day names.
+
 The switch on a row pauses it and starts it again; **Run now** runs it at once; "…" has Edit, Run history and Delete. To change when a goal checks in, edit its row here.
 
 Each run is a new chat, or with a time or a folder goes into a chat you pick under Where. Runs use the zone's normal tools and approvals, with the shell sandbox on, and only while MultiZone is open on the computer.

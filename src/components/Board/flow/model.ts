@@ -1,5 +1,6 @@
 // An automation as a flow: its steps and the lines between them, what may join what, and the way there and back to what is
 // stored (Trigger in lib/types.ts, docs/TRIGGERS.md "Two ways"). Pure, apart from how it is drawn, so the test runs it as it is.
+import { atTime } from "../../../lib/automationRows.ts";
 import type { StepCondition, Trigger, TriggerInput, TriggerKind, TriggerStep } from "../../../lib/types.ts";
 
 /** A yes or no about an answer (`of`: whose, "on" for what set it off; none: the one before). */
@@ -44,7 +45,7 @@ export function onWords(f: Pick<Flow, "on" | "config">): string {
       const days: number[] = Array.isArray(c.weekdays) ? c.weekdays : [];
       return c.repeat === "once" ? `Once, ${c.runAt ? new Date(c.runAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "at a time you pick"}`
         : c.repeat === "interval" ? `Every ${c.intervalMinutes ?? 60} minutes`
-        : c.repeat === "weekly" ? `${days.join() === "1,2,3,4,5" ? "Weekdays" : days.map((d) => DAYS[d]).join(", ") || "Weekly"} at ${c.timeOfDay ?? "09:00"}` : `Every day at ${c.timeOfDay ?? "09:00"}`;
+        : c.repeat === "weekly" ? `${days.join() === "1,2,3,4,5" ? "Weekdays" : days.map((d) => DAYS[d]).join(", ") || "Weekly"} at ${atTime(c.timeOfDay ?? "09:00")}` : `Every day at ${atTime(c.timeOfDay ?? "09:00")}`;
     }
     case "folder": { const g = (Array.isArray(c.globs) ? c.globs : []).filter((x: string) => x !== "*"); return c.path ? `Each ${String(c.events ?? "created") === "changed" ? "changed" : "new"} ${g.join(", ") || "file"} in ${String(c.path).split(/[\\/]/).filter(Boolean).at(-1) ?? c.path}` : "Each new file in a folder"; }
     case "github": return `${({ issue: "Each new issue", pr: "Each new pull request", label: `Each "${c.label ?? ""}" label`, comment: `Each comment with "${c.word ?? ""}"` } as Record<string, string>)[c.event] ?? "Each new issue"} in ${c.repo || "a repository"}`;

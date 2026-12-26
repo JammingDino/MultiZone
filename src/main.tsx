@@ -7,7 +7,7 @@ import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import "./styles.css";
 import "katex/dist/katex.min.css";
 import { mark } from "./lib/perf";
-import { holdBrowserKeys, imeEnter } from "./lib/keyboard";
+import { holdBrowserKeys, imeKey } from "./lib/keyboard";
 import { showFullNames } from "./lib/fullNames";
 import { IS_MAC } from "./lib/shortcuts";
 import { keepFocus } from "./lib/focusKeep";
@@ -31,7 +31,8 @@ showFullNames();
 installLinkClicks((url) => void openPath(url).catch(reportError("Couldn't open it")));
 
 // Kept from every handler in the app (composer, palette, menus), so ending a composition never sends or picks.
-window.addEventListener("keydown", (e) => { if (imeEnter(e)) e.stopPropagation(); }, true);
+// First on the window, and "immediate": menus that listen there too (the slash menu) must not see it either.
+window.addEventListener("keydown", (e) => { if (imeKey(e)) e.stopImmediatePropagation(); }, true);
 
 // A browser keeps its keys, and so does a developer.
 if (!IS_MAC && !import.meta.env.DEV && "__TAURI_INTERNALS__" in window && !isLocalBrowser() && !isRemoteShell()) holdBrowserKeys(window);

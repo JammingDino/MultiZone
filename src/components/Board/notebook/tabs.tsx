@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, Check, FileText, Pencil, Plus, RotateCw, Send, X } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { addedAfterAll, clock, momentOf, parseClock, type TriedEntry } from "@/lib/notebookCard";
+import { addedAfterAll, clock, momentOf, parseClock, readingChanges, type ReadingText, type TriedEntry } from "@/lib/notebookCard";
 import type { Notebook, NotebookEntry, NotebookTodo, Reminder, Trigger, Zone } from "@/lib/types";
 import { Photo, busy, isNote, reading, shrink, when } from "./shared";
 
@@ -185,7 +185,7 @@ export function Checks({ nb, did }: { nb: Notebook; did: Did }) {
 }
 
 export function Readings({ nb, did, bench, stuck, sound, onPick }: { nb: Notebook; did: Did; bench: ReturnType<typeof useBench>; stuck: boolean; sound: boolean; onPick: (ms: number) => void }) {
-  const [editing, setEditing] = useKept<{ id: string; time: string; label: string; value: string; unit: string } | null>(`reading ${nb.id}`, null);
+  const [editing, setEditing] = useKept<(ReadingText & { id: string; was: ReadingText }) | null>(`reading ${nb.id}`, null);
   const all = nb.entries.filter((e) => e.state === "ok" && e.value !== null).sort((a, b) => (a.ms ?? Infinity) - (b.ms ?? Infinity) || a.at - b.at);
   // The table is in the order of the recording, so what was just typed lands out of sight: it is said under the box.
   const before = useRef(new Set(nb.entries.map((e) => e.id))), added = nb.entries.filter((e) => e.state === "ok" && !before.current.has(e.id)).sort((a, b) => a.at - b.at).at(-1);
@@ -194,7 +194,7 @@ export function Readings({ nb, did, bench, stuck, sound, onPick }: { nb: Noteboo
     const ms = parseClock(editing.time), value = Number(editing.value.replace(",", "."));
     if (editing.value.trim() === "" || !Number.isFinite(value)) { did.fail(new Error("A reading needs a number.")); return; }
     if (editing.time.trim() && ms === null) { did.fail(new Error("Write the time as 1:05 (minutes and seconds).")); return; }
-    void api.updateNotebookEntry(nb.id, editing.id, { label: editing.label, value, unit: editing.unit, ...(ms !== null ? { ms } : { clearMs: true }) }).then((n) => { did.set(n); setEditing(null); }).catch(did.fail);
+    void api.updateNotebookEntry(nb.id, editing.id, readingChanges(editing, editing.was, value, ms)).then((n) => { did.set(n); setEditing(null); }).catch(did.fail);
   }, [editing, nb.id, did]);
   const set = (k: "time" | "label" | "value" | "unit") => ({ value: editing![k], onChange: (e: React.ChangeEvent<HTMLInputElement>) => setEditing({ ...editing!, [k]: e.target.value }) });
   return (
@@ -214,7 +214,7 @@ export function Readings({ nb, did, bench, stuck, sound, onPick }: { nb: Noteboo
       ) : (
         <div key={e.id} className="nb-row nb-read">
           <button type="button" disabled={e.ms === null} title={sound && e.ms !== null ? "Hear this moment" : undefined} onClick={() => onPick(e.ms!)}><time>{when(e)}</time><span>{e.label || "Reading"}</span><b>{e.value} {e.unit}</b></button>
-          <button type="button" className="nb-icon" title="Change the time or number" aria-label="Edit reading" onClick={() => setEditing({ id: e.id, time: e.ms !== null ? clock(e.ms) : "", label: e.label, value: String(e.value ?? ""), unit: e.unit })}><Pencil size={12} /></button>
+          <button type="button" className="nb-icon" title="Change the time or number" aria-label="Edit reading" onClick={() => { const was = { time: e.ms !== null ? clock(e.ms) : "", label: e.label, value: String(e.value ?? ""), unit: e.unit }; setEditing({ id: e.id, ...was, was }); }}><Pencil size={12} /></button>
         </div>
       ))}
     </div>

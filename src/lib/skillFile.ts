@@ -7,6 +7,7 @@
  * Files in the old format still import cleanly — they simply have no
  * frontmatter, and the caller's filename fallback supplies the name.
  */
+import { fold } from "./foldText.ts";
 
 export type SkillSeed = { name: string; description: string; content: string };
 
@@ -69,6 +70,6 @@ export function skillLine(description: string): string {
 
 /** How well a name answers what was typed after `/`: it starts with it, a word in it does, it is somewhere in it, or only in the description. */
 export const nameRank = (name: string, typed: string): number => {
-  const n = name.toLowerCase(), q = typed.toLowerCase();
+  const n = fold(name), q = fold(typed);
   return n.startsWith(q) ? 0 : n.split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(q)) ? 1 : n.includes(q) ? 2 : 3;
 };

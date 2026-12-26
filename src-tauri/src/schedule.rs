@@ -89,19 +89,23 @@ fn parse_time(s: &str) -> Option<NaiveTime> {
 
 /// A wall-clock time on this computer. None only for one no calendar has.
 pub(crate) fn at_local(at: NaiveDateTime) -> Option<DateTime<Local>> {
+    at_in(&Local, at)
+}
+
+fn at_in<Z: TimeZone>(zone: &Z, at: NaiveDateTime) -> Option<DateTime<Z>> {
     // `earliest` resolves the hour a DST change repeats; a time in the hour it
     // skips runs an hour later, as a clock on the wall would have it, not a day later.
-    Local.from_local_datetime(&at).earliest().or_else(|| Local.from_local_datetime(&(at + Duration::hours(1))).earliest())
+    zone.from_local_datetime(&at).earliest().or_else(|| zone.from_local_datetime(&(at + Duration::hours(1))).earliest())
 }
 
 /// The next firing strictly after `after`, or `None` when the schedule has no
 /// more (a `once`, or a malformed row). Pure apart from the local timezone.
-pub fn next_after(
+pub fn next_after<Z: TimeZone>(
     repeat: &str,
     interval_minutes: Option<i64>,
     time_of_day: Option<&str>,
     weekdays: &[u32],
-    after: DateTime<Local>,
+    after: DateTime<Z>,
 ) -> Option<i64> {
     match repeat {
         "interval" => {
@@ -115,7 +119,7 @@ pub fn next_after(
                 let date = after.date_naive() + Duration::days(d);
                 let day_ok = repeat == "daily"
                     || weekdays.contains(&date.weekday().num_days_from_sunday());
-                at_local(date.and_time(time)).filter(|t| day_ok && *t > after).map(|t| t.timestamp_millis())
+                at_in(&after.timezone(), date.and_time(time)).filter(|t| day_ok && *t > after).map(|t| t.timestamp_millis())
             })
         }
         _ => None,
@@ -434,4 +438,29 @@ mod tests {
             }
         }
     }
+
+    /// A year of a daily run in each zone: one a day, on the nights 02:30 doesn't exist or comes twice too.
+    #[test]
+    fn a_daily_run_comes_once_a_day_through_every_clock_change() {
+        use chrono_tz::{America, Asia, Pacific};
+        for zone in [Pacific::Auckland, America::New_York, Asia::Kolkata, Pacific::Apia, chrono_tz::UTC, America::Santiago] {
+            for hhmm in ["00:00", "00:30", "02:30", "23:30"] {
+                let mut at = zone.with_ymd_and_hms(2027, 12, 31, 23, 59, 0).unwrap();
+                // 2028 is a leap year: 29 February is one of its 366 days.
+                for day in chrono::NaiveDate::from_ymd_opt(2028, 1, 1).unwrap().iter_days().take(366) {
+                    let ms = next_after("daily", None, Some(hhmm), &[], at).unwrap();
+                    at = zone.timestamp_millis_opt(ms).unwrap();
+                    assert_eq!(at.date_naive(), day, "{zone} {hhmm}");
+                }
+            }
+        }
+        // Forward: 02:30 isn't there, so 03:30. Back: the first 02:30, and not the second.
+        let z = Pacific::Auckland;
+        let next = |y, m, d, h| z.timestamp_millis_opt(next_after("daily", None, Some("02:30"), &[], z.with_ymd_and_hms(y, m, d, h, 0, 0).unwrap()).unwrap()).unwrap().naive_local().to_string();
+        assert_eq!(next(2026, 9, 27, 0), "2026-09-27 03:30:00");
+        let first = next_after("daily", None, Some("02:30"), &[], z.with_ymd_and_hms(2026, 4, 5, 0, 0, 0).unwrap()).unwrap();
+        let again = next_after("daily", None, Some("02:30"), &[], z.timestamp_millis_opt(first + 1).unwrap()).unwrap();
+        assert_eq!(again - first, 25 * 3_600_000);
+    }
+
 }

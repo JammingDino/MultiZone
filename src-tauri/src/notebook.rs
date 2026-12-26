@@ -157,11 +157,19 @@ pub fn label(speaker: usize, names: &Value) -> String {
     names.get(speaker.to_string()).and_then(Value::as_str).filter(|n| !n.trim().is_empty()).map_or_else(|| format!("Speaker {}", speaker + 1), |n| n.trim().to_string())
 }
 
-/// `text` with every "Speaker N" that has a name replaced by it (Speaker 10 before Speaker 1).
+/// `text` with every "Speaker N" that has a name replaced by it. The number is read whole, and once: "Speaker 12" is not
+/// "Speaker 1", and a name that says "Speaker 2" stays as typed.
 pub fn named(text: &str, names: &Value) -> String {
-    let mut ids: Vec<usize> = names.as_object().into_iter().flatten().filter_map(|(k, _)| k.parse().ok()).collect();
-    ids.sort_by(|a, b| b.cmp(a));
-    ids.iter().fold(text.to_string(), |t, &i| t.replace(&format!("Speaker {}", i + 1), &label(i, names)))
+    let mut parts = text.split("Speaker ");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let digits = part.len() - part.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        match part[..digits].parse::<usize>().ok().filter(|n| *n > 0 && names.get((n - 1).to_string()).is_some()) {
+            Some(n) => out.push_str(&(label(n - 1, names) + &part[digits..])),
+            None => out.extend(["Speaker ", part]),
+        }
+    }
+    out
 }
 
 pub(crate) fn named_value(v: &Value, names: &Value) -> Value {
@@ -1988,6 +1996,8 @@ mod tests {
         assert_eq!(label(0, &names), "Ana");
         assert_eq!(label(1, &names), "Speaker 2");
         assert_eq!(named("Speaker 1 asked Speaker 10 and Speaker 2", &names), "Ana asked Tom and Speaker 2");
+        // "Speaker 12" has no name: it is not "Speaker 1" with a 2 after it. A name is put in once.
+        assert_eq!(named("Speaker 1, Speaker 12, Speaker 3x", &json!({"0": "明子", "2": "Speaker 1"})), "明子, Speaker 12, Speaker 1x");
         let s = named_value(&json!({"todos": [{"text": "Call", "who": "Speaker 1", "due": null}]}), &names);
         assert_eq!(s["todos"][0]["who"], "Ana");
         assert_eq!(s["todos"][0]["due"], Value::Null);

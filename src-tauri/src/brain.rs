@@ -1540,7 +1540,7 @@ pub async fn ask(db: &SqlitePool, http: &reqwest::Client, question: &str, entiti
 }
 
 fn fmt_day(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default()
+    chrono::DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string()).unwrap_or_default()
 }
 
 // ── the tool ─────────────────────────────────────────────────────────────────

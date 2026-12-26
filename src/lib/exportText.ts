@@ -2,8 +2,19 @@
 
 /** A file name made from a title in any script: "Déjà vu" is `déjà-vu`, "東京" stays; nothing left gives `fallback`. */
 export function fileSlug(title: string, fallback: string): string {
-  const slug = title.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "-");
-  return [...slug.replace(/^-/, "")].slice(0, 60).join("").replace(/-$/, "") || fallback;
+  // NFC: however an accent was typed, one title makes one name.
+  const slug = title.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "-");
+  return device([...slug.replace(/^-/, "")].slice(0, 60).join("").replace(/-$/, "") || fallback);
+}
+
+/** A name Windows keeps for a device (`con`, `LPT1.pdf`) takes a `_` in front, as util/names.rs does. */
+const device = (name: string) => (/^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³]) *(\.|$)/i.test(name) ? `_${name}` : name);
+
+/** A name kept as it is written (case, spaces, any script), as one file's name on any system, short enough for any ending. */
+export function fileBase(title: string, fallback: string): string {
+  let name = title.normalize("NFC").replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, "-").trim();
+  while (new TextEncoder().encode(name).length > 200) name = [...name].slice(0, -1).join("");
+  return device(name.replace(/[. ]+$/, "") || fallback);
 }
 
 /** A value for YAML frontmatter, in quotes unless it is plain words. */

@@ -6,6 +6,12 @@ export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /** A goal's check-ins and the Monday summary (goal_week.rs): their clock can be set, what they do is the goals' own. */
 export const byGoals = (t: Pick<Trigger, "id" | "goalId">) => !!t.goalId || t.id === "goals-weekly";
 
+/** A clock's "HH:MM" as this computer writes times. */
+export function atTime(hhmm: string | null | undefined): string {
+  const [h, m] = (hhmm ?? "").split(":").map(Number);
+  return Number.isInteger(h) && Number.isInteger(m) ? new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : (hhmm ?? "");
+}
+
 /** A time as people say it: "today 21:00", else its day and date. */
 export function when(ms: number | null | undefined, now = Date.now()): string {
   if (!ms) return "—";
@@ -31,7 +37,7 @@ export function describe(t: Pick<Trigger, "kind" | "config" | "enabled" | "lastF
       const days: number[] = [...(c.weekdays ?? [])].sort();
       return c.repeat === "once" ? (!t.enabled && c.runAt > (t.lastFiredAt ?? 0) ? `Once, ${when(c.runAt)}` : "Once")
         : c.repeat === "interval" ? every(c.intervalMinutes)
-        : c.repeat === "weekly" ? `${days.join() === "1,2,3,4,5" ? "Weekdays" : days.map((d) => DAYS[d]).join(", ")} at ${c.timeOfDay}` : `Every day at ${c.timeOfDay}`;
+        : c.repeat === "weekly" ? `${days.join() === "1,2,3,4,5" ? "Weekdays" : days.map((d) => DAYS[d]).join(", ")} at ${atTime(c.timeOfDay)}` : `Every day at ${atTime(c.timeOfDay)}`;
     }
     case "imap": return `Mail to ${c.username || "an address"} in ${c.folder || "INBOX"}${c.from ? `, from “${c.from}”` : ""}${c.subject ? `, subject “${c.subject}”` : ""}`;
     case "gmail": return `Gmail matching “${c.query || "anything"}”`;
