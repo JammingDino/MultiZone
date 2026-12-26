@@ -5,20 +5,21 @@ import { build } from "esbuild";
 
 const src = new URL("../src", import.meta.url).pathname;
 const { outputFiles } = await build({
-  stdin: { contents: `export { useApp } from "@/store/app"; export { useTts } from "@/store/tts"; export { setUnlocked } from "@/lib/chatLock"; export { dropTranscripts } from "@/components/Chat/LockGate";`, resolveDir: src, loader: "ts" },
+  stdin: { contents: `export { useApp } from "@/store/app"; export { useTts } from "@/store/tts"; export { setUnlocked, useChatLocks } from "@/lib/chatLock"; export { dropTranscripts, watchIdle } from "@/components/Chat/LockGate";`, resolveDir: src, loader: "ts" },
   bundle: true, write: false, format: "esm", platform: "browser", jsx: "automatic", alias: { "@": src }, define: { "import.meta.env": "{}" }, loader: { ".css": "empty" }, logLevel: "silent",
 });
 const answers = {};
-globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {}, key: () => null, length: 0 };
+const stored = {}, seen = {};
+globalThis.localStorage = { getItem: (k) => stored[k] ?? null, setItem() {}, removeItem() {}, key: () => null, length: 0 };
 globalThis.window = globalThis;
 globalThis.location = new URL("tauri://localhost/");
-globalThis.document = { visibilityState: "visible", hasFocus: () => true, addEventListener() {}, createElement: () => ({ style: {} }), documentElement: { toggleAttribute() {}, setAttribute() {}, style: {} } };
+globalThis.document = { visibilityState: "visible", hasFocus: () => true, addEventListener: (type, f) => (seen[type] ??= []).push(f), createElement: () => ({ style: {} }), documentElement: { toggleAttribute() {}, setAttribute() {}, style: {} } };
 globalThis.addEventListener ??= () => {}; globalThis.removeEventListener ??= () => {};
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 const later = globalThis.setTimeout;
 globalThis.setTimeout = (f, ms, ...a) => { const t = later(f, ms, ...a); if (ms > 1000) t.unref(); return t; };
 globalThis.__TAURI_INTERNALS__ = { invoke: async (c, a) => (answers[c] ? answers[c](a) : []), transformCallback: () => 0 };
-const { useApp, useTts, setUnlocked, dropTranscripts } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
+const { useApp, useTts, setUnlocked, useChatLocks, dropTranscripts, watchIdle } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
 
 const app = useApp.getState;
 const chats = [{ id: "shut", title: "t", lockKind: "chat" }, { id: "branch", title: "t", parentChatId: "shut" }, { id: "free", title: "t" }];
@@ -57,4 +58,32 @@ test("a chat locked while it was being read stays off the page", async () => {
   give([msg("m", "shut")]);
   await reading;
   assert.equal(app().messagesByChat.shut, undefined);
+});
+
+test("a chat given a lock on another screen leaves this page too: its messages, its replay, and what a search found in it", () => {
+  const before = [{ id: "own", title: "t" }, { id: "free", title: "t" }];
+  useApp.setState({ chats: before, replayChatId: "own", messagesByChat: { own: [msg("m", "own")], free: [msg("n", "free")] } });
+  assert.equal(useChatLocks.getState().shut.has("own"), false);
+  useApp.setState({ chats: [{ ...before[0], lockKind: "app" }, before[1]] });
+  assert.deepEqual(Object.keys(app().messagesByChat), ["free"]);
+  assert.equal(app().replayChatId, null);
+  assert.deepEqual([...useChatLocks.getState().shut], ["own"]);
+  setUnlocked("own", true);
+  assert.equal(useChatLocks.getState().shut.size, 0);
+});
+
+test("a window left alone doesn't close an unlock that another window is using", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1e12 });
+  useApp.setState({ chats: [{ id: "own", title: "t", lockKind: "app" }] });
+  watchIdle();
+  t.mock.timers.setTime(1e12 + 3600_000);
+  setUnlocked("own", false);
+  setUnlocked("own", true); // here or in another window: someone just typed its password
+  const check = () => (seen.visibilitychange.forEach((f) => f()), useChatLocks.getState().unlocked.length);
+  assert.equal(check(), 1);
+  t.mock.timers.setTime(Date.now() + 16 * 60_000);
+  stored["ui.lockActive"] = String(Date.now() - 60_000);
+  assert.equal(check(), 1);
+  t.mock.timers.setTime(Date.now() + 15 * 60_000);
+  assert.equal(check(), 0);
 });

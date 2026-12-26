@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Search, Sparkles, Loader2, MessageSquare, PenLine, Brain, FileText, CheckCircle2, ListTodo, Trash2, RefreshCw, Settings2, Mail, ArrowLeft, Paperclip, Smartphone, SlidersHorizontal, Library, X, Archive, ArchiveRestore, Folder, type LucideIcon } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
+import { useChatLocks } from "@/lib/chatLock";
 import { goneChats, liveProjects } from "@/lib/archive";
 import { bringBack, setProjectArchived } from "@/lib/archiveActions";
 import { openBoard } from "@/components/Sidebar/BoardList";
@@ -139,6 +140,8 @@ function EverythingBody() {
   const [choices, setChoices] = useState<BrainEntity[]>([]);
   const [filtering, setFiltering] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  /** Counts the times a chat was locked: People and topics start over, as their lines may be from it. */
+  const [locked, setLocked] = useState(0);
   // Results whose other places are shown, for this search.
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const filterBtn = useRef<HTMLButtonElement>(null);
@@ -201,6 +204,20 @@ function EverythingBody() {
     setHits((l) => l.filter((h) => h.kind !== "chat" || !out.has(h.sourceId)));
     setFacts((l) => l.filter((f) => !f.chatId || !out.has(f.chatId)));
   }, [chats]);
+  // Nor may a chat locked since be read here: what it said goes at once (a memory may be that chat's), then the search is asked again.
+  const shut = useChatLocks((s) => s.shut), wasShut = useRef(shut);
+  const hidden = (kind: BrainKind, id: string) => kind === "memory" || (kind === "chat" && useChatLocks.getState().shut.has(id));
+  useEffect(() => {
+    const grew = [...shut].some((id) => !wasShut.current.has(id)), changed = shut !== wasShut.current;
+    wasShut.current = shut;
+    if (grew) {
+      setHits((l) => l.filter((h) => !hidden(h.kind, h.sourceId)));
+      setFacts((l) => l.filter((f) => !shut.has(f.chatId)));
+      setAnswer((a) => (a?.sources.some((s) => hidden(s.sourceKind, s.sourceId)) ? null : a));
+      setLocked((n) => n + 1);
+    }
+    if (changed) void Promise.all([search(query, true), loadFacts(query)]).catch(() => {});
+  }, [shut]);
   useEffect(() => {
     const un = api.onBoardsChanged((e) => { if (e.deleted) setHits((l) => l.filter((h) => h.kind !== "board" || h.sourceId !== e.id)); });
     return () => void un.then((f) => f()).catch(() => {});
@@ -219,7 +236,7 @@ function EverythingBody() {
     setTab("results"); // where the answer is shown
     try {
       const got = await api.brainAsk(query, who.map((e) => e.id));
-      if (latest.current.question === query) setAnswer(got);
+      if (latest.current.question === query) setAnswer(got.sources.some((s) => s.sourceKind === "chat" && hidden("chat", s.sourceId)) ? null : got);
     } catch (e) {
       reportError("Couldn't ask")(e);
     } finally {
@@ -377,7 +394,7 @@ function EverythingBody() {
 
       <div className="min-h-0 flex-1 overflow-y-auto" data-tall>
        <div ref={list} className="mz-ev-list" onKeyDown={(e) => rovingKeyDown(e, "[data-row]", { orientation: "vertical" })}>
-        {tab === "people" ? <PeopleTopics onOpen={openSource} onAsk={askAbout} extracting={status?.extract !== false} /> : (<>
+        {tab === "people" ? <PeopleTopics key={locked} onOpen={openSource} onAsk={askAbout} extracting={status?.extract !== false} /> : (<>
         {answer && tab === "results" && (
           <section className="mz-ev-answer" aria-label="Answer" data-testid="everything-answer">
             {answer.answer ? <Markdown source={answer.answer} fontSize="inherit" plainTables /> : <p className="text-[var(--color-text-muted)]">{answer.note}</p>}

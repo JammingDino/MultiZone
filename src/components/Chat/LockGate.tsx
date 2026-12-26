@@ -8,7 +8,7 @@ import { deleteChat } from "@/lib/archiveActions";
 import { byId } from "@/lib/byId";
 import { reportError } from "@/lib/reportError";
 import { phoneStandalone } from "@/lib/remote/phone";
-import { idleExpired, idleMinutes, lockRoot, setUnlocked, useChatLocks } from "@/lib/chatLock";
+import { idleExpired, idleMinutes, isLockedNow, lockRoot, setUnlocked, useChatLocks } from "@/lib/chatLock";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import { PRIMARY_ACTION } from "@/lib/chrome";
@@ -52,16 +52,30 @@ export function refreshLockStatus() {
     .catch(console.error);
 }
 
-/** The transcripts in memory for a lock and its branches, so nothing on screen keeps showing them. */
-export function dropTranscripts(root: string) {
-  setUnlocked(root, false);
+/**
+ * What this page holds of a chat goes as soon as it is shut here: its lock closed, or it was given one on another screen
+ * while it was open on this one. So nothing on screen keeps showing it.
+ */
+function dropShut() {
   const { chats, messagesByChat, replayChatId } = useApp.getState();
-  const ids = new Set(chats.filter((c) => lockRoot(chats, c.id) === root).map((c) => c.id));
+  const { unlocked, shut: before } = useChatLocks.getState();
+  const shut = new Set(chats.filter((c) => isLockedNow(chats, c.id, unlocked)).map((c) => c.id));
+  const ids = new Set([...shut].filter((id) => !before.has(id)));
+  if (!ids.size && shut.size === before.size) return;
+  useChatLocks.setState({ shut });
+  if (!ids.size) return;
   // An answer being read aloud goes on without the page; one of another chat may.
   const { activeMessageId, stop } = useTts.getState();
   if (activeMessageId && !Object.entries(messagesByChat).some(([id, ms]) => !ids.has(id) && ms.some((m) => m.id === activeMessageId))) stop();
   // The run replay covers the whole panel, so no unlock screen takes its place.
   useApp.setState((s) => ({ ...pruneChatMaps(s, ids, REREAD_ON_OPEN), ...(replayChatId && ids.has(replayChatId) ? { replayChatId: null } : {}) }));
+}
+useApp.subscribe((s, was) => { if (s.chats !== was.chats) dropShut(); });
+useChatLocks.subscribe((s, was) => { if (s.unlocked !== was.unlocked) dropShut(); });
+
+/** Shut a lock and its branches on this page. */
+export function dropTranscripts(root: string) {
+  setUnlocked(root, false);
   void useApp.getState().refreshChats();
 }
 
@@ -83,6 +97,10 @@ let lastActive = Date.now();
 let lastReport = 0;
 /** Rust's backstop is a minute behind ours, so this lands well inside it. */
 const REPORT_EVERY_MS = 30_000;
+/** When any window or tab of this app was last used: an unlock is theirs together, so one left alone doesn't close it for the one in use. */
+const ACTIVE = "ui.lockActive";
+let lastShared = 0;
+const usedAnywhere = () => { try { return Math.max(lastActive, Number(localStorage.getItem(ACTIVE)) || 0); } catch { return lastActive; } };
 
 export function watchIdle() {
   if (watching || typeof window === "undefined") return;
@@ -93,7 +111,9 @@ export function watchIdle() {
     // A layout shift under a still mouse fires moves with no movement in them.
     if (e instanceof PointerEvent && e.type === "pointermove" && !e.movementX && !e.movementY) return;
     lastActive = Date.now();
-    if (anyOpen() && lastActive - lastReport > REPORT_EVERY_MS) {
+    if (!anyOpen()) return;
+    if (lastActive - lastShared > 1000) try { localStorage.setItem(ACTIVE, String((lastShared = lastActive))); } catch { /* storage is off */ }
+    if (lastActive - lastReport > REPORT_EVERY_MS) {
       lastReport = lastActive;
       api.chatLockActivity(false).catch(() => {});
     }
@@ -101,13 +121,15 @@ export function watchIdle() {
   for (const type of ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"]) {
     window.addEventListener(type, active, { capture: true, passive: true });
   }
+  // The password was typed just now, maybe in another window.
+  useChatLocks.subscribe((s, was) => { if (s.unlocked.length > was.unlocked.length) lastActive = Date.now(); });
   const relock = () => {
     if (!anyOpen()) return;
     for (const root of useChatLocks.getState().unlocked) dropTranscripts(root);
     api.chatLockActivity(true).catch(console.error);
   };
   const check = () => {
-    if (idleExpired(lastActive, Date.now(), minutes())) relock();
+    if (idleExpired(usedAnywhere(), Date.now(), minutes())) relock();
   };
   setInterval(check, 15_000);
   document.addEventListener("visibilitychange", () => {
