@@ -573,6 +573,7 @@ mod tests {
         assert!(ids.contains(&mine) && ids.contains(&theirs), "every scope, every chat");
         assert!(!ids.contains(&hidden), "not what a locked chat remembered");
         assert!(list(&db, Some("Bluebird")).await.unwrap().is_empty(), "search neither");
+        assert_eq!((count(&db, None).await.unwrap(), count(&db, Some("global")).await.unwrap(), count(&db, Some("chat")).await.unwrap()), (ids.len() as i64, 0, 1), "nor counted");
         assert!(ensure_visible(&db, &hidden).await.is_err(), "nor can it be pinned, moved or deleted");
         assert!(move_to(&db, &hidden, "chat", Some("a"), None).await.is_err());
         assert!(ensure_visible(&db, &mine).await.is_ok());
