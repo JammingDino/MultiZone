@@ -11,7 +11,8 @@ import type { LibraryEntry, Zone } from "@/lib/types";
 import { DEFAULT_ZONES, curatedId } from "@/lib/defaultZones";
 import { asEffort } from "@/lib/thinkingPicker";
 import { fileSlug } from "@/lib/exportText";
-import { importedFrom, notAZone } from "@/lib/zoneFile";
+import { importedFrom, notAZone, updatedToolConfig } from "@/lib/zoneFile";
+import { parseTools } from "@/lib/zoneTools";
 import { importedApprovals, parseApprovals } from "@/lib/approvals";
 
 /** The curated presets, derived from DEFAULT_ZONES, as library entries. */
@@ -224,6 +225,28 @@ export async function saveZoneToLibrary(zone: Zone): Promise<LibraryEntry> {
   if (!zone.libraryEntryId) await changeZone(zone, () => ({ libraryEntryId: entry.id }));
   return entry;
 }
+
+/**
+ * Re-apply a library entry's definition to the zone installed from it, keeping
+ * the zone's own id, name, provider and model — so an update can't silently
+ * re-point the zone at a model the user didn't choose, and every chat already
+ * bound to the zone keeps working.
+ */
+export const updateFromLibrary = (zone: Zone, e: LibraryEntry) => changeZone(zone, (now) => ({
+  systemPrompt: e.systemPrompt,
+  temperature: e.temperature,
+  maxTokens: e.maxTokens,
+  topP: e.topP,
+  toolsEnabled: JSON.stringify([...new Set([...parseTools(e.toolsEnabled), ...parseTools(now.toolsEnabled).filter((t) => t.startsWith("mcp__"))])]),
+  toolConfig: updatedToolConfig(now.toolConfig, e.toolConfig),
+  thinkingEnabled: e.thinkingEnabled,
+  thinkingEffort: e.thinkingEffort ?? "medium",
+  includeThinkingInContext: e.includeThinkingInContext,
+  isLeader: e.isLeader,
+  icon: e.icon,
+  accentColor: e.accentColor,
+  libraryEntryId: e.id,
+}));
 
 /** Parse an imported JSON blob (an exported zone or library entry) into a
  * non-curated library entry and save it. Tolerates partial/foreign shapes. */

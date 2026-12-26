@@ -1751,10 +1751,11 @@ pub struct PendingHeldItem {
 }
 
 async fn hold_after_failure(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, queued: Vec<crate::commands::pending::Pending>) {
-    let held = held_event(&queued);
+    let ids: Vec<String> = queued.iter().map(|p| p.id.clone()).collect();
     // Written again rather than marked: the row of one that was being sent is gone.
     crate::commands::pending::keep_held(&ctx.db, chat_id, queued).await;
-    sink.emit(chat_id, held);
+    let held: Vec<_> = crate::commands::pending::list(chat_id).into_iter().filter(|p| ids.contains(&p.id)).collect();
+    sink.emit(chat_id, held_event(&held));
 }
 
 /// Whether a turn that just ended failed: an error returned, or one reported on the stream.

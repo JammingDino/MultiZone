@@ -263,6 +263,23 @@ test("a save that landed unheard, on a shared board: what was moved, rubbed out 
   assert.deepEqual(ed.items.map((i) => i.s ?? i.u), ["A", "B", "new, and more"]);
 });
 
+test("a save that landed unheard, and they worked on the same things before it was read again: what was written, undone or rubbed out here since stays so", async () => {
+  const server = { items: [note("a", "A")], pages: [], rev: 1 };
+  const ed = offlineEditor(server);
+  ed.items = [note("a", "A2"), note("m", "new"), note("q", "Q")];
+  ed.sync.save();
+  await wait(5);
+  Object.assign(server, { items: ed.items.map((i) => ({ ...i, x: 50 })), rev: 2 }); // it came, and they moved all three
+  ed.items = [note("a", "A"), note("m", "new, and more")]; // a undone, m written on, q rubbed out
+  ed.up = true;
+  await wait(120);
+  assert.deepEqual(server.items.map((i) => [i.u, i.s, i.x]), [["a", "A", 50], ["m", "new, and more", 50]]);
+  assert.deepEqual(ed.items, server.items);
+  // Two saves unheard, and only the first came: what the second had is still mine to send.
+  const m = { ...note("m", "new"), x: 0 }, more = { ...m, s: "new, and more" };
+  for (const theirs of [m, { ...m, x: 50 }]) assert.deepEqual(merge3(landed([], [m, more], [theirs]), [more], [theirs]), [{ ...theirs, s: more.s }]);
+});
+
 test("a save that landed unheard, on a board of one's own: nothing is there twice and nothing rubbed out comes back", () => {
   const n = (s, x = 0) => ({ t: "note", x, y: 0, w: 9, h: 9, s, bg: "#fff" }), read = (l) => JSON.parse(JSON.stringify(l));
   const [a, b, twin] = [n("a"), n("b"), n("twin")], base = [a, b, twin];

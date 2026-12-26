@@ -60,6 +60,16 @@ test("on the way in, what is far already is laid out for the glide's end as well
   assert.deepEqual(c.todo, []); assert.equal(c.spot({}, here.it, false).S.z, 0.1);
 });
 
+test("in and straight back out to the very view it left, what was laid out for the way in is laid out again", () => {
+  const c = new ChatCards({}, {}), far = { x: 0, y: 0, z: 0.1 }, near = { x: 0, y: 0, z: 1 }, placed = [];
+  const card = { lv: 0, S: far, el: {}, it: { x: 100, y: 0, w: 400, h: 300 } };
+  c.own = (v) => v; c.kick = c.placeFrames = c.frameBadges = c.ripenWins = c.placeNotes = c.rezoom = () => {}; c.place = (k) => { k.S = c.spot(k.el, k.it, false).S; placed.push(k.S.z); };
+  c.cards = new Map([["a", card]]); c.W = c.lastW = 1280; c.H = c.lastH = 800; c.V = { ...far }; c.L = card.L = { S: far }; c.laid = { ...far }; c.beats = 1;
+  c.ahead(near); assert.equal(card.S.z, 1);
+  c.V = { ...far }; c.moved = -Infinity; c.frame(1000);
+  assert.deepEqual([...placed, card.S.z], [1, 0.1, 0.1]);
+});
+
 test("whatever is laid out ahead is scaled from its top left corner, where its place is counted from", () => {
   const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
   for (const kind of [".mz-gc", ".mz-goal", ".mz-rc"]) assert.match(css.split(`\n${kind} {`)[1].split("}")[0], /transform-origin: 0 0/, kind);

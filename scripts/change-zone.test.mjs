@@ -5,7 +5,7 @@ import { build } from "esbuild";
 
 const src = new URL("../src", import.meta.url).pathname;
 const { outputFiles } = await build({
-  stdin: { contents: `export { changeZone } from "@/lib/changeZone";`, resolveDir: src, loader: "ts" },
+  stdin: { contents: `export { changeZone } from "@/lib/changeZone"; export { updateFromLibrary } from "@/lib/zoneLibrary";`, resolveDir: src, loader: "ts" },
   bundle: true, write: false, format: "esm", alias: { "@": src }, logLevel: "silent",
   plugins: [{ name: "computer", setup(b) {
     b.onResolve({ filter: /lib\/tauri$/ }, () => ({ path: "api", namespace: "stub" }));
@@ -20,7 +20,7 @@ globalThis.computer = {
     there = { ...zone, updatedAt: readAt + 1 };
   },
 };
-const { changeZone } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
+const { changeZone, updateFromLibrary } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
 
 test("a zone changed elsewhere meanwhile keeps that change", async () => {
   const read = { id: "z", name: "Coder", systemPrompt: "old", toolsEnabled: "[]", updatedAt: 1 };
@@ -29,6 +29,13 @@ test("a zone changed elsewhere meanwhile keeps that change", async () => {
   assert.deepEqual(there, { ...read, name: "Builder", systemPrompt: "written by an agent", toolsEnabled: '["calc"]', updatedAt: 6 });
   await changeZone(read, (now) => ({ toolsEnabled: JSON.stringify([...JSON.parse(now.toolsEnabled), "mail"]) }));
   assert.equal(there.toolsEnabled, '["calc","mail"]', "worked out from what it has now");
+});
+
+test("Update from library keeps a name, a model and a connected app's tool given to the zone while it asked", async () => {
+  const read = { id: "z", name: "Critic", model: "a", systemPrompt: "mine", toolsEnabled: '["calc"]', toolConfig: "{}", updatedAt: 1 };
+  there = { ...read, name: "Renamed", model: "b", toolsEnabled: '["calc","mcp__mail__read"]', updatedAt: 5 };
+  await updateFromLibrary(read, { id: "e", systemPrompt: "theirs", toolsEnabled: '["web"]', toolConfig: "{}" });
+  assert.deepEqual([there.name, there.model, there.systemPrompt, there.toolsEnabled], ["Renamed", "b", "theirs", '["web","mcp__mail__read"]']);
 });
 
 test("a zone deleted meanwhile is not made again", async () => {

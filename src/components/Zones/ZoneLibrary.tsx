@@ -25,11 +25,10 @@ function useNameInk() {
   return (accent: string) => ({ "--zone": accent, "--ink-dark": `${inkMix(accent, dark.panel, dark.text, 100)}%`, "--ink-light": `${inkMix(accent, light.bg, light.text, 60)}%` }) as React.CSSProperties;
 }
 import { resolveBaseProvider } from "@/lib/baseZone";
-import { installEntry, installTeam, saveZoneToLibrary, importEntryFromJson } from "@/lib/zoneLibrary";
+import { installEntry, installTeam, updateFromLibrary, saveZoneToLibrary, importEntryFromJson } from "@/lib/zoneLibrary";
 import { ZoneForm } from "./ZoneForm";
 import { openPacks, packFromText } from "@/lib/packs";
 import { PackLibrary, Warn } from "./PackLibrary";
-import { updatedToolConfig } from "@/lib/zoneFile";
 import { InstalledZones, useZoneActions } from "./InstalledZones";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { Popover } from "@/components/common/Popover";
@@ -298,12 +297,6 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
     return !!z && driftsFromLibrary(e, z);
   }
 
-  /**
-   * Re-apply a library entry's definition to the zone installed from it, keeping
-   * the zone's own id, name, provider and model — so an update can't silently
-   * re-point the zone at a model the user didn't choose, and every chat already
-   * bound to the zone keeps working.
-   */
   async function onUpdateFromLibrary(e: LibraryEntry) {
     const z = liveZoneFor(e);
     if (!z || busy) return;
@@ -311,22 +304,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
     if (!(await ask({ name: z.name, action: "Update", detail: "Its instructions, tools, icon and colour become the library's. Changes you made to them are replaced." }))) return;
     setBusy(true);
     try {
-      await api.upsertZone({
-        ...z,
-        systemPrompt: e.systemPrompt,
-        temperature: e.temperature,
-        maxTokens: e.maxTokens,
-        topP: e.topP,
-        toolsEnabled: JSON.stringify([...new Set([...parseTools(e.toolsEnabled), ...parseTools(z.toolsEnabled).filter(isMcp)])]),
-        toolConfig: updatedToolConfig(z.toolConfig, e.toolConfig),
-        thinkingEnabled: e.thinkingEnabled,
-        thinkingEffort: e.thinkingEffort ?? "medium",
-        includeThinkingInContext: e.includeThinkingInContext,
-        isLeader: e.isLeader,
-        icon: e.icon,
-        accentColor: e.accentColor,
-        libraryEntryId: e.id,
-      });
+      await updateFromLibrary(z, e);
       await refreshZones();
       flash(`Updated “${z.name}” from the library`);
     } catch (err) {

@@ -147,14 +147,22 @@ const without = (a: BoardItem[], b: BoardItem[]) => { const m = tally(b.map(keyO
 /**
  * `base` with what `theirs` shows was done of `tried`, a save of mine no answer came to. Merged from the board before it, an
  * item moved again since it went would be there twice, and one rubbed out since would come back. An item with a name (`u`) that
- * they changed or deleted meanwhile is not one I did: a deletion of mine came only if no item has that name, a change only as I made it.
+ * they changed or deleted meanwhile is not one I did: a deletion of mine came only if no item has that name, a change only if
+ * theirs has it, whatever else they did to the item, and an addition if they have the name at all.
  */
 export function landed(base: BoardItem[], tried: BoardItem[], theirs: BoardItem[]): BoardItem[] {
   const came = tally(without(theirs, base).map(keyOf)), went = tally(without(base, theirs).map(keyOf));
   const added = without(tried, base), gone = without(base, tried);
-  const not = new Set(added.filter((it) => !take(came, keyOf(it))));
-  const names = (l: BoardItem[]) => new Set(l.map((it) => it.u)), there = names(theirs), changed = names(added), arrived = names(added.filter((it) => !not.has(it)));
-  const still = gone.filter((it) => (it.u ? (changed.has(it.u) ? !arrived.has(it.u) : there.has(it.u)) : !take(went, keyOf(it))));
+  const exact = new Set(added.filter((it) => take(came, keyOf(it))));
+  const byName = (l: Iterable<BoardItem>) => new Map([...l].flatMap((it) => (it.u ? [[it.u, it] as const] : []))), was = byName(base), now = byName(theirs), met = byName(exact);
+  const within = (it: BoardItem) => {
+    const b = was.get(it.u ?? ""), t = now.get(it.u ?? "");
+    if (!t || b) return !!t && keyOf(mergeItem(b!, it, t)) === keyOf(t);
+    return !met.has(it.u!) && !!met.set(it.u!, it); // which of several saves of a new one came can't be told: the first, so what I did since counts as mine
+  };
+  const not = new Set(added.filter((it) => !exact.has(it) && !within(it)));
+  const names = (l: BoardItem[]) => new Set(l.map((it) => it.u)), changed = names(added), arrived = names(added.filter((it) => !not.has(it)));
+  const still = gone.filter((it) => (it.u ? (changed.has(it.u) ? !arrived.has(it.u) : now.has(it.u)) : !take(went, keyOf(it))));
   if (added.length === not.size && gone.length === still.length) return base; // it never arrived
   return [...tried.filter((it) => !not.has(it)), ...still];
 }
