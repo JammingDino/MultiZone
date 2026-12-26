@@ -10,6 +10,11 @@ test("nothing waiting, and shortcuts", () => {
   assert.equal(planIntake({ action: "board" }).kind, "board");
 });
 
+test("a tapped notice names its chat by the notice's id", () => {
+  assert.deepEqual(planIntake({ action: "notice", note: 7 }), { kind: "notice", note: 7 });
+  assert.equal(planIntake({ action: "notice" }).kind, "none");
+});
+
 test("a shared link keeps its title; a file becomes a File", async () => {
   const p = planIntake({ action: "share", subject: "A page", text: "https://x.test", files: [{ name: "a.txt", mime: "text/plain", b64: btoa("hi") }], skipped: 2 });
   assert.equal(p.kind, "share");

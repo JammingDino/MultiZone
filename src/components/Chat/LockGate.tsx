@@ -4,6 +4,7 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useTts } from "@/store/tts";
 import { REREAD_ON_OPEN, pruneChatMaps } from "@/lib/chatMaps";
+import { deleteChat } from "@/lib/archiveActions";
 import { byId } from "@/lib/byId";
 import { idleExpired, idleMinutes, lockRoot, setUnlocked, useChatLocks } from "@/lib/chatLock";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
@@ -327,7 +328,6 @@ export function RemoveLockDialog({ chatId, onClose }: { chatId: string; onClose:
 
 /** Deleting a chat under a closed lock asks for its password first (decided 30 Nov). */
 export function DeleteLockedDialog({ chatId, onClose }: { chatId: string; onClose: () => void }) {
-  const refreshChats = useApp((s) => s.refreshChats);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -338,8 +338,7 @@ export function DeleteLockedDialog({ chatId, onClose }: { chatId: string; onClos
     setBusy(true);
     setError(null);
     try {
-      await api.deleteChat(chatId, password);
-      await refreshChats();
+      await deleteChat(chatId, password);
       onClose();
     } catch (err) {
       setError(errorText(err));
@@ -353,7 +352,7 @@ export function DeleteLockedDialog({ chatId, onClose }: { chatId: string; onClos
       <form onSubmit={submit}>
         <div className="flex flex-col gap-3 px-5 py-4">
           <p className="text-xs text-[var(--color-text-muted)]">
-            Locked. Enter its password or the app password to delete it and its branches. What it saved to memory goes too. This can't be undone.
+            Locked. Enter its password or the app password to delete it and its branches. What it saved to memory goes too.
           </p>
           <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
             placeholder="Its password, or the app password" aria-label="Password" className={INPUT} />

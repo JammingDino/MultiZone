@@ -90,6 +90,9 @@ export function useGlobalShortcuts() {
           backToComposer(list[next].id); // the box the focus was in went with the chat before
           break;
         }
+        case "reopenTab":
+          s.reopenTab();
+          break;
         case "toggleShortcutsHelp":
           s.shortcutsHelpOpen ? s.closeShortcutsHelp() : s.openShortcutsHelp();
           break;

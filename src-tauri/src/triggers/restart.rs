@@ -284,7 +284,7 @@ pub async fn tell(app: &AppHandle, t: &Row, run_id: &str) {
     let log: Vec<Value> = serde_json::from_str(&run.steps_log).unwrap_or_default();
     let title = format!("\"{}\" was cut off and needs you", t.name);
     let short: String = log.iter().find(|s| s["status"] == "cut_off").and_then(|s| s["message"].as_str()).unwrap_or("").chars().take(200).collect();
-    changed(app, json!({ "id": t.id, "runId": run_id, "approval": { "title": title, "message": short } }));
+    changed(app, json!({ "id": t.id, "runId": run_id, "approval": { "title": title, "message": short, "chatId": run.chat_id } }));
     if let Some(chat) = &run.chat_id {
         crate::phone_notify::notify(app, db, chat, crate::phone_notify::Kind::Waiting, &title, &short).await;
     }

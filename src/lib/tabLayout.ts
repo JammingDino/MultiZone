@@ -92,7 +92,8 @@ export type TabNode = TabGroup | TabSplit;
 export type TabFloat = { group: TabGroup; rect: Rect; z: number; layer: "stage" | "overlay" };
 /** The widths the sidebar and the workspace's column keep as the window changes, in rem (lib/sideWidths.ts). */
 export type SideWidths = { sidebar?: number; workspace?: number };
-export type TabLayout = { root: TabNode; focused: string; floating?: TabFloat[]; sides?: SideWidths };
+/** `full`: the pane or window (a group's id) that is maximized; "" in a change says that none is (`stillFull`). */
+export type TabLayout = { root: TabNode; focused: string; floating?: TabFloat[]; sides?: SideWidths; full?: string };
 export type DropZone = "center" | "left" | "right" | "top" | "bottom";
 export type Rect = { x: number; y: number; w: number; h: number };
 
@@ -304,6 +305,8 @@ export function parseLayout(raw: unknown): TabLayout | null {
     const s = { sidebar: w(sides?.sidebar), workspace: w(sides?.workspace) };
     l = s.sidebar || s.workspace ? { ...rest, sides: s } : rest;
   }
+  const known = l.full === undefined || allGroups(l).some((g) => g.id === l.full);
+  if (!known) l = { ...l, full: undefined };
   if (allGroups(l).every((g) => g.tabs.every(isTabId))) return l;
   // A bare chat id (stored by 0.22's API) is that chat's tab; a chat that is gone
   // closes when the chat list loads. Anything else that is not a tab id goes.
@@ -314,7 +317,20 @@ export function parseLayout(raw: unknown): TabLayout | null {
     active: fix(g.active),
   }));
   const kept = closeWhere(named, (t) => !isTabId(t));
-  return l.sides ? { ...kept, sides: l.sides } : kept;
+  return { ...kept, ...(l.sides ? { sides: l.sides } : {}), ...(l.full ? { full: l.full } : {}) };
+}
+
+/**
+ * The maximized pane after a change. One that says so (`full` differs) is taken at its word; otherwise it stays, unless
+ * something is opened or picked in another pane, which brings all the panes back.
+ */
+export function stillFull(was: TabLayout, next: TabLayout): string | undefined {
+  const full = next.full ?? was.full;
+  if (!full || !allGroups(next).some((g) => g.id === full)) return undefined;
+  const front = focusedGroup(next).id, before = new Map(allGroups(was).map((g) => [g.id, g.active]));
+  if (full !== was.full || front === full) return full;
+  const picked = allGroups(next).some((g) => g.id !== full && g.active !== before.get(g.id) && (!before.has(g.id) || !!groupOf(next, before.get(g.id)!)));
+  return picked || front !== focusedGroup(was).id ? undefined : full;
 }
 
 const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

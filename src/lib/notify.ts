@@ -75,12 +75,22 @@ export async function notifyWaiting(title: string, body: string, flash = true, c
 
   if (!(await ensurePermission())) return;
   try {
+    const { isLocalBrowser, browserRemoteOrigin } = await import("./remote/transport");
+    if (isLocalBrowser() || browserRemoteOrigin()) {
+      const note = new Notification(title, body ? { body } : {});
+      if (chatId) note.onclick = () => { window.focus(); note.close(); tapped?.(chatNoteId(chatId)); };
+      return;
+    }
     // Windows: a toast grouped by chat, so opening the chat can remove it (the plugin can't).
     if (chatId && onWindows() && (await invoke("toast_show", { chatId, title, body: body || null }).then(() => true, () => false))) return;
     // The id is per chat, so opening the chat can take its notices away again.
     sendNotification({ title, ...(body ? { body } : {}), ...(chatId ? { id: chatNoteId(chatId) } : {}) });
   } catch { /* a failed notification must never break the turn */ }
 }
+
+/** What a tap on a browser's notice does, given the notice's id. The app sets it: this file knows no store. */
+let tapped: ((note: number) => void) | null = null;
+export const onNoticeTap = (open: (note: number) => void) => { tapped = open; };
 
 /**
  * The system id every notice of one chat carries (FNV-1a, 31 bits). The phone's

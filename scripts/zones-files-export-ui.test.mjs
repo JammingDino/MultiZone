@@ -57,7 +57,7 @@ test("the file editor: Tab keeps undo and works on Windows line ends, and readin
 });
 
 test("a PDF page far from the view gives its memory back", () => {
-  assert.match(viewer, /if \(!near\) \{ canvas\.width = canvas\.height = 0; return; \}/);
+  assert.match(viewer, /if \(!near\) \{ canvas\.width = canvas\.height = 0; drawn\.current = false; return; \}/);
 });
 
 test("a colour put into a chart or an export is a colour and nothing else", () => {

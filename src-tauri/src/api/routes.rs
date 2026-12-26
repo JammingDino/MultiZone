@@ -88,7 +88,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/projects", "Create a project ({name, icon, accentColor, directory, defaultZoneId, contextSnippet, approvals, spendLimit, ...}; see /api/projects/schema), or update one by id. A body from GET /api/projects/:id is accepted as it is: its read-only fields (kb*, archivedAt, createdAt) are ignored; send `archived` to archive. `updatedAt` (optional): the one you read; 409 \"stale: …\" and nothing saved when it was changed or deleted since. Left out, it is written over. app_control may give a new project a spendLimit up to the limit in app_settings maxSessionTokens, and lower one, never raise or remove it"),
     r("GET", "/api/projects/:id", "One project"),
     r("PATCH", "/api/projects/:id", "Change some of a project's fields; absent fields are kept, null clears one. {archived: true} takes it and its chats out of the lists, keeping everything; false brings it back. `review` sets the project's reviewer ({enabled, providerId?, model?}; null follows app_settings reviewDefault) — see GET /api/chats/:id/reviews. A GET body works too: its read-only fields are ignored, and its `updatedAt` holds as in POST. app_control may lower spendLimit, never raise or remove it; a refused write saves none of its fields. app_control: a defaultZoneId with rules as strict as the one it replaces"),
-    r("DELETE", "/api/projects/:id", "Delete a project (?deleteChats=true also deletes its chats). Not through app_control while its approval rules are stricter than the app's, or chats that would stay behind have a lower token limit from it"),
+    r("POST", "/api/projects/:id/restore", "Undo: bring back a project deleted with ?deleteChats=true&undoSeconds=, and the chats that went with it, while the time lasts. Not through app_control"),
+    r("DELETE", "/api/projects/:id", "Delete a project (?deleteChats=true also deletes its chats; with ?undoSeconds= too (up to 300) they are out of everything at once and really deleted after that time, or brought back by POST /api/projects/:id/restore). Not through app_control while its approval rules are stricter than the app's, or chats that would stay behind have a lower token limit from it"),
     r("GET", "/api/tags", "All tags"),
     r("POST", "/api/tags", "Create or update a tag ({id?, name, color?, contextSnippet?}). `updatedAt` (optional): the one you read; 409 \"stale: …\" and nothing saved when it was changed or deleted since. Left out, it is written over"),
     r("DELETE", "/api/tags/:id", "Delete a tag"),
@@ -101,8 +102,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/brain/search", "Search Everything (?q=&kinds=chat,board,memory,file&from=&to= (ms)&projectId=&sort=relevance|date&limit=, default 20, max 200&entities=Sam,shed (ids or names of people and topics from /api/brain/entities; each must be in or name the passage; unknown: 400)). No q: the newest passages first (a timeline). Each hit: {kind, sourceId, title, ref (a chat's message id or a board's item id, where to open it), at, text (a line or two in plain words from the best place in it), marks (the words in title and text that matched), projectId, path (a file's)}"),
     r("POST", "/api/brain/ask", "Ask Everything a question ({question, entities?: [person or topic names or ids] (answers only from what they are in)}): {answer (citing [n]; null with a note when no model can answer), sources: [{n, kind (decision|todo|chat|board|memory|file), sourceKind, sourceId, ref, title, at, text, path?}]}. Decisions and to-dos come first. The answer is written by app_settings brain.extractProviderId/extractModel, else the base zone's (or first zone's) provider on its side model"),
     r("POST", "/api/brain/refresh", "Read the change log now ({full?: true} empties the index and reads everything again): {changed, extracted, seq, errors}. It also runs by itself every 30 s"),
-    r("GET", "/api/brain/facts", "Decisions and to-dos taken from chats, newest first (?kind=decision|todo&q=words): [{id, kind, text, chatId, chatTitle, messageId, at}]"),
-    r("DELETE", "/api/brain/facts/:id", "Delete a wrong decision or to-do"),
+    r("GET", "/api/brain/facts", "Decisions and to-dos taken from chats, email and meeting notebooks, newest first (?kind=decision|todo&q=words): [{id, kind, text, chatId, chatTitle, messageId, at, mailId (from an email), boardId (from a notebook on that board: chatId is empty, chatTitle its name, messageId what opens it)}]"),
+    r("DELETE", "/api/brain/facts/:id", "Delete a wrong decision or to-do, for good: reading its chat again does not bring it back"),
     r("POST", "/api/brain/optout", "Leave a chat or a project out of Everything, or let it back in ({kind: chat|project, id, excluded}). Leaving out removes its passages and facts at once"),
     r("GET", "/api/brain/mail", "Mailboxes that can be put in Everything (email is off until opted in): [{id (imap:<automation id> | gmail), kind, label, via, defaultFolder, enabled, folder, fromDate (ms), facts, indexed, error, syncedAt}]. IMAP mailboxes are the accounts of your New email (IMAP) automations (password from the keychain); Gmail needs Google connected (Settings → Connections, Gmail & Calendar)"),
     r("POST", "/api/brain/mail/sources", "Opt a mailbox in or out (through app_control: out, or less of it) ({id, enabled, folder? (IMAP folder or Gmail label; default INBOX / all mail), fromDate? (ms; older mail is not indexed), facts? (decisions and to-dos may be read out of its mail; needs app_settings brain.extractProviderId)}). Out removes its mail from search, the read view and the facts at once; a changed folder or date starts over. Mail is fetched 40 messages per mailbox per 30 s pass; subject, sender, date, body and small text/PDF attachments are indexed as kind `email` (search ?kinds=email)"),
@@ -214,11 +215,12 @@ pub const ROUTES: &[RouteDef] = &[
     r("PUT", "/api/study/sets/:id/sheet", "Replace a cheat sheet's or the scratchpad's Markdown (body) and optionally its title. With base (the body the edit started from), sections added since are kept below the new body, and any other change since is refused"),
     r("GET", "/api/projects/:id/scratchpad", "A study project's scratchpad: the page its diagrams are drawn on (a study set of kind scratchpad, body in Markdown with ```mermaid fences), or null before anything is put on it"),
     r("PUT", "/api/projects/:id/scratchpad", "Put something on the scratchpad ({content, title?, replace?}): added at the end under `## title`, or the whole page with replace. 400 once it would pass 30000 characters"),
-    r("POST", "/api/study/cards/:id/review", "Grade a flashcard review ({grade: again|hard|good|easy}) and reschedule it"),
+    r("POST", "/api/study/cards/:id/review", "Grade a flashcard review ({grade: again|hard|good|easy}) and reschedule it. Again comes back in ten minutes; the others in the morning (4:00, this computer's time) of the day their interval lands on"),
     r("POST", "/api/study/questions/:id/answer", "Answer a quiz question ({chosenIndex}) and record the attempt"),
     r("POST", "/api/runs/:id/render", "Fill a run's template. Body: { \"values\"? }. 400 naming any required parameter left empty"),
     r("POST", "/api/chats", "Create a chat ({zoneId?, projectId?, title?}): it takes the project's default zone and context and the knowledge default (app_settings knowledgeDefaultEnabled, or the project's), as a chat made in the window does; without title it is \"New Chat\" until it is named. Not through app_control where the rules are looser (it asks the user less, refuses less, isn't read-only, or may use more saved secrets or write longer answers), or the token limit higher, than in the chat the agent is in"),
-    r("DELETE", "/api/chats/:id", "Delete a chat (a locked one needs {password} in the body). Its compete candidates and compete reviewer go with it; its other sub-agents stay. Not through app_control while those share a lower token limit of this chat's own"),
+    r("POST", "/api/chats/:id/restore", "Undo: bring back a chat deleted with {undoSeconds}, while the time lasts. A locked one comes back locked. Not through app_control"),
+    r("DELETE", "/api/chats/:id", "Delete a chat, at once (a locked one needs {password} in the body). {undoSeconds} (up to 300): it is out of everything at once, and really deleted after that time or when the app closes, unless POST /api/chats/:id/restore brings it back. Its compete candidates and compete reviewer go with it; its other sub-agents stay. Not through app_control while those share a lower token limit of this chat's own"),
     r("POST", "/api/chats/:id/lock", "Lock a chat behind the app password, or re-lock it now if already locked (no body). Closes it everywhere it is open. Removing a lock and setting passwords are the user's, in the window. Every other /api/chats/:id/… route answers 423 for a locked chat, except to the paired device or browser tab that unlocked it"),
     r("POST", "/api/chats/:id/unlock", "Unlock a locked chat (or the lock covering a sub-chat) for this paired device or browser tab only: {\"password\"} → true, or false for a wrong one. Never the window's or anyone else's unlock, and not for the API token or app_control, which are refused. It closes again after the idle time (app setting chatLockIdleMinutes), with POST /api/chat-locks/activity {\"idle\":true}, on Lock now from anywhere, when the app restarts, and, for a browser tab on this machine, when the OS screen locks (macOS, Windows; not with chatLockIdleMinutes 0). Wrong passwords back off: 5 tries per device, then waits from 30 s doubling to 16 min"),
     r("GET", "/api/chat-locks", "Chat locks as the caller sees them: {appPasswordSet, unlocked: the lock roots this caller has open — always [] for the API token, unreadable: how many parts of a chat its key did not open, by lock root}"),
@@ -283,7 +285,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/interrupted", "Runs interrupted by a crash, a forced quit or a provider outage in the last 7 days, newest first"),
     r("POST", "/api/chats/:id/cancel", "Cancel the in-flight turn"),
     r("POST", "/api/chats/:id/approval", "Answer a pending tool approval ({approved: bool (left out is a refusal), zoneId? for the request of a zone answering side by side, hunks? to accept only part of a file change, requestedAt? (from GET /api/approvals) to answer that request and no other}). 404 when nothing is waiting yet (or any more): wait for it and try again"),
-    r("POST", "/api/chats/:id/queue", "Queue a message while a turn runs ({text, mode?, id?, hidden?}): mode \"steer\" (the default) hands it to the model at the turn's next step boundary; \"next\" holds it until the turn ends and sends it as a new message"),
+    r("POST", "/api/chats/:id/queue", "Queue a message while a turn runs ({text, mode?, id?, hidden?, zoneId?, model?}): mode \"steer\" (the default) hands it to the model at the turn's next step boundary; \"next\" holds it until the turn ends and sends it as a new message. zoneId and model are for this message alone, as in a send; it then always waits for the turn to end"),
     r("DELETE", "/api/chats/:id/queue/:messageId", "Drop a queued message"),
     r("GET", "/api/chats/:id/pending", "The chat's queued and held messages, in order: [{id, text, hidden, mode, held}]. Held ones were cut off by a stop, a failure or a restart and are never sent on their own"),
     r("POST", "/api/chats/:id/pending/:pid/send", "Send now on a held message: sent as an ordinary message with the hidden parts it carried (a /skill); 404 if it is not held. Not for app_control: the user held it back"),
@@ -416,7 +418,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/tools", "Every callable tool function, with its safety level"),
     r("GET", "/api/tools/presets", "The tool presets a zone or a one-off sub-agent can take (built-in tools only)"),
     r("POST", "/api/first-request", "Dry run, never sent: the request a chat or zone would send next ({chatId?, zoneId?, draft?}) — each system-prompt section with its id and tokens, each tool with its size, the totals, and the exact JSON body. The section ids in `switchable` are what a zone's tool_config `prompt_sections` and the app setting `promptSections` (PATCH /api/settings/app_settings) switch off: {\"memory\": false}; `tool_descriptions: false` sends one-sentence tool descriptions"),
-    r("GET", "/api/layout", "What is open in the window's main column: panes, tabs and floating windows, and what a tab id names; `layout.sides` is the width the sidebar and the workspace keep as the window changes, in rem ({sidebar, workspace}; 1 rem is the interface size, 16 px at 100%), and `sizes` are the shares each row was last given; `folded` lists the panels (sidebar, workspace) the layout holds but that are folded behind their toggles, as at phone width, where they are drawers; `?window=<label>` reads an extra window instead of the main one, and `windows` lists every window with its tabs and bounds"),
+    r("GET", "/api/layout", "What is open in the window's main column: panes, tabs and floating windows, and what a tab id names; `layout.sides` is the width the sidebar and the workspace keep as the window changes, in rem ({sidebar, workspace}; 1 rem is the interface size, 16 px at 100%), and `sizes` are the shares each row was last given; `layout.full` is the id of the pane or floating window that is maximized (PUT it to maximize one, \"\" for none); `folded` lists the panels (sidebar, workspace) the layout holds but that are folded behind their toggles, as at phone width, where they are drawers; `?window=<label>` reads an extra window instead of the main one, and `windows` lists every window with its tabs and bounds"),
     r("PUT", "/api/layout", "Replace the main column's layout ({layout}, the shape GET returns). Change `sides` ({sidebar: 20}) to set how wide the sidebar or the workspace is; a changed share of one in the outermost row's `sizes` does the same, and with neither changed it keeps its width. 409 when no window is open to carry it out (the app window hidden or closed and no browser tab or phone connected): the layout is the window's and is not kept for later"),
     r("GET", "/api/window", "The app window itself, in logical pixels: {x, y, width, height, maximized, fullscreen, minimized, alwaysOnTop, focused, visible, monitor, monitors: [{name, x, y, width, height, scaleFactor}]}"),
     r("PATCH", "/api/window", "Move, resize or arrange the app window ({x?, y?, width?, height?, maximized?, fullscreen?, minimized?, alwaysOnTop?, focus?, visible?}); visible false puts it away to the tray as its close button does (it never quits), true brings it back as the tray's Open app window does; a new frame leaves maximised or full screen first, and the OS keeps it at least 900 by 600. Refused when the title bar would end up off every display. Returns the window as GET does, once it has settled: animations (minimise, maximise, full screen) are waited for, up to about three seconds. Not remembered: the next launch opens where it always has"),
@@ -507,7 +509,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/layout/windows", "Open a new native window (desktop only) holding {tabs: [tab id, …]} in one pane; each tab leaves the window it was in. 201 {window: <label>}. A window is `main` or an extra window's label (`w-…`), as GET /api/layout lists them under `windows`; GET /api/layout?window=<label> reads one, and PUT /api/layout and POST /api/layout/show take {window} to act on one (default main). Extra windows and their bounds are kept across restarts"),
     r("POST", "/api/layout/move", "Move a tab to another window ({tab, window}): `main`, an extra window's label, or `new` for a window of its own. Answers {window}"),
     r("DELETE", "/api/layout/windows/:window", "Close an extra window; its tabs go back to the main window, as when the user closes it. 204"),
-    r("POST", "/api/layout/show", "Open a tab, a pane beside, or a floating window, or close one ({tab, show: tab|beside|window|maximize|restore|close}); `maximize` opens it with its pane or floating window filling the window, `restore` puts that back; `@settings` is Settings as a tab. A `@ws:` section or `@sidebar` that is folded (see GET `folded`) is unfolded: its drawer comes out, on that section. `@replay:<chat id>` (session replay), `@find:<chat id>[:<words>]` (find in a chat, on those words; close closes it), `@projects[:<project id>]` (the projects panel) and `@settings:<page>` (Settings on that page) open as the overlays they are. 409 when no window is open to carry it out (the app window hidden or closed and no browser tab or phone connected): the layout is the window's and is not kept for later"),
+    r("POST", "/api/layout/show", "Open a tab, a pane beside, or a floating window, or close one ({tab, show: tab|beside|window|maximize|restore|close}); {show: \"reopen\"}, with no tab, brings back the tab closed last where it was, and again the one before it (Ctrl+Shift+T; nothing happens when none is left, and a chat deleted or locked since is passed over); `maximize` opens it with its pane or floating window filling the window, `restore` puts that back; `@settings` is Settings as a tab. A `@ws:` section or `@sidebar` that is folded (see GET `folded`) is unfolded: its drawer comes out, on that section. `@replay:<chat id>` (session replay), `@find:<chat id>[:<words>]` (find in a chat, on those words; close closes it), `@projects[:<project id>]` (the projects panel) and `@settings:<page>` (Settings on that page) open as the overlays they are. 409 when no window is open to carry it out (the app window hidden or closed and no browser tab or phone connected): the layout is the window's and is not kept for later"),
     r("GET", "/api/tool-usage", "Per-zone tool call counters (?zoneId= for one zone)"),
     r("DELETE", "/api/tool-usage", "Reset the counters (?zoneId= for one zone)"),
     r("GET", "/api/usage", "Lifetime token spend: {chats (every chat that ever sent a request), deletedChats (of those, since deleted: their spend stays in), spent: {requests, reportedRequests, inputTokens, cachedInputTokens, outputTokens, totalTokens}, cacheWriteTokens, cacheWrite1hTokens}. The cache writes count chats recorded since 0.23.2 (migration 082) only, and are null when none has any"),
@@ -745,6 +747,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("study::answer_study_question", Route("POST /api/study/questions/:id/answer")),
     ("chats::create_chat", Route("POST /api/chats")),
     ("chats::delete_chat", Route("DELETE /api/chats/:id")),
+    ("undelete::restore_chat", Route("POST /api/chats/:id/restore")),
+    ("undelete::restore_project", Route("POST /api/projects/:id/restore")),
     // Chat locks (0.20): an agent may lock, never open. See `chat_lock`.
     ("chat_lock::lock_chat", Route("POST /api/chats/:id/lock")),
     ("chat_lock::relock_chat", Route("POST /api/chats/:id/lock")),
@@ -1610,6 +1614,8 @@ pub async fn project_schema(State(st): State<ApiState>) -> ApiResult<Response> {
 pub struct DeleteProjectQuery {
     #[serde(default)]
     delete_chats: Option<bool>,
+    #[serde(default)]
+    undo_seconds: Option<u32>,
 }
 
 pub async fn delete_project(
@@ -1621,7 +1627,7 @@ pub async fn delete_project(
     if agent.is_some() {
         crate::api::credentials::project_deleted(&st.db, &id, q.delete_chats.unwrap_or(false)).await?;
     }
-    commands::projects::delete_project(st.app.clone(), app_state(&st), id, q.delete_chats).await?;
+    commands::projects::delete_project(st.app.clone(), app_state(&st), id, q.delete_chats, q.undo_seconds).await?;
     Ok(NO_CONTENT)
 }
 
@@ -1673,7 +1679,28 @@ pub async fn delete_chat(
     }
     // A locked chat needs its password: `{"password": "…"}` in the body.
     let password = body.as_ref().and_then(|b| b.get("password")).and_then(Value::as_str).map(String::from);
-    commands::chats::delete_chat(st.app.clone(), app_state(&st), id, password).await?;
+    let undo = body.as_ref().and_then(|b| b.get("undoSeconds")).and_then(Value::as_u64).map(|s| s.min(u32::MAX.into()) as u32);
+    commands::chats::delete_chat(st.app.clone(), app_state(&st), id, password, undo).await?;
+    Ok(NO_CONTENT)
+}
+
+/// Bringing back what was deleted is the user's: to an agent it is gone.
+fn undo_is_the_users(agent: &Option<axum::Extension<crate::api::FromAgent>>) -> ApiResult<()> {
+    match agent {
+        Some(_) => Err(ApiError(crate::error::AppError::Invalid("bringing back what was deleted is the user's to do, with Undo".into()))),
+        None => Ok(()),
+    }
+}
+
+pub async fn restore_chat(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    undo_is_the_users(&agent)?;
+    crate::undelete::restore_chat(st.app.clone(), app_state(&st), id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn restore_project(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    undo_is_the_users(&agent)?;
+    crate::undelete::restore_project(st.app.clone(), app_state(&st), id).await?;
     Ok(NO_CONTENT)
 }
 
@@ -2669,6 +2696,8 @@ pub async fn queue_message(
         required(&body, "text")?,
         body.get("hidden").and_then(|v| serde_json::from_value(v.clone()).ok()),
         mode,
+        s(&body, "zoneId"),
+        s(&body, "model"),
     )
     .await?;
     Ok(Json(out).into_response())

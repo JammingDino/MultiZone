@@ -1,7 +1,7 @@
 import type { ProjectUsage } from "@/lib/types";
 import { formatTokens, usageMoney } from "@/lib/format";
 import { ArchivedLine } from "@/components/common/ArchivedLine";
-import { archiveProject, setProjectArchived } from "@/lib/archiveActions";
+import { archiveProject, deleteProject, setProjectArchived } from "@/lib/archiveActions";
 import { chatsIn, liveProjects } from "@/lib/archive";
 import { keepInStep } from "@/lib/rebase";
 import { useMaker, type Makes } from "@/lib/useMaker";
@@ -447,9 +447,8 @@ function ProjectForm({
   async function onDelete(deleteChats: boolean) {
     setAskDelete(false);
     if (!project) return;
-    await api.deleteProject(project.id, deleteChats);
+    await deleteProject(project, deleteChats);
     dropSave();
-    await refreshChats();
     onDeleted();
   }
 

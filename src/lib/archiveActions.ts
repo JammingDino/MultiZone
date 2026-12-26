@@ -1,7 +1,9 @@
-/** Archive and bring back, with the Undo notice (lib/archive.ts says what an archived thing drops out of). */
+/** Archive, delete and bring back, with the Undo notice (lib/archive.ts says what an archived thing drops out of). */
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
-import { reportError, undoNotice } from "@/lib/reportError";
+import { reportError, undoNotice, useReported } from "@/lib/reportError";
+import { holdDeleted, letGo } from "@/lib/deletedChats";
+import { lockRoot } from "@/lib/chatLock";
 import { runsIn } from "@/lib/archive";
 import type { Project } from "@/lib/types";
 
@@ -50,4 +52,49 @@ export function archiveProject(project: Project) {
       () => void setProjectArchived(project, false).catch(reportError("Couldn't bring it back")),
     );
   }, reportError("Couldn't archive the project"));
+}
+
+/** How long a deleted chat can be brought back, in seconds; the notice is gone a little before. */
+const UNDO_SECONDS = 60;
+
+/** What the notice on screen brings back: deletions close together share one, with one Undo for them all. */
+let deletions: { chats: string[]; name: string; at: number; back: () => Promise<void> }[] = [];
+let notice = 0;
+
+/** `gone` was deleted: it leaves the lists, and the notice offers it back. */
+async function deleted(gone: (typeof deletions)[number]) {
+  await useApp.getState().refreshChats();
+  const { items, dismiss } = useReported.getState();
+  // One about to run out is no longer offered.
+  deletions = [...(items.some((i) => i.id === notice) ? deletions.filter((d) => gone.at - d.at < (UNDO_SECONDS * 1000) / 2) : []), gone];
+  dismiss(notice);
+  const all = deletions, count = all.reduce((n, d) => n + d.chats.length, 0);
+  notice = undoNotice(all.length === 1 ? `Deleted ${gone.name}` : `Deleted ${count} chats`, () => void bringAllBack(all), all[0].at + (UNDO_SECONDS - 5) * 1000);
+}
+
+async function bringAllBack(all: typeof deletions) {
+  deletions = [];
+  for (const d of all) await d.back().catch(reportError("Couldn't bring it back"));
+  const s = useApp.getState(), chats = all.flatMap((d) => d.chats);
+  await Promise.all([s.refreshChats(), s.refreshProjects()]);
+  letGo(chats);
+  useApp.getState().reopenTabsOf(chats);
+}
+
+/** Delete a chat, with Undo. `password`: for one under a closed lock. */
+export async function deleteChat(chatId: string, password?: string) {
+  const { chats } = useApp.getState(), at = Date.now();
+  const name = lockRoot(chats, chatId) ? "a locked chat" : title(chats.find((c) => c.id === chatId)?.title);
+  holdDeleted([chatId], UNDO_SECONDS);
+  try { await api.deleteChat(chatId, password, UNDO_SECONDS); } catch (e) { letGo([chatId]); throw e; }
+  await deleted({ chats: [chatId], name, at, back: () => api.restoreChat(chatId) });
+}
+
+/** Delete a project with its chats, with Undo; or without them (they stay), at once. */
+export async function deleteProject(project: Project, withChats: boolean) {
+  const at = Date.now(), chats = withChats ? useApp.getState().chats.filter((c) => c.projectId === project.id).map((c) => c.id) : [];
+  holdDeleted(chats, UNDO_SECONDS);
+  try { await api.deleteProject(project.id, withChats, chats.length ? UNDO_SECONDS : undefined); } catch (e) { letGo(chats); throw e; }
+  if (chats.length) await deleted({ chats, name: `“${project.name}” and its chats`, at, back: () => api.restoreProject(project.id) });
+  else await useApp.getState().refreshChats();
 }

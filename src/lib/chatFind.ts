@@ -39,6 +39,7 @@ export function rangesIn(root: Node, query: string): Range[] {
   if (!q) return out;
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (n.parentElement?.closest(".mz-stuck-head")) continue; // a table's headings again
     const low = (n.nodeValue ?? "").toLowerCase();
     for (let i = low.indexOf(q); i >= 0; i = low.indexOf(q, i + q.length)) {
       const r = document.createRange();

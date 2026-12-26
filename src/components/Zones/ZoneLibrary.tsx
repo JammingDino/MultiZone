@@ -1,7 +1,7 @@
 import { parseTools } from "@/lib/zoneTools";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  X, Download, Check, AlertTriangle, Loader2, Sparkles, Bookmark, Package, ChevronLeft, ChevronRight,
+  X, Download, Check, Layers, AlertTriangle, Loader2, Sparkles, Bookmark, Package, ChevronLeft, ChevronRight,
   ChevronDown, Plus, Upload, Settings as SettingsIcon, MessageSquare, Trash2, Star, Crown,
   Users,
 } from "lucide-react";
@@ -13,6 +13,7 @@ import { ALL_TOOLS } from "@/lib/types";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { inkMix } from "@/lib/color";
 import { BASE_PALETTE } from "@/lib/themes";
+import { phoneNow } from "@/lib/mobileLayout";
 import { phoneStandalone, toolOnThisDevice } from "@/lib/remote/phone";
 import { CODE_TEAM } from "@/lib/defaultZones";
 
@@ -38,7 +39,7 @@ import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { reportError } from "@/lib/reportError";
 
-type View = "library" | "detail" | "editor" | "claude";
+type View = "yours" | "library" | "detail" | "editor" | "claude";
 
 function toolLabel(id: string): string {
   return ALL_TOOLS.find((t) => t.id === id)?.label ?? id;
@@ -90,7 +91,11 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
 
   const [entries, setEntries] = useState<LibraryEntry[]>([]);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<View>(initialEdit ? "editor" : "library");
+  // A phone's strip has no room to show the user's own zones as a list, so there they are a page, and the one it opens on.
+  const [phone] = useState(phoneNow);
+  // Which of the two lists an editor or a detail page goes back to.
+  const [list, setList] = useState<"yours" | "library">(phone ? "yours" : "library");
+  const [view, setView] = useState<View>(initialEdit ? "editor" : list);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Zone being edited in the embedded editor (null = creating a new zone).
   const [editorZoneId, setEditorZoneId] = useState<string | null>(initialEdit?.zoneId ?? null);
@@ -197,20 +202,21 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
     setView("editor");
   }
 
-  /** Deliberate navigation to the library — this stops being an editor. */
-  function showLibrary() {
+  /** Deliberate navigation to a list — this stops being an editor. */
+  function showList(which = list) {
     setOpenedAsEditor(false);
-    setView("library");
+    setList(which);
+    setView(which);
   }
 
   // Settings as a tab is not left by finishing an edit; it goes back to the library.
-  const leavePanel = () => (useApp.getState().settingsOpen ? closeSettings() : setView("library"));
+  const leavePanel = () => (useApp.getState().settingsOpen ? closeSettings() : setView(list));
 
   /** Finished with the editor: leave the panel, or fall back into the library. */
   async function afterEditor() {
     await refreshZones();
     if (openedAsEditor) leavePanel();
-    else setView("library");
+    else setView(list);
   }
 
   /** A zone just made stays open, so it's plain where it went; one made on the way to something else goes back there. */
@@ -229,9 +235,9 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   useEffect(() => {
     if (view === "editor" && editorZoneId && !editorZone) {
       setEditorZoneId(null);
-      setView("library");
+      setView(list);
     }
-  }, [view, editorZoneId, editorZone]);
+  }, [view, editorZoneId, editorZone, list]);
 
   function openDetail(e: LibraryEntry) {
     setSelectedId(e.id);
@@ -433,11 +439,12 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
               installed zone. */}
           {rail(
             <div className="ml-2 flex flex-col gap-0.5 border-l border-[var(--color-border)] pl-1 narrow:ml-0 narrow:flex-row narrow:border-l-0 narrow:pl-0">
+              {phone && <NavItem active={view === "yours"} icon={<Layers size={14} />} label="Your zones" onClick={() => showList("yours")} />}
               <NavItem
                 active={view === "library" || view === "detail"}
                 icon={<Sparkles size={14} />}
                 label="Library"
-                onClick={showLibrary}
+                onClick={() => showList("library")}
               />
               <NavItem
                 active={view === "editor" && !editorZoneId}
@@ -462,19 +469,24 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
 
           {/* RIGHT PANE */}
           <div className="relative flex min-w-0 flex-1 flex-col">
-            {loading ? (
+            {view === "yours" ? (
+              <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
+                <h3 className="px-2 pb-1 text-sm font-medium">Your zones</h3>
+                <InstalledZones actions={zoneActions} onOpen={openEditor} />
+              </div>
+            ) : loading ? (
               <div className="flex flex-1 items-center justify-center text-[var(--color-text-muted)]">
                 <Loader2 size={18} className="animate-spin" />
               </div>
             ) : view === "claude" ? (
-              <ClaudeImportPanel onDone={showLibrary} onCancel={showLibrary} />
+              <ClaudeImportPanel onDone={() => showList()} onCancel={() => showList()} />
             ) : view === "editor" ? (
               <EditorView
                 zone={editorZone}
                 providers={providers}
                 isDefault={!!editorZone && defaultZoneId === editorZone.id}
                 onToggleDefault={() => { if (editorZone) setDefaultZone(defaultZoneId === editorZone.id ? null : editorZone.id); }}
-                onBack={showLibrary}
+                onBack={() => showList()}
                 onSaved={(z) => { void afterCreate(z); flash(`Created “${z.name}”. Pick it with a chat's zone button.`); }}
                 onDeleted={afterEditor}
               />
@@ -485,7 +497,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
                 updateAvailable={hasUpdate(selected)}
                 canInstall={canInstall}
                 busy={busy}
-                onBack={showLibrary}
+                onBack={() => showList()}
                 onInstall={() => onInstall(selected)}
                 onConfigure={() => onConfigure(selected)}
                 onUninstall={() => onUninstall(selected)}
@@ -985,7 +997,7 @@ function EditorView({
         onSaved={onSaved}
         onDeleted={onDeleted}
         back={
-          <button onClick={onBack} aria-label="Back to the library" title="Back to the library" className="-ml-2 -mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:h-11 coarse:w-11">
+          <button onClick={onBack} aria-label="Back" title="Back" className="-ml-2 -mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:h-11 coarse:w-11">
             <ChevronLeft size={18} />
           </button>
         }

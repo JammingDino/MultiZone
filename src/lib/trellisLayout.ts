@@ -1,5 +1,5 @@
 import type { LayoutDocument, LayoutNode, PanelNode, SplitNode } from "@danfessler/trellis";
-import { HOME_TAB, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, chatOf, groupOf, initialLayout, isPanelTab, isStudyTab, planOf, boardOf, goalOf, sectionOf, type DropZone, type TabGroup, type TabLayout, type TabNode } from "./tabLayout.ts";
+import { HOME_TAB, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, groupOf, initialLayout, isPanelTab, isStudyTab, planOf, boardOf, goalOf, sectionOf, type DropZone, type TabGroup, type TabLayout, type TabNode } from "./tabLayout.ts";
 import { sideKinds } from "./sideWidths.ts";
 
 /**
@@ -34,6 +34,7 @@ function node(n: TabNode): LayoutNode {
 export function toDocument(l: TabLayout): LayoutDocument {
   const empty = l.root.kind === "group" && l.root.tabs.length === 0;
   const floating = (l.floating ?? []).map((f) => ({ panel: panel(f.group), rect: f.rect, z: f.z, layer: f.layer }));
+  const full = allGroups(l).some((g) => g.id === l.full && g.tabs.length);
   const tabs = [...(empty ? [] : tabsOf(l.root)), ...(l.floating ?? []).flatMap((f) => f.group.tabs)];
   return {
     schema: 1,
@@ -41,6 +42,7 @@ export function toDocument(l: TabLayout): LayoutDocument {
     floating,
     hidden: [],
     views: Object.fromEntries(tabs.map((t) => [t, { type: kindOf(t) }])),
+    ...(full ? { navigation: { frame: [l.full!] } } : {}),
   };
 }
 
@@ -81,6 +83,8 @@ export function fromDocument(doc: LayoutDocument, focused: string): TabLayout {
   if (floating.length) l.floating = floating;
   const ids = [...(root.kind === "group" ? [root.id] : []), ...tabsGroups(root), ...floating.map((f) => f.group.id)];
   if (!ids.includes(focused)) l.focused = ids[0];
+  const [full, ...more] = doc.navigation?.frame ?? [];
+  if (full && !more.length && ids.includes(full)) l.full = full;
   return l;
 }
 
@@ -106,7 +110,7 @@ export function samePanes(a: TabLayout, b: TabLayout): boolean {
 
 /** Two layouts that differ only by the rounding of their shares, or not at all. */
 export const sameLayout = (a: TabLayout, b: TabLayout): boolean => whole(a) === whole(b);
-const whole = (l: TabLayout) => JSON.stringify({ root: l.root, focused: l.focused, floating: l.floating, sides: l.sides }, rounded);
+const whole = (l: TabLayout) => JSON.stringify({ root: l.root, focused: l.focused, floating: l.floating, sides: l.sides, full: l.full || undefined }, rounded);
 
 const tabsGroups = (n: TabNode): string[] => (n.kind === "group" ? [n.id] : n.children.flatMap(tabsGroups));
 

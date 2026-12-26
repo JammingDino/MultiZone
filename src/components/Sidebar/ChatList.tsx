@@ -1,10 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Chat, ChatTagLink } from "@/lib/types";
-import { AlertCircle, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ShieldAlert, Pin, PinOff, CircleHelp, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard, Archive, Check } from "lucide-react";
+import { AlertCircle, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ShieldAlert, Pin, PinOff, CircleHelp, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard, Archive, Check, Flag } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { liveProjects } from "@/lib/archive";
-import { archiveChat } from "@/lib/archiveActions";
+import { archiveChat, deleteChat } from "@/lib/archiveActions";
+import { useGoalsWaiting } from "@/lib/goalsWaiting";
 import { useAutomationRuns } from "@/lib/automationRuns";
 import { useShallow } from "zustand/react/shallow";
 import { byId } from "@/lib/byId";
@@ -144,8 +145,8 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
     setMenu(null);
     const kept = await api.keptEdits(chatId, false).catch(() => 0);
     const goes = [kept ? keptGoes(kept) : "", lockRoot(allChats, chatId) ? "What this locked chat saved to memory goes too." : ""].filter(Boolean).join(" ");
-    if (goes && !(await askDelete({ name: allChats.find((c) => c.id === chatId)?.title || "Untitled", detail: `${goes} This can't be undone.` }))) return;
-    await api.deleteChat(chatId).then(refreshChats).catch(reportError("Couldn't delete the chat"));
+    if (goes && !(await askDelete({ name: allChats.find((c) => c.id === chatId)?.title || "Untitled", detail: goes }))) return;
+    await deleteChat(chatId).catch(reportError("Couldn't delete the chat"));
   }
 
   async function onRegenerate(chatId: string) {
@@ -173,6 +174,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
   ];
 
   const { news: runNews } = useAutomationRuns();
+  const goalsWaiting = useGoalsWaiting();
   const on = useRef<RowActions>({ onSelect, openMenu, startRename, commitRename, toggleBranches });
   useEffect(() => { on.current = { onSelect, openMenu, startRename, commitRename, toggleBranches }; });
 
@@ -202,6 +204,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
         interrupted={interrupted && interrupted.reason !== "stopped" && !awaitingApproval ? (interrupted.reason === "outage" ? "outage" : "closed") : null}
         running={runningIds.has(chat.id)}
         asked={(questionsByChat[chat.id]?.length ?? 0) > 0}
+        goalWaits={goalsWaiting.includes(chat.id)}
         when={shortTime(chat.updatedAt, now)}
         pinned={mark !== "project" && !!chat.pinnedAt}
         mark={depth > 0 ? "none" : mark === "project" && !project ? "board" : mark}
@@ -506,7 +509,7 @@ interface RowActions {
 }
 
 /** One chat. Memoized on what it shows: a list of hundreds redraws only the rows that changed. */
-const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApproval, interrupted, running, asked, when, pinned, mark, project, tint, kids, branchesOpen, subchatZone, tagLinks, lock, on, dragged }: {
+const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApproval, interrupted, running, asked, goalWaits, when, pinned, mark, project, tint, kids, branchesOpen, subchatZone, tagLinks, lock, on, dragged }: {
   chat: Chat;
   editing: boolean;
   regenerating: boolean;
@@ -516,6 +519,8 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
   running: boolean;
   /** It asked something and waits for the answer. */
   asked: boolean;
+  /** It leads a goal with something for the user to answer or look over. */
+  goalWaits: boolean;
   when: string;
   /** Pinned, in a list with no Pinned heading. */
   pinned: boolean;
@@ -621,6 +626,11 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
       {asked && !awaitingApproval && (
         <span role="img" aria-label="Waiting for your answer" title="Waiting for your answer" className="shrink-0">
           <CircleHelp size={13} className="text-amber-500" />
+        </span>
+      )}
+      {goalWaits && !awaitingApproval && !asked && (
+        <span role="img" aria-label="This goal is waiting for you" title="This goal is waiting for you" className="shrink-0">
+          <Flag size={13} className="text-amber-500" />
         </span>
       )}
       {running && !awaitingApproval && !asked && (

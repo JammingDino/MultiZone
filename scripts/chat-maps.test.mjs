@@ -28,6 +28,14 @@ test("chats read long ago and shown nowhere let go of what opening them reads ag
   assert.deepEqual(pruneChatMaps(s, gone, REREAD_ON_OPEN), { messagesByChat: { open: [], plan: [], recent: [], live: [], asking: [] }, checkpointsByChat: {} }, "its tags stay");
 });
 
+test("chats kept ready fit in the limit, but the last few always stay", async () => {
+  const { keepWithin } = await import("../src/lib/chatMaps.ts");
+  const maps = (sizes) => ({ messagesByChat: Object.fromEntries(Object.entries(sizes).map(([id, n]) => [id, [{ content: "x".repeat(n) }]])), checkpointsByChat: {}, turnChangesByChat: {}, reviewsByChat: {}, rewindByChat: {} });
+  assert.deepEqual(keepWithin(maps({ a: 900, b: 900, c: 900, d: 10, e: 10 }), ["a", "b", "c", "d", "e"], 1000), ["a", "b", "c"], "three big ones stay, nothing beside them");
+  assert.deepEqual(keepWithin(maps({ a: 10, b: 10, c: 10, d: 900, e: 10 }), ["a", "b", "c", "d", "e"], 500), ["a", "b", "c", "e"], "a big one goes, the small ones around it stay");
+  assert.deepEqual(keepWithin({ ...maps({ a: 1, b: 1, c: 1 }), messagesByChat: { d: [{ content: "—".repeat(300) }] } }, ["a", "b", "c", "d"], 500), ["a", "b", "c"], "two bytes a letter");
+});
+
 test("a chat that is merely missing from a stale list is left alone", () => {
   assert.deepEqual(pruneChatMaps(state, new Set()), {});
   assert.deepEqual(pruneChatMaps(state, new Set(["never-cached"])), {});

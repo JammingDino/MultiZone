@@ -285,13 +285,13 @@ pub fn build_prompt(
 async fn projects(db: &SqlitePool, now: i64) -> AppResult<Vec<ProjectActivity>> {
     let mut list: Vec<ProjectActivity> = sqlx::query_as(
         "SELECT p.name, p.directory,
-                (SELECT COUNT(*) FROM chats c WHERE c.project_id = p.id AND c.parent_chat_id IS NULL AND c.updated_at >= ?1) AS recent_chats,
-                (SELECT MAX(c.updated_at) FROM chats c WHERE c.project_id = p.id AND c.parent_chat_id IS NULL) AS last_active,
+                (SELECT COUNT(*) FROM chats c WHERE c.project_id = p.id AND c.parent_chat_id IS NULL AND c.deleting_at IS NULL AND c.updated_at >= ?1) AS recent_chats,
+                (SELECT MAX(c.updated_at) FROM chats c WHERE c.project_id = p.id AND c.parent_chat_id IS NULL AND c.deleting_at IS NULL) AS last_active,
                 (SELECT group_concat(title, ' | ') FROM
-                   (SELECT c.title FROM chats c WHERE c.project_id = p.id AND c.parent_chat_id IS NULL AND c.archived_at IS NULL
+                   (SELECT c.title FROM chats c WHERE c.project_id = p.id AND c.parent_chat_id IS NULL AND c.archived_at IS NULL AND c.deleting_at IS NULL
                       AND c.id NOT IN (SELECT value FROM json_each(?2)) ORDER BY c.updated_at DESC LIMIT 5)) AS titles
            FROM projects p
-          WHERE p.archived_at IS NULL
+          WHERE p.archived_at IS NULL AND p.deleting_at IS NULL
           ORDER BY last_active IS NULL, last_active DESC
           LIMIT 30",
     )

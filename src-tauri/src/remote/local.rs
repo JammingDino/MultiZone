@@ -430,6 +430,7 @@ async fn refuse_locked(st: &ApiState, chat_id: &str) -> Result<(), ApiError> {
         Ok(None) => Ok(()),
         // This tab's own unlock, from the request's scope (`chat_lock_mw`).
         Ok(Some(root)) if crate::chat_lock::is_unlocked(&root) => Ok(()),
+        Ok(Some(root)) if root == crate::chat_lock::DELETED => Err(ApiError(crate::chat_lock::gone(chat_id))),
         Ok(Some(_)) => Err(ApiError(AppError::Invalid(crate::chat_lock::LOCKED_MESSAGE.into()))),
         Err(e) => Err(ApiError(e.into())),
     }

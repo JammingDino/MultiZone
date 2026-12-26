@@ -47,7 +47,8 @@ export async function openPdf(url: string) {
  * Draw one page into a canvas at `cssWidth`, sharp on a HiDPI screen. Aborting
  * `signal` cancels the draw and resolves quietly: pdf.js refuses a second draw
  * into a canvas while one is still running, so a redraw (zoom, resize) must
- * cancel the one before it.
+ * cancel the one before it. Drawn aside and put in whole, so a page being drawn
+ * again sharper keeps what it showed instead of going white.
  */
 export async function drawPdfPage(
   doc: PdfJs.PDFDocumentProxy,
@@ -62,20 +63,26 @@ export async function drawPdfPage(
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const base = page.getViewport({ scale: 1 });
     const viewport = page.getViewport({ scale: (cssWidth * dpr) / base.width });
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    canvas.style.aspectRatio = `${base.width} / ${base.height}`;
-    const ctx = canvas.getContext("2d");
+    const aside = document.createElement("canvas");
+    aside.width = Math.ceil(viewport.width);
+    aside.height = Math.ceil(viewport.height);
+    const ctx = aside.getContext("2d");
     if (!ctx) throw new Error("could not create canvas context");
     const task = page.render({ canvasContext: ctx, viewport } as any);
     const cancel = () => task.cancel();
     signal?.addEventListener("abort", cancel);
     try {
       await task.promise;
+      if (signal?.aborted) return;
+      canvas.width = aside.width;
+      canvas.height = aside.height;
+      canvas.style.aspectRatio = `${base.width} / ${base.height}`;
+      canvas.getContext("2d")?.drawImage(aside, 0, 0);
     } catch (e) {
       if (!signal?.aborted) throw e;
     } finally {
       signal?.removeEventListener("abort", cancel);
+      aside.width = aside.height = 0;
     }
   } finally {
     page.cleanup();

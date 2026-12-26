@@ -1,4 +1,4 @@
-//! What the Android app was opened for: a share from another app's share sheet, or a launcher shortcut.
+//! What the Android app was opened for: a share from another app's share sheet, a launcher shortcut, or a tapped notice.
 //!
 //! `MainActivity` keeps the intent and a small Kotlin plugin (`ShareIntakePlugin.kt`) reads it out, copying the shared files'
 //! bytes, when the page asks (`take_share_intake`): at start-up, and again when the page is told a new intent came in. The
@@ -16,7 +16,7 @@ pub struct SharedFile {
     pub b64: String,
 }
 
-/// `action` is "chat", "board" or "share"; absent when nothing is waiting.
+/// `action` is "chat", "board", "share" or "notice"; absent when nothing is waiting.
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Launch {
@@ -26,6 +26,8 @@ pub struct Launch {
     pub files: Vec<SharedFile>,
     /// Shared files that could not be read or were too big.
     pub skipped: u32,
+    /// The tapped notice's id (`phone_notify::chat_note_id` of its chat).
+    pub note: i32,
 }
 
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {

@@ -15,6 +15,7 @@
 import { BoardPreviewBody } from "@/components/Chat/BoardCard";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { PreviewPictures } from "@/components/common/PreviewPictures";
 import { AudioLines, FileText, Film, AlertTriangle, Image as ImageIcon, FileType, Loader2, Music, X, ZoomIn } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
@@ -598,29 +599,9 @@ export function AttachmentPreview({
   } else if (attachment.fileType === "board" && attachment.board) {
     body = <BoardPreviewBody board={attachment.board.ref} image={attachment.payload as string} onClose={onClose} />;
   } else if (attachment.fileType === "image") {
-    body = (
-      <img
-        src={attachment.payload as string}
-        alt={attachment.fileName}
-        className="max-h-[75vh] max-w-full rounded object-contain"
-      />
-    );
+    body = <PreviewPictures pictures={[attachment.payload as string]} alt={attachment.fileName} />;
   } else if (attachment.fileType === "pdf" && Array.isArray(attachment.payload)) {
-    // images mode — scrollable page gallery
-    body = (
-      <div className="flex max-h-[75vh] max-w-[80vw] flex-col gap-4 overflow-y-auto">
-        {attachment.payload.map((src, i) => (
-          <div key={i} className="flex flex-col items-center gap-1">
-            <span className="text-xs text-[var(--color-text-muted)]">Page {i + 1}</span>
-            <img
-              src={src}
-              alt={`Page ${i + 1}`}
-              className="max-w-full rounded border border-[var(--color-border)]"
-            />
-          </div>
-        ))}
-      </div>
-    );
+    body = <PreviewPictures pictures={attachment.payload} />;
   } else {
     // A text file, or a PDF attached as extracted text.
     body = (

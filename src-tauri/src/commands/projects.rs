@@ -16,7 +16,7 @@ pub async fn list_projects(state: State<'_, AppState>) -> AppResult<Vec<Project>
     // The reserved global-KB project is hidden — it backs the default-directory
     // knowledge base, not a user-facing project.
     let rows = sqlx::query_as::<_, Project>(
-        &format!("SELECT {PROJECT_COLS} FROM projects WHERE id != ?1 AND id != ?2 ORDER BY name"),
+        &format!("SELECT {PROJECT_COLS} FROM projects WHERE id != ?1 AND id != ?2 AND deleting_at IS NULL ORDER BY name"),
     )
     .bind(crate::knowledge::GLOBAL_KB_ID)
     .bind(crate::brain::BRAIN_ID)
@@ -518,10 +518,11 @@ pub async fn delete_project(
     state: State<'_, AppState>,
     id: String,
     delete_chats: Option<bool>,
+    undo_seconds: Option<u32>,
 ) -> AppResult<()> {
     if delete_chats.unwrap_or(false) {
         goals_ended(&state.db, &id).await?;
-        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM chats WHERE project_id = ?1").bind(&id).fetch_all(&state.db).await?;
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM chats WHERE project_id = ?1 AND deleting_at IS NULL").bind(&id).fetch_all(&state.db).await?;
         // A locked chat needs its own password to be deleted, so a project
         // can't take one with it while it is closed.
         let hidden: Vec<String> = serde_json::from_str(&crate::chat_lock::hidden_chats_json(&state.db).await?).unwrap_or_default();
@@ -532,6 +533,9 @@ pub async fn delete_project(
                 "{closed} chat{s} in this project {verb} locked: unlock {} or delete {} first, or keep the chats",
                 if closed == 1 { "it" } else { "them" }, if closed == 1 { "it" } else { "them" }
             )));
+        }
+        if let Some(seconds) = crate::undelete::asked(undo_seconds) {
+            return crate::undelete::hide(&app, &state, "projects", &id, seconds).await;
         }
         for chat in &ids {
             crate::chat_lock::hand_down(&state.db, chat).await?;

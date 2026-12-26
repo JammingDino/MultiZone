@@ -796,7 +796,7 @@ pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<String> {
                     AND m.role IN ('user', 'assistant')) AS turns,
                 c.updated_at
            FROM chats c LEFT JOIN zones z ON z.id = c.zone_id
-          WHERE c.parent_chat_id = ?1 AND c.initiated_by_zone_id IS NOT NULL
+          WHERE c.parent_chat_id = ?1 AND c.initiated_by_zone_id IS NOT NULL AND c.deleting_at IS NULL
           ORDER BY c.created_at ASC",
     )
     .bind(chat_id)
@@ -900,10 +900,10 @@ fn start_background(
             let settled = settle(&chat_id, state, &tx);
             crate::commands::pending::sync_chat(&ctx.db, &chat_id).await;
             match settled {
-                Some((next, asked, asks_first)) => {
+                Some((next, asked, TurnOverride { asks_first, zone_id, model, .. })) => {
                     keep_reply(&ctx.db, &chat_id, asked).await;
                     parts = next;
-                    ov = TurnOverride { asks_first, ..next_ov };
+                    ov = TurnOverride { asks_first, zone_id, model, ..next_ov };
                 }
                 None => break,
             }
@@ -922,7 +922,7 @@ fn steer_if_running(subchat_id: &str, message: &str, asks: bool) -> bool {
     let Some(p) = map.get_mut(subchat_id).filter(|p| matches!(*p.state.borrow(), RunState::Running)) else {
         return false;
     };
-    p.lead_sent.push(crate::commands::pending::push_as(subchat_id, None, message.to_string(), vec![], crate::commands::pending::Mode::Steer, asks, true, Some(stops_so_far())));
+    p.lead_sent.push(crate::commands::pending::push_as(subchat_id, None, message.to_string(), vec![], crate::commands::pending::Mode::Steer, Default::default(), asks, true, Some(stops_so_far())));
     true
 }
 
@@ -930,7 +930,7 @@ fn steer_if_running(subchat_id: &str, message: &str, asks: bool) -> bool {
 /// the next turn's input, with the texts of those a user (not the lead) sent;
 /// otherwise the run's end is published. A failed run drops what was queued,
 /// as a stopped chat does.
-fn settle(chat_id: &str, state: RunState, tx: &watch::Sender<RunState>) -> Option<(Vec<InputPart>, Vec<String>, bool)> {
+fn settle(chat_id: &str, state: RunState, tx: &watch::Sender<RunState>) -> Option<(Vec<InputPart>, Vec<String>, TurnOverride)> {
     let map = pending().lock().unwrap();
     let mut left = crate::commands::pending::take_all(chat_id);
     left.retain(|p| !p.stopped(chat_id));
@@ -940,9 +940,10 @@ fn settle(chat_id: &str, state: RunState, tx: &watch::Sender<RunState>) -> Optio
         let _ = tx.send(state);
         return None;
     }
+    let left = crate::commands::pending::alike(chat_id, left);
     let lead = map.get(chat_id).map(|p| p.lead_sent.as_slice()).unwrap_or_default();
     let asked = left.iter().filter(|q| !lead.contains(&q.id)).map(|q| q.text.clone()).collect();
-    Some((crate::commands::pending::as_parts(&left), asked, crate::commands::pending::turn_of(&left).asks_first))
+    Some((crate::commands::pending::as_parts(&left), asked, crate::commands::pending::turn_of(&left)))
 }
 
 /// A follow-up turn is about to start in `chat_id`: when it is a background
@@ -1667,7 +1668,7 @@ mod tests {
     fn a_late_message_keeps_the_run_going() {
         let tx = register("steer-late");
         assert!(steer_if_running("steer-late", "one more thing", true));
-        let (next, asked, asks_first) = settle("steer-late", RunState::Done, &tx).expect("a follow-up turn");
+        let (next, asked, TurnOverride { asks_first, .. }) = settle("steer-late", RunState::Done, &tx).expect("a follow-up turn");
         assert!(matches!(&next[0], InputPart::Text { text } if text == "one more thing"));
         assert!(asked.is_empty(), "the lead's own message is not the user's");
         assert!(asks_first, "sent by a lead on Run once's work: the turn it starts asks first too");

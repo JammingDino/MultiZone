@@ -253,7 +253,7 @@ export function InstalledZones({
                 key={z.id}
                 aria-current={activeZoneId === z.id || undefined} onClick={() => onOpen(z.id)}
                 onContextMenu={(e) => actions.openMenu(z, e)}
-                className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)] ${
+                className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left coarse:min-h-12 hover:bg-[var(--color-panel-hover)] ${
                   activeZoneId === z.id ? "bg-[var(--color-panel-hover)]" : ""
                 }`}
               >

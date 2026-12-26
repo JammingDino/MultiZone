@@ -937,7 +937,7 @@ pub async fn wait_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id
             if asks {
                 crate::triggers::restart::ask_for_now(db, &c.subchat_id).await?;
             }
-            crate::commands::pending::push_as(&c.subchat_id, None, format!("From the lead: {text}"), vec![], crate::commands::pending::Mode::Steer, asks, true, Some(stops));
+            crate::commands::pending::push_as(&c.subchat_id, None, format!("From the lead: {text}"), vec![], crate::commands::pending::Mode::Steer, Default::default(), asks, true, Some(stops));
         } else {
             return refuse("With `candidate`, give `message` or `stop: true`.");
         }

@@ -5,6 +5,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import { ScrollTable } from "@/components/Renderers/ScrollTable";
 import { RawCode } from "@/components/Renderers/RawCode";
 import { codeOf, splitMarkdownBlocks } from "@/lib/markdownBlocks";
 import { markdownOr } from "@/lib/markdownOr";
@@ -34,7 +35,7 @@ const COMPONENTS: Components = {
   },
   a: ({ href, children }) => link(href, children),
   img: ({ src, alt }) => link(typeof src === "string" ? src : undefined, alt || "Picture"),
-  table: ({ node: _, ...props }) => <div className="my-3 overflow-x-auto"><table {...props} /></div>,
+  table: ({ node: _, ...props }) => <ScrollTable className="my-3" {...props} />,
 };
 
 const REMARK = [remarkGfm, remarkMath];

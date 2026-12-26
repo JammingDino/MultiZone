@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, type ReactElement } from "react";
+import { ScrollTable } from "./ScrollTable";
 import { markdownOr } from "@/lib/markdownOr";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -124,13 +125,7 @@ const MD_COMPONENTS: Components = {
  */
 const MD_COMPONENTS_PLAIN_TABLES: Components = {
   ...MD_COMPONENTS,
-  table(props) {
-    return (
-      <div className="my-2 overflow-x-auto">
-        <table {...props} />
-      </div>
-    );
-  },
+  table: ({ node: _, ...props }) => <ScrollTable className="my-2" {...props} />,
 };
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath];

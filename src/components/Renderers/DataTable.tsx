@@ -1,4 +1,5 @@
 import { Children, cloneElement, isValidElement, useMemo, useState } from "react";
+import { ScrollTable } from "./ScrollTable";
 import { contentKey, useKept } from "@/lib/kept";
 import type { ReactElement, ReactNode } from "react";
 import { ArrowDown, ArrowUp, BarChart3, Check, Copy, Quote, Search, X } from "lucide-react";
@@ -204,9 +205,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
 
   if (!usable || !matrix) {
     return (
-      <div className="my-2 overflow-x-auto">
-        <table {...rest}>{children}</table>
-      </div>
+      <ScrollTable className="my-2" {...rest}>{children}</ScrollTable>
     );
   }
 
@@ -293,8 +292,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
 
       {chart && <ChartBlock data={chart} />}
 
-      <div className="overflow-x-auto coarse:-mt-3.5 coarse:pt-3.5">
-        <table {...rest}>
+      <ScrollTable {...rest}>
           <thead>
             <tr>
               {headerCells.map((th, i) =>
@@ -316,8 +314,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
             </tr>
           </thead>
           <tbody>{order.map((i) => cloneElement(bodyRows[i], { key: i }))}</tbody>
-        </table>
-      </div>
+      </ScrollTable>
 
       {order.length === 0 && (
         <div className="py-2 text-center text-2xs text-[var(--color-text-muted)]">

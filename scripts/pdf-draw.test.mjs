@@ -23,7 +23,10 @@ const fakeDoc = {
     },
   }),
 };
-const fakeCanvas = () => { const c = { style: {}, width: 0, height: 0 }; c.getContext = () => ({ canvas: c }); return c; };
+// The page is drawn on a canvas of its own and put in whole: `aside` is that one.
+let aside;
+globalThis.document ??= { createElement: () => aside ?? fakeCanvas() };
+const fakeCanvas = () => { const c = { style: {}, width: 0, height: 0 }; c.getContext = () => ({ canvas: c, drawImage() {} }); return c; };
 
 test("an aborted draw resolves quietly and frees the canvas for the next", async () => {
   const canvas = fakeCanvas();
@@ -38,6 +41,6 @@ test("an aborted draw resolves quietly and frees the canvas for the next", async
 
 test("a draw that fails on its own still throws", async () => {
   const canvas = fakeCanvas();
-  busy.add(canvas);
+  busy.add((aside = fakeCanvas()));
   await assert.rejects(drawPdfPage(fakeDoc, 1, canvas, 300));
 });

@@ -364,7 +364,7 @@ pub enum StreamPayload<'a> {
     /// back as a queued follow-up instead (see [`run_send_entry`]). The chip
     /// the composer shows for it comes from this event, since the composer
     /// thought it was sending, not queueing.
-    PendingQueued { id: String, text: String, mode: crate::commands::pending::Mode },
+    PendingQueued { id: String, text: String, mode: crate::commands::pending::Mode, #[serde(flatten)] pick: crate::commands::pending::Pick },
     Cancelled,
     /// The provider was busy (429 / 5xx / dead socket) and the request is being
     /// retried after a wait. Emitted once a second while that wait runs, so the
@@ -1603,8 +1603,9 @@ pub async fn run_send_entry(
                 }
                 let asks = crate::triggers::restart::turn_asks(&ctx.db, chat_id, &ov, true).await;
                 let mode = crate::commands::pending::Mode::Next;
-                let tell = |id: &str| sink.emit(chat_id, StreamPayload::PendingQueued { id: id.into(), text: text.clone(), mode });
-                let Some(id) = crate::commands::pending::push_if_running(&ctx.active_streams, chat_id, None, text.clone(), hidden, mode, asks, ov.agent_driven, ov.stops_before, tell).await else {
+                let pick = crate::commands::pending::Pick::new(ov.zone_id.clone(), ov.model.clone());
+                let tell = |id: &str| sink.emit(chat_id, StreamPayload::PendingQueued { id: id.into(), text: text.clone(), mode, pick: pick.clone() });
+                let Some(id) = crate::commands::pending::push_if_running(&ctx.active_streams, chat_id, None, text.clone(), hidden, mode, pick.clone(), asks, ov.agent_driven, ov.stops_before, tell).await else {
                     continue; // the turn ended meanwhile: this one is ours
                 };
                 crate::commands::pending::persist(&ctx.db, chat_id, &id).await;
@@ -1661,6 +1662,7 @@ pub async fn run_send_entry(
             hold_after_failure(ctx, sink, chat_id, queued).await;
             return result;
         }
+        let queued = crate::commands::pending::alike(chat_id, queued);
         let ids: Vec<String> = queued.iter().map(|p| p.id.clone()).collect();
         crate::commands::pending::forget(&ctx.db, &ids).await;
         sink.emit(chat_id, StreamPayload::PendingCleared { ids });
@@ -1708,6 +1710,8 @@ fn note_failed(chat_id: &str) {
 pub struct PendingHeldItem {
     id: String,
     text: String,
+    #[serde(flatten)]
+    pick: crate::commands::pending::Pick,
 }
 
 async fn hold_after_failure(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, queued: Vec<crate::commands::pending::Pending>) {
@@ -1726,7 +1730,7 @@ fn turn_failed<T>(chat_id: &str, result: &AppResult<T>) -> bool {
 }
 
 fn held_event(queued: &[crate::commands::pending::Pending]) -> StreamPayload<'static> {
-    StreamPayload::PendingHeld { items: queued.iter().map(|p| PendingHeldItem { id: p.id.clone(), text: p.text.clone() }).collect() }
+    StreamPayload::PendingHeld { items: queued.iter().map(|p| PendingHeldItem { id: p.id.clone(), text: p.text.clone(), pick: p.pick.clone() }).collect() }
 }
 
 /// The zone to hand a failed turn to, if it may be handed on: once a turn, and never one a guest pays with their own key.
@@ -1767,6 +1771,7 @@ async fn flush_pending_after(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, 
         hold_after_failure(ctx, sink, chat_id, queued).await;
         return;
     }
+    let queued = crate::commands::pending::alike(chat_id, queued);
     let ids: Vec<String> = queued.iter().map(|p| p.id.clone()).collect();
     crate::commands::pending::forget(&ctx.db, &ids).await;
     sink.emit(chat_id, StreamPayload::PendingCleared { ids });
@@ -7255,7 +7260,7 @@ mod guest_busy_tests {
         sqlx::query("INSERT INTO plans (id, chat_id, zone_id, title, goal, context, steps, status, created_at, updated_at) VALUES ('p', 'c-mid', 'z', 't', 'g', '', '[]', 'approved', 0, 0)").execute(&db).await.unwrap();
         let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None, updated_at: 0 };
         let zone = Zone { tool_config: r#"{"lead": {}}"#.into(), ..quick_zone(&host, "m".into()) };
-        let steer = crate::commands::pending::Pending { id: "s".into(), text: "Shorter, please.".into(), hidden: vec!["SKILL".into()], mode: crate::commands::pending::Mode::Steer, held: false, asks_first: false, from_agent: false, stops_before: None };
+        let steer = crate::commands::pending::Pending { id: "s".into(), text: "Shorter, please.".into(), hidden: vec!["SKILL".into()], mode: crate::commands::pending::Mode::Steer, pick: Default::default(), held: false, asks_first: false, from_agent: false, stops_before: None };
         assert!(asks_lead_itself("c-mid", &zone) && turns_plan(&db, "c-mid", "z").await.is_some());
         assert_eq!(steer_words(&steer, "c-mid"), "Shorter, please.\n\nSKILL");
         let _turn = GuestTurn::enter("c-mid", Some(&GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None }));

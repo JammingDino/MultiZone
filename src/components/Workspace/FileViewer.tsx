@@ -14,6 +14,7 @@ import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async-lig
 import "@/components/Renderers/codeTokens.css";
 import { INDENT, indentGuides } from "@/lib/indentGuides";
 import { openPdf, drawPdfPage, findInPdf, type PdfDoc } from "@/lib/pdf";
+import { usePinchZoom } from "@/lib/pinchZoom";
 import type { PdfMatch, PdfRect } from "@/lib/pdfSearch";
 import type { FileText as FileTextData } from "@/lib/types";
 import { errorText } from "@/lib/errors";
@@ -30,7 +31,8 @@ const ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 
 function stepZoom(current: number, direction: 1 | -1): number {
   const i = ZOOMS.findIndex((z) => z >= current - 0.001);
-  const next = (i < 0 ? ZOOMS.length - 1 : i) + direction;
+  // A pinch stops between two stops: the next one up is then the one found.
+  const next = i < 0 ? ZOOMS.length - 1 : i + (direction === 1 && ZOOMS[i] > current + 0.001 ? 0 : direction);
   return ZOOMS[Math.min(Math.max(next, 0), ZOOMS.length - 1)];
 }
 
@@ -289,9 +291,9 @@ export function FileViewer({ path }: { path: string }) {
             *string*; a 6 MB screenshot displays perfectly well and used to be
             refused by a limit that had nothing to do with it. */}
         {kind === "image" ? (
-          <ImagePreview path={path} name={name} version={version} zoom={zoom} />
+          <ImagePreview path={path} name={name} version={version} zoom={zoom} onZoom={setZoom} />
         ) : kind === "pdf" ? (
-          <PdfPreview path={path} name={name} version={version} zoom={zoom} />
+          <PdfPreview path={path} name={name} version={version} zoom={zoom} onZoom={setZoom} />
         ) : error ? (
           <Notice icon={<AlertCircle size={12} />} danger>
             <ErrorNote error={error} className="" />
@@ -317,7 +319,7 @@ export function FileViewer({ path }: { path: string }) {
             </button>
           </Notice>
         ) : mode === "preview" && !asText ? (
-          <Preview kind={kind} content={draft} name={name} path={path} version={version} zoom={zoom} />
+          <Preview kind={kind} content={draft} name={name} path={path} version={version} zoom={zoom} onZoom={setZoom} />
         ) : (
           <Editor
             value={draft}
@@ -361,6 +363,7 @@ function Preview({
   path,
   version,
   zoom,
+  onZoom,
 }: {
   kind: Kind;
   content: string;
@@ -368,6 +371,7 @@ function Preview({
   path: string;
   version: number;
   zoom: number;
+  onZoom: (z: number) => void;
 }) {
   const svgSrc = useMemo(
     () => (kind === "svg" ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(content)}` : ""),
@@ -407,7 +411,7 @@ function Preview({
   }
   if (kind === "svg") {
     return (
-      <ZoomableImage src={svgSrc} alt={name} zoom={zoom} checker />
+      <ZoomableImage src={svgSrc} alt={name} zoom={zoom} onZoom={onZoom} checker />
     );
   }
   return (
@@ -449,12 +453,14 @@ function ZoomableImage({
   src,
   alt,
   zoom,
+  onZoom,
   checker,
   onError,
 }: {
   src: string;
   alt: string;
   zoom: number;
+  onZoom: (z: number) => void;
   /** Behind a format that can be transparent, so transparency reads as itself. */
   checker?: boolean;
   onError?: () => void;
@@ -464,6 +470,7 @@ function ZoomableImage({
   // With the picture it is the size of: one can load before an effect here would have run.
   const [size, setSize] = useState<{ src: string; w: number; h: number } | null>(null);
   const natural = size?.src === src ? size : null;
+  usePinchZoom(paneRef, zoom, onZoom, ZOOMS[0], ZOOMS[ZOOMS.length - 1]);
 
   useEffect(() => {
     const el = paneRef.current;
@@ -534,11 +541,13 @@ function ImagePreview({
   name,
   version,
   zoom,
+  onZoom,
 }: {
   path: string;
   name: string;
   version: number;
   zoom: number;
+  onZoom: (z: number) => void;
 }) {
   const [failed, setFailed] = useState(false);
   const { url, error } = usePreviewUrl(path, version);
@@ -552,7 +561,7 @@ function ImagePreview({
     return <Notice icon={<AlertCircle size={12} />} danger>Couldn't show {name}.</Notice>;
   }
 
-  return <ZoomableImage src={url} alt={name} zoom={zoom} checker onError={() => setFailed(true)} />;
+  return <ZoomableImage src={url} alt={name} zoom={zoom} onZoom={onZoom} checker onError={() => setFailed(true)} />;
 }
 
 const Opening = ({ name }: { name: string }) => (
@@ -612,7 +621,7 @@ function usePreviewUrl(path: string, version: number): { url?: string | null; er
  */
 const MAX_PAGES = 60;
 
-function PdfPreview({ path, name, version, zoom }: { path: string; name: string; version: number; zoom: number }) {
+function PdfPreview({ path, name, version, zoom, onZoom }: { path: string; name: string; version: number; zoom: number; onZoom: (z: number) => void }) {
   const [doc, setDoc] = useState<PdfDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { url, error: unread } = usePreviewUrl(path, version);
@@ -621,6 +630,7 @@ function PdfPreview({ path, name, version, zoom }: { path: string; name: string;
   const [hits, setHits] = useState<PdfMatch[]>([]);
   const [at, setAt] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
+  usePinchZoom(scroller, zoom, onZoom, ZOOMS[0], ZOOMS[ZOOMS.length - 1], doc);
   const shownPages = doc ? Math.min(doc.numPages, MAX_PAGES) : 0;
 
   useEffect(() => {
@@ -709,7 +719,7 @@ function PdfPreview({ path, name, version, zoom }: { path: string; name: string;
           which is the whole point of zooming into a document. */}
       <div
         className="mx-auto flex flex-col gap-4"
-        style={{ width: `${zoom * 100}%`, maxWidth: zoom <= 1 ? "48rem" : "none" }}
+        style={{ width: `calc(min(100%, 48rem) * ${zoom})` }}
       >
         {Array.from({ length: shown }, (_, i) => (
           <PdfPage key={i} doc={doc} n={i + 1} total={doc.numPages} zoom={zoom} scroller={scroller}
@@ -730,6 +740,7 @@ function PdfPage({ doc, n, total, zoom, scroller, marks }: { doc: PdfDoc; n: num
   const ref = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
   const [near, setNear] = useState(false);
+  const drawn = useRef(false);
 
   useEffect(() => {
     const canvas = ref.current!;
@@ -746,17 +757,19 @@ function PdfPage({ doc, n, total, zoom, scroller, marks }: { doc: PdfDoc; n: num
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    if (!near) { canvas.width = canvas.height = 0; return; } // gives its memory back
+    if (!near) { canvas.width = canvas.height = 0; drawn.current = false; return; } // gives its memory back
     const stop = new AbortController();
     setFailed(false);
     // The canvas is laid out by CSS before anything is drawn, so its own width
     // is the width to render at — no measuring of ancestors, and correct
     // whatever the panel has been dragged to.
-    const width = canvas.clientWidth || 700;
-    drawPdfPage(doc, n, canvas, width, stop.signal).catch(() => {
-      if (!stop.signal.aborted) setFailed(true);
-    });
-    return () => stop.abort();
+    // Once a pinch rests: until then the drawing it has is stretched.
+    const t = setTimeout(() => {
+      drawPdfPage(doc, n, canvas, canvas.clientWidth || 700, stop.signal).then(() => { drawn.current = true; }, () => {
+        if (!stop.signal.aborted) setFailed(true);
+      });
+    }, drawn.current ? 120 : 0);
+    return () => { clearTimeout(t); stop.abort(); };
     // `zoom` is not read here — the container's width is — but it is what
     // changed that width, so it is what has to trigger the redraw.
   }, [doc, n, zoom, near]);

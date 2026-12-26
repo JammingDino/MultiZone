@@ -53,6 +53,9 @@ pub struct Down {
     pub last_probe_error: Option<String>,
     /// When the background probe asks next (ms).
     pub next_probe_at: i64,
+    /// The usage limit it stands down for lifts then (ms); `None` for any other failure.
+    #[serde(skip)]
+    limit_until: Option<i64>,
     #[serde(skip)]
     wake: Arc<Notify>,
 }
@@ -79,6 +82,22 @@ pub fn answered(status: Option<u16>) -> bool {
 /// The fallback zone a turn on `zone_id` should start on, if the zone is down.
 pub fn standing_in(zone_id: &str) -> Option<String> {
     state().lock().ok()?.get(zone_id).map(|d| d.fallback_zone_id.clone())
+}
+
+/// The zone that answers for `zone_id` now, and when the first usage limit among those standing down before it lifts (ms).
+pub fn answering(zone_id: &str, now: i64) -> (String, Option<i64>) {
+    state().lock().map(|m| answering_in(&m, zone_id, now)).unwrap_or_else(|_| (zone_id.into(), None))
+}
+
+fn answering_in(map: &HashMap<String, Down>, zone_id: &str, now: i64) -> (String, Option<i64>) {
+    let (mut id, mut first) = (zone_id, None);
+    // Two zones can name each other: no longer a walk than there are zones down.
+    for _ in 0..map.len() {
+        let Some(d) = map.get(id) else { break };
+        first = first.into_iter().chain(d.limit_until.filter(|t| *t > now)).min();
+        id = &d.fallback_zone_id;
+    }
+    (id.into(), first)
 }
 
 /// Every zone that is down, for the API and the chat notice.
@@ -124,6 +143,7 @@ fn insert_down(map: &mut HashMap<String, Down>, zone: (&str, &str), fallback: (&
             last_probe_at: None,
             last_probe_error: None,
             next_probe_at: not_before.unwrap_or(now + probe_gap(0).as_millis() as i64),
+            limit_until: not_before,
             wake: Arc::new(Notify::new()),
         },
     );
@@ -207,6 +227,7 @@ mod tests {
             last_probe_at: None,
             last_probe_error: None,
             next_probe_at: 5_000,
+            limit_until: None,
             wake: Arc::new(Notify::new()),
         }
     }
@@ -239,6 +260,19 @@ mod tests {
         assert!(!insert_down(&mut map, ("z", "Main"), ("fb", "Fallback"), "x", 2_000, None), "already down");
         assert!(insert_down(&mut map, ("y", "Main"), ("fb", "Fallback"), "refused", 1_000, None));
         assert_eq!(map["y"].next_probe_at, 6_000, "any other failure is asked in 5s");
+    }
+
+    #[test]
+    fn who_answers_and_the_first_limit_to_lift() {
+        let on = |id: &str, to: &str, until| Down { fallback_zone_id: to.into(), limit_until: until, ..down(id) };
+        let map = HashMap::from([("a".to_string(), on("a", "b", Some(9_000))), ("b".to_string(), on("b", "c", Some(7_000)))]);
+        assert_eq!(answering_in(&map, "a", 1_000), ("c".into(), Some(7_000)));
+        assert_eq!(answering_in(&map, "a", 8_000), ("c".into(), Some(9_000)), "one that has lifted is no wait");
+        assert_eq!(answering_in(&map, "c", 1_000), ("c".into(), None), "not down: itself");
+        // Down for another reason: nothing says when it is back.
+        assert_eq!(answering_in(&HashMap::from([("a".to_string(), on("a", "b", None))]), "a", 1_000), ("b".into(), None));
+        let round = HashMap::from([("a".to_string(), on("a", "b", None)), ("b".to_string(), on("b", "a", None))]);
+        assert_eq!(answering_in(&round, "a", 0).0, "a");
     }
 
     #[test]

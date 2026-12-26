@@ -15,6 +15,8 @@ export interface Reported {
   error: unknown;
   /** Set on a notice that is no failure: what it offers to take back. */
   undo?: () => void;
+  /** When Undo stops working (ms since the epoch): the notice goes by then, also while it is held. */
+  until?: number;
 }
 
 /** `dialogs`: how many are open (each `Modal` counts itself): a notice stands above them, never in what they cover. */
@@ -37,7 +39,8 @@ export function reportError(context: string) {
 }
 
 /** A short notice with Undo, in the same corner. */
-export function undoNotice(context: string, undo: () => void) {
+export function undoNotice(context: string, undo: () => void, until?: number): number {
   const id = ++nextId;
-  useReported.setState((s) => ({ items: [...s.items.slice(-2), { id, context, error: null, undo }] }));
+  useReported.setState((s) => ({ items: [...s.items.slice(-2), { id, context, error: null, undo, until }] }));
+  return id;
 }

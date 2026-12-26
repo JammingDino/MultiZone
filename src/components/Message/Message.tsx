@@ -7,6 +7,7 @@ import type { ContentPart, Message, InputPart } from "@/lib/types";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { StreamingMarkdown } from "@/components/Renderers/StreamingMarkdown";
 import { useThrottledStreaming } from "@/lib/useThrottledStreaming";
+import { PreviewPictures } from "@/components/common/PreviewPictures";
 import { AudioLines, User, X, FileType, ZoomIn, Sparkles, Folder, Link2 } from "lucide-react";
 import { parseHandover } from "@/lib/handover";
 import { StepBlock } from "./StepBlock";
@@ -460,30 +461,11 @@ function MessagePreviewModal({
 
   let body: React.ReactNode;
   if (preview.kind === "image") {
-    body = (
-      <img
-        src={preview.url}
-        alt="attachment"
-        className="max-h-[75vh] max-w-full rounded object-contain"
-      />
-    );
+    body = <PreviewPictures pictures={[preview.url]} alt="attachment" />;
   } else if (preview.kind === "board") {
     body = <BoardPreviewBody board={preview.board} image={preview.image} onClose={onClose} />;
   } else if (preview.kind === "pdf-images") {
-    body = (
-      <div className="flex max-h-[75vh] max-w-[80vw] flex-col gap-4 overflow-y-auto">
-        {preview.pages.map((src, i) => (
-          <div key={i} className="flex flex-col items-center gap-1">
-            <span className="text-xs text-[var(--color-text-muted)]">Page {i + 1}</span>
-            <img
-              src={src}
-              alt={`Page ${i + 1}`}
-              className="max-w-full rounded border border-[var(--color-border)]"
-            />
-          </div>
-        ))}
-      </div>
-    );
+    body = <PreviewPictures pictures={preview.pages} />;
   } else {
     body = (
       <pre className="max-h-[70vh] max-w-[75vw] overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">
@@ -844,7 +826,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
           </div>
         </div>
         <div
-          className="flex-1 min-w-0 overflow-hidden border-l-2 pl-3"
+          className="flex-1 min-w-0 overflow-clip border-l-2 pl-3"
           style={{
             borderColor: zoneColor
               ? `${zoneColor}55`
@@ -1050,7 +1032,7 @@ function ParticipantCard({
             popup (rendered below) is free of the clip and won't be cut off. */}
         <div className="flex-1 min-w-0">
           <div
-            className="overflow-hidden border-l-2 pl-3"
+            className="overflow-clip border-l-2 pl-3"
             style={{
               borderColor: color
                 ? `${color}55`

@@ -1647,6 +1647,22 @@ pub fn schedule(prev: Schedule, grade: Grade) -> Schedule {
     Schedule { ease, interval_days, repetitions, lapses: prev.lapses }
 }
 
+/// The hour a card's day begins: one graded late in the evening, or past midnight, is due the next morning.
+const MORNING: i64 = 4;
+
+/// The morning `days` after the day a card was graded at `now`, by the clock on the wall (so a clock change moves nothing).
+fn morning_after(now: chrono::NaiveDateTime, days: f64) -> chrono::NaiveDateTime {
+    let hours = chrono::Duration::hours(MORNING);
+    (now - hours).date().and_time(chrono::NaiveTime::MIN) + chrono::Duration::days(days.round() as i64) + hours
+}
+
+/// When a card graded at `now` comes back, in this computer's time zone; never within the same night.
+fn due_at(now: i64, days: f64) -> i64 {
+    let here = chrono::DateTime::from_timestamp_millis(now).map(|t| t.with_timezone(&chrono::Local).naive_local());
+    let at = here.and_then(|t| crate::schedule::at_local(morning_after(t, days)));
+    at.map_or(now + (days * DAY_MS as f64) as i64, |t| t.timestamp_millis()).max(now + MORNING * 3_600_000)
+}
+
 pub async fn review_card(db: &SqlitePool, card_id: &str, grade: Grade) -> AppResult<StudyCard> {
     let card = sqlx::query_as::<_, StudyCard>(&format!("SELECT {CARD_COLS} FROM study_cards WHERE id = ?1"))
         .bind(card_id)
@@ -1667,7 +1683,7 @@ pub async fn review_card(db: &SqlitePool, card_id: &str, grade: Grade) -> AppRes
     let due_at = if grade == Grade::Again {
         now + RELEARN_MS
     } else {
-        now + (next.interval_days * DAY_MS as f64) as i64
+        due_at(now, next.interval_days)
     };
     sqlx::query(
         "UPDATE study_cards SET ease = ?1, interval_days = ?2, repetitions = ?3, lapses = ?4,
@@ -1835,6 +1851,7 @@ mod tests {
         let deck = create_deck(&db, "p", None, "D", &[NewCard { front: "Q".into(), back: "A".into(), source: None }]).await.unwrap();
         let id = deck.cards[0].id.clone();
         let wait = |c: &StudyCard| c.due_at - c.last_reviewed_at.unwrap();
+        let mornings = |c: &StudyCard, days: f64| c.due_at == due_at(c.last_reviewed_at.unwrap(), days);
 
         let again = review_card(&db, &id, Grade::Again).await.unwrap();
         assert_eq!(wait(&again), RELEARN_MS, "Again comes back within the sitting");
@@ -1843,17 +1860,41 @@ mod tests {
         let stored: i64 = sqlx::query_scalar("SELECT due_at FROM study_cards WHERE id = ?1").bind(&id).fetch_one(&db).await.unwrap();
         assert_eq!(stored, again.due_at, "the due time is written, not only returned");
 
-        let mut waits = Vec::new();
+        let (mut waits, mut days) = (Vec::new(), Vec::new());
         for _ in 0..4 {
-            waits.push(wait(&review_card(&db, &id, Grade::Good).await.unwrap()));
+            let c = review_card(&db, &id, Grade::Good).await.unwrap();
+            assert!(mornings(&c, c.interval_days));
+            waits.push(wait(&c));
+            days.push(c.interval_days);
         }
-        assert_eq!(&waits[..2], &[DAY_MS, 6 * DAY_MS]);
+        assert_eq!(&days[..2], &[1.0, 6.0]);
         assert!(waits.windows(2).all(|w| w[1] > w[0]), "each Good waits longer: {waits:?}");
 
         // A lapse late in the ladder starts it over.
         let lapsed = review_card(&db, &id, Grade::Again).await.unwrap();
         assert_eq!(wait(&lapsed), RELEARN_MS);
-        assert_eq!(wait(&review_card(&db, &id, Grade::Good).await.unwrap()), DAY_MS);
+        assert!(mornings(&review_card(&db, &id, Grade::Good).await.unwrap(), 1.0));
+    }
+
+    #[test]
+    fn a_card_graded_late_in_the_evening_is_due_the_next_morning() {
+        let at = |s: &str| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap();
+        for (graded, days, due) in [
+            ("2026-12-26 23:40", 1.0, "2026-12-27 04:00"),
+            ("2026-12-26 08:00", 1.0, "2026-12-27 04:00"),
+            ("2026-12-27 00:30", 1.0, "2026-12-27 04:00"), // still that evening
+            ("2026-12-26 23:40", 6.0, "2027-01-01 04:00"),
+            // Over New Zealand's clock changes, both ways, still by the clock on the wall.
+            ("2026-09-26 22:00", 1.0, "2026-09-27 04:00"),
+            ("2026-04-04 22:00", 1.0, "2026-04-05 04:00"),
+        ] {
+            assert_eq!(morning_after(at(graded), days), at(due), "{graded}");
+        }
+        let now = now_ts();
+        for h in 0..24 {
+            let wait = due_at(now + h * 3_600_000, 1.0) - (now + h * 3_600_000);
+            assert!((4 * 3_600_000..=DAY_MS + 3_600_000).contains(&wait), "never again the same night, never later than before: {wait}");
+        }
     }
 
     #[test]

@@ -44,6 +44,10 @@
  *    panes behind it, Left only leaves a submenu, and leaving one goes back to the row that opened it.
  * 8. The pane in front (T264). After Ctrl+W the next one closed another pane's tab: the focus was on a tab, and Trellis took
  *    the first pane, the sidebar, for the one in front. It follows the focus now, and a pane that closes hands over to a chat.
+ * 9. Half (26 Dec). A tab dropped on a pane's edge, where the row went that way already, took an equal share of the whole
+ *    row, so the pane it was dropped on kept more than the new one had (550 to 340 px). It takes half of that pane now
+ *    (`mzHalf`), and the rest of the row stays as it is. On the line between two panes it still takes from all of them,
+ *    and so does a section dropped beside a chat, or a chat beside a side column: those have widths of their own.
  *
  * Each `from` must be in Trellis exactly once, or the build and scripts/trellis-patch.test.mjs fail: when Trellis moves,
  * read what changed there before updating these.
@@ -255,7 +259,24 @@ const EDITS: [from: string, to: string][] = [
     `    if (next !== doc.root) commit({ ...doc, root: next }, { animate: false });\n  }\n  function addResizeHandles`,
     `    mzResized(origin, next, false);\n  }\n  function addResizeHandles`,
   ],
-  [`      ...doc,\n      navigation: nav.serialize()\n`, `      ...doc,\n      navigation: nav.serialize(),\n      mzSides\n`],
+  [`      ...doc,\n      navigation: nav.serialize()\n`, `      ...doc,\n      navigation: mzFloating(mzFull) ? { frame: [mzFull] } : nav.serialize(),\n      mzSides\n`],
+  // 9. Half.
+  [
+    `function applyDockTarget(root, target, incoming, splitId) {
+  if (!root) return incoming;\n`,
+    `function mzHalved(target, id, edge, onto, incoming) {
+  const side = (views) => views.every((v) => /^@(sidebar$|ws:)/.test(v));
+  return target.seam && side(onto) === side(incoming) ? { ...target, mzHalf: { id, edge } } : target;
+}
+function applyDockTarget(root, target, incoming, splitId) {
+  if (!root) return incoming;
+  if (target.mzHalf && findNode(root, target.mzHalf.id)) return insertBeside(root, target.mzHalf.id, incoming, target.mzHalf.edge, splitId);\n`,
+  ],
+  [
+    `spec: tileDropTarget(d.dropBase, hovered, edge) }`,
+    `spec: mzHalved(tileDropTarget(d.dropBase, hovered, edge), hovered, edge, hoveredNode.views, d.lifted.views) }`,
+  ],
+  [`    return a.spec.id === b.spec.id && a.spec.edge === b.spec.edge &&`, `    return a.spec.id === b.spec.id && a.spec.mzHalf?.id === b.spec.mzHalf?.id && a.spec.edge === b.spec.edge &&`],
   // 5. The caret.
   [
     `    const target = record?.content.querySelector(
@@ -424,8 +445,12 @@ var RectSpring = class {`,
     mzFull = next;
     mzMark();
     schedule();
+    emitChange();
     return true;
   }
+  const mzFloating = (id) => doc.floating.some((f) => f.panel.id === id);
+  /** The floating window a document says is maximized, if it is one. */
+  const mzFramed = (nav2) => nav2?.frame?.find(mzFloating) ?? null;
   function mzMark() {
     for (const [id, dom] of panelDoms) setAttr(dom.el, "data-framed", (mzFull ?? nav.framed) === id ? "" : null);
     events.emit("navigate", mzFull ?? nav.framed);
@@ -503,6 +528,20 @@ var RectSpring = class {`,
   ],
   [`    fromScreen,\n    toScreen,\n    panelScreen: (world) => inset(toScreen(world), pad()),\n    setGesture`, `    fromScreen,\n    toScreen,\n    mzStart,\n    mzStop,\n    panelScreen: (world) => inset(toScreen(world), pad()),\n    setGesture`],
   [`        return target ? nav.toggle(resolvePanel(target)?.id ?? target) : false;\n`, `        return target ? toggleFrame(resolvePanel(target)?.id ?? target) : false;\n`],
+  // Which window is maximized is part of the document, as a maximized pane is: the layout keeps it over a restart.
+  // A document handed in is told about once, when what is maximized is in place too.
+  [
+    `    commit(prepared, { animate: o.animate ?? true });\n    nav.restore(prepared.navigation);\n`,
+    `    mzQuiet = true;
+    commit(prepared, { animate: o.animate ?? true });
+    nav.restore(prepared.navigation);
+    if (mzFramed(prepared.navigation) !== mzFull) mzMaximize(mzFramed(prepared.navigation));
+    mzQuiet = false;
+    emitChange();\n`,
+  ],
+  [`  function emitChange() {\n`, `  let mzQuiet = false;\n  function emitChange() {\n    if (mzQuiet) return;\n`],
+  [`    camera.finish();\n    const first = panelsOf(doc.root)[0]`, `    camera.finish();\n    mzFull = mzFramed(doc.navigation);\n    const first = panelsOf(doc.root)[0]`],
+  [`    if (first) setFocus(first.selected, false);\n    render();\n`, `    if (first) setFocus(first.selected, false);\n    render();\n    if (mzFull) mzMark();\n`],
   [`      overview: () => nav.overview(),\n`, `      overview: () => mzFull ? mzMaximize(null) : nav.overview(),\n`],
   [`      get framed() {\n        return nav.framed;\n`, `      get framed() {\n        return mzFull ?? nav.framed;\n`],
 ];

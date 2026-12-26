@@ -30,6 +30,7 @@ export type ShortcutAction =
   | "openCommandPalette"
   | "prevChat"
   | "nextChat"
+  | "reopenTab"
   | "toggleShortcutsHelp";
 
 export type GlobalShortcut = {
@@ -59,6 +60,7 @@ export const GLOBAL_SHORTCUTS: GlobalShortcut[] = [
   { action: "focusComposer", mod: true, key: "j", display: [MOD, "J"], description: "Focus the message input" },
   { action: "prevChat", alt: true, key: "ArrowUp", display: ["Alt", "↑"], description: "Previous chat" },
   { action: "nextChat", alt: true, key: "ArrowDown", display: ["Alt", "↓"], description: "Next chat" },
+  { action: "reopenTab", mod: true, shift: true, key: "t", display: [MOD, "Shift", "T"], description: "Bring back the tab just closed; again, the one before it" },
   { action: "toggleShortcutsHelp", mod: true, key: "/", display: [MOD, "/"], description: "Open this shortcuts reference (also ? outside a text field)" },
 ];
 

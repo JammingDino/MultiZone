@@ -799,14 +799,14 @@ pub async fn set_optout(db: &SqlitePool, kind: &str, id: &str, excluded: bool) -
     if kind == "chat" {
         index_one(db, &None, "chat", id).await?;
         if excluded {
-            sqlx::query("DELETE FROM brain_facts WHERE chat_id = ?1").bind(id).execute(db).await?;
+            sqlx::query("DELETE FROM brain_facts WHERE chat_id = ?1 AND deleted = 0").bind(id).execute(db).await?;
             sqlx::query("DELETE FROM brain_extracted WHERE chat_id = ?1").bind(id).execute(db).await?;
             crate::brain_people::forget_source(db, "chat", id).await?;
         }
     } else {
         reindex_project(db, id).await?;
         if excluded {
-            sqlx::query("DELETE FROM brain_facts WHERE chat_id IN (SELECT id FROM chats WHERE project_id = ?1)").bind(id).execute(db).await?;
+            sqlx::query("DELETE FROM brain_facts WHERE deleted = 0 AND chat_id IN (SELECT id FROM chats WHERE project_id = ?1)").bind(id).execute(db).await?;
             sqlx::query("DELETE FROM brain_extracted WHERE chat_id IN (SELECT id FROM chats WHERE project_id = ?1)").bind(id).execute(db).await?;
             sqlx::query("DELETE FROM brain_mentions WHERE (src_kind = 'chat' AND src_id IN (SELECT id FROM chats WHERE project_id = ?1)) OR (src_kind = 'notebook' AND src_id IN (SELECT n.id FROM notebooks n JOIN boards b ON b.id = n.board_id WHERE b.project_id = ?1))").bind(id).execute(db).await?;
         }
@@ -928,7 +928,7 @@ fn src_sql() -> String {
                      WHERE COALESCE(o.directory, '') <> ''
                        AND instr(lower(replace(path, '\\', '/')), RTRIM(lower(replace(o.directory, '\\', '/')), '/') || '/') = 1))
          )",
-        locked = crate::chat_lock::LOCKED_CTE,
+        locked = crate::chat_lock::HIDDEN_CTE,
         brain = BRAIN_ID,
         global = knowledge::GLOBAL_KB_ID,
     )
@@ -1089,6 +1089,21 @@ pub struct Fact {
     /// Set for a fact read out of an email (then `chat_id` is empty and `chat_title` the subject).
     #[sqlx(default)]
     pub mail_id: Option<String>,
+    /// Set for a fact out of a meeting notebook's write-up: its board (then `chat_id` is empty, `chat_title` the
+    /// notebook's name and `message_id` what opens the notebook there).
+    #[sqlx(default)]
+    pub board_id: Option<String>,
+}
+
+impl Fact {
+    /// Where it was read, as Everything names its sources.
+    pub fn from(&self) -> &'static str {
+        if self.mail_id.is_some() { "email" } else if self.board_id.is_some() { "board" } else { "chat" }
+    }
+
+    pub fn source_id(&self) -> &str {
+        self.mail_id.as_deref().or(self.board_id.as_deref()).unwrap_or(&self.chat_id)
+    }
 }
 
 /// Decisions and to-dos, newest first; `kind` narrows, `q` keeps those whose
@@ -1104,12 +1119,12 @@ pub(crate) async fn all_facts(db: &SqlitePool, kind: Option<&str>, q: Option<&st
     let sql = format!(
         "{} SELECT f.id, f.kind, f.text, f.chat_id, c.title AS chat_title, f.message_id, f.at
              FROM brain_facts f JOIN chats c ON c.id = f.chat_id
-            WHERE (?1 IS NULL OR f.kind = ?1)
+            WHERE f.deleted = 0 AND (?1 IS NULL OR f.kind = ?1)
               AND f.chat_id NOT IN (SELECT id FROM locked)
               AND f.chat_id NOT IN (SELECT id FROM brain_optout WHERE kind = 'chat')
               AND (c.project_id IS NULL OR c.project_id NOT IN (SELECT id FROM brain_optout WHERE kind = 'project'))
             ORDER BY f.at DESC",
-        crate::chat_lock::LOCKED_CTE
+        crate::chat_lock::HIDDEN_CTE
     );
     let mut all: Vec<Fact> = sqlx::query_as(&sql).bind(kind).fetch_all(db).await?;
     let mail: Vec<(String, String, String, String, String, i64)> = sqlx::query_as(
@@ -1120,7 +1135,8 @@ pub(crate) async fn all_facts(db: &SqlitePool, kind: Option<&str>, q: Option<&st
     .bind(kind)
     .fetch_all(db)
     .await?;
-    all.extend(mail.into_iter().map(|(id, kind, text, mail_id, subject, at)| Fact { id, kind, text, chat_id: String::new(), chat_title: subject, message_id: None, at, mail_id: Some(mail_id) }));
+    all.extend(mail.into_iter().map(|(id, kind, text, mail_id, subject, at)| Fact { id, kind, text, chat_id: String::new(), chat_title: subject, message_id: None, at, mail_id: Some(mail_id), board_id: None }));
+    all.extend(note_facts(db).await?.into_iter().map(|n| n.fact).filter(|f| kind.is_none_or(|k| k == f.kind)));
     all.sort_by(|a, b| b.at.cmp(&a.at));
     let words: Vec<String> = q
         .unwrap_or("")
@@ -1139,16 +1155,76 @@ pub(crate) async fn all_facts(db: &SqlitePool, kind: Option<&str>, q: Option<&st
     }).collect())
 }
 
+/// What a meeting notebook's write-up decided and left to do, with its words as they were written (`raw`).
+struct NoteFact {
+    fact: Fact,
+    notebook_id: String,
+    raw: String,
+}
+
+/// Read from the write-ups each time, so they always say what the notebook says (a name given to a speaker since, a
+/// recording written up again), without those deleted here. Not from boards of a project that is left out.
+async fn note_facts(db: &SqlitePool) -> AppResult<Vec<NoteFact>> {
+    let rows: Vec<(String, String, String, String, String, i64)> = sqlx::query_as(
+        "SELECT n.id, n.board_id, n.title, n.summary, n.speakers, n.created_at FROM notebooks n JOIN boards b ON b.id = n.board_id
+          WHERE n.summary IS NOT NULL AND (b.project_id IS NULL OR b.project_id NOT IN (SELECT id FROM brain_optout WHERE kind = 'project'))",
+    )
+    .fetch_all(db)
+    .await?;
+    let gone: std::collections::HashSet<(String, String)> = sqlx::query_as("SELECT notebook_id, text FROM brain_note_deleted").fetch_all(db).await?.into_iter().collect();
+    let mut out = Vec::new();
+    for (nid, board, title, summary, speakers, at) in rows {
+        let (Ok(said), names) = (serde_json::from_str::<Value>(&summary), serde_json::from_str(&speakers).unwrap_or(Value::Null)) else { continue };
+        for (kind, key) in [("decision", "decisions"), ("todo", "todos")] {
+            for v in said[key].as_array().into_iter().flatten() {
+                let Some(raw) = v.as_str().or(v["text"].as_str()).map(str::trim).filter(|t| !t.is_empty()) else { continue };
+                // shortcut: by its exact words; written up again in other words it is listed again, until the write-up keeps ids.
+                if gone.contains(&(nid.clone(), raw.to_string())) {
+                    continue;
+                }
+                let named = crate::notebook::named_value(v, &names);
+                let mut text = named.as_str().or(named["text"].as_str()).unwrap_or(raw).trim().to_string();
+                if let Some(who) = named["who"].as_str().filter(|w| !w.is_empty()) {
+                    text = format!("{text} ({who})");
+                }
+                let id = format!("note:{nid}:{kind}:{}", &knowledge::content_hash(raw)[..16]);
+                let fact = Fact { id, kind: kind.into(), text, chat_id: String::new(), chat_title: title.clone(), message_id: Some(format!("nb:{nid}:")), at, mail_id: None, board_id: Some(board.clone()) };
+                out.push(NoteFact { fact, notebook_id: nid.clone(), raw: raw.into() });
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Words too common to say a decision is about the question.
 const STOP: &[&str] = &["what", "did", "decide", "decided", "about", "the", "and", "for", "with", "that", "this", "was", "were", "how", "why", "when", "who", "which", "is", "are", "does", "should", "we", "you", "my", "of", "in", "on", "to", "todo", "todos", "decision", "decisions"];
 
+/// Delete one that is wrong, for good: reading its chat again, or writing its notebook up again, does not bring it back.
 pub async fn delete_fact(db: &SqlitePool, id: &str) -> AppResult<()> {
-    let r = sqlx::query("DELETE FROM brain_facts WHERE id = ?1").bind(id).execute(db).await?;
+    if id.starts_with("note:") {
+        let n = note_facts(db).await?.into_iter().find(|n| n.fact.id == id).ok_or_else(|| AppError::NotFound(format!("fact {id}")))?;
+        sqlx::query("INSERT OR IGNORE INTO brain_note_deleted (notebook_id, text) VALUES (?1, ?2)").bind(&n.notebook_id).bind(&n.raw).execute(db).await?;
+        return Ok(());
+    }
+    let r = sqlx::query("UPDATE brain_facts SET deleted = 1 WHERE id = ?1 AND deleted = 0").bind(id).execute(db).await?;
     let m = sqlx::query("DELETE FROM brain_mail_facts WHERE id = ?1").bind(id).execute(db).await?;
     if r.rows_affected() + m.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("fact {id}")));
     }
     Ok(())
+}
+
+/// Is `text`, just read out of message `at`, one the user deleted? `before`: what this chat gave until now, each with its
+/// message and whether it was deleted. A model words it anew each time, so within one message its nearest of old counts.
+fn was_deleted(text: &str, at: &str, before: &[(String, Option<String>, bool)]) -> bool {
+    use crate::tools::memory::{overlap, word_set, Overlap};
+    let same = |t: &str| overlap(text, t) == Overlap::Covered || overlap(t, text) == Overlap::Covered;
+    let words = word_set(text);
+    let near = |deleted: bool| {
+        let of = before.iter().filter(|b| b.2 == deleted && b.1.as_deref() == Some(at)).map(|b| word_set(&b.0));
+        of.map(|w| w.intersection(&words).count() as f64 / w.len().min(words.len()).max(1) as f64).fold(0.0, f64::max)
+    };
+    before.iter().any(|b| b.2 && same(&b.0)) || near(true) >= 0.5 && near(true) > near(false)
 }
 
 const EXTRACT_PROMPT: &str = "You read a conversation and list the decisions made in it and the to-dos it left, \
@@ -1328,6 +1404,11 @@ pub async fn extract_chat(db: &SqlitePool, http: &reqwest::Client, s: &Setting, 
     if !known.is_empty() {
         transcript = format!("Existing topics (reuse one, spelled the same, when the subject is the same): {}\n\n{transcript}", known.join(", "));
     }
+    let before: Vec<(String, Option<String>, bool)> = sqlx::query_as("SELECT text, message_id, deleted FROM brain_facts WHERE chat_id = ?1").bind(chat_id).fetch_all(db).await?;
+    let gone: Vec<&str> = before.iter().filter(|b| b.2).map(|b| b.0.as_str()).collect();
+    if !gone.is_empty() {
+        transcript = format!("The user deleted these from the list as wrong. Leave them out, however you would word them:\n- {}\n\n{transcript}", gone.join("\n- "));
+    }
     let (pid, model) = extract_model(db, s, chat_id).await?;
     let answer = complete(db, http, &pid, &model, EXTRACT_PROMPT, transcript).await?;
     // Nothing readable (an empty answer, one cut off): what was found before stands, rather than be wiped.
@@ -1342,7 +1423,7 @@ pub async fn extract_chat(db: &SqlitePool, http: &reqwest::Client, s: &Setting, 
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     // Only what came from the messages just read is replaced: a long chat's early decisions are not in them.
     sqlx::query(
-        "DELETE FROM brain_facts WHERE chat_id = ?1 AND (message_id IS NULL OR message_id IN (SELECT value FROM json_each(?2))
+        "DELETE FROM brain_facts WHERE chat_id = ?1 AND deleted = 0 AND (message_id IS NULL OR message_id IN (SELECT value FROM json_each(?2))
             OR message_id NOT IN (SELECT id FROM messages WHERE chat_id = ?1))",
     )
     .bind(chat_id)
@@ -1351,6 +1432,9 @@ pub async fn extract_chat(db: &SqlitePool, http: &reqwest::Client, s: &Setting, 
     .await?;
     for (kind, text, r) in &found {
         let m = r.map(|i| &shown[i]).unwrap_or(&shown[shown.len() - 1]);
+        if was_deleted(text, &m.0, &before) {
+            continue;
+        }
         sqlx::query("INSERT INTO brain_facts (id, kind, text, chat_id, message_id, at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
             .bind(new_id())
             .bind(kind)
@@ -1428,7 +1512,7 @@ pub async fn ask(db: &SqlitePool, http: &reqwest::Client, question: &str, entiti
     let facts = related_facts(db, question, &hits, entities).await?;
     let mut sources: Vec<Value> = Vec::new();
     for f in &facts {
-        sources.push(json!({ "n": sources.len() + 1, "kind": f.kind, "sourceKind": if f.mail_id.is_some() { "email" } else { "chat" }, "sourceId": f.mail_id.clone().unwrap_or_else(|| f.chat_id.clone()), "ref": f.message_id, "title": f.chat_title, "at": f.at, "text": f.text }));
+        sources.push(json!({ "n": sources.len() + 1, "kind": f.kind, "sourceKind": f.from(), "sourceId": f.source_id(), "ref": f.message_id, "title": f.chat_title, "at": f.at, "text": f.text }));
     }
     for h in &hits {
         sources.push(json!({ "n": sources.len() + 1, "kind": h.kind, "sourceKind": h.kind, "sourceId": h.source_id, "ref": h.reference, "title": h.title, "at": h.at, "text": h.text, "path": h.path }));
@@ -1480,7 +1564,7 @@ pub async fn run_tool(args: &Value, db: &SqlitePool, http: &reqwest::Client) -> 
     let asked = stems(query);
     let mut results: Vec<Value> = Vec::new();
     for f in facts.iter().take(6) {
-        results.push(json!({ "ref": results.len() + 1, "kind": f.kind, "text": f.text, "source": format!("{} \"{}\"", if f.mail_id.is_some() { "email" } else { "chat" }, f.chat_title), "date": fmt_day(f.at), "chat_id": f.chat_id, "mail_id": f.mail_id, "message_id": f.message_id }));
+        results.push(json!({ "ref": results.len() + 1, "kind": f.kind, "text": f.text, "source": format!("{} \"{}\"", if f.board_id.is_some() { "notebook" } else { f.from() }, f.chat_title), "date": fmt_day(f.at), "chat_id": f.chat_id, "mail_id": f.mail_id, "board_id": f.board_id, "message_id": f.message_id }));
     }
     for h in &hits {
         let source = match h.kind.as_str() { "file" => h.path.clone().unwrap_or_else(|| h.title.clone()), k => format!("{k} \"{}\"", h.title) };
@@ -1507,7 +1591,10 @@ pub async fn status(db: &SqlitePool) -> AppResult<Value> {
     }
     let seq: i64 = sqlx::query_scalar("SELECT seq FROM brain_cursor WHERE id = 1").fetch_one(db).await?;
     let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_log WHERE seq > ?1 AND tbl IN ('chats','messages','boards','memories')").bind(seq).fetch_one(db).await?;
-    let facts: Vec<(String, i64)> = sqlx::query_as("SELECT kind, COUNT(*) FROM brain_facts GROUP BY kind").fetch_all(db).await?;
+    let mut facts: std::collections::BTreeMap<String, i64> = Default::default();
+    for f in all_facts(db, None, None).await? {
+        *facts.entry(f.kind).or_default() += 1;
+    }
     let optout: Vec<(String, String)> = sqlx::query_as("SELECT kind, id FROM brain_optout").fetch_all(db).await?;
     let embedding = embed_choice(db, &s).await;
     let without_vectors: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kb_documents WHERE project_id = ?1 AND hash LIKE '%~'").bind(BRAIN_ID).fetch_one(db).await?;
@@ -2134,6 +2221,62 @@ mod tests {
         *answer.lock().unwrap() = "[]".into();
         extract_chat(&db, &http, &s, "c").await.unwrap();
         assert_eq!(texts().await, ["Paint it blue"], "none left in what was read");
+    }
+
+    #[test]
+    fn a_deleted_decision_is_known_again_in_other_words() {
+        let before = [("Paint the shed blue".to_string(), Some("m1".to_string()), true), ("Order cedar boards from the mill".into(), Some("m1".into()), false)];
+        assert!(was_deleted("Paint the shed blue.", "m9", &before), "the same words, wherever they are put");
+        assert!(was_deleted("The shed will be painted blue", "m1", &before));
+        assert!(!was_deleted("Order the cedar boards from the mill in May", "m1", &before), "its neighbour stands");
+        assert!(!was_deleted("The house will be painted white", "m2", &before));
+    }
+
+    #[tokio::test]
+    async fn a_deleted_decision_stays_deleted_when_its_chat_is_read_again() {
+        let db = db().await;
+        let app = axum::Router::new().route("/v1/chat/completions", axum::routing::post(|| async {
+            let said = json!({ "facts": [{ "kind": "decision", "text": "Paint it blue", "ref": 1 }, { "kind": "todo", "text": "Buy two brushes", "ref": 1 }] }).to_string();
+            axum::Json(json!({ "choices": [{ "index": 0, "message": { "role": "assistant", "content": said } }] }))
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        model_at(&db, l.local_addr().unwrap().port()).await;
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let (http, s) = (reqwest::Client::new(), Setting { extract_provider_id: Some("p".into()), extract_model: Some("m".into()), ..Default::default() });
+        let texts = || async { facts(&db, None, None).await.unwrap().into_iter().map(|f| f.text).collect::<Vec<_>>() };
+        chat(&db, "c", "Shed", None, &[("user", "paint it blue, and buy two brushes")]).await;
+        ensure_project(&db).await.unwrap();
+        extract_chat(&db, &http, &s, "c").await.unwrap();
+        let wrong = facts(&db, Some("decision"), None).await.unwrap().remove(0);
+        delete_fact(&db, &wrong.id).await.unwrap();
+        assert!(delete_fact(&db, &wrong.id).await.is_err(), "it is gone");
+        for _ in 0..2 {
+            extract_chat(&db, &http, &s, "c").await.unwrap();
+            assert_eq!(texts().await, ["Buy two brushes"]);
+        }
+        // Left out and let back in, too.
+        set_optout(&db, "chat", "c", true).await.unwrap();
+        set_optout(&db, "chat", "c", false).await.unwrap();
+        extract_chat(&db, &http, &s, "c").await.unwrap();
+        assert_eq!(texts().await, ["Buy two brushes"]);
+    }
+
+    #[tokio::test]
+    async fn a_meeting_notebooks_decisions_and_todos_are_listed_too() {
+        let db = db().await;
+        sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', 'P', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO boards (id, project_id, title, created_at, updated_at) VALUES ('b', 'p', 'B', 0, 0)").execute(&db).await.unwrap();
+        let sum = json!({ "decisions": [{ "text": "Speaker 1 picks the pump", "at": 1 }, "Meet weekly"], "todos": [{ "text": "Order the seals", "who": "Speaker 1", "at": 2 }] }).to_string();
+        sqlx::query("INSERT INTO notebooks (id, board_id, title, speakers, summary, created_at, updated_at) VALUES ('n', 'b', 'Pump call', '{\"0\":\"Ana\"}', ?1, 5, 5)").bind(&sum).execute(&db).await.unwrap();
+        let texts = |kind: &'static str| { let db = db.clone(); async move { facts(&db, Some(kind), None).await.unwrap().into_iter().map(|f| f.text).collect::<Vec<_>>() } };
+        assert_eq!(texts("decision").await, ["Ana picks the pump", "Meet weekly"]);
+        assert_eq!(texts("todo").await, ["Order the seals (Ana)"]);
+        let f = facts(&db, None, Some("weekly")).await.unwrap().remove(0);
+        assert_eq!((f.from(), f.source_id(), f.message_id.as_deref(), f.chat_title.as_str()), ("board", "b", Some("nb:n:"), "Pump call"));
+        delete_fact(&db, &f.id).await.unwrap();
+        assert_eq!(texts("decision").await, ["Ana picks the pump"], "a deleted one stays deleted, however often it is read");
+        set_optout(&db, "project", "p", true).await.unwrap();
+        assert!(texts("todo").await.is_empty(), "nothing from a project that is left out");
     }
 
     #[tokio::test]

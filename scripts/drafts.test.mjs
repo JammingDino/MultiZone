@@ -116,7 +116,7 @@ test("what is typed in an open chat with a lock outlives its box, never on disk,
 
 test("switching computers keeps what was typed in the other one's chats", () => {
   // The list of chats is the open computer's: one that is not in it was never deleted, only one that was in it before.
-  assert.match(readFileSync(new URL("../src/store/app.ts", import.meta.url), "utf8"), /pruneDrafts\(\(id\) => deleted\.has\(id\) \|\| !!lockRoot\(chats, id\), \(id\) => deleted\.has\(id\) \|\| isLockedNow\(/);
+  assert.match(readFileSync(new URL("../src/store/app.ts", import.meta.url), "utf8"), /pruneDrafts\(\(id\) => gone\.has\(id\) \|\| !!lockRoot\(chats, id\), \(id\) => gone\.has\(id\) \|\| isLockedNow\(/);
 });
 
 test("an editor in Settings with a Save button keeps what was typed when Settings closes", () => {

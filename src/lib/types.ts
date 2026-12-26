@@ -1197,8 +1197,8 @@ export type StreamEvent =
   | { type: "answer_removed"; ids: string[] }
   | { type: "steer_delivered"; id: string; message: Message }
   | { type: "pending_cleared"; ids: string[] }
-  | { type: "pending_queued"; id: string; text: string; mode?: "steer" | "next" }
-  | { type: "pending_held"; items: { id: string; text: string }[] }
+  | { type: "pending_queued"; id: string; text: string; mode?: "steer" | "next" } & MessagePick
+  | { type: "pending_held"; items: ({ id: string; text: string } & MessagePick)[] }
   | { type: "cancelled" }
   /**
    * The provider was busy and the request is being retried after a wait.
@@ -1346,7 +1346,13 @@ export interface SessionUsage {
 export type PendingMode = "steer" | "next";
 
 /** A message the user sent while a turn was still running, not yet delivered. */
-export interface PendingMessage {
+/** The zone and model picked for one message alone; the chat's own when absent. */
+export interface MessagePick {
+  zoneId?: string;
+  model?: string;
+}
+
+export interface PendingMessage extends MessagePick {
   id: string;
   text: string;
   mode: PendingMode;
@@ -2706,7 +2712,7 @@ export interface BrainHit {
   path: string | null;
 }
 
-/** A decision or to-do taken from a chat. */
+/** A decision or to-do taken from a chat, an email or a meeting notebook. */
 export interface BrainFact {
   id: string;
   kind: "decision" | "todo";
@@ -2717,6 +2723,8 @@ export interface BrainFact {
   at: number;
   /** Set when the fact was read out of an email (then chatId is empty and chatTitle the subject). */
   mailId?: string | null;
+  /** Set when it is in a meeting notebook's write-up: its board (then chatId is empty, chatTitle the notebook's name). */
+  boardId?: string | null;
 }
 
 export interface BrainSource {

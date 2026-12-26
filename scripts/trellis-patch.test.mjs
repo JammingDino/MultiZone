@@ -68,3 +68,18 @@ test("a chat and the start page take the caret in their message box when they op
   assert.equal(opened("@ws:plan", false, { off: "all" }), "its tab"); // nothing in it takes the focus: never the page itself
   assert.match(readFileSync(new URL("../src/components/Chat/HomeScreen.tsx", import.meta.url), "utf8"), /<textarea\s+ref=\{taRef\}\s+data-composer/);
 });
+
+test("a tab dropped on a pane's edge takes half of that pane, in a row that goes that way already too", () => {
+  const out = patchTrellis(read("dist/index.js")), cut = (a, b) => out.slice(out.indexOf(a), out.indexOf(b, out.indexOf(a)));
+  const t = new Function(`${cut("function leafIds(", "\n}")}}\n${cut("// src/model/tree.ts", "// src/model/document.ts")}\n${cut("function seamTarget(", "// src/runtime/drag.ts")}; return { applyDockTarget, tileDropTarget, mzHalved, panelsOf };`)();
+  const pane = (id, view = `chat:${id}`) => ({ kind: "panel", id, views: [view], selected: view });
+  const row = { kind: "split", id: "r", axis: "x", weights: [0.2, 0.5, 0.3], children: [pane("s", "@sidebar"), pane("a"), { kind: "split", id: "c", axis: "y", weights: [0.6, 0.4], children: [pane("b"), pane("f", "@ws:files")] }] };
+  const entries = new Map([["a", { node: row.children[1], parent: "r" }], ["s", { node: row.children[0], parent: "r" }], ["b", { node: row.children[2].children[0], parent: "c" }], ["r", { node: row }], ["c", { node: row.children[2], parent: "r" }]]);
+  const drop = (onto, edge, view = "chat:n") => t.applyDockTarget(row, t.mzHalved(t.tileDropTarget(entries, onto, edge), onto, edge, entries.get(onto).node.views, [view]), pane("n", view), "new");
+  const r = drop("a", "right");
+  assert.deepEqual([r.children.map((c) => c.id), r.weights], [["s", "a", "n", "c"], [0.2, 0.25, 0.25, 0.3]]);
+  assert.deepEqual(drop("a", "left").children.map((c) => c.id), ["s", "n", "a", "c"]);
+  assert.deepEqual(drop("b", "top").children[2].weights, [0.3, 0.3, 0.4], "in a column inside the row");
+  assert.deepEqual(drop("b", "left").children[2].children[0].weights, [0.5, 0.5]);
+  assert.ok(Math.abs(drop("s", "right").weights[1] - 0.25) < 1e-9, "beside the sidebar it is one more pane in the row, as it was");
+});
