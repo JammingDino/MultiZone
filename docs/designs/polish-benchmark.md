@@ -883,3 +883,36 @@ Letting go of the long press, the sub-menus and the way back pressed nothing wro
 **Left.** Three reminders at once still cover much of a phone's chat. The Goals window opens shorter than its form. Four panes, a meeting's board and a notebook over its board wait for the user.
 
 **Limits.** Stills only, Chromium, a mock model, made-up data. No real phone or pen, no 4K, no motion.
+
+## Round 42: the screens changed after round 41 (26 Dec)
+
+T357. Goals (page, list, home, on a board), a lead's chat with helpers waiting for the plan limit, the lock dialogs, Undo after a delete, the sync page and old command results. 1600×1067 at 1.5× and 390 px with touch, dark, light for part of them, the same made-up data and mock model on 0.23.13 (its own page) and on the branch at 7a418b5d. Two fresh markers, six criteria. **Scores compare only inside each marking.**
+
+| Marking | Pairs | Older | New | Newer / older / same better |
+|---|---|---|---|---|
+| All | 60 | 6.79 | 7.20 | 39 / 10 / 11 |
+| Phone | 31 | 6.80 | 7.12 | 19 / 7 / 5 |
+| Laptop | 29 | 6.78 | 7.28 | 20 / 3 / 6 |
+
+**Older judged better, 10 pairs.** The lock dialog in a browser (4), a text block where 0.23.13 showed two choices that did not work; the Undo notice on a phone (2), over the home heading; the delete-a-project words (2), "Removes" for "Permanently removes", which is right since it can be undone; the sync page (2), a large notice.
+
+**Mended, and marked again** by two other fresh markers.
+
+| Screen | Pairs | Against this round's start | Newer / older / same | Against 0.23.13 | What changed |
+|---|---|---|---|---|---|
+| Lock chat in a browser | 4 | 6.75 to 7.25 | 4 / 0 / 0 | 6.92 to 7.17, 4 / 0 / 0 | a short line and a small one, where one long sentence stood |
+| Sync page, what the computer lost | 2 | 6.17 to 6.83 | 2 / 0 / 0 | 7.00 to 7.17, 2 / 0 / 0 | the notice is in the settings' small type |
+| Old command results | 4 | 7.00 to 7.17 | 4 / 0 / 0 | new | "a chat uses them, or a locked chat might" |
+
+A try at the helpers' waiting lines (buttons beside or under the words) lost, 0 / 5 / 1, and was taken back; only the time now stays in one piece, not marked again.
+
+**Weakest now:** a board far out 4.67 and close up 5.42 (titles cut to "…", the same in 0.23.13), the Undo notice on a phone 6.33.
+
+**Needs a decision, not built**
+- The Undo notice on a phone covers the top of the home screen. Put it at the foot, over the message box?
+- A goal's plan says "Model the worker zone's" under every item. Show the model only where it differs?
+- A goal waiting for its provider says "Running" on its page and card; only the list says it waits. Say "Waiting"?
+- A question about a failed item carries Try again beside Send; the markers read it as two answers.
+- In the sidebar a chat's sub-agents begin further left than the chat's own title.
+
+**Limits.** Stills only, Chromium, a mock model, made-up data put into the database; the goals were frozen so both versions showed the same. The phone's sync states, old command results and the study-set question were answered by the test page. The app's own lock dialog is the new page told it is not remote. No real phone, no 4K, no motion.
