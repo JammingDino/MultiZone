@@ -13,7 +13,7 @@ import { ON } from "./flow/model.ts";
 /** One of the things a card asks between: a chat, a goal, a window… */
 export interface AddRow { id: string; label: string; hint?: string; Icon?: LucideIcon }
 /** One thing to add; `pick` asks which one first. */
-export interface AddCard { key: string; label: string; Icon: LucideIcon; blurb: string; keys?: string; pick?: { title: string; rows: AddRow[]; /** said when there are none */ none: string; /** a line under the list */ note?: string } }
+export interface AddCard { key: string; label: string; Icon: LucideIcon; blurb: string; keys?: string; pick?: { title: string; rows: AddRow[]; /** said when there are none */ none: string; /** a line under the list, or a way on when there is none */ note?: string } }
 export interface AddGroup { title: string; cards: AddCard[] }
 export interface AddData {
   chats: { id: string; title: string; updatedAt: number }[];
@@ -35,6 +35,7 @@ export interface AddData {
 export function addGroups(d: AddData): AddGroup[] {
   const newest = <T extends { updatedAt: number }>(l: T[]) => [...l].sort((a, b) => b.updatedAt - a.updatedAt);
   const goals = d.goals.map((g): AddRow => ({ id: g.id, label: g.title || "Untitled goal", hint: g.itemsTotal ? `${g.itemsMerged} of ${g.itemsTotal}` : undefined }));
+  const noGoal = goals.length || d.standalone ? undefined : "Start one from Goals in the sidebar";
   const paper: AddGroup = { title: d.joined ? "On the paper" : "Notes, maths and paper", cards: [
     { key: "note", label: "Sticky note", Icon: StickyNote, blurb: "A sticky note to type on", keys: "K" },
     { key: "calc", label: "Calc block", Icon: Calculator, blurb: "Lines that work themselves out" },
@@ -46,12 +47,12 @@ export function addGroups(d: AddData): AddGroup[] {
   return [
     { title: "From the app", cards: [
       { key: "new-chat", label: "New chat", Icon: MessageSquarePlus, blurb: "Its answer stays on the board", keys: "J" },
-      { key: "chat", label: "A chat", Icon: MessageSquare, blurb: "One you already have, live", pick: { title: "Which chat", none: "No chats yet", note: "Or drag one in from the sidebar", rows: newest(d.chats).map((c) => ({ id: c.id, label: c.title || "Untitled chat" })) } },
-      { key: "goal", label: "A goal", Icon: Flag, blurb: "Its steps and progress, in detail", pick: { title: "Which goal", none: "No goals yet", rows: goals } },
+      { key: "chat", label: "A chat", Icon: MessageSquare, blurb: "One you already have, live", pick: { title: "Which chat", none: "No chats yet", note: d.chats.length ? "Or drag one in from the sidebar" : "New chat, in this list, starts one here", rows: newest(d.chats).map((c) => ({ id: c.id, label: c.title || "Untitled chat" })) } },
+      { key: "goal", label: "A goal", Icon: Flag, blurb: "Its steps and progress, in detail", pick: { title: "Which goal", none: "No goals yet", note: noGoal, rows: goals } },
       ...(d.standalone ? [] : [{ key: "new-auto", label: "New automation", Icon: Zap, blurb: "Say what sets it off, then add steps", pick: { title: "What sets it off", none: "", note: "It starts switched off", rows: Object.entries(ON).map(([id, k]): AddRow => ({ id, label: k.name, hint: k.says })) } }]),
-      { key: "auto", label: "An automation", Icon: Zap, blurb: "Its steps; turn it on or off", pick: { title: "Which automation", none: "No automations yet", rows: d.autos.map((t) => ({ id: t.id, label: t.name || "Untitled automation", hint: t.enabled ? "On" : "Off" })) } },
+      { key: "auto", label: "An automation", Icon: Zap, blurb: "Its steps; turn it on or off", pick: { title: "Which automation", none: "No automations yet", note: d.autos.length || d.standalone ? undefined : "New automation, in this list, makes one here", rows: d.autos.map((t) => ({ id: t.id, label: t.name || "Untitled automation", hint: t.enabled ? "On" : "Off" })) } },
       { key: "new-notebook", label: "New notebook", Icon: NotebookPen, blurb: "Record a meeting, written up here" },
-      { key: "notebook", label: "A notebook", Icon: NotebookPen, blurb: "A recording you already have", pick: { title: "Which recording", none: "No recordings yet", rows: [...d.notes].sort((a, b) => b.createdAt - a.createdAt).map((n) => ({ id: n.id, label: n.title, hint: n.audioMs ? lasts(n.audioMs) : undefined })) } },
+      { key: "notebook", label: "A notebook", Icon: NotebookPen, blurb: "A recording you already have", pick: { title: "Which recording", none: "No recordings yet", note: d.notes.length ? undefined : "New notebook, in this list, records one here", rows: [...d.notes].sort((a, b) => b.createdAt - a.createdAt).map((n) => ({ id: n.id, label: n.title, hint: n.audioMs ? lasts(n.audioMs) : undefined })) } },
       { key: "fill", label: "A self-filling frame", Icon: LayoutGrid, blurb: "Fills itself with a project's chats", pick: { title: "Fill it with", none: "", note: "New chats join it; cards you move or remove stay as you left them", rows: [{ id: "", label: "What's running now", Icon: Activity }, ...newest(d.projects).map((p) => ({ id: p.id, label: p.name || "Untitled project", Icon: Folder }))] } },
       { key: "window", label: "A window", Icon: AppWindow, blurb: "Terminal, browser, files, a tab", pick: { title: "Which window", none: "", note: d.front ? `The terminal, browser and files are those of "${d.front.title}". Zoomed in, a window works as the real thing` : "Open a chat to add its terminal, browser and files", rows: [
         ...(d.front ? [{ id: "@ws:terminals", label: "Terminal", Icon: TerminalSquare }, { id: "@ws:browser", label: "Browser", Icon: Globe }, { id: "@ws:files", label: "Files", Icon: Folder }] : []),
@@ -64,7 +65,7 @@ export function addGroups(d: AddData): AddGroup[] {
       { key: "w-needs", label: "Needs you", Icon: Bell, blurb: "What is waiting on you" },
       { key: "w-spend", label: "Today's spend", Icon: CircleDollarSign, blurb: "Cost so far today" },
       { key: "w-goals-week", label: "Goals this week", Icon: Flag, blurb: "Finished, spend, estimate score" },
-      { key: "w-goal", label: "Goal progress", Icon: Target, blurb: "One goal, small", pick: { title: "Progress of which goal", none: "No goals yet", rows: goals } },
+      { key: "w-goal", label: "Goal progress", Icon: Target, blurb: "One goal, small", pick: { title: "Progress of which goal", none: "No goals yet", note: noGoal, rows: goals } },
     ] },
     paper,
   ];

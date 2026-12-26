@@ -25,6 +25,13 @@ test("a friend's board takes none of this app's own things; no chat in front, no
   assert.deepEqual(cards(addGroups({ ...data, front: null, standalone: true, tabs: [] })).find((c) => c.key === "window").pick.rows.map((r) => r.id), ["goal:all"]);
 });
 
+test("a list with nothing in it says how to get one, not to drag what isn't there", () => {
+  const empty = { ...data, chats: [], goals: [], autos: [], notes: [] }, note = (d, k) => cards(addGroups(d)).find((c) => c.key === k).pick.note;
+  for (const [k, way] of [["chat", /^New chat/], ["goal", /Goals in the sidebar/], ["w-goal", /Goals in the sidebar/], ["auto", /^New automation/], ["notebook", /^New notebook/]]) assert.match(note(empty, k), way);
+  assert.match(note(data, "chat"), /drag/);
+  assert.deepEqual([note(data, "goal"), note(data, "notebook"), note({ ...empty, standalone: true }, "auto")], [undefined, undefined, undefined]);
+});
+
 test("a search finds cards by their words and the things inside them by name, in any case and order", () => {
   const g = addGroups(data);
   assert.deepEqual(findAdds(g, " ").rows, []);
