@@ -18,7 +18,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
+import { check, type DownloadEvent, type DownloadOptions, type Update } from "@tauri-apps/plugin-updater";
 import { errorText } from "@/lib/errors";
 import { explainUpdate } from "@/lib/updateErrors";
 import { create } from "zustand";
@@ -58,6 +58,12 @@ const INITIAL: UpdaterState = {
 
 /** The download under way, done or failed, wherever it was started: two at once would install over each other. */
 export const useInstall = create<Partial<UpdaterState>>(() => ({}));
+
+/** Windows only: the update that is downloaded and waits for Restart. Installing there ends the app at once. */
+let waiting: Update | null = null;
+
+/** Whether "ready" means downloaded (Windows) rather than installed. */
+export const installsOnRestart = () => /Windows/.test(navigator.userAgent);
 
 export function useUpdater() {
   const [state, setState] = useState<UpdaterState>(INITIAL);
@@ -117,7 +123,7 @@ export function useUpdater() {
     [set],
   );
 
-  /** Download the offered bundle and install it, reporting progress as it goes. */
+  /** Download the offered bundle and (on Windows, at Restart) install it, reporting progress as it goes. */
   const downloadAndInstall = useCallback(async () => {
     const update = updateRef.current;
     if (!update || useInstall.getState().stage === "downloading") return;
@@ -144,15 +150,18 @@ export function useUpdater() {
             break;
         }
       };
+      const get = (options?: DownloadOptions) =>
+        installsOnRestart() ? update.download(onEvent, options) : update.downloadAndInstall(onEvent, options);
       try {
-        await update.downloadAndInstall(onEvent);
+        await get();
       } catch (e) {
         const platforms = (update.rawJson as { platforms?: Record<string, { url?: string }> }).platforms ?? {};
         const urls = Object.values(platforms).map((p) => p.url ?? "");
         const auth = urls.length ? await retryAuthorization(urls) : null;
         if (!auth) throw e;
-        await update.downloadAndInstall(onEvent, { headers: { Authorization: auth } });
+        await get({ headers: { Authorization: auth } });
       }
+      if (installsOnRestart()) waiting = update;
       say({ stage: "ready" });
     } catch (e) {
       say({ stage: "error", error: explainUpdate(e, true) });
@@ -167,7 +176,9 @@ export function useUpdater() {
   const restart = useCallback(async () => {
     set({ error: null });
     try {
-      await relaunch();
+      // The Windows installer starts the app again itself.
+      if (waiting) await waiting.install();
+      else await relaunch();
     } catch (e) {
       // Still "ready": the update is installed, so Restart must stay on offer. "error" would say it didn't finish.
       set({ error: errorText(e) });

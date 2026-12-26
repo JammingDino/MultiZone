@@ -13,6 +13,8 @@
 //! at `CaptureHandle::snapshot` for the live partials (0.11.5), which read the
 //! same buffer without disturbing the recording still filling it.
 
+#[cfg(desktop)]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -118,71 +120,96 @@ impl CaptureHandle {
 /// via a stop channel rather than moved across an await point.
 #[cfg(desktop)]
 pub fn start_capture(device_name: Option<String>) -> AppResult<CaptureHandle> {
-    let host = cpal::default_host();
-    let device = resolve_device(&host, device_name.as_deref())?;
-    let config = device
-        .default_input_config()
-        .map_err(|e| AppError::Other(format!("couldn't read the microphone's settings: {e}")))?;
-    let source_rate = config.sample_rate().0;
-    let channels = config.channels() as usize;
-    let sample_format = config.sample_format();
-    let stream_config: cpal::StreamConfig = config.into();
-
     let buffer: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));
     let buffer_for_thread = buffer.clone();
     let level: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let level_for_thread = level.clone();
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<AppResult<()>>();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<AppResult<u32>>();
 
     let join = std::thread::spawn(move || {
-        let err_fn = |e: cpal::StreamError| tracing::warn!("audio stream error: {e}");
-        let build_result = build_stream(&device, &stream_config, sample_format, channels, buffer_for_thread, level_for_thread, err_fn);
-        let stream = match build_result {
+        let lost = Arc::new(AtomicBool::new(false));
+        // The buffer keeps the rate of the first microphone; another one's sound is brought to it.
+        let buffer_rate = std::cell::Cell::new(None);
+        let open = || -> AppResult<cpal::Stream> {
+            let device = resolve_device(&cpal::default_host(), device_name.as_deref())?;
+            let config = device
+                .default_input_config()
+                .map_err(|e| AppError::Other(format!("couldn't read the microphone's settings: {e}")))?;
+            let to = buffer_rate.get().unwrap_or(config.sample_rate().0);
+            buffer_rate.set(Some(to));
+            let lost = lost.clone();
+            let err_fn = move |e: cpal::StreamError| {
+                tracing::warn!("audio stream error: {e}");
+                lost.store(true, Ordering::Relaxed);
+            };
+            let stream = build_stream(&device, config, to, buffer_for_thread.clone(), level_for_thread.clone(), err_fn)?;
+            stream.play().map_err(|e| AppError::Other(format!("couldn't start recording: {e}")))?;
+            Ok(stream)
+        };
+        let stream = match open() {
             Ok(s) => s,
             Err(e) => {
                 let _ = ready_tx.send(Err(e));
                 return;
             }
         };
-        if let Err(e) = stream.play() {
-            let _ = ready_tx.send(Err(AppError::Other(format!("couldn't start recording: {e}"))));
-            return;
-        }
-        let _ = ready_tx.send(Ok(()));
-        // Block this thread until told to stop; the stream keeps running (and
-        // the buffer keeps filling) for the duration.
-        let _ = stop_rx.recv();
-        drop(stream);
+        let _ = ready_tx.send(Ok(buffer_rate.get().unwrap_or(WHISPER_SAMPLE_RATE)));
+        hold_open(stream, &stop_rx, &lost, &level_for_thread, std::time::Duration::from_secs(1), open);
     });
 
-    match ready_rx.recv() {
-        Ok(Ok(())) => {}
+    let source_rate = match ready_rx.recv() {
+        Ok(Ok(rate)) => rate,
         Ok(Err(e)) => return Err(e),
         Err(_) => return Err(AppError::Other("capture thread exited unexpectedly".to_string())),
-    }
+    };
 
     Ok(CaptureHandle { stop_tx, join: Some(join), buffer, source_rate, level })
+}
+
+/// Keeps a recording going until told to stop. A microphone that goes away (unplugged, or the computer slept)
+/// ends its stream for good, so it is opened again, or the default one is, as soon as one answers.
+#[cfg(desktop)]
+fn hold_open<S>(
+    stream: S,
+    stop: &std::sync::mpsc::Receiver<()>,
+    lost: &AtomicBool,
+    level: &AtomicU32,
+    every: std::time::Duration,
+    mut open: impl FnMut() -> AppResult<S>,
+) {
+    let mut stream = Some(stream);
+    while matches!(stop.recv_timeout(every), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+        if lost.swap(false, Ordering::Relaxed) {
+            stream = None;
+            level.store(0, Ordering::Relaxed);
+        }
+        if stream.is_none() {
+            stream = open().ok();
+        }
+    }
 }
 
 #[cfg(desktop)]
 fn build_stream(
     device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    sample_format: cpal::SampleFormat,
-    channels: usize,
+    config: cpal::SupportedStreamConfig,
+    to_rate: u32,
     buffer: Arc<Mutex<Vec<f32>>>,
     level: Arc<AtomicU32>,
     err_fn: impl FnMut(cpal::StreamError) + Send + 'static,
 ) -> AppResult<cpal::Stream> {
+    let (rate, channels, sample_format) = (config.sample_rate().0, config.channels() as usize, config.sample_format());
+    let config: cpal::StreamConfig = config.into();
     macro_rules! build {
         ($ty:ty, $convert:expr) => {
             device.build_input_stream(
-                config,
+                &config,
                 move |data: &[$ty], _| {
                     let mono = to_mono(data, channels, $convert);
                     let peak = mono.iter().fold(0.0f32, |m, s| m.max(s.abs()));
                     level.store(peak.to_bits(), Ordering::Relaxed);
+                    let mono = if rate == to_rate { mono } else { resample_linear(&mono, rate, to_rate) };
                     if let Ok(mut buf) = buffer.lock() {
                         buf.extend_from_slice(&mono);
                     }
@@ -263,5 +290,29 @@ pub fn cancel_capture(mut handle: CaptureHandle) {
     let _ = handle.stop_tx.send(());
     if let Some(j) = handle.join.take() {
         let _ = j.join();
+    }
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_microphone_that_goes_away_is_opened_again_until_one_answers() {
+        let (stop, stopped) = std::sync::mpsc::channel();
+        let (lost, level) = (AtomicBool::new(true), AtomicU32::new(1));
+        let mut tries = 0;
+        hold_open(0, &stopped, &lost, &level, Duration::from_millis(1), || {
+            tries += 1;
+            match tries {
+                1 => Err(AppError::Other("not back yet".into())),
+                _ => {
+                    stop.send(()).unwrap();
+                    Ok(tries)
+                }
+            }
+        });
+        assert_eq!((tries, level.load(Ordering::Relaxed)), (2, 0), "tried until it opened, and the meter didn't stand still at the last loudness");
     }
 }

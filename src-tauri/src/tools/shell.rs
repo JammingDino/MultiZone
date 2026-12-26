@@ -306,6 +306,11 @@ fn workdir_in(dir: &str, sub: &str) -> std::path::PathBuf {
     if s.is_absolute() && s.starts_with(d) && !s.components().any(|c| c == std::path::Component::ParentDir) {
         return s.to_path_buf();
     }
+    // Joining a path with a drive would put it in the project's place.
+    let sub = match sub.as_bytes() {
+        [drive, b':', ..] if drive.is_ascii_alphabetic() => &sub[2..],
+        _ => sub,
+    };
     d.join(sub.trim_start_matches(['/', '\\']))
 }
 
@@ -452,6 +457,8 @@ mod tests {
         assert_eq!(workdir_in("/p/work", "sub"), PathBuf::from("/p/work/sub"));
         assert_eq!(workdir_in("/p/work", "/etc"), PathBuf::from("/p/work/etc"));
         assert_eq!(workdir_in("/p/work", "/p/work/../x"), PathBuf::from("/p/work/p/work/../x"));
+        assert_eq!(workdir_in("/p/work", r"C:\out"), PathBuf::from("/p/work/out"));
+        assert_eq!(workdir_in("/p/work", "C:out"), PathBuf::from("/p/work/out"));
     }
 
     use super::*;

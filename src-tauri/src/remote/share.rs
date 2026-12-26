@@ -1887,6 +1887,8 @@ fn guest_stream(db: SqlitePool, ctx: GuestCtx, mut rx: tokio::sync::broadcast::R
     let stream = async_stream::stream! {
         yield Ok::<Event, std::convert::Infallible>(Event::default().event("ready").data(json!({ "people": people(&ctx.chat_id) }).to_string()));
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+        // Windows counts sleep: without this, waking runs one tick for every five seconds slept.
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 ev = rx.recv() => match ev {
