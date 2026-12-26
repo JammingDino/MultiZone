@@ -1013,12 +1013,13 @@ function deliver(name: string, payload: unknown) {
   }
 }
 
-/** After a gap in the stream: goal, study and automation pages, which only read again when told of a change, are told of one
- *  (an empty goal id: whichever). */
+/** After a gap in the stream: goal, study and automation pages and open boards, which only read again when told of a change,
+ *  are told of one (an empty goal or board id: whichever). */
 export function tellMissed() {
   deliver("goals-changed", { id: "" });
   deliver("study-changed", null);
   deliver("triggers-changed", {});
+  deliver("boards-changed", { id: "", deleted: false, source: null });
 }
 
 function sleep(ms: number) {
