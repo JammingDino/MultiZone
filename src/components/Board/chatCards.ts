@@ -1790,7 +1790,7 @@ export class ChatCards {
   /** The picture of real window `l` as it shows now, for its still card and every other board's. */
   private keepPicture(l: Live) {
     const w = this.wins.get(l.key);
-    if (!w || !l.mounted || !l.tab || !l.body.isConnected) return;
+    if (!w || !l.mounted || !l.tab || !l.body.isConnected || !this.canShow(w.it)) return; // locked or deleted meanwhile: none is kept
     pictures.set(picKey(w.it), snapshot(l.body, l.body.clientWidth, l.body.clientHeight));
   }
 
