@@ -115,7 +115,8 @@ function Palette() {
   const open = useApp((s) => s.commandPaletteOpen);
   const close = useApp((s) => s.closeCommandPalette);
   const [query, setQuery] = useState("");
-  const [cursor, setCursor] = useState(0);
+  // The row the person moved to, by id, so rows that arrive late don't slide another one under Enter. Until then, the best match.
+  const [picked, setPicked] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
@@ -123,6 +124,7 @@ function Palette() {
   const zones = useApp((s) => s.zones);
   const projects = useApp((s) => s.projects);
   const skills = useApp((s) => s.skills);
+  const boards = useApp((s) => s.boards);
   const savedRuns = useApp((s) => s.savedRuns);
   const refreshSavedRuns = useApp((s) => s.refreshSavedRuns);
   // Followed only while open: closed, it drew its whole list of items again on every chat switch.
@@ -152,8 +154,8 @@ function Palette() {
   useEffect(() => {
     if (open) {
       setQuery("");
-      setCursor(0);
-      // The input mounts with the overlay; focus on the next frame so it exists.
+      setPicked(null);
+      // `autoFocus` takes the first keys; this takes focus back from a menu that was closing as the palette opened.
       const id = window.requestAnimationFrame(() => inputRef.current?.focus());
       return () => window.cancelAnimationFrame(id);
     }
@@ -237,7 +239,7 @@ function Palette() {
       })),
     );
 
-    for (const b of s.boards) {
+    for (const b of boards) {
       out.push({ id: `board:${b.id}`, label: `Open board: ${b.title}`, name: b.title, detail: "Boards", group: "Boards", icon: <PenLine size={14} />, run: go(() => openBoard(b.id)), boardId: b.id });
     }
 
@@ -322,7 +324,7 @@ function Palette() {
     }
 
     return out;
-  }, [open, asked, chats, zones, projects, skills, savedRuns, activeChatId, close]);
+  }, [open, asked, chats, boards, zones, projects, skills, savedRuns, activeChatId, close]);
 
   const results = useMemo(() => {
     const q = query.trim();
@@ -352,7 +354,7 @@ function Palette() {
       .map((r) => r.it);
   }, [items, query]);
 
-  useEffect(() => setCursor(0), [query]);
+  const cursor = Math.max(0, results.findIndex((r) => r.id === picked));
 
   // Keep the highlighted row on screen when moving through a long list.
   useEffect(() => {
@@ -433,10 +435,10 @@ function Palette() {
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setCursor((c) => (results.length === 0 ? 0 : (c + 1) % results.length));
+      setPicked(results[(cursor + 1) % results.length]?.id ?? null);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setCursor((c) => (results.length === 0 ? 0 : (c - 1 + results.length) % results.length));
+      setPicked(results[(cursor - 1 + results.length) % results.length]?.id ?? null);
     } else if (e.key === "Enter") {
       e.preventDefault();
       (results[cursor]?.run ?? searchAll)();
@@ -462,8 +464,10 @@ function Palette() {
           <Search size={15} className="text-[var(--color-text-muted)]" />
           <input
             ref={inputRef}
+            // In the same commit as the palette: a key typed before the next frame went nowhere, and "oard 12" found another row.
+            autoFocus
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setQuery(e.target.value); setPicked(null); }}
             onKeyDown={onKeyDown}
             placeholder="Go to a chat, a zone, a setting…"
             aria-label="Command palette"
@@ -499,7 +503,7 @@ function Palette() {
                     aria-selected={activeRow}
                     tabIndex={-1}
                     data-active={activeRow}
-                    onMouseMove={() => setCursor(i)}
+                    onMouseMove={() => setPicked(it.id)}
                     onClick={it.run}
                     onContextMenu={(e) => { if (it.boardId) { closeAll(); openBoardMenu(e, it.boardId); } }}
                     className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition ${
