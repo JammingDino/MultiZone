@@ -1,7 +1,7 @@
 // A form left open never writes old values over a newer change, nor drops what was typed (T164).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { keepInStep, keepKeys, meetStored, openEdit, rebase, toSave, setupWrite, maker } from "../src/lib/rebase.ts";
+import { keepInStep, keepKeys, landed, meetStored, openEdit, rebase, toSave, setupWrite, maker, madeAfterAll } from "../src/lib/rebase.ts";
 
 const was = { id: "a", name: "Scans", prompt: "File it", enabled: true, config: { path: "/in", globs: ["*.pdf"] }, steps: [] };
 
@@ -64,9 +64,10 @@ test("an item deleted elsewhere: the form keeps what was typed and holds the fir
   const form = { draft: { ...was, prompt: "Typed" }, was };
   const first = meetStored(form, undefined);
   assert.equal(first.news, true);
-  assert.deepEqual(first.form, { ...form, gone: true });
+  const makes = first.form.makes;
+  assert.deepEqual(first.form, { ...form, gone: true, makes });
   assert.equal(meetStored(first.form, undefined).news, false, "Save as new goes through");
-  assert.deepEqual(toSave({ ...first.form, draft: { ...first.form.draft, updatedAt: 3 } }), { ...was, prompt: "Typed", id: undefined, updatedAt: undefined }, "a new one, which no version of the old one can refuse");
+  assert.deepEqual(toSave({ ...first.form, draft: { ...first.form.draft, updatedAt: 3 } }), { ...was, prompt: "Typed", id: makes, updatedAt: undefined }, "a new one, which no version of the old one can refuse");
   const back = meetStored(first.form, was); // there again
   assert.deepEqual([back.news, back.form.gone, back.form.draft.prompt], [true, undefined, "Typed"]);
 });
@@ -173,12 +174,76 @@ test("a new one half typed is kept by how it was started", () => {
 test("words typed while a new item is being made go to it, and a second try does not make another", async () => {
   let form = { name: "A", note: "one" }, refuse = false;
   const sent = [], make = maker();
-  const write = async (f, id) => { sent.push([id, f.note]); if (sent.length === 1) form = { ...form, note: "one two" }; if (refuse && id) throw new Error("no"); return { id: "x" }; };
+  const write = async (f, id) => { sent.push([id, f.note]); if (sent.length === 1) form = { ...form, note: "one two" }; if (refuse && sent.length > 1) throw new Error("no"); return { id: "x" }; };
   refuse = true;
   await assert.rejects(make(() => form, write));
   refuse = false;
   assert.deepEqual(await make(() => form, write), { id: "x" });
-  assert.deepEqual(sent, [[undefined, "one"], ["x", "one two"], ["x", "one two"]]);
+  const id = sent[0][0];
+  assert.ok(id);
+  assert.deepEqual(sent, [[id, "one"], [id, "one two"], [id, "one two"]]);
   await make(() => form, write);
-  assert.equal(sent.at(-1)[0], undefined);
+  assert.notEqual(sent.at(-1)[0], id, "made: the next is another");
+});
+
+// The answer to a save was lost, not the save, and the form was typed in before it was read again (T333).
+test("a save that landed unheard: what was put back since stays put back, and what others changed is taken in", async () => {
+  for (const heard of ["by the list", "by the next save"]) {
+    const s = keepInStep(), { db, change, write, read } = server({ id: "z", name: "Coder", prompt: "Old", tools: '{"a":1,"b":1}' });
+    let form = { name: "Coder", prompt: "Old", tools: '{"a":1,"b":1}' };
+    const news = () => { const f = s.arrived({ ...db.now }, () => form); if (f) form = { name: f.name, prompt: f.prompt, tools: f.tools }; };
+    const unheard = async (p, at) => { await write({ ...p, prompt: p.prompt.trim() }, at); throw new TypeError("Failed to fetch"); };
+    news();
+    form = { ...form, prompt: "New ", tools: '{"a":2,"b":1}' };
+    await assert.rejects(s.save("z", form, unheard, read));
+    assert.equal(db.now.prompt, "New");
+    change({ name: "Theirs", tools: '{"a":2,"b":5}' }); // an agent, after it
+    form = { ...form, prompt: "Old", tools: '{"a":1,"b":1}' };
+    if (heard === "by the list") news();
+    assert.equal(await s.save("z", form, write, read), true, "there is something to save, though the form is as it was opened");
+    assert.deepEqual([db.now.name, db.now.prompt, JSON.parse(db.now.tools)], ["Theirs", "Old", { a: 1, b: 5 }], heard);
+    news();
+    assert.equal(form.prompt, "Old");
+    assert.equal(await s.save("z", form, () => assert.fail("nothing new")), false);
+  }
+});
+
+test("a save that never arrived changes nothing: another's change is taken in as ever", async () => {
+  const s = keepInStep(), { db, change, write, read } = server({ id: "z", name: "Coder", prompt: "Old" });
+  s.arrived({ ...db.now }, () => assert.fail());
+  await assert.rejects(s.save("z", { name: "Coder", prompt: "New" }, async () => { throw new TypeError("Failed to fetch"); }, read));
+  change({ prompt: "An agent's" });
+  await s.save("z", { name: "Mine", prompt: "Old" }, write, read);
+  assert.deepEqual([db.now.name, db.now.prompt], ["Mine", "An agent's"]);
+  assert.deepEqual(landed({ a: 1, b: 1 }, { a: 2, b: 2 }, { a: 1, b: 3 }), { a: 1, b: 1 });
+});
+
+test("a form with a Save button whose save landed unheard: put back stays, nobody else is blamed, and a new item is made once", () => {
+  const sent = { ...was, prompt: "New", updatedAt: 1 }, opened = { ...was, updatedAt: 1 }, tried = [sent];
+  const put = meetStored({ draft: opened, was: opened, tried }, { ...sent, updatedAt: 2 });
+  assert.equal(put.news, false);
+  assert.deepEqual(put.form.draft, { ...was, updatedAt: 2 }, "goes on top of its own save");
+  const theirs = meetStored({ draft: opened, was: opened, tried }, { ...sent, name: "Theirs", updatedAt: 3 });
+  assert.deepEqual([theirs.news, theirs.form.draft.prompt, theirs.form.draft.name], [true, was.prompt, "Theirs"]);
+
+  const blank = { name: "" }, { form } = openEdit(null, [], blank, blank), id = toSave(form).id;
+  assert.ok(id);
+  assert.equal(toSave({ ...form, draft: { name: "typed on" } }).id, id);
+  assert.notEqual(toSave(openEdit(null, [], blank, blank).form).id, id);
+  // It is in the list after all, and opened from there: the form left aside never writes over it.
+  const item = { id, name: "A" }, next = openEdit({ ...form, draft: { name: "A" } }, [], item, item);
+  assert.notEqual(toSave(next.aside[0]).id, id);
+});
+
+test("a new item made though no answer came: nothing is left to create, or the form goes on as its own (T343)", async () => {
+  const sent = { name: "A", note: "one" }, now = { id: "m", name: "A", note: "one", on: true };
+  const form = { draft: sent, was: { name: "", note: "" }, makes: "m", tried: [sent] };
+  assert.equal(madeAfterAll(form, now), null);
+  const typedOn = madeAfterAll({ ...form, draft: { ...sent, note: "one two" } }, { ...now, name: "Renamed since" });
+  assert.deepEqual(typedOn.draft, { id: "m", name: "Renamed since", note: "one two", on: true });
+  assert.equal(toSave(typedOn).id, "m", "saved onto the one that was made");
+  // The id of a try that failed before the form was closed.
+  const ids = [];
+  await maker("kept")(() => sent, async (_, id) => { ids.push(id); return { id }; });
+  assert.deepEqual(ids, ["kept"]);
 });

@@ -134,20 +134,20 @@ export function ImportSettingsDialog() {
               <PlanLine
                 icon={<Plus size={13} />}
                 tone="add"
-                label="Added"
+                label="To add"
                 text={describeCounts(summary.created)}
               />
               <PlanLine
                 icon={<RefreshCw size={13} />}
                 tone="update"
-                label="Updated"
+                label="To update"
                 text={describeCounts(summary.updated)}
-                hint="you already had these; they now match the file"
+                hint="you already have these; the file's version replaces yours"
               />
               <PlanLine
                 icon={<SkipForward size={13} />}
                 tone="skip"
-                label="Left as they were"
+                label="Left as they are"
                 text={describeCounts(summary.skipped)}
                 hint="you already have something with this name"
               />
@@ -161,14 +161,14 @@ export function ImportSettingsDialog() {
                 <div>
                   <div className="font-medium">
                     {plan.unresolvedProviderZones.length} zone
-                    {plan.unresolvedProviderZones.length === 1 ? "" : "s"} arrive without a provider
+                    {plan.unresolvedProviderZones.length === 1 ? " arrives" : "s arrive"} without a provider
                   </div>
                   <div className="mt-0.5 text-[var(--color-text-muted)]">
                     {plan.unresolvedProviderZones.slice(0, 4).join(", ")}
                     {plan.unresolvedProviderZones.length > 4 &&
                       ` and ${plan.unresolvedProviderZones.length - 4} more`}
-                    . The export didn't include the provider they point at, and no local provider
-                    matches its name — pick one in the zone editor after importing.
+                    . The file doesn't include their provider, and none here has its name.
+                    Pick one in the zone's settings after importing.
                   </div>
                 </div>
               </div>
@@ -202,6 +202,7 @@ export function ImportSettingsDialog() {
       <div className="flex shrink-0 justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
         {result ? (
           <button
+            autoFocus // the Import button that had the keyboard is gone
             onClick={close}
             className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}
           >

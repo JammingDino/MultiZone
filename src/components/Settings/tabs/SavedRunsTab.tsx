@@ -7,7 +7,7 @@ import { reportError } from "@/lib/reportError";
 import { saveTextFile } from "@/lib/saveFile";
 import { runParams, type RunParam, type SavedRun } from "@/lib/types";
 import { runFileName, runFromFile, runToFile, templateGaps, type RunInput } from "@/lib/savedRunFile";
-import { ChangedNote, GoneNote, Field, SettingSelect } from "../controls";
+import { EditBox, ChangedNote, GoneNote, Field, SettingSelect } from "../controls";
 import { EmptyState } from "@/components/common/EmptyState";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { oneAtATime } from "@/lib/oneAtATime";
@@ -29,9 +29,9 @@ export function SavedRunsTab() {
   const refresh = useApp((s) => s.refreshSavedRuns);
   const zones = useApp((s) => s.zones);
   const [ask, dialog] = useConfirmDelete();
-  const { draft, changed, open: setDraft, edit: change, look, gone, toSave } = useEditForm<RunInput>("savedRun");
-  const stored = (l: SavedRun[]) => { const r = l.find((x) => x.id === draft?.id); return r && asInput(r); };
-  const now = async () => stored(await api.listSavedRuns());
+  const { draft, changed, open: setDraft, edit: change, look, gone, save: send } = useEditForm<RunInput>("savedRun");
+  const stored = (l: SavedRun[], id: string) => { const r = l.find((x) => x.id === id); return r && asInput(r); };
+  const now = async (id: string) => stored(await api.listSavedRuns(), id);
   useEffect(() => { look(now).catch(() => {}); }, [runs]); // eslint-disable-line react-hooks/exhaustive-deps
   const [note, setNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -54,7 +54,7 @@ export function SavedRunsTab() {
     try {
       if (await look(now)) return;
       // A row left without a name is a row nobody finished; it can't be filled in.
-      await api.upsertSavedRun({ ...toSave!, params: draft.params.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim() })) });
+      await send((d) => api.upsertSavedRun({ ...d, params: d.params.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim() })) }));
       setDraft(null);
       await refresh();
     } catch (e) {
@@ -109,12 +109,15 @@ export function SavedRunsTab() {
               <Plus size={14} /> New saved run
             </button>
           )}
-          <button
-            onClick={() => fileRef.current?.click()}
-            className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)]"
-          >
-            <FileUp size={14} /> Import…
-          </button>
+          {/* It would slide under the pointer that just pressed New: a second click opened a file window. */}
+          {!draft && (
+            <button
+              onClick={() => fileRef.current?.click()}
+              className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)]"
+            >
+              <FileUp size={14} /> Import…
+            </button>
+          )}
           <input
             ref={fileRef}
             type="file"
@@ -127,9 +130,9 @@ export function SavedRunsTab() {
       </section>
 
       {draft && gaps && (
-        <section className="rounded border border-[var(--color-border)] p-3">
+        <EditBox key={draft.id}>
           <Field label="Name">
-            <input className={INPUT} value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="Release notes" />
+            <input className={INPUT} autoFocus={!draft.id} value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="Release notes" />
           </Field>
           <Field label="Description (optional)">
             <input className={INPUT} value={draft.description ?? ""} onChange={(e) => set({ description: e.target.value || null })} placeholder="Draft the notes for a tagged version" />
@@ -155,7 +158,7 @@ export function SavedRunsTab() {
                     <input type="checkbox" checked={!!p.required} onChange={(e) => setParam(i, { required: e.target.checked || undefined })} /> required
                   </label>
                   <button
-                    aria-label={`Remove ${p.name || "parameter"}`}
+                    aria-label={`Remove ${p.name || "blank"}`}
                     onClick={() => set({ params: draft.params.filter((_, j) => j !== i) })}
                     className="rounded p-1 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
                   >
@@ -170,7 +173,7 @@ export function SavedRunsTab() {
               onClick={() => set({ params: [...draft.params, { name: "" }] })}
               className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 hover:border-[var(--color-accent)]"
             >
-              <Plus size={11} /> Parameter
+              <Plus size={11} /> Blank
             </button>
             {gaps.missing.map((n) => (
               <button
@@ -207,7 +210,7 @@ export function SavedRunsTab() {
               Cancel
             </button>
           </div>
-        </section>
+        </EditBox>
       )}
 
       {runs.length === 0 && !draft && (

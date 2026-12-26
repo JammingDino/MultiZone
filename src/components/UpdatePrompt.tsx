@@ -3,7 +3,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { AlertTriangle, CheckCircle2, Download, Loader2, Sparkles } from "lucide-react";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import { Markdown } from "@/components/Renderers/Markdown";
-import { useUpdater } from "@/lib/useUpdater";
+import { installsOnRestart, useUpdater } from "@/lib/useUpdater";
 import { useApp } from "@/store/app";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 
@@ -95,7 +95,7 @@ export function UpdatePrompt() {
         <>
           <Sparkles size={16} className="shrink-0 text-[var(--color-accent)]" />
           <ModalTitle>
-            {u.stage === "ready" ? "Update installed" : u.stage === "error" ? "Update problem" : "Update available"}
+            {u.stage === "ready" ? (installsOnRestart() ? "Update ready" : "Update installed") : u.stage === "error" ? "Update problem" : "Update available"}
           </ModalTitle>
         </>
       }
@@ -103,7 +103,7 @@ export function UpdatePrompt() {
       <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-4">
         {(() => {
           const t = u.stage === "ready"
-            ? { icon: <CheckCircle2 size={20} />, tile: "bg-emerald-500/15 text-emerald-500", head: `MultiZone ${u.version} is installed`, sub: "Restart to finish. Words in a chat's box or in a file are kept. A message you are editing, words in a locked chat, files attached to an unsent message and a board's recording that isn't saved yet are not, and running turns stop." }
+            ? { icon: <CheckCircle2 size={20} />, tile: "bg-emerald-500/15 text-emerald-500", head: `MultiZone ${u.version} is ${installsOnRestart() ? "ready to install" : "installed"}`, sub: "Restart to finish. Words in a chat's box or in a file are kept. A message you are editing, words in a locked chat, files attached to an unsent message and a board's recording that isn't saved yet are not, and running turns stop." }
             : u.stage === "error"
               ? { icon: <AlertTriangle size={20} />, tile: "bg-amber-500/15 text-amber-500", head: "The update didn't finish", sub: null }
               : { icon: <Download size={20} />, tile: "bg-[var(--color-accent)]/15 text-[var(--color-accent)]", head: downloading ? `Downloading MultiZone ${u.version}` : `MultiZone ${u.version} is available`, sub: currentVersion ? `You have ${currentVersion}` : null };
@@ -190,7 +190,7 @@ export function UpdatePrompt() {
 
         {downloading && (
           <span className="text-[0.78125rem] text-[var(--color-text-muted)] narrow:text-center">
-            Installing — this window closes on restart.
+            {installsOnRestart() ? "You choose when to restart." : "Installing — this window closes on restart."}
           </span>
         )}
 

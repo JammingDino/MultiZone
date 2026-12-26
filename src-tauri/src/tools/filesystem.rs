@@ -741,6 +741,15 @@ pub fn search_definitions(_project_dir: Option<&str>) -> Vec<Tool> {
 ///   }
 /// }
 pub(crate) fn allowed_roots(zone_config: &Value, project_dir: Option<&str>) -> Vec<PathBuf> {
+    let mut roots = given_roots(zone_config, project_dir);
+    // Output `bash` had to cut is parked here and the model is handed the path.
+    roots.extend(super::outputs::roots(zone_config));
+    roots.push(super::shell::old_spill_dir());
+    roots
+}
+
+/// The folders the user gave: the zone's, the chat's and the project's.
+pub(crate) fn given_roots(zone_config: &Value, project_dir: Option<&str>) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = zone_config
         .get("file_system")
         .and_then(|v| v.get("allowed_roots"))
@@ -761,9 +770,6 @@ pub(crate) fn allowed_roots(zone_config: &Value, project_dir: Option<&str>) -> V
             roots.push(PathBuf::from(dir));
         }
     }
-    // Output `bash` had to cut is parked here and the model is handed the path.
-    roots.extend(super::outputs::roots(zone_config));
-    roots.push(super::shell::old_spill_dir());
     roots
 }
 
@@ -930,18 +936,13 @@ fn is_within_roots(path: &Path, roots: &[PathBuf]) -> bool {
     })
 }
 
-/// Read bytes from a file and decode as UTF-8, stripping BOM and replacing
-/// any invalid sequences with the replacement character (U+FFFD). This handles
-/// Windows files that may use a UTF-8 BOM or have occasional non-UTF-8 bytes.
-fn bytes_to_string(mut bytes: Vec<u8>) -> String {
-    // Strip UTF-8 BOM (0xEF 0xBB 0xBF)
-    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        bytes.drain(..3);
+/// A file's bytes as text: UTF-8 with or without its mark, any invalid part as U+FFFD, and UTF-16 with its mark, which is how
+/// Windows PowerShell saves what `>` sends to a file.
+fn bytes_to_string(bytes: Vec<u8>) -> String {
+    if let Some((encoding, mark)) = encoding_rs::Encoding::for_bom(&bytes) {
+        return encoding.decode_without_bom_handling(&bytes[mark..]).0.into_owned();
     }
-    match String::from_utf8(bytes) {
-        Ok(s) => s,
-        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
-    }
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
 /// A whole file's bytes. A named pipe or device is refused (opening one can wait for ever), and so
@@ -1443,8 +1444,12 @@ pub async fn create_file(
         }
         Ok(Fresh::Same) => {}
     }
+    let content = &*match current.as_deref().map(String::from_utf8_lossy) {
+        Some(before) => in_its_lines(&before, content),
+        None => content.into(),
+    };
     if let Some(before) = current.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
-        if let Some(why) = syntax_regression(&p, before, content) {
+        if let Some(why) = syntax_regression(&p, before.trim_start_matches('\u{feff}'), content.trim_start_matches('\u{feff}')) {
             return Ok(syntax_refusal(&p, &why));
         }
     }
@@ -1466,7 +1471,7 @@ pub async fn create_file(
             // An overwrite is drawn as the change it made, not as a new file.
             // Text only: a binary file's bytes are no diff a model can read.
             if let Some(before) = current.as_deref().filter(|b| std::str::from_utf8(b).is_ok()) {
-                out["diff"] = json!(crate::diffs::unified(&text_of(before), content));
+                out["diff"] = json!(crate::diffs::unified(&text_of(before), &text_of(content.as_bytes())));
             }
             Ok(out.to_string())
         }
@@ -2090,7 +2095,7 @@ pub async fn search_file_text(
                 Err(_) => continue,
             };
             // Binary sniff: a NUL byte in the first block means don't treat it as text.
-            if bytes.iter().take(1024).any(|b| *b == 0) {
+            if bytes.iter().take(1024).any(|b| *b == 0) && encoding_rs::Encoding::for_bom(&bytes).is_none() {
                 continue;
             }
             files_searched += 1;
@@ -2249,6 +2254,14 @@ fn edit_pair(v: &Value) -> (&str, &str) {
 
 fn is_crlf(s: &str) -> bool {
     s.contains("\r\n") && !s.replace("\r\n", "").contains('\n')
+}
+
+/// `content` with the line ends of the file it replaces, when all of that file's are CRLF: a model writes `\n`, and every line would
+/// show as changed. As `edit` does, and as other agents' own write does. And with that file's byte order mark, which a model never
+/// sees: without it Excel misreads a CSV's accents, and Windows PowerShell a script's.
+pub(crate) fn in_its_lines<'a>(before: &str, content: &'a str) -> std::borrow::Cow<'a, str> {
+    let out: std::borrow::Cow<str> = if is_crlf(before) { content.replace("\r\n", "\n").replace('\n', "\r\n").into() } else { content.into() };
+    if before.starts_with('\u{feff}') && !out.starts_with('\u{feff}') { format!("\u{feff}{out}").into() } else { out }
 }
 
 /// 1-based line of a byte offset.
@@ -3810,6 +3823,22 @@ mod tests {
         assert!(out.len() < 5_000, "a minified line is not echoed whole: {} chars", out.len());
     }
 
+    /// A file with Windows line ends, written whole by a model that sends `\n`, showed every line as changed.
+    #[tokio::test]
+    async fn a_write_over_a_crlf_file_keeps_its_line_ends() {
+        let sb = Sandbox::new("write_crlf");
+        for (before, content, after) in [("a\r\nb\r\n", "a\nc\n", "a\r\nc\r\n"), ("a\r\nb\r\n", "a\r\nc\n", "a\r\nc\r\n"), ("a\r\nb\n", "a\nc\n", "a\nc\n"), ("a\nb\n", "a\r\nc\r\n", "a\r\nc\r\n"),
+            // The mark some Windows programs put first stays, once; a file without one is given none, unless the new text has it.
+            ("\u{feff}a\r\nb\r\n", "a\nc\n", "\u{feff}a\r\nc\r\n"), ("\u{feff}a\n", "\u{feff}c\n", "\u{feff}c\n"), ("a\n", "\u{feff}c\n", "\u{feff}c\n")] {
+            sb.write("w.txt", before);
+            note_seen(CHAT, &sb.root.join("w.txt"));
+            let out = create_file(&json!({ "path": "w.txt", "content": content }), &sb.zone_config(), sb.dir(), CHAT).await.unwrap();
+            assert_eq!(std::fs::read_to_string(sb.root.join("w.txt")).unwrap(), after, "{out}");
+            let diff = serde_json::from_str::<Value>(&out).unwrap()["diff"].as_str().unwrap().to_string();
+            assert!(!diff.contains('\u{feff}'), "the mark is no change of the text: {diff}");
+        }
+    }
+
     // ─── Stale edits rebase themselves (0.23.3) ──────────────────────────────
 
     fn hundred_lines() -> String {
@@ -4090,6 +4119,15 @@ mod tests {
         // Nothing alike: no invented hint.
         let err = resolve_edit(src, "zzzzzzzz qqqq", "x", false).unwrap_err();
         assert!(!err.contains("closest"), "{err}");
+    }
+
+    #[test]
+    fn a_file_saved_by_windows_powershell_reads_as_text() {
+        let utf16 = |t: &str, f: fn(u16) -> [u8; 2]| std::iter::once(0xFEFF).chain(t.encode_utf16()).flat_map(f).collect::<Vec<u8>>();
+        for bytes in [utf16("é ok\r\n", u16::to_le_bytes), utf16("é ok\r\n", u16::to_be_bytes), "\u{feff}é ok\r\n".into(), "é ok\r\n".into()] {
+            assert_eq!(bytes_to_string(bytes), "é ok\r\n");
+        }
+        assert_eq!(bytes_to_string(vec![b'a', 0xE9]), "a\u{fffd}");
     }
 
     /// An edit keeps a UTF-8 BOM, and refuses a file that is not UTF-8 rather

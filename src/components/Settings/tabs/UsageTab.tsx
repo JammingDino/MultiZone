@@ -558,7 +558,7 @@ export function UsageTab() {
         </label>
         <ToggleRow
           label="Warn when plan goes unused"
-          description="Shown here and on Schedules only. Never a notification."
+          description="Shown here and on Automations only. Never a notification."
           checked={appSettings.usageNudge}
           onChange={(v) => setAppSettings({ usageNudge: v })}
         />

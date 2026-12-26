@@ -661,6 +661,9 @@ pub async fn dispatch(
     outputs::allow(&mut zone_config, db, chat_id).await;
     let zone_config = &zone_config;
 
+    if let Some(refused) = crate::key_guard::elsewhere(name, &args, zone_config, project_dir, db).await {
+        return Ok(refused);
+    }
     // Places with saved keys, and folders this run wasn't given (`key_guard`): the turn loop asked the user, or
     // refused; whatever still needs their yes here has none.
     let needs = crate::key_guard::needs(name, &args, zone_config, project_dir, db).await;

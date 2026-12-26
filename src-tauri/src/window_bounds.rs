@@ -39,7 +39,18 @@ struct Saved {
     x: i32,
     y: i32,
     #[serde(default)]
+    prev_x: i32,
+    #[serde(default)]
+    prev_y: i32,
+    #[serde(default)]
     maximized: bool,
+}
+
+impl Saved {
+    /// Where it was before it was maximised: on Windows that moves it, so the plugin has the screen's corner as its place.
+    fn place(&self, windows: bool) -> PhysicalPosition<i32> {
+        if windows && self.maximized { PhysicalPosition::new(self.prev_x, self.prev_y) } else { PhysicalPosition::new(self.x, self.y) }
+    }
 }
 
 fn saved(app: &AppHandle) -> Option<Saved> {
@@ -81,9 +92,13 @@ pub fn restore(app: &AppHandle, on: bool) {
     let size = PhysicalSize::new(s.width, s.height);
     // Saved in full screen, or nothing worth restoring: the default size, centred.
     if s.width == 0 || s.height == 0 || screens.iter().any(|m| full_screen_sized(size, *m.size())) {
+        // Maximised on Windows with a taskbar that hides itself is that size too.
+        if cfg!(windows) && s.maximized {
+            let _ = w.maximize();
+        }
         return;
     }
-    let pos = PhysicalPosition::new(s.x, s.y);
+    let pos = s.place(cfg!(windows));
     let place = if screens.iter().any(|m| on_screen(pos, size, m.work_area())) {
         pos
     } else {
@@ -122,6 +137,15 @@ mod tests {
         assert!(full_screen_sized(PhysicalSize::new(1920, 1080), screen));
         assert!(!full_screen_sized(PhysicalSize::new(1920, 1050), screen));
         assert!(!full_screen_sized(PhysicalSize::new(1280, 800), screen));
+    }
+
+    #[test]
+    fn a_maximised_window_goes_back_to_its_place_before_that_on_windows() {
+        let s: Saved = serde_json::from_str(r#"{"width":1000,"height":700,"x":-8,"y":-8,"prev_x":150,"prev_y":120,"maximized":true}"#).unwrap();
+        assert_eq!(s.place(true), PhysicalPosition::new(150, 120));
+        assert_eq!(s.place(false), PhysicalPosition::new(-8, -8));
+        let free: Saved = serde_json::from_str(r#"{"width":1000,"height":700,"x":150,"y":120,"prev_x":149,"prev_y":119}"#).unwrap();
+        assert_eq!(free.place(true), PhysicalPosition::new(150, 120));
     }
 
     #[test]

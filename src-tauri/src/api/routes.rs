@@ -104,7 +104,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/brain/facts", "Decisions and to-dos taken from chats, newest first (?kind=decision|todo&q=words): [{id, kind, text, chatId, chatTitle, messageId, at}]"),
     r("DELETE", "/api/brain/facts/:id", "Delete a wrong decision or to-do"),
     r("POST", "/api/brain/optout", "Leave a chat or a project out of Everything, or let it back in ({kind: chat|project, id, excluded}). Leaving out removes its passages and facts at once"),
-    r("GET", "/api/brain/mail", "Mailboxes that can be put in Everything (email is off until opted in): [{id (imap:<automation id> | gmail), kind, label, via, defaultFolder, enabled, folder, fromDate (ms), facts, indexed, error, syncedAt}]. IMAP mailboxes are the accounts of your New email (IMAP) automations (password from the keychain); Gmail needs Google connected (Settings → Automations → Google)"),
+    r("GET", "/api/brain/mail", "Mailboxes that can be put in Everything (email is off until opted in): [{id (imap:<automation id> | gmail), kind, label, via, defaultFolder, enabled, folder, fromDate (ms), facts, indexed, error, syncedAt}]. IMAP mailboxes are the accounts of your New email (IMAP) automations (password from the keychain); Gmail needs Google connected (Settings → Connections, Gmail & Calendar)"),
     r("POST", "/api/brain/mail/sources", "Opt a mailbox in or out (through app_control: out, or less of it) ({id, enabled, folder? (IMAP folder or Gmail label; default INBOX / all mail), fromDate? (ms; older mail is not indexed), facts? (decisions and to-dos may be read out of its mail; needs app_settings brain.extractProviderId)}). Out removes its mail from search, the read view and the facts at once; a changed folder or date starts over. Mail is fetched 40 messages per mailbox per 30 s pass; subject, sender, date, body and small text/PDF attachments are indexed as kind `email` (search ?kinds=email)"),
     r("GET", "/api/brain/mail/:id", "One indexed email (a search hit's sourceId): {id, subject, from, to, at, folder, body, attachments: [{name, text}], sourceId}"),
     r("GET", "/api/brain/entities", "People and topics found in Everything (?kind=person|topic&q=words&hidden=true lists the hidden&all=true also lists topics seen in only one source: by default those are left out unless renamed or merged): [{id, kind, name, hidden, aliases, emails, sources (chats, emails and notebooks they are in), lastAt}], most mentioned first. Found in the same background pass as decisions, so only while app_settings brain.extract is on, by the same model and the same 14-day rule: people named in a chat (by the model), guests of a shared chat, senders and recipients of opted-in mail, named notebook speakers; topics named by the model. The same email is one person; a bare first name joins the one person who has it. Nothing from a locked or left-out chat"),
@@ -477,7 +477,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/notebooks/:id/audio", "Delete the audio and keep the notes (transcript, write-up, board, reminders). Answers the notebook (hasAudio false)"),
     r("POST", "/api/notebooks/:id/process", "Transcribe and write up again from the kept audio (after changing the transcriber, say). {writeUp: true} only writes it up again from the transcript and the confirmed readings (after confirming readings; works with no audio). Answers the notebook; 400 when the audio is gone"),
     r("POST", "/api/notebooks/:id/record", "Record from this computer's microphone into the notebook ({deviceName?}, as dictation); status becomes recording, and photos and readings added meanwhile are stamped with their moment. {inPage: true}: a phone or browser page records and sends the audio with PUT …/audio when it stops (no microphone here). 400 while dictation or another notebook records"),
-    r("POST", "/api/notebooks/:id/entries", "Bench mode: add a reading, a note, a photo, or both. Text with no number is a plain note: in the timeline, the Summary page's Notes and the write-up, never the Readings table. {text?: \"pH 7.2\" | \"14.3 V\" | \"Voltage: 12.3V at 14:05\" (read into label, value, unit), photo?: an image data URL (≤16 MB), label?, value?, unit?, ms? (its moment in the recording; while recording it is the time since Record), takenAt? (when a photo was taken, ms since 1970, e.g. a phone's file time: it lands at that moment of the recording it was taken in, and `at` is that time), read? (false: don't read the photo)}. Stamped now (`at`). Said aloud while recording (\"pH 7.2\", \"14.3 volts\"), a reading is added by the transcript at its line (state ok, note \"said aloud\", id say-…), so a new transcript replaces them, except one you deleted (it stays deleted) or edited (it stays as edited, with no twin). A photo without a number is read by the vision model (notebookVisionProviderId/notebookVisionModel, else the base zone's): state reading → check (its label/value/unit wait for PATCH {confirm: true} or an edit; a display with several numbers gives one check entry each, at the photo's moment) or failed (note says why). Only state ok with a value is a reading: the Summary page's Readings table and a chart per thing read twice or more, the Transcript page at its moment (with the photo), and the write-up. Each: {id, at, ms, photo, label, value, unit, text, state: ok|reading|check|failed, note}; the notebook's `timeline` merges them with the lines. Answers the notebook. 201"),
+    r("POST", "/api/notebooks/:id/entries", "Bench mode: add a reading, a note, a photo, or both. Text with no number is a plain note: in the timeline, the Summary page's Notes and the write-up, never the Readings table. {id? (yours, 8 to 64 letters, digits or dashes: sent again with the same one it is the same entry, not a second), text?: \"pH 7.2\" | \"14.3 V\" | \"Voltage: 12.3V at 14:05\" (read into label, value, unit), photo?: an image data URL (≤16 MB), label?, value?, unit?, ms? (its moment in the recording; while recording it is the time since Record), takenAt? (when a photo was taken, ms since 1970, e.g. a phone's file time: it lands at that moment of the recording it was taken in, and `at` is that time), read? (false: don't read the photo)}. Stamped now (`at`). Said aloud while recording (\"pH 7.2\", \"14.3 volts\"), a reading is added by the transcript at its line (state ok, note \"said aloud\", id say-…), so a new transcript replaces them, except one you deleted (it stays deleted) or edited (it stays as edited, with no twin). A photo without a number is read by the vision model (notebookVisionProviderId/notebookVisionModel, else the base zone's): state reading → check (its label/value/unit wait for PATCH {confirm: true} or an edit; a display with several numbers gives one check entry each, at the photo's moment) or failed (note says why). Only state ok with a value is a reading: the Summary page's Readings table and a chart per thing read twice or more, the Transcript page at its moment (with the photo), and the write-up. Each: {id, at, ms, photo, label, value, unit, text, state: ok|reading|check|failed, note}; the notebook's `timeline` merges them with the lines. Answers the notebook. 201"),
     r("PATCH", "/api/notebooks/:id/entries/:entryId", "Confirm or change an entry: {confirm: true}, {text: \"12.3 V\"} (read again), {label?, value? (a number or null), unit?} (an edit confirms it too), {ms: n | null, or clearMs: true} (its moment in the recording; null takes it out of the recording), {read: true} (read the photo again). Answers the notebook"),
     r("DELETE", "/api/notebooks/:id/entries/:entryId", "Remove a photo or reading. Answers the notebook"),
     r("GET", "/api/notebooks/:id/entries/:entryId/photo", "An entry's photo: {src (a data URL)}"),
@@ -5382,7 +5382,17 @@ pub async fn close_pairing(
 /// difference between a run you left alone and a run that quietly denied itself
 /// five minutes after you walked away.
 pub async fn pending_approvals(State(st): State<ApiState>) -> ApiResult<Response> {
-    Ok(Json(commands::messages::pending_approvals(app_state(&st)).await?).into_response())
+    let rows = commands::messages::pending_approvals(app_state(&st)).await?;
+    Ok(Json(of_open_chats(&st.db, rows, |a| &a.chat_id).await?).into_response())
+}
+
+/// `rows` that each tell of a chat, as the caller may read them: none of a chat whose lock they have not opened.
+async fn of_open_chats<T>(db: &sqlx::SqlitePool, mut rows: Vec<T>, chat: impl Fn(&T) -> &String) -> ApiResult<Vec<T>> {
+    if !rows.is_empty() {
+        let locked = crate::chat_lock::locked_chats(db).await.map_err(crate::error::AppError::from)?;
+        rows.retain(|r| locked.get(chat(r)).is_none_or(|root| crate::chat_lock::is_unlocked(root)));
+    }
+    Ok(rows)
 }
 
 pub async fn app_call_words(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
@@ -5392,9 +5402,11 @@ pub async fn app_call_words(State(st): State<ApiState>, Json(body): Json<Value>)
 
 /// Questions a running turn is waiting on (`ask_user`): all of them, or one chat's with `?chatId=`.
 pub async fn pending_questions(
+    State(st): State<ApiState>,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    Ok(Json(commands::messages::pending_questions(q.get("chatId").cloned()).await?).into_response())
+    let rows = commands::messages::pending_questions(q.get("chatId").cloned()).await?;
+    Ok(Json(of_open_chats(&st.db, rows, |q| &q.chat_id).await?).into_response())
 }
 
 pub async fn chat_questions(Path(id): Path<String>) -> ApiResult<Response> {
@@ -5752,6 +5764,19 @@ pub async fn remove_local_stt_gpu_engine(State(st): State<ApiState>) -> ApiResul
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_list_of_what_waits_leaves_out_chats_the_caller_has_not_opened() {
+        use crate::chat_lock::{as_holder, tests_support::open_for, Holder};
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, lock_kind, parent_chat_id, created_at, updated_at) VALUES ('wait-shut', 'S', 'app', NULL, 0, 0), ('wait-sub', 'S', NULL, 'wait-shut', 0, 0), ('wait-open', 'O', NULL, NULL, 0, 0)").execute(&db).await.unwrap();
+        let (opened, other) = (Holder::Device("wait-opened".into()), Holder::Device("wait-other".into()));
+        open_for(&opened, "wait-shut");
+        let rows = || ["wait-shut", "wait-sub", "wait-open"].map(String::from).to_vec();
+        assert_eq!(as_holder(opened, super::of_open_chats(&db, rows(), |r| r)).await.ok().unwrap(), rows());
+        assert_eq!(as_holder(other, super::of_open_chats(&db, rows(), |r| r)).await.ok().unwrap(), ["wait-open"]);
+    }
+
     #[test]
     fn a_value_of_the_wrong_kind_is_refused_not_read_as_left_out() {
         let body = serde_json::json!({ "limit": "5", "n": -1, "ok": 5, "no": null });

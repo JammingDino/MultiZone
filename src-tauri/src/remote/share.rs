@@ -1385,11 +1385,13 @@ pub async fn board_image(State(st): State<ApiState>, Extension(ctx): Extension<G
     let src = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&body));
     let dim = |v: Option<f64>, d: f64| v.filter(|v| v.is_finite()).unwrap_or(d).clamp(8.0, 4000.0);
     let pos = |v: Option<f64>| v.filter(|v| v.is_finite() && v.abs() < 1e7).unwrap_or(0.0);
+    let u = q.u.as_deref().filter(|u| (1..=24).contains(&u.len()) && u.chars().all(|c| c.is_ascii_alphanumeric()));
     for _ in 0..6 {
         let b = crate::commands::boards::get(&st.db, &id).await?;
         let mut all: Vec<Value> = b.items.clone().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        if u.is_some_and(|u| all.iter().any(|i| i["u"] == u)) { break; } // sent again, its first answer lost: it is on the board
         let mut it = json!({ "t": "image", "x": pos(q.x), "y": pos(q.y), "w": dim(q.w, 320.0), "h": dim(q.h, 240.0), "src": src });
-        if let Some(u) = q.u.as_deref().filter(|u| (1..=24).contains(&u.len()) && u.chars().all(|c| c.is_ascii_alphanumeric())) { it["u"] = json!(u); }
+        if let Some(u) = u { it["u"] = json!(u); }
         let ids = crate::tools::boards::page_ids(&b.pages);
         let at = q.pg.as_deref().and_then(|p| ids.iter().position(|i| i == p)).unwrap_or(0);
         crate::tools::boards::tag_page(std::slice::from_mut(&mut it), &ids, at);
@@ -1885,6 +1887,8 @@ fn guest_stream(db: SqlitePool, ctx: GuestCtx, mut rx: tokio::sync::broadcast::R
     let stream = async_stream::stream! {
         yield Ok::<Event, std::convert::Infallible>(Event::default().event("ready").data(json!({ "people": people(&ctx.chat_id) }).to_string()));
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+        // Windows counts sleep: without this, waking runs one tick for every five seconds slept.
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 ev = rx.recv() => match ev {

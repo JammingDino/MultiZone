@@ -119,3 +119,12 @@ export class RowHeights {
   /** The row at `y` px down. */
   at(y: number): number { this.sum(); let a = 0, b = this.n; while (a < b) { const m = (a + b) >> 1; if (this.y[m + 1]! <= y) a = m + 1; else b = m; } return Math.min(a, Math.max(0, this.n - 1)); }
 }
+
+/** Something added at the bench that no answer came to; its words went back to the box. `of`: its photo's file, "" for words alone. */
+export interface TriedEntry { id: string; text: string; of: string }
+/** The box once the notebook shows some of them were added after all: their words leave it. Null when none was. */
+export function addedAfterAll(typed: string, tried: TriedEntry[], entries: { id: string }[]): { typed: string; tried: TriedEntry[] } | null {
+  const there = tried.filter((t) => entries.some((e) => e.id === t.id));
+  if (!there.length) return null;
+  return { typed: there.reduce((w, t) => (t.text ? w.replace(t.text, () => "").trimStart() : w), typed), tried: tried.filter((t) => !there.includes(t)) };
+}

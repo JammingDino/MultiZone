@@ -98,12 +98,11 @@ export function collectCitations(blocks: TurnBlock[], fileSources: FileSource[] 
  * cites it (see `matchedCitations`), so a chat with a big search behind it
  * doesn't drag thirty stale URLs through every later turn.
  *
- * Only the **most recent** citing tool result is carried (0.9.10). Every search
- * numbers its own results from 1, so folding several earlier searches into one
- * list makes `[1]` mean two different sources at once — and a marker that
- * resolves to two sources is not provenance, it's a coin toss. The last search
- * is the one still shaping the model's answer, so it is the one whose numbering
- * a bare `[n]` refers to.
+ * Only the **most recent** turn that cited is carried (0.9.10): numbering starts
+ * again each turn, so folding several turns into one list makes `[1]` mean two
+ * different sources at once — and a marker that resolves to two sources is not
+ * provenance, it's a coin toss. All of that turn's results count: a research run
+ * reads its pages a few at a time, and its answer cites every one.
  */
 export function collectCarriedCitations(
   messages: Message[],
@@ -126,9 +125,11 @@ function carriedByMessage(messages: Message[]): Carried {
   // from the assistant message that requested it.
   const nameByCallId = new Map<string, string>();
   let latest = NO_CITATIONS;
+  let turn = 0, latestTurn = -1;
 
   for (const m of messages) {
     if (!before.has(m.id)) before.set(m.id, latest);
+    if (m.role === "user") turn++;
     if (m.role === "assistant") {
       for (const tc of parseToolCalls(m.toolCalls)) nameByCallId.set(tc.id, tc.function.name);
     } else if (m.role === "tool" && m.toolCallId) {
@@ -142,13 +143,28 @@ function carriedByMessage(messages: Message[]): Carried {
       }
       // A non-citing tool (or an empty/failed result) leaves the sink empty and
       // must not wipe the last real search.
-      if (hit.list.length > 0) latest = hit.list;
+      if (hit.list.length > 0) {
+        latest = latestTurn === turn ? joinResults(latest, hit.list) : hit.list;
+        latestTurn = turn;
+      }
     }
   }
 
   return { before, last: latest };
 }
 const NO_CITATIONS: Citation[] = [];
+
+/** Two results of one turn as one list; only the later where they number different sources the same (chats from before 0.9.10). */
+function joinResults(a: Citation[], b: Citation[]): Citation[] {
+  const at = new Map(a.map((c) => [citationKey(c), c]));
+  const taken = new Map(a.flatMap((c) => c.refs.map((r) => [r, citationKey(c)] as const)));
+  if (b.some((c) => c.refs.some((r) => taken.has(r) && taken.get(r) !== citationKey(c)))) return b;
+  for (const c of b) {
+    const same = at.get(citationKey(c));
+    at.set(citationKey(c), same ? { ...same, refs: [...new Set([...same.refs, ...c.refs])] } : { ...c, index: at.size + 1 });
+  }
+  return [...at.values()];
+}
 
 function parseToolCalls(json: string | null): ToolCall[] {
   if (!json) return [];

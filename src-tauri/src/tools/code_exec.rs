@@ -70,7 +70,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
         "bash" => (&["bash"][..], vec!["-s"]),
         "powershell" => (
             &["pwsh", "powershell"][..],
-            vec!["-NoProfile", "-NonInteractive", "-Command", "-"],
+            crate::util::program::POWERSHELL.to_vec(),
         ),
         _ => {
             return Ok(json!({
@@ -100,6 +100,10 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
     let mut used_program: Option<&str> = None;
     let mut last_error: Option<String> = None;
     for candidate in candidates {
+        if language == "python" && crate::util::program::store_stand_in(candidate).await {
+            last_error = Some("only the Microsoft Store's stand-in for Python is there".into());
+            continue;
+        }
         // Via util::program so .bat/.cmd shims (pyenv-win, nvm4w and similar
         // version managers) resolve the way they would in a shell.
         let mut cmd = match &profile {
@@ -118,6 +122,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
             }
             None => crate::util::program::command(candidate),
         };
+        crate::util::program::utf8_python(cmd.as_std_mut());
         cmd.args(&prog_args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -168,10 +173,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
 
     let pid = child.id();
     if let Some(stdin) = child.stdin.take() {
-        // For PowerShell, force UTF-8 on its piped output so captured bytes
-        // decode cleanly instead of arriving in the OEM code page.
-        let utf8 = if language == "powershell" { "$OutputEncoding=[Console]::OutputEncoding=[System.Text.Encoding]::UTF8\n" } else { "" };
-        super::shell::feed(stdin, format!("{utf8}{code}"));
+        super::shell::feed(stdin, if language == "powershell" { crate::util::program::powershell_script(code) } else { code.into() });
     }
 
     let mut exec = Box::pin(super::shell::output_of(child));

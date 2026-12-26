@@ -165,6 +165,7 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
                 .visible(false)
                 .build()?;
             crate::reveal::veil(&w);
+            crate::reveal::hold_browser_keys(&w);
             w
         }
     };

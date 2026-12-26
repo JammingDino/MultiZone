@@ -100,7 +100,7 @@ Around a sleep or a close (T163): one check of a mailbox, calendar or repository
 
 *23 Dec 2026, T242. The whole comparison: [designs/one-automations.md](designs/one-automations.md).*
 
-A schedule (Settings, Schedules; `/api/schedules`; an agent's `schedule_run`) is an automation of kind `schedule` with `asSchedule`. It has the same clock and the same run history. The two settings pages still list each its own. What schedules had, every automation now has, over the API:
+A schedule (`/api/schedules`; an agent's `schedule_run`) is an automation of kind `schedule` with `asSchedule`. It has the same clock and the same run history. Settings, Automations lists them all in one place: at a set time, when something happens, and made by goals. What schedules had, every automation now has:
 
 - **Into a chat**: `chatId`, for a clock or a folder. An automation started from outside (`webhook`, `imap`, `gmail`, `calendar`, `github`) opens a new chat each time, so `chatId` is refused for those, and a run of one that has it fails with the same words. Its own run (step 1) goes into that chat; later steps have chats of their own. Such a run is not carried on by itself after a close, and only what it spends itself counts towards the cap. When that chat is deleted, the automation is switched off and says so.
 - **Report on a chat**: `watchChatId`. Each run is given the end of that chat.
@@ -151,7 +151,7 @@ Everything is in `GET /api/routes`. In short:
 
 ## Not built (later phases)
 
-ICS calendar links, a condition on a number, once for each item in a list, named pieces of an answer, sending email (deliberately: drafts only), editing a draft on the approval card, Calendar writes, a GitHub token of its own for the tools (they borrow a watching automation's), a standalone phone's own Google sign-in, listing scheduled runs in the same list.
+ICS calendar links, a condition on a number, once for each item in a list, named pieces of an answer, sending email (deliberately: drafts only), editing a draft on the approval card, Calendar writes, a GitHub token of its own for the tools (they borrow a watching automation's), a standalone phone's own Google sign-in.
 
 ## Requests at once
 

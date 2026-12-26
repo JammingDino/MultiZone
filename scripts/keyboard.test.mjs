@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceleratorOf, rovingIndex, rovingTab, shortcutFires, typeaheadIndex, imeEnter, isModEnter, sendsMessage } from "../src/lib/keyboard.ts";
+import { acceleratorOf, browserKey, holdBrowserKeys, rovingIndex, rovingTab, shortcutFires, typeahead, typeaheadIndex, imeEnter, isModEnter, sendsMessage } from "../src/lib/keyboard.ts";
 
 const none = { settings: false, zones: false, projects: false, palette: false, help: false };
 
@@ -71,6 +71,13 @@ test("typing jumps to the next item starting with it", () => {
   assert.equal(typeaheadIndex(labels, 0, "z"), -1);
 });
 
+test("the letters that opened a sub-menu are not the start of a word in it", () => {
+  const menu = (...labels) => labels.map((textContent) => ({ textContent })), main = menu("Paste here", "Add here…"), sub = menu("← Board", "Shape", "Sticky note");
+  assert.equal(typeahead({ key: "a", timeStamp: 1000 }, main, -1), 1);
+  assert.equal(typeahead({ key: "s", timeStamp: 1300 }, sub, -1), 1);
+  assert.equal(typeahead({ key: "t", timeStamp: 1400 }, sub, 1), 2, "while its own go on making one");
+});
+
 test("a recorded quick-assistant shortcut is an accelerator the backend parses", () => {
   const k = (key, code, m = {}) => ({ key, code, altKey: false, ctrlKey: false, shiftKey: false, metaKey: false, ...m });
   assert.equal(acceleratorOf(k(" ", "Space", { altKey: true }), true), "Alt+Space");
@@ -114,4 +121,30 @@ test("Enter sends at a computer and makes a line on an on-screen keyboard; the C
     [{}, "ctrl_enter", false, false], [{ metaKey: true }, "ctrl_enter", false, true], [{}, "ctrl_enter", true, false], [{ ctrlKey: true }, "ctrl_enter", true, true],
     [{ key: "a", ctrlKey: true }, "enter", true, false],
   ]) assert.equal(sendsMessage(key(o), sendKey, onScreen), sends, JSON.stringify([o, sendKey, onScreen]));
+});
+
+test("the keys Edge would answer are known, and typing and the app's other keys are not among them", () => {
+  const k = (key, mods = {}) => browserKey({ key, ctrlKey: false, altKey: false, ...mods });
+  for (const key of ["F3", "F5", "F7"]) assert.ok(k(key) && k(key, { ctrlKey: true }), key);
+  for (const key of ["f", "g", "p", "r", "R"]) assert.ok(k(key, { ctrlKey: true }), key);
+  for (const key of ["f", "r", "F2", "F6", "F10", "Enter"]) assert.ok(!k(key), key);
+  for (const key of ["c", "v", "x", "z", "a", "Control", "Enter"]) assert.ok(!k(key, { ctrlKey: true }), key);
+  assert.ok(!k("r", { ctrlKey: true, altKey: true }));
+});
+
+test("a browser's key is held after all of the app has had it, also when a box stops it on its way", () => {
+  const press = (key, listen, ctrlKey = true) => {
+    const page = new EventTarget(), e = Object.assign(new Event("keydown", { cancelable: true }), { key, ctrlKey, altKey: false });
+    holdBrowserKeys(page);
+    const seen = [];
+    page.addEventListener("keydown", (ev) => { seen.push(ev.defaultPrevented); listen?.(ev); });
+    page.dispatchEvent(e);
+    const next = Object.assign(new Event("keydown", { cancelable: true }), { key: "a", ctrlKey: false, altKey: false });
+    page.dispatchEvent(next); // nothing stays behind for the next key
+    return [seen[0], e.defaultPrevented, next.defaultPrevented];
+  };
+  assert.deepEqual(press("f"), [false, true, false], "a listener added later still finds it free");
+  assert.deepEqual(press("F5", (e) => e.stopPropagation(), false), [false, true, false]);
+  assert.deepEqual(press("F5", (e) => e.stopImmediatePropagation(), false), [false, true, false]);
+  assert.deepEqual(press("c"), [false, false, false]);
 });

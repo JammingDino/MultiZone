@@ -1,7 +1,7 @@
 // Drawing that could not be saved (src/lib/boardUnsaved.ts): kept small on the device, and put back on to the board as it is by then.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { keyOf, mergePlain } from "../src/lib/boardLive.ts";
+import { keyOf, LiveSync, mergePlain, Unheard } from "../src/lib/boardLive.ts";
 import { applyUnsaved, dropUnsaved, forgetUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readUnsaved, unsavedKey } from "../src/lib/boardUnsaved.ts";
 
 const line = (x, u) => ({ t: "stroke", c: "ink", w: 2, p: Array.from({ length: 300 }, (_, i) => x + i), ...(u ? { u } : {}) });
@@ -29,6 +29,47 @@ test("a number the app gave back with its last digit changed is still the same i
   assert.notEqual(mine.p[0], read.p[0]);
   assert.equal(back([], [mine], [read]).items.length, 1);
   assert.equal(mergePlain([mine], [], [read, line(5)]).length, 1, "undo takes it back after an agent's edit");
+});
+
+// The answer to a save was lost, more was done, and then the page went (T333).
+test("a save that landed unheard before the page closed: what was moved, rubbed out or put back since is so, once", () => {
+  const [a, b, a2, a3, n, n2, gone, theirs] = [1, 2, 3, 4, 5, 6, 7, 8].map((x) => line(x * 1000)), base = [a, b], was = { items: base, pages: P }, two = [...P, { id: "p2", name: "" }];
+  const kept = (mine, ...sent) => { const u = new Unheard(); for (const s of sent) u.add(was, s, two); return JSON.parse(JSON.stringify(packUnsaved(base, P, mine, P, u.sent()))); };
+  const first = [a2, n, gone], second = [...first, line(1)], read = (l) => structuredClone(l);
+  const mine = [a3, b, n2]; // a moved again, b put back, n changed, one rubbed out
+  for (const now of [first, second, base]) assert.deepEqual(applyUnsaved(kept(mine, first, second), read([...now, theirs]), now === base ? P : two), { items: [a3, b, n2, theirs], pages: P });
+  assert.deepEqual(applyUnsaved(kept(base, first), read(first), two).items, base, "all of it undone");
+  assert.equal(packUnsaved(base, P, [a, b], P, new Unheard().sent()), null);
+  assert.deepEqual(applyUnsaved(JSON.parse(JSON.stringify(packUnsaved(base, P, [a, b, n], P))), read([a, b, n]), P).items, [a, b, n], "a copy from before these were told");
+});
+
+test("the same on a shared board, opened again from what waited for its host", async () => {
+  const note = (u, s) => ({ t: "note", u, x: 0, y: 0, w: 9, h: 9, s, bg: "#fff" }), json = (v) => JSON.parse(JSON.stringify(v));
+  const server = { items: [note("a", "A"), note("b", "B")], rev: 1 };
+  let kept, lose = true;
+  const page = () => {
+    const p = { items: json(server.items) };
+    p.sync = new LiveSync({
+      get: async () => { if (lose) throw new Error("Couldn't reach the host"); return { items: json(server.items), pages: P, rev: server.rev }; },
+      put: async (items, _, rev) => { if (rev !== server.rev) throw new Error("stale: x"); Object.assign(server, { items: json(items), rev: rev + 1 }); if (lose) throw new Error("Couldn't reach the host"); return server.rev; },
+      local: () => ({ items: p.items, pages: P }), apply: (items) => { p.items = items; }, idle: () => true, offline: (on, k) => { if (on) kept = json(k); },
+    });
+    return p;
+  };
+  globalThis.window = { setTimeout: () => 0 };
+  const one = page(), settle = () => new Promise((r) => setTimeout(r, 20));
+  one.sync.reset(one.items, P, 1);
+  one.items = [note("a", "A2"), note("b", "B"), note("c", "rubbed out")];
+  one.sync.save(); await settle();
+  one.items = json([note("a", "A"), note("b", "B")]);
+  one.sync.save(); await settle();
+  assert.equal(server.items.length, 3);
+  const again = page(); lose = false;
+  again.items = kept.items;
+  again.sync.reset(kept.base, kept.basePages, kept.rev);
+  again.sync.unheard = new Unheard(kept.unheard);
+  again.sync.save(); await settle();
+  assert.deepEqual([server.items, again.items].map((l) => l.map((i) => i.s)), [["A", "B"], ["A", "B"]]);
 });
 
 test("pages: one added while saves failed comes back, and nothing to keep is nothing", () => {

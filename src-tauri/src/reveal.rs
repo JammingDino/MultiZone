@@ -31,6 +31,38 @@ async fn never_drawn(label: &str, latest: Duration) -> bool {
     done(label)
 }
 
+/// Keep Edge from acting on its own keys in `w`: load the page again, find, print, move by a text cursor. The page still gets the key.
+/// The page holds them too (src/lib/keyboard.ts), but hears nothing of a key pressed inside a previewed file's frame. A developer keeps them.
+pub fn hold_browser_keys<R: Runtime>(w: &WebviewWindow<R>) {
+    #[cfg(windows)]
+    if !cfg!(debug_assertions) {
+        use webview2_com::{AcceleratorKeyPressedEventHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2AcceleratorKeyPressedEventArgs2};
+        use windows_core::Interface;
+        let _ = w.with_webview(|platform| {
+            let handler = AcceleratorKeyPressedEventHandler::create(Box::new(|_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut key = 0u32;
+                // SAFETY: plain COM calls on the arguments WebView2 handed this callback, on its own thread, filling in a local of ours.
+                unsafe {
+                    args.VirtualKey(&mut key)?;
+                    // F3, F5, F7, and F, G, P and R: a letter comes here only with Ctrl or Alt. An older WebView2 can't be asked.
+                    if [0x72, 0x74, 0x76, 0x46, 0x47, 0x50, 0x52].contains(&key) {
+                        if let Ok(args) = args.cast::<ICoreWebView2AcceleratorKeyPressedEventArgs2>() {
+                            args.SetIsBrowserAcceleratorKeyEnabled(false)?;
+                        }
+                    }
+                }
+                Ok(())
+            }));
+            let mut token = 0i64;
+            // SAFETY: as above, on the controller wry made.
+            let _ = unsafe { platform.controller().add_AcceleratorKeyPressed(&handler, &mut token) };
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = w;
+}
+
 /// Keep `w` out of sight until its page has drawn. Call it before the window is shown.
 pub fn veil<R: Runtime>(w: &WebviewWindow<R>) {
     wait(w.label());

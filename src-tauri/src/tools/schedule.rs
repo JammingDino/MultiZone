@@ -3,7 +3,7 @@
 //! Dangerous by classification: a scheduled run is a turn that starts later
 //! with nobody having typed it, with whatever tools its zone has. The user
 //! approves each one, and every run is listed (and deletable) in Settings →
-//! Schedules. See `crate::schedule` for how runs fire.
+//! Automations. See `crate::schedule` for how runs fire.
 
 use crate::error::AppResult;
 use crate::llm::types::{Tool, ToolFunction};

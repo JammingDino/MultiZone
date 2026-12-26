@@ -5,6 +5,7 @@ import { Check, GripVertical, LayoutTemplate, Minus, Square, X, Maximize2 } from
 import { useApp } from "@/store/app";
 import { Popover } from "@/components/common/Popover";
 import { isLocalBrowser } from "@/lib/remote/transport";
+import { MOD_KEY } from "@/lib/shortcuts";
 
 /**
  * How long after a touch/pen press we treat an incoming `mousedown` as the
@@ -17,6 +18,9 @@ const COMPAT_MOUSE_MS = 900;
  *  from the first. A finger is less precise than a mouse, hence the 24px. */
 const DOUBLE_TAP_MS = 400;
 const DOUBLE_TAP_PX = 24;
+
+/** How far a finger or pen moves before it is dragging. Until then nothing is touched: a tap on a maximised window's bar leaves it maximised. */
+const DRAG_PX = 8;
 
 /**
  * Window dragging by touch or stylus (0.11.3).
@@ -50,6 +54,10 @@ interface TouchDrag {
   pointerId: number;
   /** Screen coordinates of the contact when it went down, in CSS px. */
   from: { x: number; y: number };
+  /** Where along the window the contact went down, 0 to 1: it stays under the finger when dragging restores a maximised window. */
+  along: number;
+  /** Moved past DRAG_PX, so the window's place has been asked for. */
+  asked: boolean;
   /** The window's physical position when the drag began. Null until the async
    *  read resolves — moves before that are ignored rather than queued. */
   origin: { x: number; y: number } | null;
@@ -133,36 +141,40 @@ function useTouchDragRegion(onToggleMaximize: () => void) {
     const st: TouchDrag = {
       pointerId: e.pointerId,
       from: { x: e.screenX, y: e.screenY },
+      along: e.clientX / window.innerWidth,
+      asked: false,
       origin: null,
       scale: 1,
       pending: null,
       frame: null,
     };
     drag.current = st;
+  }
 
-    void (async () => {
-      try {
-        // Dragging a maximized window restores it first, as everywhere else — and
-        // the position has to be read *after* that, since it is about to change.
-        if (await appWindow.isMaximized()) await appWindow.unmaximize();
-        const [pos, scale] = await Promise.all([
-          appWindow.outerPosition(),
-          appWindow.scaleFactor(),
-        ]);
-        if (drag.current !== st) return; // lifted while we were asking
-        st.origin = { x: pos.x, y: pos.y };
-        st.scale = scale;
-      } catch {
-        // No window handle (or not in the Tauri shell) — the drag simply does
-        // nothing, which is what it did before.
-        if (drag.current === st) endDrag();
+  async function grab(st: TouchDrag) {
+    try {
+      const [at, size, scale, maximized] = await Promise.all([appWindow.outerPosition(), appWindow.outerSize(), appWindow.scaleFactor(), appWindow.isMaximized()]);
+      let x = at.x;
+      // Dragging a maximized window restores it first, as everywhere else, under the finger.
+      if (maximized) {
+        await appWindow.unmaximize();
+        x += st.along * (size.width - (await appWindow.outerSize()).width);
       }
-    })();
+      if (drag.current !== st) return; // lifted while we were asking
+      st.origin = { x, y: at.y };
+      st.scale = scale;
+    } catch {
+      // No window handle (or not in the Tauri shell) — the drag simply does
+      // nothing, which is what it did before.
+      if (drag.current === st) endDrag();
+    }
   }
 
   function onPointerMove(e: React.PointerEvent<HTMLElement>) {
     const st = drag.current;
-    if (!st || st.pointerId !== e.pointerId || !st.origin) return;
+    if (!st || st.pointerId !== e.pointerId) return;
+    if (!st.asked && Math.hypot(e.screenX - st.from.x, e.screenY - st.from.y) > DRAG_PX) { st.asked = true; void grab(st); }
+    if (!st.origin) return;
     // CSS px of screen space → physical px, which is what setPosition takes.
     st.pending = {
       x: Math.round(st.origin.x + (e.screenX - st.from.x) * st.scale),
@@ -250,7 +262,7 @@ export function TitleBar() {
       data-tauri-drag-region
       data-overlay={mode === "autohide" ? "" : undefined}
       {...dragProps}
-      className={`mz-titlebar flex h-9 w-full shrink-0 items-center select-none ${mode === "autohide" ? "mz-chrome-reveal" : ""}`}
+      className={`mz-titlebar flex h-9 w-full coarse:h-11 shrink-0 items-center select-none ${mode === "autohide" ? "mz-chrome-reveal" : ""}`}
     >
       <div className="h-full w-1 shrink-0" style={{ background: accent }} />
       <div
@@ -282,7 +294,7 @@ export function TitleBar() {
           <div
             data-tauri-drag-region
             {...dragProps}
-            className="flex w-7 cursor-grab items-center justify-center text-[var(--color-text-muted)]"
+            className="flex w-7 coarse:w-10 cursor-grab items-center justify-center text-[var(--color-text-muted)]"
             title="Drag to move · double-click to maximise"
           >
             <GripVertical size={12} className="pointer-events-none" />
@@ -305,7 +317,7 @@ function LayoutMenu({ open, setOpen }: { open: boolean; setOpen: (v: boolean) =>
   const anchor = useRef<HTMLDivElement>(null);
   const s = useApp.getState();
   const items: { label: string; on?: boolean; hint?: string; run: () => void }[] = [
-    { label: "Sidebar", on: sidebarOpen, hint: "Ctrl+B", run: () => s.setSidebarOpen(!sidebarOpen) },
+    { label: "Sidebar", on: sidebarOpen, hint: `${MOD_KEY}B`, run: () => s.setSidebarOpen(!sidebarOpen) },
     { label: "Workspace", on: workspaceOpen, run: () => s.setWorkspaceOpen(!workspaceOpen) },
     { label: "Reset layout", run: s.resetPanels },
   ];
@@ -327,7 +339,7 @@ function LayoutMenu({ open, setOpen }: { open: boolean; setOpen: (v: boolean) =>
               key={i.label}
               aria-pressed={i.on}
               onClick={() => { setOpen(false); i.run(); }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--color-panel-hover)]"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left coarse:min-h-10 hover:bg-[var(--color-panel-hover)]"
             >
               <Check size={12} className={i.on ? "" : "invisible"} />
               <span className="flex-1">{i.label}</span>

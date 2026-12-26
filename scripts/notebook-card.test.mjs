@@ -78,3 +78,11 @@ test("each speaker's colour shows on the strip and their name reads, in every lo
     assert.ok(contrast(c.noteMute, c.note) >= 4.5 && contrast(c.noteMute, c.noteRow) >= 4.5);
   }
 });
+
+test("a reading added though no answer came leaves the box, and what else is in it stays (T343)", () => {
+  const tried = [{ id: "a", text: "pH 7.2", of: "" }, { id: "b", text: "14.3 V", of: "" }];
+  assert.equal(N.addedAfterAll("pH 7.2", tried, [{ id: "x" }]), null, "none of them is there");
+  assert.deepEqual(N.addedAfterAll("pH 7.2", tried.slice(0, 1), [{ id: "a" }]), { typed: "", tried: [] });
+  assert.deepEqual(N.addedAfterAll("14.3 V pH 7.2 and more", tried, [{ id: "a" }]), { typed: "14.3 V  and more", tried: [tried[1]] });
+  assert.equal(N.addedAfterAll("pH 7.3", tried, [{ id: "a" }]).typed, "pH 7.3", "put right meanwhile: not taken away");
+});

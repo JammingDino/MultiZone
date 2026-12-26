@@ -38,7 +38,7 @@ export function QuickAssistantSection() {
             aria-label="Quick assistant shortcut"
             data-testid="quick-shortcut"
             disabled={!appSettings.quickAssistant}
-            value={recording ? "Press the keys…" : appSettings.quickShortcut}
+            value={recording ? "Press the keys…" : IS_MAC ? appSettings.quickShortcut : appSettings.quickShortcut.replace("CmdOrCtrl", "Ctrl")}
             onFocus={() => setRecording(true)}
             onBlur={() => setRecording(false)}
             onKeyDown={(e) => {

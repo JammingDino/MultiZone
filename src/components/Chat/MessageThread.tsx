@@ -23,7 +23,7 @@ import { watchChat } from "@/lib/streamDrain";
 import { plainReply } from "@/lib/goals";
 import { goalRetryError, goalTurnNotice, systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
-import { afterRelease, afterScroll, afterUpIntent, followNewUserMessage, showJump, takeLocalSend, type ScrollGeom } from "@/lib/stickToBottom";
+import { afterRelease, afterScroll, afterUpIntent, distanceFromBottom, followNewUserMessage, showJump, takeLocalSend, type ScrollGeom } from "@/lib/stickToBottom";
 import { KeptScope } from "@/lib/kept";
 import { firstTurns, nextRange, rangeIn, spacers, THREAD_PAGE, turnHeight, type Range } from "@/lib/threadWindow";
 import { zoneById } from "@/lib/zoneById";
@@ -71,6 +71,7 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
   // not geometry — see `lib/stickToBottom.ts` for why. A ref, because the
   // listeners below read it and nothing renders from it directly.
   const pinnedRef = useRef(true);
+  const pressedRef = useRef(false), busyRef = useRef(false);
   const fromAnswerRef = useRef<boolean | "placed">(useContext(FromAnswer)), openedRef = useRef(0);
   // The last geometry seen, so a scroll event can tell which way it moved.
   const lastGeomRef = useRef<ScrollGeom>({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 });
@@ -490,6 +491,20 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
       const a = document.activeElement;
       if (c.contains(a) || ((!a || a === document.body) && clickedInside)) upIntent();
     };
+    // A fold opened or a quiz answered at the end of a finished chat grows below what was pressed: following the bottom
+    // slid it out from under the pointer. Held where it is instead; if nothing grew, following goes on.
+    let pressed = 0;
+    const onPress = (e: MouseEvent) => {
+      if (!pinnedRef.current || busyRef.current || !(e.target as Element).closest("button, summary, [role=button]")) return;
+      pinnedRef.current = false;
+      pressedRef.current = true;
+      recordAnchor();
+      clearTimeout(pressed);
+      pressed = window.setTimeout(() => {
+        if (pressedRef.current && distanceFromBottom(geomOf(c)) < 1) pinnedRef.current = true;
+        pressedRef.current = false;
+      }, 500);
+    };
     const onScroll = () => {
       // A divider being dragged: reading the geometry here would lay the page out ahead of the frame. The follow
       // observer's sync() keeps up instead.
@@ -500,6 +515,7 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
       setJumpShown(showJump(pinnedRef.current, g));
     };
     c.addEventListener("scroll", onScroll, { passive: true });
+    c.addEventListener("click", onPress, true);
     c.addEventListener("wheel", onWheel, { passive: true });
     c.addEventListener("touchstart", onTouchStart, { passive: true });
     c.addEventListener("touchmove", onTouchMove, { passive: true });
@@ -508,6 +524,8 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
     window.addEventListener("keydown", onKey, true);
     return () => {
       c.removeEventListener("scroll", onScroll);
+      clearTimeout(pressed);
+      c.removeEventListener("click", onPress, true);
       c.removeEventListener("wheel", onWheel);
       c.removeEventListener("touchstart", onTouchStart);
       c.removeEventListener("touchmove", onTouchMove);
@@ -515,7 +533,13 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
       window.removeEventListener("pointerup", onPointerUp, true);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [sync]);
+  }, [sync, recordAnchor]);
+  // The press started an answer (Regenerate, Continue): that is followed.
+  const answering = busy || Object.keys(perspectiveStreams).length > 0;
+  busyRef.current = answering;
+  useLayoutEffect(() => {
+    if (answering && pressedRef.current) pinnedRef.current = true;
+  }, [answering]);
 
   // Sending a message means "show me the reply": follow again. The thread is
   // keyed by chat, so a chat switch remounts it pinned and the observer's

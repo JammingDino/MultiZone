@@ -24,7 +24,7 @@ export async function nothingTranscribes(): Promise<boolean> {
   if (isPhoneApp()) return true; // no whisper on a phone
   return !picked && !(await api.localSttStatus().then((x) => x.models.some((m) => m.installed), () => true));
 }
-export const openVoiceSettings = () => { const s = useApp.getState(); s.setSettingsTab("voice"); s.openSettings(); };
+export const openVoiceSettings = () => void import("@/components/Settings/SettingsSearch").then((m) => m.openSettingAt({ tab: "voice", heading: "Notebook transcription" }));
 /** A standalone phone has no whisper: it records here and its computer does the rest. */
 export const COMPUTER = () => (phoneStandalone() ? (activeConnection() ?? listConnections()[0] ?? null) : null);
 

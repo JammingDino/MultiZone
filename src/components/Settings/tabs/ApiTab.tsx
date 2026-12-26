@@ -85,7 +85,11 @@ export function ApiTab() {
     }
   }
 
-  const curlExample = `curl -N -X POST ${baseUrl}/api/chats/CHAT_ID/messages \\\n  -H "Authorization: Bearer ${appSettings.apiToken || "YOUR_TOKEN"}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"text":"Hello"}'`;
+  const url = `${baseUrl}/api/chats/CHAT_ID/messages`, token = appSettings.apiToken || "YOUR_TOKEN";
+  // Windows' own terminal is PowerShell: there `curl` is another command and a line isn't carried on with a backslash.
+  const example = /Windows/.test(navigator.userAgent)
+    ? `Invoke-RestMethod -Method Post "${url}" \`\n  -Headers @{ Authorization = "Bearer ${token}" } \`\n  -ContentType "application/json" \`\n  -Body '{"text":"Hello"}'`
+    : `curl -N -X POST ${url} \\\n  -H "Authorization: Bearer ${token}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"text":"Hello"}'`;
 
   return (
     <div className="flex flex-col gap-6">
@@ -195,7 +199,7 @@ export function ApiTab() {
       <section>
         <h3 className="mb-2 text-sm font-medium">Example</h3>
         <pre className="overflow-x-auto narrow:whitespace-pre-wrap narrow:[overflow-wrap:anywhere] rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 font-mono text-2xs leading-relaxed text-[var(--color-text-muted)]">
-{curlExample}
+{example}
         </pre>
         <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">
           Append <span className="font-mono">?wait=true</span> to wait for the whole answer as JSON instead of a stream.

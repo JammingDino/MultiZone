@@ -191,6 +191,19 @@ function EverythingBody() {
     setStatus(now);
     await Promise.all([search(query, true), loadFacts(query)]).catch(() => {});
   }, 10_000, inFront);
+  // What is deleted leaves the lists at once: the app's own search has no more of it, but is asked again only now and then.
+  const had = useRef(chats);
+  useEffect(() => {
+    const left = new Set(chats.map((c) => c.id)), out = new Set(had.current.map((c) => c.id).filter((id) => !left.has(id)));
+    had.current = chats;
+    if (!out.size) return;
+    setHits((l) => l.filter((h) => h.kind !== "chat" || !out.has(h.sourceId)));
+    setFacts((l) => l.filter((f) => !f.chatId || !out.has(f.chatId)));
+  }, [chats]);
+  useEffect(() => {
+    const un = api.onBoardsChanged((e) => { if (e.deleted) setHits((l) => l.filter((h) => h.kind !== "board" || h.sourceId !== e.id)); });
+    return () => void un.then((f) => f()).catch(() => {});
+  }, []);
   useEffect(() => {
     const take = () => { const q = takePendingQuery(); if (q) { setQuery(q); setAnswer(null); setTab("results"); setMailId(""); setShowSettings(false); } };
     const mail = () => setMailId(takePendingMail());
@@ -473,7 +486,7 @@ function EverythingBody() {
 
       <div className="mz-ev-foot">
         <span className="min-w-0 truncate" title={status?.embeddingNote ?? undefined}>
-          {status ? `${counts || "Nothing read yet"}${status.pendingChanges ? ` · ${status.pendingChanges} changes to read` : ""}${status.search === "keyword" ? "" : " · by words and meaning"}` : ""}
+          {status ? `${counts || "Nothing read yet"}${status.pendingChanges ? ` · ${status.pendingChanges} ${status.pendingChanges === 1 ? "change" : "changes"} to read` : ""}${status.search === "keyword" ? "" : " · by words and meaning"}` : ""}
         </span>
         <button onClick={() => void refresh()} title="Read new changes now" aria-label="Refresh" className="ml-auto"><RefreshCw size={13} /></button>
         <button onClick={() => setShowSettings(!showSettings)} title="Everything settings" aria-label="Everything settings" aria-pressed={showSettings}><Settings2 size={13} /> <span>Sources &amp; settings</span></button>

@@ -35,7 +35,7 @@ test("undoing a file you edited: a double click does not skip the warning, and a
 
 test("MCP servers: a failed change is told, an old fault report goes, and the controls have names", () => {
   for (const call of ["disconnectMcpServer(s.id)", "deleteMcpServer(s.id)", "setMcpToolDanger(toolId, level)"]) assert.ok(mcp.includes(`api.${call}.catch(reportError(`), call);
-  assert.match(mcp, /async function connect[\s\S]{0,80}setDiagById\(/);
+  assert.match(mcp, /async function connect[\s\S]{0,80}forgetDiagnosis\(s\.id\)/);
   assert.match(mcp, /aria-label=\{`How risky \$\{tool\.name\} is`\}/);
   assert.equal(mcp.match(/onClick=\{\(\) => setOpen\(\(v\) => !v\)\}\s*aria-expanded=\{open\}/g)?.length, 2);
 });

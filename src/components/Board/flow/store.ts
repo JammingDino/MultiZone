@@ -65,12 +65,15 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   /** What isn't saved yet, on this device: for when the page goes, or a save fails. shortcut: one copy for each automation, so of two windows that both close unsaved the last one's stays; a key for each window, as boards have, when that is met. */
   const KEPT = `mz.flow.unsaved.${id}`;
   let kept = false;
+  /** What was sent since `base` and not heard to be saved: found on the automation, it is this window's own, not another's. */
+  let tried: Flow[] = [];
+  const mineLanded = (t: Trigger) => tried.some((f) => holds(t, f));
   /** The flow as it was here when its frame came from elsewhere at another size. */
   let older: Flow | null = null;
   const keep = () => {
     const want = dirty || saving > 0;
     if (!want && !kept) return;
-    try { if (want) localStorage.setItem(KEPT, JSON.stringify({ base, flow: get().flow })); else localStorage.removeItem(KEPT); kept = want; } catch { /* no room, or a private window */ }
+    try { if (want) localStorage.setItem(KEPT, JSON.stringify({ base, flow: get().flow, tried })); else localStorage.removeItem(KEPT); kept = want; } catch { /* no room, or a private window */ }
   };
 
   /** What is shown is now `t`'s, and `mine` (none: nothing of yours was lost) is one Undo away. */
@@ -91,13 +94,13 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   };
   /** What a page that closed, or a save that failed, left on this device. */
   const bringBack = (t: Trigger) => {
-    let was: { base: number; flow: Flow } | null = null;
+    let was: { base: number; flow: Flow; tried?: Flow[] } | null = null;
     try { was = JSON.parse(localStorage.getItem(KEPT) ?? "null"); if (was && !(Array.isArray(was.flow.steps) && Array.isArray(was.flow.lines))) was = null; } catch { return; }
     if (!was) return;
     kept = true;
     const mine = { ...was.flow, at: get().flow.at };
     if (holds(t, mine)) return keep(); // it did land
-    if (was.base !== t.updatedAt) { set({ back: [mine] }); keep(); return say("It was changed since. Undo brings back what you had not saved", true); }
+    if (was.base !== t.updatedAt && !was.tried?.some((f) => holds(t, f))) { set({ back: [mine] }); keep(); return say("It was changed since. Undo brings back what you had not saved", true); }
     set((x) => ({ flow: mine, back: [x.flow] }));
     later();
     say("What wasn't saved before is back", true);
@@ -130,7 +133,7 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
     const mine = dirty;
     let took = false;
     dirty = false; saving++;
-    const write = () => { const { t, flow } = get(); return api.upsertTrigger({ ...toInput(flow, t!), ...more, updatedAt: base, ...(needsPassword(t!) && !more.password ? { unfinished: true } : {}) }); };
+    const write = () => { const { t, flow } = get(); tried = [...tried.slice(-20), flow]; return api.upsertTrigger({ ...toInput(flow, t!), ...more, updatedAt: base, ...(needsPassword(t!) && !more.password ? { unfinished: true } : {}) }); };
     return (going = going.then(async () => {
       const { t } = get();
       if (!t) { saving--; dirty = mine && !get().gone; return; }
@@ -138,9 +141,9 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
       try {
         now = await write().catch(async (e) => {
           if (!isStale(e)) throw e;
-          const t = (await api.listTriggers()).find((x) => x.id === id), flow = get().flow;
+          const t = (await api.listTriggers(true)).find((x) => x.id === id), flow = get().flow;
           if (!t) { left(); throw e; }
-          if ((mine || dirty) && sigOf(t) !== sig && !holds(t, flow)) {
+          if ((mine || dirty) && sigOf(t) !== sig && !holds(t, flow) && !mineLanded(t)) {
             if (over) throw e;
             window.clearTimeout(timer);
             dirty = false; took = lost = true; sig = sigOf(t); base = t.updatedAt; show(t, flow);
@@ -159,7 +162,7 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
       }
       saving--;
       const off = t.enabled && !now.enabled && !!now.missing;
-      stamp = base = now.updatedAt; sig = sigOf(now);
+      stamp = base = now.updatedAt; sig = sigOf(now); tried = [];
       keep();
       if (over) return;
       if (off) wasOn = true;

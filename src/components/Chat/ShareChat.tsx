@@ -14,15 +14,16 @@ import { Modal, ModalTitle } from "@/components/common/Modal";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText, plainError } from "@/lib/errors";
+import { toolLabel } from "@/lib/stepSummary";
 import { emptyAsk, onStream, refused, reread, sent, type HostAsk, HOST_LIMIT } from "@/lib/hostAsk";
 import { currentSession } from "@/lib/remote/transport";
 import { boardTab, chatTab, openBeside, openTab } from "@/lib/tabLayout";
 import type { Board, ChatShare } from "@/lib/types";
 
 const INPUT =
-  "rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]";
+  "rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 text-sm outline-none coarse:min-h-10 focus:border-[var(--color-accent)]";
 const SECONDARY =
-  "rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
+  "mz-tap rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
 
 /** Chats shared right now, so typing in one tells its guests (`noteHostTyping`). */
 const shared = new Set<string>();
@@ -173,7 +174,7 @@ function JoinBoardDialog({ start, onClose }: { start: string; onClose: () => voi
         {err && <p role="alert" className="text-[var(--color-danger-ink,#c0392b)]">{err}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className={SECONDARY} onClick={onClose}>Cancel</button>
-          <button type="submit" className={`rounded-lg px-3.5 py-1.5 text-[0.78125rem] font-semibold disabled:opacity-50 ${PRIMARY_ACTION}`} disabled={busy || !link.trim() || !name.trim()} data-join-go>
+          <button type="submit" className={`mz-tap rounded-lg px-3.5 py-1.5 text-[0.78125rem] font-semibold disabled:opacity-50 ${PRIMARY_ACTION}`} disabled={busy || !link.trim() || !name.trim()} data-join-go>
             {busy ? <Loader2 size={14} className="animate-spin" /> : "Join"}
           </button>
         </div>
@@ -234,7 +235,7 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
     <div data-host-ask className="fixed bottom-4 right-4 z-40 flex h-[26.25rem] w-[23.75rem] max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] shadow-xl">
       <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2 text-sm">
         <span className="font-medium" title={`The agent on ${host}, on the host's models. The host's limits apply to you.`}>Ask the host's agent</span>
-        <button type="button" aria-label="Close" onClick={onClose}><X size={14} /></button>
+        <button type="button" aria-label="Close" onClick={onClose} className="mz-tap -my-1 -mr-1 flex items-center justify-center rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><X size={14} /></button>
       </div>
       <div ref={log} className="flex-1 space-y-2 overflow-y-auto px-3 py-2 text-[0.8125rem]">
         {st.msgs.length === 0 && <p className="text-[var(--color-text-muted)]">The host's chat for the board. Your question goes to their agent, on their models; everyone sees it. Yours is “Ask my agent”.</p>}
@@ -251,7 +252,7 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
       {!st.canEdit && !st.notice && <p className="px-3 pb-1 text-xs text-[var(--color-text-muted)]">The host made you view-only: you can read along but not ask.</p>}
       <form className="flex gap-2 border-t border-[var(--color-border)] p-2" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <input className={`${INPUT} flex-1`} value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask the host's agent…" maxLength={4000} data-host-text />
-        <button type="submit" disabled={st.busy || !text.trim()} data-host-send className={`rounded-lg px-3 py-1.5 text-[0.78125rem] font-semibold disabled:opacity-50 ${PRIMARY_ACTION}`}>Send</button>
+        <button type="submit" disabled={st.busy || !text.trim()} data-host-send className={`mz-tap rounded-lg px-3 py-1.5 text-[0.78125rem] font-semibold disabled:opacity-50 ${PRIMARY_ACTION}`}>Send</button>
       </form>
     </div>
   );
@@ -277,14 +278,14 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
       {chat && (
         <button type="button" data-joined-ask
           onClick={() => useApp.getState().updateTabLayout((l) => openBeside(l, chatTab(chat)))}
-          className="whitespace-nowrap rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="mz-hit whitespace-nowrap rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           title="Your own agent, on your models: it can draw on this board">
           Ask my agent
         </button>
       )}
       {!joined.ended && (
         <button type="button" data-joined-ask-host onClick={() => setAsking((a) => !a)}
-          className="whitespace-nowrap rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="mz-hit whitespace-nowrap rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           title="Your question goes to the host's agent, on their models. Their limits apply.">
           Ask the host's agent
         </button>
@@ -293,12 +294,12 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
       {joined.ended && (
         <button type="button" data-joined-copy onClick={() => void makeEditableCopy(boardId).catch((e) => setErr(errorText(e)))}
           title="A board of your own with this drawing, not linked to the host."
-          className="whitespace-nowrap rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
+          className="mz-hit whitespace-nowrap rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
           Make an editable copy
         </button>
       )}
       <button type="button" data-joined-leave onClick={() => void leave()} title="Remove this board and forget its link; the host's board is untouched"
-        className="rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-danger,#e5484d)] hover:text-[var(--color-danger-ink,#e5484d)]">
+        className="mz-hit rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-danger,#e5484d)] hover:text-[var(--color-danger-ink,#e5484d)]">
         Leave
       </button>
       {err && <span className="text-[var(--color-danger-ink,#e5484d)]">{err}</span>}
@@ -365,7 +366,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
             </p>
             <p className="text-xs text-[var(--color-text-muted)]" data-share-limits>{CAN_ASK}</p>
             <label className="flex items-center gap-2 text-xs">
-              Daily limit for all guests together, $
+              Daily limit for all guests together, $
               <input className={`${INPUT} w-24`} value={cap} onChange={(e) => setCap(e.target.value)} inputMode="decimal" aria-label="Daily limit for all guests together, in dollars" />
             </label>
           </>
@@ -391,12 +392,13 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               </div>
               {!share.onNetwork && !share.public && (
                 <div className="mt-1 text-xs text-[var(--color-text-muted)]">
-                  Only your computer can open the link yet. Turn on remote access in Settings → Phone & remote.
+                  Only your computer can open the link yet. Turn on remote access in{" "}
+                  <button type="button" className="mz-hit text-[var(--color-accent)] hover:underline" onClick={() => { onClose(); useApp.getState().setSettingsTab("remote"); useApp.getState().openSettings(); }}>Settings → Phone & remote</button>.
                 </div>
               )}
             </div>
             <div className="rounded-md border border-[var(--color-border)] px-3 py-2 text-xs" data-share-public={share.public ? "on" : "off"}>
-              <label className="flex items-center gap-2 font-medium">
+              <label className="flex items-center gap-2 font-medium coarse:min-h-10">
                 <input type="checkbox" checked={!!share.public} disabled={busy} onChange={(e) => { const on = e.target.checked; void run(() => api.updateChatShare(chatId, { public: on })); }} />
                 Public link, for friends without Tailscale
                 {busy && <Loader2 size={12} className="animate-spin" />}
@@ -422,14 +424,14 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
                         ${g.spentUsd.toFixed(2)} today{g.unpriced ? " · unpriced" : ""}
                       </span>
                       {board && (
-                        <button type="button" className="rounded p-0.5 hover:text-[var(--color-accent)]" disabled={busy} data-guest-access={g.canEdit === false ? "view" : "edit"}
+                        <button type="button" className="mz-tap flex items-center justify-center rounded p-0.5 hover:text-[var(--color-accent)]" disabled={busy} data-guest-access={g.canEdit === false ? "view" : "edit"}
                           title={g.canEdit === false ? `${g.name} can only watch: let them draw` : `${g.name} can draw: make them view-only`}
                           aria-label={g.canEdit === false ? `Let ${g.name} draw` : `Make ${g.name} view-only`}
                           onClick={() => void run(() => api.setChatGuestAccess(chatId, g.id, g.canEdit === false))}>
                           {g.canEdit === false ? <Eye size={13} /> : <Pencil size={13} />}
                         </button>
                       )}
-                      <button type="button" className="rounded p-0.5 hover:text-[var(--color-danger-ink)]" title={`Remove ${g.name}: their link stops working`} aria-label={`Remove ${g.name}`}
+                      <button type="button" className="mz-tap flex items-center justify-center rounded p-0.5 hover:text-[var(--color-danger-ink)]" title={`Remove ${g.name}: their link stops working`} aria-label={`Remove ${g.name}`}
                         disabled={busy} onClick={() => void run(() => api.removeChatGuest(chatId, g.id))}>
                         <X size={13} />
                       </button>
@@ -439,7 +441,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               )}
             </div>
             <label className="flex items-center gap-2 text-xs">
-              Daily limit for all guests together, $
+              Daily limit for all guests together, $
               <input className={`${INPUT} w-24`} value={cap} onChange={(e) => setCap(e.target.value)} inputMode="decimal" aria-label="Daily limit for all guests together, in dollars" />
               <button type="button" className={SECONDARY} disabled={busy || !capOk || capUsd === share.capUsd} onClick={() => void run(() => api.updateChatShare(chatId, { capUsd }))}>
                 Save
@@ -449,7 +451,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               Guests have used ${(share.spentUsd ?? 0).toFixed(2)} of ${(share.capUsd ?? 0).toFixed(2)} today{share.capped ? ": limit reached" : ""}. This counts guests you removed.
             </div>
             <div className="text-xs text-[var(--color-text-muted)]" data-share-limits>{CAN_ASK}</div>
-            <div className="text-xs text-[var(--color-text-muted)]">The agent here may use: {(share.guestTools ?? []).join(", ").replace(/_/g, " ") || "no tools"}.</div>
+            <div className="text-xs text-[var(--color-text-muted)]">What the agent may do here: {[...new Set((share.guestTools ?? []).map((t) => toolLabel(t).toLowerCase()))].join(", ") || "only answer"}.</div>
           </>
         )}
         {error && <div className="text-xs text-[var(--color-danger-ink)]">{error}</div>}
@@ -467,7 +469,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
         ) : (
           <>
             <button type="button" onClick={onClose} className={SECONDARY}>Cancel</button>
-            <button type="button" disabled={busy || !share || !capOk} className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`} onClick={() => void run(() => (board ? api.startBoardShare(board, capUsd) : api.startChatShare(chatId, capUsd)))} data-share-start>
+            <button type="button" disabled={busy || !share || !capOk} className={`mz-tap rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`} onClick={() => void run(() => (board ? api.startBoardShare(board, capUsd) : api.startChatShare(chatId, capUsd)))} data-share-start>
               {board ? "Share this board" : "Share this chat"}
             </button>
           </>

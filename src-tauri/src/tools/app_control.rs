@@ -128,7 +128,7 @@ pub(super) fn refusal(method: &str, path: &str) -> Option<&'static str> {
     }
     // Signing in or out of an account, and a goal's review cards, are the user's own yes.
     if p == "/api/google/connect" || p == "/api/google/disconnect" {
-        return Some("signing in to or out of Google is the user's, in Settings → Automations → Google");
+        return Some("signing in to or out of Google is the user's, in Settings → Connections, Gmail & Calendar");
     }
     if p == "/api/app/restart" {
         return Some("restarting MultiZone would end this turn and every other one running; ask the user to restart it (Settings → Data, or the Restart now button)");

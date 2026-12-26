@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, Check, FileText, Pencil, Plus, RotateCw, Send, X } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { clock, momentOf, parseClock } from "@/lib/notebookCard";
+import { addedAfterAll, clock, momentOf, parseClock, type TriedEntry } from "@/lib/notebookCard";
 import type { Notebook, NotebookEntry, NotebookTodo, Reminder, Trigger, Zone } from "@/lib/types";
 import { Photo, busy, isNote, reading, shrink, when } from "./shared";
 
@@ -115,15 +115,23 @@ export function Todos({ nb, all, fail }: { nb: Notebook; all: Reminder[]; fail: 
 /** A reading or a note typed at this moment, or a photo whose number is read. `line`: only its box, over the recording's buttons. */
 export function useBench(nb: Notebook | null, did: Did) {
   const [typed, setTyped] = useState(""), photo = useRef<HTMLInputElement>(null);
-  /** Empties the box at once, so what is typed next is its own; words that couldn't be kept come back in front of it. */
-  const send = (text: string, sent: Promise<Notebook>) => {
+  const [tried, setTried] = useState<TriedEntry[]>([]);
+  /** Empties the box at once, so what is typed next is its own; words that couldn't be kept come back in front of it. `of`: the photo's file. */
+  const send = (text: string, of: string, add: (id: string) => Promise<Notebook>) => {
+    const id = tried.filter((t) => t.of === of).at(-1)?.id ?? crypto.randomUUID();
     setTyped("");
-    void sent.then(did.set).catch((e) => { setTyped((now) => [text, now].filter(Boolean).join(" ")); did.fail(e); });
+    setTried((l) => l.filter((t) => t.id !== id));
+    void add(id).then(did.set).catch((e) => { setTried((l) => [...l, { id, text, of }]); setTyped((now) => [text, now].filter(Boolean).join(" ")); did.fail(e); });
   };
-  const add = () => { const text = typed.trim(); if (text && nb) send(text, api.addNotebookEntry(nb.id, { text })); };
+  const entries = nb?.entries;
+  useEffect(() => {
+    const now = entries && addedAfterAll(typed, tried, entries);
+    if (now) { setTyped(now.typed); setTried(now.tried); }
+  }, [entries, tried]); // eslint-disable-line react-hooks/exhaustive-deps -- when the list is read again, not with each key
+  const add = () => { const text = typed.trim(); if (text && nb) send(text, "", (id) => api.addNotebookEntry(nb.id, { id, text })); };
   const addPhoto = (f: File | undefined) => {
     const text = typed.trim();
-    if (f && nb) send(text, shrink(f).then((photo) => api.addNotebookEntry(nb.id, { photo, takenAt: f.lastModified, ...(text ? { text } : {}) })));
+    if (f && nb) send(text, `${f.name}|${f.size}|${f.lastModified}`, (id) => shrink(f).then((photo) => api.addNotebookEntry(nb.id, { id, photo, takenAt: f.lastModified, ...(text ? { text } : {}) })));
   };
   return {
     pickPhoto: () => photo.current?.click(),

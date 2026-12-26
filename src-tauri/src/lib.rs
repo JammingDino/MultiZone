@@ -362,9 +362,24 @@ pub fn run() {
         .setup(|app| {
             perf::mark("setup");
             let handle = app.handle().clone();
+            {
+                let h = handle.clone();
+                tauri::Manager::resources_table(app).add(AtEnd(std::sync::Arc::new(move || {
+                    // An ordinary quit has done it all, and its main thread waits here: asking a window would wait for ever.
+                    if CLOSED.load(std::sync::atomic::Ordering::SeqCst) {
+                        return;
+                    }
+                    commands::layout::windows::quitting();
+                    window_bounds::save(&h);
+                    close_up(&h);
+                })));
+            }
             // Paths for dropped files and folders (0.19.3), without giving up
             // the webview's own HTML5 drag-and-drop — see `dropbridge`.
             dropbridge::init(&handle);
+            if let Some(w) = handle.get_webview_window("main") {
+                reveal::hold_browser_keys(&w);
+            }
             remote::joined::set_app(&handle);
             // Frames that fill themselves (The Grid, step 6) catch up when chats change.
             { let h = handle.clone(); tauri::Listener::listen(app, "chats-changed", move |_| grid::poke(&h)); }
@@ -601,25 +616,7 @@ pub fn run() {
                 commands::layout::windows::quitting();
             }
             if let tauri::RunEvent::Exit = event {
-                util::children::quitting();
-                serving_the_page(|| {
-                    tauri::async_runtime::block_on(tools::terminal::shutdown_all());
-                    // The agent's browsers go too, and their throwaway profiles with them.
-                    tauri::async_runtime::block_on(browser::close_all());
-                    // A chat left unlocked must not stay decrypted on disk after quitting.
-                    if let Some(st) = _app.try_state::<AppState>() {
-                        if let Err(e) = tauri::async_runtime::block_on(commands::messages::partial::recover(&st.db)) {
-                            tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
-                        }
-                        tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
-                    }
-                    local_stt::shutdown();
-                    util::children::stop_all();
-                    // A public link must not outlive the app.
-                    remote::funnel::off_on_exit();
-                    // Nor the web app's tailnet address: only the serve config the app added.
-                    remote::tailnet::off_on_exit();
-                });
+                serving_the_page(|| close_up(_app));
             }
         });
 }
@@ -646,6 +643,67 @@ fn serving_the_page(work: impl FnOnce() + Send) {
 #[cfg(not(target_os = "macos"))]
 fn serving_the_page(work: impl FnOnce()) {
     work()
+}
+
+#[cfg(desktop)]
+static CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What quitting does last, once.
+#[cfg(desktop)]
+fn close_up(app: &tauri::AppHandle) {
+    if CLOSED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    util::children::quitting();
+    tauri::async_runtime::block_on(tools::terminal::shutdown_all());
+    // The agent's browsers go too, and their throwaway profiles with them.
+    tauri::async_runtime::block_on(browser::close_all());
+    // A chat left unlocked must not stay decrypted on disk after quitting.
+    if let Some(st) = app.try_state::<AppState>() {
+        if let Err(e) = tauri::async_runtime::block_on(commands::messages::partial::recover(&st.db)) {
+            tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
+        }
+        tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
+    }
+    local_stt::shutdown();
+    util::children::stop_all();
+    // A public link must not outlive the app.
+    remote::funnel::off_on_exit();
+    // Nor the web app's tailnet address: only the serve config the app added.
+    remote::tailnet::off_on_exit();
+}
+
+/// Runs its closure when tauri clears its resources. On Windows the updater ends the app without `RunEvent::Exit`,
+/// and that clearing is the one thing it does first. On a thread of its own: it clears from inside the async runtime.
+#[cfg(desktop)]
+struct AtEnd<F: Fn() + Send + Sync + 'static>(std::sync::Arc<F>);
+#[cfg(desktop)]
+impl<F: Fn() + Send + Sync + 'static> tauri::Resource for AtEnd<F> {}
+#[cfg(desktop)]
+impl<F: Fn() + Send + Sync + 'static> Drop for AtEnd<F> {
+    fn drop(&mut self) {
+        let (end, (done, wait)) = (self.0.clone(), std::sync::mpsc::channel());
+        std::thread::spawn(move || {
+            end();
+            let _ = done.send(());
+        });
+        // A step that hangs must not hold up the update for ever.
+        let _ = wait.recv_timeout(std::time::Duration::from_secs(20));
+    }
+}
+
+#[cfg(all(test, desktop))]
+mod at_end_tests {
+    #[tokio::test]
+    async fn closing_steps_can_wait_on_async_work_when_the_updater_clears_from_inside_the_runtime() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = std::sync::Mutex::new(tx);
+        drop(super::AtEnd(std::sync::Arc::new(move || {
+            tauri::async_runtime::block_on(tokio::task::yield_now());
+            tx.lock().unwrap().send(()).unwrap();
+        })));
+        rx.try_recv().expect("done before the drop returned");
+    }
 }
 
 /// Every command the window can invoke, on the computer and on the phone (the

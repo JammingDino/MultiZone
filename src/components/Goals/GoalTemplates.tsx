@@ -42,7 +42,7 @@ export function TemplateList({ onPick }: { onPick: (t: GoalTemplate) => void }) 
           <button type="button" className="min-w-0 flex-1 rounded-md border border-[var(--color-border)] px-2.5 py-1.5 text-left hover:border-[var(--color-accent)] coarse:min-h-11 coarse:py-2.5" onClick={() => onPick(t)}>
             <span className="block truncate text-sm font-medium">{plainName(t.name)}</span>
             <span className="block truncate text-2xs text-[var(--color-text-muted)]">
-              {t.kind === "code" ? "Code" : "Research or writing"}{t.items.length > 0 && ` · ${t.items.length} steps`}{t.blanks.length > 0 && ` · you fill in ${t.blanks.join(", ")}`}{templateHistory(t) && ` · ${templateHistory(t)}`}
+              {t.kind === "code" ? "Code" : "Research or writing"}{t.items.length > 0 && ` · ${t.items.length} steps`}{t.blanks.length > 0 && ` · to fill in: ${t.blanks.join(", ")}`}{templateHistory(t) && ` · ${templateHistory(t)}`}
             </span>
           </button>
           {t.builtin && (

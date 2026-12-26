@@ -105,7 +105,7 @@ Grouped as Files, Web, Knowledge, Agents, System, and enabled per zone. Notes th
 
 ## Where to change things
 
-Settings has these pages: Connections, Providers, Zones, Appearance (with chat export), Chat (default zone and folder), Boards, Notifications, Runs (steps, web search, shell sandbox, sub-agents, token limits), Approvals, Schedules, Automations, Saved runs, Dictation, Speech, Skills, MCP, Secrets, Knowledge, Memory, Phone & remote, API, Usage and Data. Settings search finds a setting by name. The API (Settings → API) listens on \`127.0.0.1\` behind a bearer token, so scripts can drive the app the same way the window does.`,
+Settings has these pages: Connections, Providers, Zones, Appearance (with chat export), Chat (default zone and folder), Boards, Notifications, Runs (steps, web search, shell sandbox, sub-agents, token limits), Approvals, Automations (what runs by itself, at a set time or when something happens), Saved runs, Dictation, Speech, Skills, MCP, Secrets, Knowledge, Memory, Phone & remote, API, Usage and Data. Settings search finds a setting by name. The API (Settings → API) listens on \`127.0.0.1\` behind a bearer token, so scripts can drive the app the same way the window does.`,
   },
   {
     name: "markdown-formatting",

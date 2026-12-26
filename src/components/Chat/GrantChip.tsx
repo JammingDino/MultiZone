@@ -128,7 +128,7 @@ export function FilesNeedZone({ quick, project, onUse }: { quick: Zone | null; p
   if (quick && reads(quick)) return null;
   const able = zones.find((z) => reads(z) && parseTools(z.toolsEnabled).includes("file_manage")) ?? zones.find(reads);
   return (
-    <div className="my-2 flex flex-wrap items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">
+    <div className="my-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-[var(--color-text-muted)]">
       Quick chat can't open the files in this folder.
       <button type="button" onClick={() => (able ? onUse(able.id) : openZoneEditor(null))} className="text-[var(--color-accent)] hover:underline coarse:min-h-10 coarse:px-2">
         {able ? `Use ${able.name}` : "Make a zone that can"}

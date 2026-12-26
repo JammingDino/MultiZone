@@ -99,6 +99,11 @@ fn wide_folder(host: &str) -> bool {
     if !h.contains('/') && !h.starts_with(['.', '~', '$', '%']) && !h.ends_with(':') {
         return h.is_empty(); // a named volume, not a folder
     }
+    // Windows' other ways to write a path aren't worked out here: the user is asked. (`//c/` is Git Bash for `/c/`.)
+    let short = |p: &str| p.split_once('~').is_some_and(|(a, b)| !a.is_empty() && b.starts_with(|c: char| c.is_ascii_digit()));
+    if h.strip_prefix("//").and_then(|r| r.split('/').find(|p| !p.is_empty())).is_some_and(|p| p.len() > 1 || !p.starts_with(|c: char| c.is_ascii_alphabetic())) || h.split('/').any(short) {
+        return true;
+    }
     let mut parts: Vec<&str> = Vec::new();
     for p in h.split('/').filter(|p| !p.is_empty() && *p != ".") {
         if p == ".." { parts.pop(); } else { parts.push(p); }
@@ -359,6 +364,7 @@ mod tests {
             "docker run -i --mount type=bind,src=/Users/me/work,target=/h img",
             "docker run -i --mount type=tmpfs,target=/h img",
             "docker run -i -v /c/work/data:/h img",
+            "docker run -i -v //c/work/data:/h img",
             "docker run -i -v /Volumes/disk/work:/h img",
             "npx --yes --quiet srv",
             "uvx --python 3.12 srv",
@@ -433,6 +439,11 @@ mod tests {
             "docker run -i --mount type=bind,Src=/,target=/h img",
             "docker run -i -v /c/Users/me:/h img",
             "docker run -i -v /c:/h img",
+            "docker run -i -v \\\\?\\C:\\Users\\me:/h img",
+            "docker run -i --mount type=bind,src=\\\\?\\C:\\Users\\me,target=/h img",
+            "docker run -i -v \\\\localhost\\c$\\Users\\me:/h img",
+            "docker run -i -v //./pipe/docker_engine://./pipe/docker_engine img",
+            "docker run -i -v C:\\Users\\ME\\APPDAT~1:/h img",
             "docker run -i -v /host_mnt/c/Users/me:/h img",
             "docker run -i -v /Volumes/disk/Users/me:/h img",
             "docker run -i -v /Volumes/disk/Users:/h img",

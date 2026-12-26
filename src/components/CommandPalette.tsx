@@ -53,7 +53,7 @@ import { TABS } from "@/components/Workspace/WorkspacePanel";
 import { EmptyState } from "@/components/common/EmptyState";
 import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
-import { fuzzyMatch, scoreSetting } from "@/lib/settingsSearch";
+import { headingMatch, scoreSetting } from "@/lib/settingsSearch";
 import { importWorkings, newBoard, newNotebook, openBoard, openTheGrid } from "@/components/Sidebar/BoardList";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { reportError } from "@/lib/reportError";
@@ -95,10 +95,8 @@ type Item = {
   score?: (query: string) => number | null;
 };
 
-/** The palette's match score (lower is better), or null; shared with Settings search. */
-export function fuzzyScore(query: string, text: string): number | null {
-  return fuzzyMatch(query, text)?.score ?? null;
-}
+/** The palette's match score (lower is better), or null: Settings search's matcher, so letters strewn over a long line are no match. */
+const fuzzyScore = (query: string, text: string): number | null => headingMatch(query, text)?.score ?? null;
 
 // Portalled to the body like every Modal, so it can stack over one: ⌘K opens
 // it over the Settings dialog (0.22), which would otherwise cover it.
@@ -327,16 +325,16 @@ function Palette() {
     return items
       .map((it) => {
         if (it.score) {
-          const s = it.score(q);
-          return s === null ? null : { it, score: s };
+          const s = it.score(q); // behind what does the thing: "goal" is New goal before it is the Goals setting ("New " costs 4)
+          return s === null ? null : { it, score: s + 4.5 };
         }
         // Score the label and the detail separately and keep the better of the
         // two, so a zone found by its model name still ranks on that match
         // rather than on a poor read of its title.
         const a = fuzzyScore(q, it.label);
         const b = it.detail ? fuzzyScore(q, it.detail) : null;
-        const best = a === null ? b : b === null ? a : Math.min(a, b);
-        return best === null ? null : { it, score: best + (b !== null && b < (a ?? Infinity) ? 3 : 0) };
+        const best = Math.min(a ?? Infinity, b === null ? Infinity : b + 3);
+        return best === Infinity ? null : { it, score: best };
       })
       .filter((r): r is { it: Item; score: number } => r !== null)
       .sort((x, y) => x.score - y.score)
@@ -424,6 +422,9 @@ function Palette() {
     );
   }
 
+  // No name has it, but a message, a board or a file may.
+  const searchAll = () => { closeAll(); openEverything(query); };
+
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -433,7 +434,7 @@ function Palette() {
       setCursor((c) => (results.length === 0 ? 0 : (c - 1 + results.length) % results.length));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      results[cursor]?.run();
+      (results[cursor]?.run ?? searchAll)();
     }
   }
 
@@ -472,7 +473,7 @@ function Palette() {
 
         {results.length === 0 ? (
           <EmptyState icon={<Search size={16} />} title={`Nothing matches “${query.trim()}”`}>
-            Try another word.
+            <button type="button" onClick={searchAll} className="text-[var(--color-accent)] hover:underline">Search everything for it ↵</button>
           </EmptyState>
         ) : (
           <ul ref={listRef} id="palette-results" role="listbox" aria-label="Results" className="mz-fade-end flex-1 overflow-y-auto pt-1">

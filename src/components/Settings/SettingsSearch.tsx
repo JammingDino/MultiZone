@@ -12,7 +12,7 @@ const norm = (s: string | null) => (s ?? "").replace(/\s+/g, " ").trim();
  * and bring the section into view with a brief highlight, however late it is
  * drawn (lib/landOn.ts).
  */
-export function openSettingAt(entry: SettingsEntry) {
+export function openSettingAt(entry: Pick<SettingsEntry, "tab" | "heading" | "advanced">) {
   const s = useApp.getState();
   s.openSettings();
   s.setSettingsTab(entry.tab);

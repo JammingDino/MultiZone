@@ -19,10 +19,10 @@ let opened = 0;
 /** What the board was told of a frame's size. */
 const sized = [];
 /** A flow on automation `on`/off, the app refusing the commands in `refuses`; `calls` is what the app was told to do. `kept`: what this device holds. */
-async function open(on, refuses, kept = new Map()) {
+async function open(on, refuses, kept = new Map(), first = {}) {
   const calls = [], handed = [], hears = {}, renewed = [];
   let dead = false;
-  let t = { id: "t", name: "N", kind: "webhook", config: {}, prompt: "p", zoneId: null, projectId: null, retries: 0, steps: [], enabled: on, maxPerHour: 5, dailyCapUsd: null, updatedAt: 1 };
+  let t = { id: "t", name: "N", kind: "webhook", config: {}, prompt: "p", zoneId: null, projectId: null, retries: 0, steps: [], enabled: on, maxPerHour: 5, dailyCapUsd: null, updatedAt: 1, ...first };
   const does = (name, fn = () => null) => async (...a) => { if (refuses.includes(name)) throw new Error("no"); calls.push(name); return fn(...a); };
   globalThis.window = globalThis;
   globalThis.addEventListener = (k, fn) => { hears[k] = fn; }; globalThis.removeEventListener = () => {};
@@ -32,7 +32,9 @@ async function open(on, refuses, kept = new Map()) {
       if (!i.id) return { ...i, id: "new" };
       assert.ok(!("enabled" in i), "a save says nothing about the switch");
       if (dead || updatedAt !== t.updatedAt) throw new Error("conflict: stale: changed meanwhile");
-      return (t = { ...t, ...i, updatedAt: t.updatedAt + 1, missing: unfinished ? "something" : null, enabled: t.enabled && !unfinished });
+      t = { ...t, ...i, updatedAt: t.updatedAt + 1, missing: unfinished ? "something" : null, enabled: t.enabled && !unfinished };
+      if (refuses.includes("answer lost")) throw new TypeError("Failed to fetch");
+      return t;
     }),
     listTriggers: async () => (dead ? [] : [t]), setTriggerEnabled: does("switch", (_, enabled) => (t = { ...t, enabled, updatedAt: t.updatedAt + 1 })),
     fireTrigger: does("run"), retryTriggerRun: does("retry"), answerTriggerApproval: does("answer"), stopTriggerRun: does("stop"),
@@ -116,6 +118,20 @@ test("what wasn't saved as the page went is back when it is opened again, unless
   const e = await open(false, [], new Map([[key, JSON.stringify({ ...left, base: 0 })]]));
   assert.deepEqual([e.name(), e.f.get().back[0].name, e.kept.size], ["N", "N2", 0]);
   assert.match(await e.said(), /^It was changed since/);
+});
+test("a save that landed unheard is this window's own: what was done after it goes on top, nobody else is blamed (T333)", async () => {
+  const lost = async () => { const o = await open(false, ["answer lost"]); o.f.live(); o.f.change(named("One")); await o.f.save(); assert.equal(o.now().name, "One"); o.f.change(named("Two")); return o; };
+  const a = await lost();
+  a.refuses.length = 0;
+  await a.f.save(); await a.said();
+  assert.deepEqual([a.now().name, a.name(), a.f.get().back.length, a.kept.size], ["Two", "Two", 2, 0]);
+  assert.doesNotMatch(a.f.get().note?.text ?? "", /another window/);
+  // The page went meanwhile.
+  const b = await lost(); b.hears.pagehide();
+  const c = await open(false, [], b.kept, { name: "One", updatedAt: 2 });
+  assert.deepEqual([c.name(), await c.said()], ["Two", "What wasn't saved before is back"]);
+  await c.f.save();
+  assert.deepEqual([c.now().name, c.kept.size], ["Two", 0]);
 });
 test("a save that fails as the tab closes is kept, and one that works leaves nothing behind", async () => {
   for (const refuses of [["save"], []]) {

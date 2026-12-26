@@ -158,6 +158,7 @@ export function useChangesElsewhere() {
       else if (path.startsWith("/api/tags")) s.refreshTags();
       else if (path.startsWith("/api/skills")) s.refreshSkills();
       else if (path.startsWith("/api/mcp")) s.refreshMcpServers().catch(() => {});
+      else if (path.startsWith("/api/runs") && !path.endsWith("/render")) s.refreshSavedRuns().catch(() => {});
       // A chat route can move a chat between projects or retag it, so the chat
       // list and its tag links both have to come back.
       // A generated title arrives as `chat-title-updated`, which puts it in the list without reading it.
@@ -181,7 +182,7 @@ export function useChangesElsewhere() {
       // The stream fell behind and dropped some: whatever they were about is read again.
       else if (path === "/api/events") void s.resyncAfterReconnect();
       // A settings import writes every kind at once.
-      else if (path === "/api/settings/import") { s.refreshZones(); s.refreshProviders(); s.refreshSkills(); s.refreshMcpServers().catch(() => {}); }
+      else if (path === "/api/settings/import") { s.refreshZones(); s.refreshProviders(); s.refreshSkills(); s.refreshSavedRuns().catch(() => {}); s.refreshMcpServers().catch(() => {}); }
     });
     return () => { unlisten.then((fn) => fn()); };
   }, []);

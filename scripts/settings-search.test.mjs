@@ -64,6 +64,9 @@ test("a heading match has to read like an abbreviation, not letters strewn acros
   assert.ok(headingMatch("lgt dark", "Light or dark"));
   assert.equal(headingMatch("tray", "Typography"), null);
   assert.equal(headingMatch("font", "File checkpoints"), null);
+  // The command palette's rows and their second lines go by it too.
+  assert.equal(headingMatch("compost", "Record a meeting: transcript with speakers, decisions and to-dos on a board"), null);
+  for (const [q, label] of [["nwc", "New chat"], ["zonlib", "Zone library"], ["gpt5", "gpt-5.6"]]) assert.ok(headingMatch(q, label), q);
   assert.equal(scoreSetting(INDEX[2], "font") !== null, true, "found by keyword instead");
 });
 

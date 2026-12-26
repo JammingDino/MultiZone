@@ -32,7 +32,7 @@ export function paintCursors(ctx: CanvasRenderingContext2D, dpr: number, v: View
     ctx.beginPath(); // an arrow pointer, tip at (x, y)
     ctx.moveTo(x, y); ctx.lineTo(x, y + 16); ctx.lineTo(x + 4.5, y + 12); ctx.lineTo(x + 11, y + 12); ctx.closePath();
     ctx.fill();
-    ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.font = "12px -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif";
     ctx.textBaseline = "alphabetic";
     ctx.textAlign = "start";
     const w = ctx.measureText(c.name).width + 10;

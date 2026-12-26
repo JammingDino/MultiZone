@@ -64,7 +64,7 @@ const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@
                     session replay), `@find:<chat id>` or `@find:<chat id>:<words>` (find in a chat: the bar \
                     over that chat, on those words, the first match drawn and centred), `@projects` or `@projects:<project id>` (the projects \
                     panel), and `@settings:<page>` (Settings on providers, zones, appearance, \
-                    chat, notifications, agents, approvals, schedules, savedRuns, voice, speech, \
+                    chat, notifications, agents, approvals, automations, savedRuns, voice, speech, \
                     skills, mcp, secrets, knowledge, memory, remote, api or data). `root` is a tree of \
                     groups (a tab strip: `tabs`, `active`) and splits (`dir` row|col, `sizes` \
                     summing to 1); `floating` holds windows over it, `rect` in fractions of the \
@@ -181,8 +181,8 @@ fn is_overlay(tab: &str) -> bool {
 }
 
 /// Settings' pages, as `@settings:<page>` names them (SettingsModal's TAB_IDS).
-const SETTINGS_PAGES: [&str; 23] = [
-    "connections", "providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "automations", "savedRuns",
+const SETTINGS_PAGES: [&str; 22] = [
+    "connections", "providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "automations", "savedRuns",
     "voice", "speech", "skills", "mcp", "secrets", "knowledge", "memory", "remote", "api", "usage", "data",
 ];
 
@@ -194,6 +194,7 @@ fn overlay_problem(tab: &str) -> Option<String> {
     match (kind, arg) {
         ("@replay", None | Some("")) => Some("`@replay` needs the chat: `@replay:<chat id>`".into()),
         ("@find", None | Some("")) => Some("`@find` needs the chat: `@find:<chat id>` or `@find:<chat id>:<words>`".into()),
+        ("@settings", Some("schedules")) => None, // its name before it became part of Automations
         ("@settings", Some(page)) if !SETTINGS_PAGES.contains(&page) => Some(format!(
             "`{page}` is not a Settings page: `@settings:<page>` takes one of {}, or `@settings` alone for the Settings tab",
             SETTINGS_PAGES.join(", ")
@@ -357,6 +358,7 @@ pub mod windows {
         }
         let w = b.build().map_err(|e| AppError::Other(format!("the new window: {e}")))?;
         crate::reveal::veil(&w);
+        crate::reveal::hold_browser_keys(&w);
         let _ = w.show();
         let _ = w.set_focus();
         Ok(())
@@ -436,7 +438,7 @@ mod tests {
     #[test]
     fn an_overlay_needs_its_argument() {
         use super::overlay_problem as p;
-        for ok in ["@replay:abc", "@settings", "@settings:zones", "@settings:savedRuns", "@projects", "@projects:p1", "@home"] {
+        for ok in ["@replay:abc", "@settings", "@settings:zones", "@settings:schedules", "@settings:savedRuns", "@projects", "@projects:p1", "@home"] {
             assert!(p(ok).is_none(), "{ok}");
         }
         assert!(p("@replay").unwrap().contains("@replay:<chat id>"));

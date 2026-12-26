@@ -194,6 +194,11 @@ impl Drop for Client {
     }
 }
 
+/// Whether `holder` is told of this event: one that says something of a chat under a lock is only for who opened it.
+async fn told(gate: &mut crate::chat_lock::StreamGate, db: &sqlx::SqlitePool, holder: &crate::chat_lock::Holder, ev: &BusEvent) -> bool {
+    !matches!(ev.name, "stream" | "chat-title-updated") || gate.allows(db, holder, &ev.payload).await
+}
+
 pub async fn events(State(st): State<ApiState>) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
     let mut rx = st.events.subscribe();
     // Read now: the stream is polled after this handler has returned, outside
@@ -225,7 +230,7 @@ pub async fn events(State(st): State<ApiState>) -> Sse<impl futures_util::Stream
                             break;
                         }
                     }
-                    if ev.name == "stream" && !gate.allows(&db, &holder, &ev.payload).await {
+                    if !told(&mut gate, &db, &holder, &ev).await {
                         continue;
                     }
                     yield Ok(Event::default().event(ev.name).data(ev.payload));
@@ -255,6 +260,22 @@ mod tests {
     #[test]
     fn window_only_requests_are_not_forwarded() {
         assert!(!FORWARDED.contains(&"pdf-read-request"));
+    }
+
+    #[tokio::test]
+    async fn what_a_locked_chat_says_goes_only_to_who_opened_it() {
+        use crate::chat_lock::{tests_support::open_for, Holder, StreamGate};
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES ('ev-shut', 'S', 'app', 0, 0), ('ev-open', 'O', NULL, 0, 0)").execute(&db).await.unwrap();
+        let (opened, other) = (Holder::Device("ev-opened".into()), Holder::Device("ev-other".into()));
+        open_for(&opened, "ev-shut");
+        let mut gate = StreamGate::default();
+        for name in ["stream", "chat-title-updated"] {
+            let ev = |chat: &str| BusEvent { name, payload: json!({ "chatId": chat, "title": "Words", "event": {} }).to_string() };
+            assert!(told(&mut gate, &db, &opened, &ev("ev-shut")).await && told(&mut gate, &db, &other, &ev("ev-open")).await, "{name}");
+            assert!(!told(&mut gate, &db, &other, &ev("ev-shut")).await, "{name}");
+        }
     }
 
     #[test]

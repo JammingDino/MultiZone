@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { Download, RefreshCw, CheckCircle2, AlertTriangle } from "lucide-react";
-import { useInstall, useUpdater } from "@/lib/useUpdater";
+import { installsOnRestart, useInstall, useUpdater } from "@/lib/useUpdater";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { ToggleRow } from "@/components/common/Toggle";
 import { useApp } from "@/store/app";
@@ -88,7 +88,7 @@ export function UpdateSection() {
           <div className="flex items-start gap-2 text-xs">
             <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-500" />
             <span className="text-[var(--color-text)]">
-              Version {u.version} is installed. Restart to finish. Words in a chat&rsquo;s box or in a file are kept. A message you are editing, words in a locked chat, files attached to an unsent message and a board&rsquo;s recording that isn&rsquo;t saved yet are not, and answers still being written stop.
+              Version {u.version} is {installsOnRestart() ? "ready to install" : "installed"}. Restart to finish. Words in a chat&rsquo;s box or in a file are kept. A message you are editing, words in a locked chat, files attached to an unsent message and a board&rsquo;s recording that isn&rsquo;t saved yet are not, and answers still being written stop.
               {u.error && <span className="block text-amber-500">Couldn't restart: {u.error}</span>}
             </span>
           </div>

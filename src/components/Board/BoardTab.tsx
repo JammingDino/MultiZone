@@ -61,7 +61,7 @@ import { useBoardSound } from "./useBoardSound";
 import { applySteps, asHeld, deltaOf, joinPages, newPageId, openLists, normPages, packBlob, packDelta, pageName, placeWanted, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { holdPictures, sharpen } from "./sharpPdf";
 import { Held, carries, muchInk, restOf, toOf, type Carry, type Mat } from "@/lib/boardHeld";
-import { LiveSync, isStale, indexOfItem, merge3, keyOf, mergeKnown, mergePages, mergeStep, named, oneOfEach, sameList, withIds } from "@/lib/boardLive";
+import { LiveSync, Unheard, type Sent, isStale, indexOfItem, merge3, keyOf, mergeKnown, mergePages, mergeStep, named, oneOfEach, sameList, withIds } from "@/lib/boardLive";
 import { applyUnsaved, dropUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readUnsaved, unsavedKey, type Unsaved } from "@/lib/boardUnsaved";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
 import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
@@ -86,6 +86,7 @@ import { GoalSheet, NeedsSheet, Sheet } from "./PhoneSheets";
 import { BoardFlow } from "./flow/canvas";
 import { FlowSheet } from "./flow/list";
 import { blankConfig } from "@/components/Settings/AutomationSource";
+import { byGoals } from "@/lib/automationRows";
 import { anchor as flowAnchor, fromTrigger, needs as flowSize, places as flowPlaces } from "./flow/model";
 import type { FlowApi, FlowBoard } from "./flow/store";
 import { firstView, leftFar, placesOf, placeView } from "@/lib/boardPlaces";
@@ -209,7 +210,7 @@ const META: Meta = { paper: "plain", paperColor: "", touch: "draw", pressure: "n
  * shortcut: every change redraws every stroke; fine for a page of notes, cache
  * the settled strokes in a bitmap if large boards start to lag.
  */
-type Kept = { items: BoardItem[]; pages: BoardPage[]; base: BoardItem[]; basePages: BoardPage[]; rev: number };
+type Kept = { items: BoardItem[]; pages: BoardPage[]; base: BoardItem[]; basePages: BoardPage[]; rev: number; unheard?: Sent };
 
 const ENDED = "The share has ended: this copy is read-only.";
 
@@ -263,7 +264,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const [, setAddRows] = useState(0), addOn = useRef(false); // counts their loads while the panel is out, so it shows them
   useEffect(() => {
     let t = 0;
-    const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listTriggers().then((l) => { autoRows.current = l; if (addOn.current) setAddRows((n) => n + 1); }, () => {}), autoRows.current.length ? 2000 : 0); };
+    const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listTriggers(true).then((l) => { autoRows.current = l.filter((x) => !byGoals(x)); if (addOn.current) setAddRows((n) => n + 1); }, () => {}), autoRows.current.length ? 2000 : 0); };
     load();
     const off = api.onTriggersChanged(whenSeen(load));
     return () => { window.clearTimeout(t); void off.then((f) => f()); };
@@ -877,6 +878,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const closed = useRef(false), deleted = useRef(false);
   /** The board as the app last had it, and its revision: what a save is made from, and what others' changes are told by. */
   const agreed = useRef<{ items: BoardItem[]; pages: BoardPage[]; rev: number; /** the items as the app sent or was sent them, in its order: what a save counts from. None: the next save sends everything */ wire?: BoardItem[] }>({ items: [], pages: normPages(), rev: 0 });
+  const unheard = useRef(new Unheard());
   const saving = useRef<Promise<void>>(Promise.resolve()), saveMs = useRef<number[]>([]), wanted = useRef(0);
   const idle = () => !gesture.current && !pointers.current.size && editIdx.current < 0 && !editing.current && !trial.current;
   /** The hand is off the board (and no words are being typed): what is on it may be swapped for a merged list. */
@@ -889,7 +891,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const l = live.current;
     if (deleted.current) return true;
     const was = l ? { items: l.base, pages: l.basePages } : agreed.current;
-    if (!keepUnsaved(keepKey, packUnsaved(was.items, was.pages, allItems(), pagesRef.current))) return false;
+    if (!keepUnsaved(keepKey, packUnsaved(was.items, was.pages, allItems(), pagesRef.current, (l?.unheard ?? unheard.current).sent()))) return false;
     brought.current.delete(keepKey);
     dropUnsaved(brought.current); // in this copy now
     brought.current.clear();
@@ -944,8 +946,10 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const push = async () => { // one at a time, each from the revision the last one left
       if (live.current) { live.current.save(); return; }
       const items = allItems(), wire = withOdd(items), pages = pagesRef.current, t0 = performance.now(), landed = sending(items, pages);
+      unheard.current.add(agreed.current, items, pages);
       try {
         const b = await put(wire, pages);
+        unheard.current.clear();
         agreed.current = { items, pages, rev: b.updatedAt, wire };
         saveMs.current = [...saveMs.current.slice(-4), performance.now() - t0]; // the last five: one slow save doesn't hold up the next
         if (b.size) setRoom(b.size);
@@ -1015,9 +1019,10 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const take = (b: Board, l = live.current) => {
     if (b.size) setRoom(b.size);
     noteMeta(b);
-    const first = !(live.current ?? agreed.current).rev, was = live.current ? { items: live.current.base, pages: live.current.basePages } : agreed.current;
-    const pages = normPages(b.pages), theirs = asHeld(readItems(b.items), pages), [base, mine] = named(was.items, allItems(), theirs);
+    const first = !(live.current ?? agreed.current).rev, pages = normPages(b.pages), theirs = asHeld(readItems(b.items), pages);
+    const was = live.current ? live.current.since(theirs, pages) : unheard.current.since(agreed.current, theirs, pages), [base, mine] = named(was.items, allItems(), theirs);
     live.current = l;
+    if (b.updatedAt !== agreed.current.rev) unheard.current.clear(); // else one of them may land yet
     if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt, wire: b.items };
     if (sameList(mine, base) && JSON.stringify(pagesRef.current) === JSON.stringify(was.pages)) { show(theirs, pages); return; }
     // Done before the board was read: on top of it, where it was seen to go.
@@ -1167,6 +1172,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           keptRef.current = kept;
           show(merge3(live.current!.base, withIds(allItems()), cleanItems(kept.items)), mergePages(live.current!.basePages, pagesRef.current, kept.pages));
           live.current!.reset(kept.base, kept.basePages, kept.rev);
+          live.current!.unheard = new Unheard(kept.unheard);
           setOffline(true);
           live.current!.offline = true; // so the first answer from the host clears the note and the kept copy
           live.current!.save();
@@ -1247,7 +1253,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     for (const id of cursors.current.keys()) if (!on || !here.has(id)) cursors.current.delete(id);
     const l = live.current;
     if (on === !!(l ?? soon.current)) { redraw(); return; }
-    if (!on) { if (l) agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; live.current = soon.current = null; if (l && !readOnly.current && !sameList(allItems(), l.base)) saveSoon(); /* drawn since the last save that went through */ redraw(); return; }
+    if (!on) { if (l) { agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; unheard.current = l.unheard; } live.current = soon.current = null; if (l && !readOnly.current && !sameList(allItems(), l.base)) saveSoon(); /* drawn since the last save that went through */ redraw(); return; }
     soon.current = new LiveSync({
       get: () => api.getBoard(boardId).then((b) => { noteJoined(b.joined); return { items: readItems(b.items), pages: normPages(b.pages), rev: b.updatedAt }; }),
       put: (items, pages, baseRev) => { const landed = sending(items, pages); return api.updateBoard(boardId, { items: withOdd(items), pages, baseRev }, SOURCE).then((b) => { landed(); return b.updatedAt; }); },
@@ -1275,7 +1281,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     setOffline(false);
     try { localStorage.removeItem(offKey); } catch { /* private window */ }
     void makeEditableCopy(boardId).then(async (c) => {
-      await api.updateBoard(c.id, { items: [...merge3(kept.base, kept.items, cleanItems(c.items)), ...undrawn(c.items)], pages: mergePages(kept.basePages, kept.pages, normPages(c.pages)) }, SOURCE);
+      const theirs = cleanItems(c.items), pages = normPages(c.pages), was = new Unheard(kept.unheard).since({ items: kept.base, pages: kept.basePages }, theirs, pages);
+      await api.updateBoard(c.id, { items: [...merge3(was.items, kept.items, theirs), ...undrawn(c.items)], pages: mergePages(was.pages, kept.pages, pages) }, SOURCE);
       setNote(`The host stopped sharing while you were offline. Your changes are in "${c.title}", a board of your own, in a tab beside this one.`);
     }).catch((e) => setNote(`The host stopped sharing and your waiting changes could not be copied: ${plainError(e)}`));
   }, [joinEnded]); // eslint-disable-line react-hooks/exhaustive-deps -- refs and stable setters
@@ -1993,7 +2000,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     commit([...strokes.current, card]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
     const title = useApp.getState().chats.find((c) => c.id === chat)?.title;
-    toast(title && title !== "New Chat" ? `Put "${title}" on the board` : "Put the chat on the board");
+    toast(title && title !== "New Chat" ? `"${title}" is on the board` : "The chat is on the board");
   };
   dropRef.current = (e) => {
     const d = (e as CustomEvent<{ chat: string; x: number; y: number }>).detail, [x, y] = board(at({ clientX: d.x, clientY: d.y }));
@@ -2005,14 +2012,14 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const [w, h] = goalSize(g.itemsTotal);
     commit([...strokes.current, { t: "goal", goal: g.id, x: Math.round(x), y: Math.round(y), w, h }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
-    toast(`Put "${g.title}" on the board`);
+    toast(`"${g.title}" is on the board`);
   };
   /** Puts automation `t` on the board with its top-left at (x, y): a frame of its nodes, read left to right. */
   const putAuto = (t: Trigger, x: number, y: number) => {
     const [w, h] = autoSize(t);
     commit([...strokes.current, { t: "auto", trigger: t.id, x: Math.round(x), y: Math.round(y), w, h }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
-    toast(`Put "${t.name}" on the board`);
+    toast(`"${t.name}" is on the board`);
   };
   /** A deleted automation was saved as a new one: that is what its frame shows now. */
   const renewAuto = (from: string, t: Trigger) => {
@@ -2031,7 +2038,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const [w, h] = WINDOW_SIZE;
     commit([...strokes.current, { t: "window", tab, ...(chat && sectionOf(tab) ? { chat } : {}), x: Math.round(x), y: Math.round(y), w, h }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
-    toast(`Put ${windowOf(tab)?.name ?? "the window"} on the board: zoom in or click it to use it`);
+    toast(`${windowOf(tab)?.name ?? "The window"} is on the board: zoom in or click it to use it`);
   };
   /** A frame here that fills itself (The Grid, step 6): the server places it and its cards, and keeps them up to date. */
   const fillHere = (rule: "project" | "running", id: string | null, x: number, y: number, chosen: boolean) => {
@@ -4271,7 +4278,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     act("Ruler", Ruler, () => toggleStencil("ruler"), { on: stencilOn === "ruler" }),
     act("Protractor", Gauge, () => toggleStencil("protractor"), { on: stencilOn === "protractor" }),
     act("Write large", PenLine, toggleStrip, { on: stripOn }),
-    act("Clear the board", Expand, () => setApp({ boardClear: true }), { hint: `${MOD_KEY}\\` }),
+    act("Hide the panels", Expand, () => setApp({ boardClear: true }), { hint: `${MOD_KEY}\\` }),
   ];
   const canTouch = coarse || navigator.maxTouchPoints > 0, touchPans = shown.touch === "pan" || (shown.touch !== "draw" && fingerPans());
   const fingerTurn = () => { const boardTouch = touchPans ? "draw" : "pan"; setApp({ boardTouch }); setNote(boardTouch === "pan" ? "One finger moves the board now, and a pen draws" : "One finger draws now; two move the board"); };
@@ -4736,7 +4743,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       )}
       {up && !phone && !bottomOn && <EdgeTab side="bottom" what="zoom bar and pages" open={false} onToggle={() => setApp({ boardBottomShown: true })} className="bottom-0 left-14" />}
       {!present && (shown.clear || (!bottomOn && !phoneOn)) && (
-        <button type="button" aria-label={shown.clear ? "Show the panels" : "Clear the board"} title={`${shown.clear ? "Bring the panels back" : "Put every panel away"} (${MOD_KEY}\\)`} onClick={() => setApp({ boardClear: !shown.clear })} style={{ width: barH, height: barH }}
+        <button type="button" aria-label={shown.clear ? "Show the panels" : "Hide the panels"} title={`${shown.clear ? "Bring the panels back" : "Put every panel away"} (${MOD_KEY}\\)`} onClick={() => setApp({ boardClear: !shown.clear })} style={{ width: barH, height: barH }}
           className="pointer-events-auto absolute bottom-2 left-2 z-30 grid place-items-center mz-ink rounded-2xl bg-[var(--color-panel)] text-[var(--color-text-muted)] opacity-70 hover:text-[var(--color-text)] hover:opacity-100 focus-visible:opacity-100">{shown.clear ? <PanelsTopLeft size={17} /> : <Expand size={17} />}</button>
       )}
       {phoneOn && ( // a phone: one bar, for looking or for drawing
@@ -4791,7 +4798,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           <button type="button" aria-label="Fit to content" title="Fit the view to everything on the board (Shift+1)" onClick={fitNow} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Maximize2 /></button>
           {!fewActions && <button type="button" aria-label="Paper" title="Paper, units, one finger, cards (Ctrl+' steps the paper)" aria-pressed={paperMenu} onClick={() => setPaperMenu((m) => !m)} className={`rounded ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 /></button>}
           <button type="button" aria-label="Search the board" title="Search the board (Ctrl+F)" aria-pressed={!!find} onClick={() => (find ? setFind(null) : openFind())} className={`rounded ${find ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Search /></button>
-          {fewActions ? barMore("bottom", zoomMore) : <button type="button" aria-label="Clear the board" title={`Put every panel away (${MOD_KEY}\\)`} onClick={() => setApp({ boardClear: true })} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Expand /></button>}
+          {fewActions ? barMore("bottom", zoomMore) : <button type="button" aria-label="Hide the panels" title={`Put every panel away (${MOD_KEY}\\)`} onClick={() => setApp({ boardClear: true })} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Expand /></button>}
           <EdgeTab inline side="bottom" what="zoom bar and pages" open onToggle={() => setApp({ boardBottomShown: false })} className="" />
         </div>
         {!narrow && <div className={`min-w-0 max-w-full ${compact ? "" : "justify-self-end"}`}>{pageStrip()}</div>}
@@ -4998,7 +5005,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           onFocus={(e) => e.currentTarget.setSelectionRange(edit.s.length, edit.s.length)} // go on from the end, not the start
           onMouseDown={(e) => { if (performance.now() - dblAt.current < 400) e.preventDefault(); }} // a finger's double tap opened this: its own mouse press would mark a word, and typing would replace it
           onBlur={() => finishEdit(edit)}
-          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" || isModEnter(e)) { e.preventDefault(); e.currentTarget.blur(); wrapRef.current?.focus({ preventScroll: true }); } }} // the board keeps the keys, so N or T goes on at once
+          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" || isModEnter(e)) { e.preventDefault(); const n = strokes.current.length; e.currentTarget.blur(); wrapRef.current?.focus({ preventScroll: true });
+            if (tool === "select" && strokes.current.length > n) { sel.current = [n]; setSelN(1); redraw(); } } }} // the board keeps the keys: N or T goes on at once, and the arrows move what was just put down
           className="absolute resize-none overflow-hidden border border-dashed border-[var(--color-accent)] bg-transparent text-center outline-none"
           style={edit.kind === "label"
             ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, fontSize: 15 * view.current.z, lineHeight: 1.25, color: "var(--color-text)", background: "var(--color-bg)" }

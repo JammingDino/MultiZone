@@ -269,6 +269,11 @@ html[data-unseen] :is(.animate-spin, .animate-pulse), html.backdrop-motion[data-
   background: var(--color-text-muted);
 }
 
+/* Where both bars meet: the engine's own is a white square on every theme. */
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 /* Horizontal strips (tag bars, chip rows) that scroll without a visible bar. */
 .hide-scrollbar {
   scrollbar-width: none;
@@ -463,6 +468,14 @@ input[type="checkbox"]:checked::after {
   border: solid white;
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
+}
+/* Some of what it stands for, not all. */
+input[type="checkbox"]:indeterminate::after {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 1px) 3px auto;
+  height: 2px;
+  background: var(--color-accent);
 }
 input[type="checkbox"]:focus-visible {
   outline: 2px solid var(--color-accent);
@@ -1370,6 +1383,7 @@ html.shadows .mz-titlebar[data-overlay] {
   border-radius: 0.5rem;
   background: var(--color-panel);
 }
+@media (pointer: coarse) { .mz-chrome-cluster { height: 2.5rem; } }
 html.shadows .mz-chrome-cluster {
   box-shadow: var(--mz-menu-shadow);
 }

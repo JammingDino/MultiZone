@@ -176,6 +176,21 @@ export function parseJson(s: string | null): any {
   }
 }
 
+/** What a step card says about a step that didn't run or couldn't finish, though the model did nothing wrong. */
+export function setupIssueWords(kind: string, message: string, hint?: string, language?: string): { title: string; text: string } {
+  if (kind === "denied")
+    // The engine's own words for a no at the approval card; a rule that said no brings its reason.
+    return /denied by user/.test(message) ? { title: "You declined this", text: "It didn't run." } : { title: "This wasn't allowed", text: hint || message };
+  // Its message is written for the model ("do not call it again").
+  if (kind === "unanswered") return { title: "It waited for approval and didn't run", text: "Nobody answered in time." };
+  if (kind === "timeout") return { title: "It took too long and was stopped", text: hint || message };
+  if (kind === "configuration") return { title: "This zone isn't set up for that tool", text: hint || message };
+  return {
+    title: language ? `${language} isn't installed on your computer` : "A program it needs isn't installed",
+    text: `The model did nothing wrong: your computer needs setting up. ${hint || message}`,
+  };
+}
+
 /** `app_read` and `app_control` answer a refusal as `{ status, ok: false, result }`, with no `error` of their own. */
 function appRefused(name: string, body: any): boolean {
   return (name === "app_read" || name === "app_control") && body?.ok === false;
@@ -287,6 +302,8 @@ export interface RunSummary {
   warnings: number;
   /** Steps the user's Stop ended: neither failed nor a setup issue. */
   stopped: number;
+  /** Of the warnings, steps that were not allowed: you said no, or a rule did. */
+  declined: number;
   /** Tools whose approval nobody answered in time, so they never ran. */
   unanswered: string[];
   /**
@@ -336,6 +353,7 @@ export function summarizeRun(steps: Step[]): RunSummary {
   let errors = 0;
   let warnings = 0;
   let stopped = 0;
+  let declined = 0;
   const unanswered: string[] = [];
   let toolCount = 0;
   let active = false;
@@ -356,6 +374,7 @@ export function summarizeRun(steps: Step[]): RunSummary {
     if (a.status === "error" && !wasRedone(analyses, i)) errors++;
     else if (a.status === "warning") warnings++;
     else if (a.status === "stopped") stopped++;
+    if (a.errorKind === "denied") declined++;
     if (a.errorKind === "unanswered") unanswered.push(a.name);
     if (a.status === "pending" || a.status === "running") {
       active = true;
@@ -378,7 +397,7 @@ export function summarizeRun(steps: Step[]): RunSummary {
           (s, i) => s.toolCall.function.name !== "update_plan" || i === lastPlanIdx,
         );
 
-  return { current, errors, warnings, stopped, unanswered, toolCount, active, visualSteps: deduped };
+  return { current, errors, warnings, stopped, declined, unanswered, toolCount, active, visualSteps: deduped };
 }
 
 /** How a stored tool result reads in the trace export: a declined approval is declined, a Stop stopped, other errors failed. */

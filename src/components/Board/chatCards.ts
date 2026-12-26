@@ -151,6 +151,8 @@ const windowIcon = (tab: string): string => {
 const stepState = (s: ItemStatus): { word: string; state: CardState } => (s === "working" ? { word: "Working", state: "working" } : s === "failed" ? { word: "Couldn't finish", state: "failed" } : s === "pending" || s === "skipped" ? { word: s === "skipped" ? "Skipped" : "Waiting", state: "idle" } : { word: "Done", state: "finished" });
 
 const SETTLE_MS = 140;
+/** How far from its size a notebook may be drawn while the view zooms, in doublings. */
+const NOTE_OFF = 1.5;
 const TILE_W = 170; // under this width on screen a card is only its summary, whatever it is
 /** How often what moves in the cards moves on (ChatCards.beat). */
 const BEAT_MS = 125;
@@ -314,7 +316,7 @@ export const autoWatch = new Set<() => void>();
 let autoVer = 0;
 let autoOff: Promise<() => void> | null = null, autoSoon = 0, autosOld = false;
 export function readAutos(ids: string[]) {
-  void Promise.all([api.listTriggers().then((l) => { autos.list = l; }), ...ids.map((id) => api.listTriggerRuns({ triggerId: id, limit: 8 }).then((r) => { autos.runs.set(id, r); }))])
+  void Promise.all([api.listTriggers(true).then((l) => { autos.list = l; }), ...ids.map((id) => api.listTriggerRuns({ triggerId: id, limit: 8 }).then((r) => { autos.runs.set(id, r); }))])
     .catch(() => autosAgain(RETRY_MS)).finally(() => { autoVer++; autoWatch.forEach((f) => f()); });
 }
 const autosAgain = (ms: number) => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => { if (autoWatch.size) readAutos([...autos.runs.keys()]); else autosOld = true; }, ms); };
@@ -822,12 +824,14 @@ export class ChatCards {
     this.placeFrames();
     this.kick();
   }
+  /** The view the notebooks are laid out for while a big zoom is under way, when it is no longer the layer's. */
+  private noteS: View | null = null;
   /** Where `e` of item `it` goes in the layer: its box in the view it is laid out for (the layer's, or for something `hidden` that a
    * glide will bring into sight, the glide's end), and what puts it at (x, y) of that view. */
-  private spot(e: HTMLElement, it: Box, hidden: boolean) {
+  private spot(e: HTMLElement, it: Box, hidden: boolean, mid: View | null = null) {
     const L = this.L!.S, to = this.aim, early = !!to && (this.early.has(e) || (hidden && inSight(it, to, this.W, this.H)));
     if (early) this.early.add(e);
-    const S = early && to.z !== L.z ? to : L, p = through(S, L), b = this.box(it, S);
+    const S = early && to.z !== L.z ? to : mid ?? L, p = through(S, L), b = this.box(it, S);
     return { ...b, S, near: b.near || early, at: (x: number, y: number) => (S === L ? `translate(${Math.round(x)}px,${Math.round(y)}px)` : `translate(${p.x + x * p.k}px,${p.y + y * p.k}px) scale(${p.k})`) };
   }
   /** Everything but the chat cards, in the current layer: frames, review cards, widgets and windows. */
@@ -1341,7 +1345,7 @@ export class ChatCards {
     let fresh = false;
     for (const n of this.noteEls.values()) {
       if (n.L !== L) { L.el.append(n.el); n.L = L; }
-      const st = n.el.style, { sx, sy, sw, sh: own, near, seen, S, at } = this.spot(n.el, (where ? where(n.it) : n.it) as BoardNotebook, n.hidden);
+      const st = n.el.style, { sx, sy, sw, sh: own, near, seen, S, at } = this.spot(n.el, (where ? where(n.it) : n.it) as BoardNotebook, n.hidden, this.noteS);
       seenNote(n, seen ? n.it.notebook : null);
       st.display = near ? "" : "none"; n.hidden = !near;
       if (!near) continue;
@@ -1880,7 +1884,14 @@ export class ChatCards {
     if (this.drew) { this.drew = false; this.kick(); return; } // the chat handed to React a frame ago is laid out in this one: nothing else beside it
     if (still && this.liveMoved) this.placeLive(true);
     if (still && this.aim) { this.aim = null; this.early.clear(); }
-    if (still && this.L && !same(this.laid, this.V)) {
+    if (!still && this.L && this.noteEls.size) {
+      // A notebook's words are one size at every zoom, so as a picture they shrink to nothing on the way out of a close view:
+      // laid out again each time the zoom has come a long way, and for the glide's end once that is near.
+      const by = (z: number) => Math.abs(Math.log2(this.V!.z / z)) <= NOTE_OFF, end = this.aim && by(this.aim.z) ? this.aim : null, at = (this.noteS ?? this.L.S).z;
+      if (end ? at !== end.z : !by(at)) { this.noteS = { ...(end ?? this.V) }; this.placeNotes(); }
+    }
+    if (still && this.L && (this.noteS || !same(this.laid, this.V))) {
+      this.noteS = null;
       // Laid out again for this view: at a new zoom each card in its turn (rezoom); after a pan
       // the layer stays slid where the view went (its cards keep their places in it), and only what came near or went
       // far is laid out.

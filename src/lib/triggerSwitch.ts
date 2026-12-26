@@ -1,7 +1,10 @@
+/** Whether its runs can go into a chat you have: not for one started from outside (`from_outside` in triggers/mod.rs). */
+export const mayJoinChat = (kind: string): boolean => kind === "schedule" || kind === "folder";
+
 /** Picking another source in the automation form: the name, zone and steps stay; the prompt stays too unless it is still the old source's untouched example. */
 export function switchSource<T extends { name: string; prompt: string; zoneId?: string | null }>(draft: T, fresh: T, oldExample: string): T {
   const d = draft as any, kept: any = {};
-  for (const k of ["projectId", "retries", "backoffSeconds", "dailyCapUsd"]) if (k in d) kept[k] = d[k];
+  for (const k of ["projectId", "retries", "backoffSeconds", "dailyCapUsd", "watchChatId", ...(mayJoinChat((fresh as any).kind) ? ["chatId"] : [])]) if (k in d) kept[k] = d[k];
   return { ...fresh, ...kept, name: draft.name, zoneId: draft.zoneId ?? fresh.zoneId, prompt: draft.prompt === oldExample || !draft.prompt.trim() ? fresh.prompt : draft.prompt, steps: (draft as any).steps ?? (fresh as any).steps, enabled: (draft as any).enabled, maxPerHour: (draft as any).maxPerHour, carryOn: (draft as any).carryOn, catchUp: (draft as any).catchUp };
 }
 

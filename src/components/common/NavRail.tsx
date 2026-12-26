@@ -26,7 +26,7 @@ export function NavRail({ children }: { children: ReactNode }) {
     <nav
       ref={ref}
       onKeyDown={(e) => rovingKeyDown(e, "[data-nav-item]", { select: true })}
-      className="mz-strip mz-fade-end flex w-48 shrink-0 flex-col gap-px overflow-y-auto border-r border-[var(--color-border)] p-2 pb-0 text-sm narrow:w-full narrow:pb-2 narrow:flex-none narrow:flex-row narrow:overflow-x-auto narrow:overflow-y-hidden narrow:border-r-0 narrow:border-b">
+      className="mz-strip mz-fade-end flex w-52 shrink-0 flex-col gap-px overflow-y-auto border-r border-[var(--color-border)] p-2 pb-0 text-sm narrow:w-full narrow:pb-2 narrow:flex-none narrow:flex-row narrow:overflow-x-auto narrow:overflow-y-hidden narrow:border-r-0 narrow:border-b">
       {children}
     </nav>
   );

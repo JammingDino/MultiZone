@@ -1,6 +1,6 @@
 # One Automations: schedules move into the automations
 
-*23 Dec 2026, T242a. The user agreed that Schedules and Automations become one. This is the data and the engine; the page comes after.*
+*23 Dec 2026, T242a. The user agreed that Schedules and Automations become one. This is the data and the engine. The page came on 26 Dec: Settings, Automations lists them all, and the name `schedules` still opens it.*
 
 Every saved schedule is now a row of `triggers`, kind `schedule`, with `as_schedule = 1`. `/api/schedules` and `schedule_run` read and write those rows through the view `scheduled_runs`. One clock, one run history.
 

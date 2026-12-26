@@ -388,8 +388,16 @@ function ErrorCard({
   const retry = () => { setBusy(true); void (lane ? retryAnswer(chatId, lane) : resume(chatId)).finally(() => setBusy(false)); };
   const f = failedAnswer(message, TURN_FAILED, lane, share?.active, kept);
   const { headline, action } = f;
-  const go = !stuck && (resumable || action === "retry");
+  // Something to put right in Settings first: that button leads, and Retry is there for after.
+  const fixFirst = action === "settings" && !resumable;
+  const go = !stuck && (resumable || action !== null);
   const hint = stuck ? "What had arrived is kept above. Send a message to carry on." : kept && go ? `${f.hint} What's above is kept.` : f.hint;
+  const settings = (
+    <button onClick={onOpenSettings} className={fixFirst ? CARD_PRIMARY : CARD_BUTTON}>
+      <SettingsIcon size={12} />
+      Open Connections
+    </button>
+  );
 
   return (
     <div className="rounded-xl border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/5 p-3.5">
@@ -402,21 +410,14 @@ function ErrorCard({
           <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{hint}</div>
 
           <div className="mt-3 flex flex-wrap items-center gap-3">
+            {fixFirst && settings}
             {go && (
-              <button disabled={busy} onClick={retry} className={CARD_PRIMARY}>
+              <button disabled={busy} onClick={retry} className={fixFirst ? CARD_BUTTON : CARD_PRIMARY}>
                 <RotateCw size={12} />
                 {busy ? (kept ? "Resuming…" : "Retrying…") : kept ? "Resume" : "Retry"}
               </button>
             )}
-            {action === "settings" && (
-              <button
-                onClick={onOpenSettings}
-                className={CARD_BUTTON}
-              >
-                <SettingsIcon size={12} />
-                Open Connections
-              </button>
-            )}
+            {action === "settings" && !fixFirst && settings}
             {details.toggle}
           </div>
 

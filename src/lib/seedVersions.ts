@@ -15,5 +15,6 @@ export const CURATED_LIBRARY_VERSION = 13;
  * 3 — `about-this-app` names the settings as they are now; see `OUTDATED_SKILLS` in retiredSkills.ts.
  * 4 — `about-this-app` tells of Archive and usage by project.
  * 5 — `about-this-app` tells of goals' Merge and Try again, automations' Try again, a quiet model and the looks.
+ * 6 — `about-this-app` has one Automations page, with the schedules in it.
  */
-export const SKILL_SEED_VERSION = 5;
+export const SKILL_SEED_VERSION = 6;

@@ -55,6 +55,11 @@ fn fail(name: &str, detail: impl Into<String>) -> Check {
     Check { name: name.into(), ok: false, detail: detail.into() }
 }
 
+/// "1 tool", "3 tools".
+fn count(n: usize) -> String {
+    format!("{n} tool{}", if n == 1 { "" } else { "s" })
+}
+
 /// Find a program the way the launcher will. On Windows that means PATHEXT,
 /// because `npx` is really `npx.cmd` and `CreateProcess` will not find it;
 /// elsewhere it is a plain PATH walk for an executable file.
@@ -118,7 +123,7 @@ pub async fn run(server: &McpServer, entry: Option<&ConnectorEntry>) -> Diagnosi
         "stdio" => {
             let command = server.command.as_deref().unwrap_or("").trim().to_string();
             if command.is_empty() {
-                checks.push(fail("command", "no command is configured"));
+                checks.push(fail("command", "no command is set"));
                 stop!("no command to run".into(), Some("edit the server and give it a command".into()));
             }
             let parts = mcp::shell_split(&command);
@@ -131,15 +136,15 @@ pub async fn run(server: &McpServer, entry: Option<&ConnectorEntry>) -> Diagnosi
                     checks.push(fail(
                         "program",
                         format!(
-                            "'{program}' is not on the PATH this app inherited when it started"
+                            "'{program}' was not on this computer when MultiZone started, or not where programs are looked for (the PATH)"
                         ),
                     ));
                     let next = if program.starts_with("npx") || program.starts_with("node") {
-                        "install Node (which provides npx), then restart MultiZone — a program \
-                         installed after the app started is not on the PATH it inherited"
+                        "install Node (npx comes with it), then restart MultiZone: it finds a new program \
+                         only after a restart"
                     } else {
-                        "install it, or give the server the full path to the executable, then \
-                         restart MultiZone so the new PATH is picked up"
+                        "install it, or give the server the program's full path, then restart MultiZone: \
+                         it finds a new program only after a restart"
                     };
                     stop!(format!("'{program}' was not found"), Some(next.into()));
                 }
@@ -148,12 +153,12 @@ pub async fn run(server: &McpServer, entry: Option<&ConnectorEntry>) -> Diagnosi
         "sse" | "http" => {
             let url = server.url.as_deref().unwrap_or("").trim().to_string();
             if url.is_empty() {
-                checks.push(fail("url", "no URL is configured"));
-                stop!("no URL to call".into(), Some("edit the server and give it a URL".into()));
+                checks.push(fail("url", "no address is set"));
+                stop!("no address to call".into(), Some("edit the server and give it an address".into()));
             }
             if !crate::tools::web_util::is_http_link(&url) {
-                checks.push(fail("url", format!("'{url}' is not an http(s) URL")));
-                stop!("the URL is not usable".into(), Some("it should start with https://".into()));
+                checks.push(fail("url", format!("'{url}' is not a web address")));
+                stop!("the address is not usable".into(), Some("it should start with https://".into()));
             }
             checks.push(pass("url", url));
         }
@@ -208,7 +213,7 @@ pub async fn run(server: &McpServer, entry: Option<&ConnectorEntry>) -> Diagnosi
                 if entry.fields().count() == 0 {
                     "this connector needs none".to_string()
                 } else {
-                    "every value the catalog marks required is set".to_string()
+                    "every one it needs is set".to_string()
                 },
             ));
         }
@@ -217,8 +222,7 @@ pub async fn run(server: &McpServer, entry: Option<&ConnectorEntry>) -> Diagnosi
             checks.push(pass(
                 "credentials",
                 format!(
-                    "{n} value(s) configured — this server was set up by hand, so there is no \
-                     catalog entry saying which are required"
+                    "{n} set. You set this server up by hand, so nothing here says which it needs"
                 ),
             ));
         }
@@ -229,15 +233,15 @@ pub async fn run(server: &McpServer, entry: Option<&ConnectorEntry>) -> Diagnosi
     // reporting verbatim.
     match mcp::manager().connect(server).await {
         Ok(tools) => {
-            checks.push(pass("handshake", format!("connected; it advertises {} tool(s)", tools.len())));
+            checks.push(pass("handshake", format!("connected; it offers {}", count(tools.len()))));
             Diagnosis {
                 server_id: server.id.clone(),
                 ok: true,
-                summary: format!("connected — {} tool(s) available", tools.len()),
+                summary: format!("Connected: {} available", count(tools.len())),
                 checks,
                 next_step: (tools.is_empty()).then(|| {
-                    "it connected but advertised no tools, which usually means it is waiting on \
-                     configuration of its own"
+                    "it connected but offers no tools, which usually means it has settings of its own \
+                     to fill in first"
                         .to_string()
                 }),
                 docs_url,

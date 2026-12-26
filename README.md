@@ -111,7 +111,7 @@ Prefer the close button to quit? **Settings → Chat → The window → Close to
 
 *0.18.* A prompt on a clock: once at a given time, every N minutes, every day, or on chosen weekdays. Each firing either **starts a new chat** (an inbox sweep every day at 12:00) or **adds to an existing chat** (a reminder an agent leaves itself). A new-chat run can also **report on another chat** — each firing is handed the latest of that chat's conversation, which is what a half-hourly progress report on a long-running agent needs.
 
-Set them up under **Settings → Schedules**: create, edit, switch off, *Run now*, and see when each last ran and whether it failed. A run fires through the same path as a message you typed, so its zone's tools, approvals and the stop button all behave as usual; the model is told the message came from a schedule and that nobody may be watching.
+Set them up under **Settings → Automations**, at a set time: create, edit, switch off, *Run now*, and see when each last ran and whether it failed. A run fires through the same path as a message you typed, so its zone's tools, approvals and the stop button all behave as usual; the model is told the message came from a schedule and that nobody may be watching.
 
 Agents can schedule runs too, with the **Schedule** tool group (`schedule_run`, `list_scheduled_runs`, `cancel_scheduled_run`). It is classed *dangerous* — a scheduled run is a turn nobody typed — so it is never on by default and every `schedule_run` asks for your approval. From a tool, a run defaults to **once, in this chat**.
 

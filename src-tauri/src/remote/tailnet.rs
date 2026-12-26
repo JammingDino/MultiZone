@@ -300,10 +300,13 @@ pub(super) fn run_blocking<S: AsRef<std::ffi::OsStr>>(cli: &Path, args: &[S]) ->
             if let Some(mut p) = child.stdout.take() {
                 let _ = p.read_to_string(&mut out);
             }
+            if done.success() {
+                return Ok(out); // without its warnings, as `funnel::run`
+            }
             if let Some(mut p) = child.stderr.take() {
                 let _ = p.read_to_string(&mut out);
             }
-            return if done.success() { Ok(out) } else { Err(out) };
+            return Err(out);
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }

@@ -18,4 +18,5 @@ test("after a restart, a goal or board in front keeps the chat used last, not th
   assert.equal(restoredChat(two, "gone"), "a"); // no tab for it any more
   assert.equal(restoredChat(two, null), "a");
   assert.equal(restoredChat({ ...two, root: { ...two.root, active: "chat:a" } }, "b"), "a"); // a chat in front is the one
+  assert.equal(restoredChat({ ...two, root: { ...two.root, tabs: [...two.root.tabs, "@home"], active: "@home" } }, "b"), null); // a new chat in front
 });

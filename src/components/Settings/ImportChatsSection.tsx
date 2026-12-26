@@ -40,7 +40,7 @@ export function ImportChatsSection() {
       const opts = { zoneId: zoneId || null, projectId: projectId || null };
       const peek = await api.importChatsUpload(f.name, data, { ...opts, dryRun: true });
       if (peek.found === 0) return setMsg("No conversations found in that file.");
-      if (peek.imported === 0) return setMsg(`All ${peek.found} conversation${peek.found === 1 ? " was" : "s were"} already imported.`);
+      if (peek.imported === 0) return setMsg(peek.found === 1 ? "That conversation was already imported." : `All ${peek.found} conversations were already imported.`);
       const done = await api.importChatsUpload(f.name, data, opts);
       await refreshChats();
       setMsg(

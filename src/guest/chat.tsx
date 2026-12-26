@@ -13,6 +13,7 @@ import { paintTheme } from "@/lib/themeDom";
 import type { SharePerson } from "@/lib/types";
 import type { ThemePrefs } from "@/store/app";
 import { beOn, chatHere, chatWithCode, draftOf, forgetChat, fromBoard, keepChat, keepDraft, linkCode } from "./chats";
+import { askOnce } from "./once";
 import { guestTheme, MODE, readTheme, system, THEME } from "./theme";
 import { thread } from "./thread";
 import { UnitView } from "./units";
@@ -35,7 +36,9 @@ interface Room {
 
 async function call<T = any>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T & { error?: string } }> {
   try {
-    const r = await fetch(API + "/api/guest" + path, { method, headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const url = API + "/api/guest" + path, headers = { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) };
+    const once = method === "POST" && (path === "/join" || path === "/messages");
+    const r = once ? await askOnce(url, { method, headers, body: JSON.stringify(body) }) : await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     const b = await r.json().catch(() => ({}));
     return { status: r.status, body: b.error ? { ...b, error: plainError(b.error) } : b };
   } catch {

@@ -1720,6 +1720,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       chatOnlyZones: every.filter((z) => z.chatId),
       chatZonesByChat: Object.fromEntries(Object.entries(s.chatZonesByChat).map(([id, zs]) => [id, zs.every((z) => there.has(z.zoneId)) ? zs : zs.filter((z) => there.has(z.zoneId))])),
     }));
+    // And the chats it answered: they go on with no zone, where the old id would keep their message box off.
+    if (get().chats.some((c) => c.zoneId && !there.has(c.zoneId))) await get().refreshChats();
 
     // One-time cleanup: the retired `web_search` tool kept its provider and key
     // in each zone's `tool_config`. Nothing reads that block any more (the tool
@@ -2508,8 +2510,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     if (event.type === "user_message_saved" && get().messagesByChat[chatId]) void get().refreshTurnState(chatId);
 
     // Deriving the title from the user's own text costs no provider call, so it
-    // can land the moment the message is saved.
-    if (event.type === "user_message_saved" && !get().appSettings.autoTitle) {
+    // can land the moment the message is saved. Also when the opening turn fails: a chat with no answer gets no
+    // generated name, and stayed "New Chat" (one that works later is named as ever).
+    if (event.type === (get().appSettings.autoTitle ? "error" : "user_message_saved")) {
       const msgs = get().messagesByChat[chatId] ?? [];
       const firstUserMsg = msgs.find((m) => m.role === "user");
       if (isOpeningTurn() && firstUserMsg) {
@@ -3136,7 +3139,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     }));
     get().openSettings();
   },
-  setSettingsTab: (tab) => set({ settingsTab: tab, zoneLibraryInitialEdit: null }),
+  // Schedules became part of Automations; its name still opens them (an agent, the API).
+  setSettingsTab: (tab) => set({ settingsTab: tab === "schedules" ? "automations" : tab, zoneLibraryInitialEdit: null }),
   openShortcutsHelp: () => set({ shortcutsHelpOpen: true }),
   openHelp: (topic) => set({ helpOpen: true, helpTopic: topic ?? null }),
   closeHelp: () => set({ helpOpen: false }),

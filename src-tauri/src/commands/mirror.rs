@@ -612,6 +612,7 @@ fn is_image_note(line: &str) -> bool {
 /// Parse a mirrored `.md` document: YAML frontmatter + `## Who · date` blocks.
 /// Lenient — anything it can't read degrades to a sensible default.
 fn parse_markdown(src: &str) -> ParsedChat {
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src); // Notepad's mark: with it the front matter isn't seen
     let lines: Vec<&str> = src.lines().collect();
     let mut title = String::new();
     let mut zone: Option<String> = None;
@@ -1380,7 +1381,8 @@ mod tests {
         let messages = [msg("1", "user", pasted, 1), msg("2", "assistant", "Got it.", 2), msg("3", "user", "thanks", 3)];
         let md = build_markdown(&chat, &messages, Some("Z"), None, None, &[], &HashMap::new(), false);
         assert!(md.contains("\n\\## User · 2026-01-01 10:00:00\n"), "{md}");
-        let p = parse_markdown(&md);
+        let p = parse_markdown(&format!("\u{feff}{}", md.replace('\n', "\r\n"))); // as Notepad saves it
+        assert_eq!(p.title, "T");
         let roles: Vec<&str> = p.messages.iter().map(|(r, _)| r.as_str()).collect();
         assert_eq!(roles, ["user", "assistant", "user"]);
         assert_eq!(p.messages[0].1, pasted);

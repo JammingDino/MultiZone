@@ -67,7 +67,7 @@ function front() {
 export function keepFocus() {
   let trail: Spot<HTMLElement>[] = [];
   let timer = 0;
-  addEventListener("pointerdown", () => { lastPress.key = false; trail = []; clearTimeout(timer); }, true);
+  addEventListener("pointerdown", (e) => { lastPress.key = false; lastPress.mouse = e.pointerType === "mouse"; trail = []; clearTimeout(timer); }, true);
   addEventListener("keydown", (e) => {
     lastPress.key = true;
     clearTimeout(timer);

@@ -122,10 +122,10 @@ test("switching computers keeps what was typed in the other one's chats", () => 
 test("an editor in Settings with a Save button keeps what was typed when Settings closes", () => {
   const src = (f) => readFileSync(new URL(`../src/components/${f}`, import.meta.url), "utf8");
   assert.equal(src("Settings/SettingsModal.tsx").match(/\{KEPT\(<SettingsBody/g)?.length, 2); // the dialog and the tab
-  for (const [f, draft] of [["AutomationsTab", "TriggerInput"], ["SchedulesTab", "ScheduleInput"], ["SavedRunsTab", "RunInput"]])
+  for (const [f, draft] of [["AutomationsTab", "TriggerInput"], ["SavedRunsTab", "RunInput"]])
     assert.match(src(`Settings/tabs/${f}.tsx`), new RegExp(`useEditForm<${draft}>`), f);
-  assert.match(src("Settings/tabs/AutomationsTab.tsx"), /const asInput = .*updatedAt: t\.updatedAt/); // or a save is never refused as stale
-  assert.match(src("Settings/tabs/SkillsTab.tsx"), /useKept<SkillSeed \| null>/);
+  assert.match(readFileSync(new URL("../src/lib/automationRows.ts", import.meta.url), "utf8"), /const asInput = .*updatedAt: t\.updatedAt/); // or a save is never refused as stale
+  assert.match(src("Settings/tabs/SkillsTab.tsx"), /useKept<\(SkillSeed & \{ makes\?: Makes \}\) \| null>/);
   assert.match(src("Settings/tabs/MemoryTab.tsx"), /useEditForm<.*>\("memory"\)/);
   assert.match(src("Zones/ZoneForm.tsx"), /useKept<.*>\("zone\.new"/);
 });

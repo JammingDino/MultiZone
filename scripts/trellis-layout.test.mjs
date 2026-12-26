@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chatTab, initialLayout, navigate, openTab, studySetTab } from "../src/lib/tabLayout.ts";
-import { dropZone, evenPanels, fromDocument, kindOf, nearDivider, onScreen, paneMinimums, resizePanel, tabBarMetrics, toDocument } from "../src/lib/trellisLayout.ts";
+import { dropZone, evenPanels, focusAfter, fromDocument, kindOf, nearDivider, onScreen, paneMinimums, resizePanel, tabBarMetrics, toDocument } from "../src/lib/trellisLayout.ts";
 import { layoutRects } from "@danfessler/trellis";
 
 const A = chatTab("a"), B = chatTab("b");
@@ -163,4 +163,14 @@ test("a finger grabs the nearest divider within reach, along its length only", (
   assert.equal(nearDivider([v, h], 400, 310, 14)?.id, "h");
   assert.equal(nearDivider([v, h], 210, 302, 14)?.id, "h", "where they meet, the closer one");
   assert.equal(nearDivider([v], 205, 700, 14), null, "past the divider's end");
+});
+
+test("a tab dragged to a pane of its own is in front there; one not in front, or a side pane's, changes nothing (T335)", () => {
+  const g = (id, ...tabs) => ({ kind: "group", id, tabs, active: tabs[0] });
+  const was = { root: g("a", "one", "two"), focused: "a" };
+  const now = { root: { kind: "split", id: "s", dir: "row", sizes: [0.5, 0.5], children: [g("a", "one"), g("b", "two")] }, focused: "a" };
+  assert.equal(focusAfter(was, toDocument(now), "two"), "b");
+  assert.equal(focusAfter(was, toDocument(now), "one"), "a");
+  assert.equal(focusAfter(was, toDocument(now), null), "a");
+  assert.equal(focusAfter({ ...now, focused: "a" }, toDocument(now), "two"), "a", "a change of the app's own keeps its own pane in front");
 });

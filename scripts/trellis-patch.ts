@@ -300,6 +300,21 @@ const EDITS: [from: string, to: string][] = [
     `panelOfView(doc, lastFocusFallback()) ?? panelsOf(doc.root)[0]`,
     `panelOfView(doc, lastFocusFallback()) ?? panelsOf(doc.root).find((p) => !/^@(sidebar$|ws:)/.test(p.selected)) ?? panelsOf(doc.root)[0]`,
   ],
+  // A tab dragged to another pane takes the focus there; the pane it left went on being drawn as the one in front.
+  [
+    `      focusedPanel = panel?.id ?? focusedPanel;\n`,
+    `      if (panel && panel.id !== focusedPanel) {\n        focusedPanel = panel.id;\n        snapshot = null;\n        updateTabs();\n      }\n`,
+  ],
+  // Two quick clicks on a tab's cross: the first closes it, and the second then lands on the bar. That is not a double-click on the bar.
+  [
+    `        lifetime.listen(closeButton, "click", (e) => {\n          e.stopPropagation();\n`,
+    `        lifetime.listen(closeButton, "click", (e) => {\n          e.stopPropagation();\n          mzClosedAt = performance.now();\n`,
+  ],
+  [`  function updateTabs() {\n`, `  let mzClosedAt = -1e3;\n  function updateTabs() {\n`],
+  [
+    `[data-trellis-part=accessory]")) return;\n      if (navigationMode())`,
+    `[data-trellis-part=accessory]") || performance.now() - mzClosedAt < 600) return;\n      if (navigationMode())`,
+  ],
   // Read out in the order Tab goes: a pane's tabs, then what they show, though that lies elsewhere in the page.
   [`      const reflow = reflowOf(panelId, !!(l || enter), bar);\n`, `      const reflow = reflowOf(panelId, !!(l || enter), bar);\n      setAttr(dom.el, "aria-owns", records.get(panel.selected)?.shell.id ?? null);\n`],
   // 7. A pane's menu goes by the keys the app's own menus do.

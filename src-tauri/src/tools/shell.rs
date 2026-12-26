@@ -196,7 +196,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
     let mut last_err = String::new();
 
     for cand in &candidates {
-        let mut cmd = Command::new(&cand.prog);
+        let mut cmd = Command::new(crate::util::program::shell(&cand.prog));
         crate::util::program::shell_args(cmd.as_std_mut(), &cand.prog, &cand.args);
         cmd.stdin(if cand.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
@@ -304,7 +304,15 @@ fn workdir_in(dir: &str, sub: &str) -> std::path::PathBuf {
     if s.is_absolute() && s.starts_with(d) && !s.components().any(|c| c == std::path::Component::ParentDir) {
         return s.to_path_buf();
     }
-    d.join(sub.trim_start_matches(['/', '\\']))
+    // Joining a path with a drive would put it in the project's place.
+    let mut sub = sub.trim_start_matches(['/', '\\']);
+    while let [drive, b':', ..] = sub.as_bytes() {
+        if !drive.is_ascii_alphabetic() {
+            break;
+        }
+        sub = sub[2..].trim_start_matches(['/', '\\']);
+    }
+    d.join(sub)
 }
 
 fn resolve_timeout(call: Option<u64>, zone: Option<u64>, cap: u64) -> u64 {
@@ -389,24 +397,13 @@ fn put_output(v: &mut Value, stdout: &str, stderr: &str, chat: Option<&str>) {
     }
 }
 
-/// Prefix that forces PowerShell to emit UTF-8 on its piped stdout/stderr so the
-/// captured bytes decode cleanly instead of arriving in the OEM code page.
-const PS_UTF8_PREFIX: &str =
-    "$OutputEncoding=[Console]::OutputEncoding=[System.Text.Encoding]::UTF8\n";
-
-/// PowerShell candidate: read the command from stdin (`-Command -`) rather than
-/// passing it as an argument. This avoids Windows argument-quoting corruption
-/// for commands containing quotes, `$`, or newlines.
+/// PowerShell candidate: the command is read from stdin rather than passed as an argument, which Windows' quoting would
+/// spoil for one with quotes, `$` or newlines.
 fn powershell_candidate(prog: &str, command: &str) -> Candidate {
     Candidate {
         prog: prog.into(),
-        args: vec![
-            "-NoProfile".into(),
-            "-NonInteractive".into(),
-            "-Command".into(),
-            "-".into(),
-        ],
-        stdin: Some(format!("{PS_UTF8_PREFIX}{command}")),
+        args: crate::util::program::POWERSHELL.map(String::from).to_vec(),
+        stdin: Some(crate::util::program::powershell_script(command)),
     }
 }
 
@@ -461,6 +458,10 @@ mod tests {
         assert_eq!(workdir_in("/p/work", "sub"), PathBuf::from("/p/work/sub"));
         assert_eq!(workdir_in("/p/work", "/etc"), PathBuf::from("/p/work/etc"));
         assert_eq!(workdir_in("/p/work", "/p/work/../x"), PathBuf::from("/p/work/p/work/../x"));
+        assert_eq!(workdir_in("/p/work", r"C:\out"), PathBuf::from("/p/work/out"));
+        assert_eq!(workdir_in("/p/work", "C:out"), PathBuf::from("/p/work/out"));
+        assert_eq!(workdir_in("/p/work", "/C:/out"), PathBuf::from("/p/work/out"));
+        assert_eq!(workdir_in("/p/work", r"C:D:\out"), PathBuf::from("/p/work/out"));
     }
 
     use super::*;

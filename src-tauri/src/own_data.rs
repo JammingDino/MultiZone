@@ -101,6 +101,36 @@ fn plain_windows(path: &str, computer: &str) -> String {
     drive.to_string() + &rest.split('\\').map(|c| c.split(':').next().unwrap_or(c)).map(|c| Some(c.trim_end_matches(['.', ' '])).filter(|t| !t.is_empty()).unwrap_or(c)).collect::<Vec<_>>().join(r"\")
 }
 
+/// The other computer a Windows path is on, by the name the path gives it; none for a place on this one.
+#[cfg(any(windows, test))]
+fn computer_of(path: &str, me: &str) -> Option<String> {
+    let path = plain_windows(path.trim(), me);
+    let host = path.strip_prefix(r"\\")?.split('\\').find(|h| !h.is_empty())?.to_lowercase();
+    // `.` and `?` start a device's name, which can lead anywhere.
+    let host = if host == "." { host } else { host.trim_end_matches('.').to_string() };
+    (!host.is_empty() && !host.contains(char::is_whitespace)).then_some(host)
+}
+
+#[cfg(any(windows, test))]
+fn away_from(path: &str, given: impl Iterator<Item = String>, me: &str) -> bool {
+    computer_of(path, me).is_some_and(|c| !given.filter_map(|g| computer_of(&g, me)).any(|g| g == c))
+}
+
+/// Is this path on another computer, one that none of the folders `given` is on? Asked by its name alone, before anything looks at it.
+pub fn away(path: &Path, given: &[PathBuf]) -> bool {
+    #[cfg(windows)]
+    {
+        // A folder given by a drive's letter can be on another computer too.
+        let folders = given.iter().map(|g| g.canonicalize().unwrap_or_else(|_| g.clone()).to_string_lossy().into_owned());
+        away_from(&path.to_string_lossy(), folders, &std::env::var("COMPUTERNAME").unwrap_or_default())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, given);
+        false
+    }
+}
+
 /// The files as they are on disk now. Take one for a whole walk.
 #[derive(Default)]
 pub struct Held {
@@ -298,7 +328,7 @@ pub fn named_in(v: &Value) -> Option<String> {
             _ => None,
         }
     }
-    find(&held(), &std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default(), v)
+    find(&held(), &crate::secret_places::own_home(|v| std::env::var_os(v), cfg!(windows)).unwrap_or_default(), v)
 }
 
 /// The file a `file:` address opens, `view-source:` or not.
@@ -430,6 +460,23 @@ mod tests {
         }
         assert!(knows("file-write-unlink") && !knows("file-from-the-future"));
         assert_eq!(stay_put().contains("file-clone"), knows("file-clone"));
+    }
+
+    /// Windows' names for a place on another computer, read here as text.
+    #[test]
+    fn a_path_on_another_computer_is_known_by_its_name() {
+        for p in [r"\\nas\docs\a.md", "//nas/docs/a.md", r"\\?\UNC\NAS\docs", r"\\.\unc\nas\docs", r"/\nas.\docs", r"\\\nas\docs", r" \\nas\docs", r"\\nas"] {
+            assert_eq!(computer_of(p, "DESK").as_deref(), Some("nas"), "{p}");
+            assert!(away_from(p, [r"C:\work", r"\\other\docs"].map(String::from).into_iter(), "DESK"), "{p}");
+            assert!(!away_from(p, [r"C:\work", r"\\?\UNC\Nas\docs"].map(String::from).into_iter(), "DESK"), "{p}");
+        }
+        for p in [r"\\?\GLOBALROOT\x\y", r"\\.\\UNC\nas\docs"] {
+            assert!(away_from(p, [r"C:\work".to_string()].into_iter(), "DESK"), "{p}");
+        }
+        for p in [r"C:\work\a.md", r"\\?\C:\work", "C:/work", "a.md", r"..\a.md", "/docs/a.md", r"\docs\a.md", r"\\localhost\C$\work", r"\\DESK\c$\work", "// a note", "", "/"] {
+            assert_eq!(computer_of(p, "DESK"), None, "{p}");
+        }
+        assert!(!away(Path::new("//nas/docs"), &[]) || cfg!(windows), "elsewhere it is a folder of this computer");
     }
 
     #[test]

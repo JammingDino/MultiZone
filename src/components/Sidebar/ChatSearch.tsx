@@ -68,7 +68,8 @@ export function ChatSearch({
   trailing,
 }: {
   onActiveChange: (active: boolean) => void;
-  onClose: () => void;
+  /** `left`: another page takes the keyboard. */
+  onClose: (left?: boolean) => void;
   /** Sits to the right of the box, at its height — the tag filter. */
   trailing?: React.ReactNode;
 }) {
@@ -184,7 +185,7 @@ export function ChatSearch({
           className={`h-[2.125rem] coarse:h-11 w-full rounded-lg border border-[var(--color-border)] bg-transparent pl-8 pr-8 coarse:pr-11 text-sm outline-none transition placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]`}
         />
         {busy && <Loader2 size={13} className="absolute right-8 top-1/2 -translate-y-1/2 animate-spin text-[var(--color-text-muted)] coarse:right-11" />}
-        <button onClick={onClose} title="Close search" aria-label="Close search"
+        <button onClick={() => onClose()} title="Close search" aria-label="Close search"
           className="absolute inset-y-0 right-0 flex w-8 items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:w-11">
           <X size={14} />
         </button>
@@ -198,7 +199,7 @@ export function ChatSearch({
           if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); inputRef.current?.focus(); }
           else rovingKeyDown(e, "button", { orientation: "vertical" });
         }}>
-        <button onClick={() => openEverything(query)} className="mt-1 flex w-full items-center gap-[0.5625rem] rounded-[7px] px-[0.5625rem] py-1.5 coarse:min-h-11 text-left text-xs text-[var(--color-text-muted)] transition hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">
+        <button onClick={() => { openEverything(query); onClose(true); /* or "Nothing matches" stays beside what it found */ }} className="mt-1 flex w-full items-center gap-[0.5625rem] rounded-[7px] px-[0.5625rem] py-1.5 coarse:min-h-11 text-left text-xs text-[var(--color-text-muted)] transition hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">
           <Library size={14} className="w-4 shrink-0" /> <span className="truncate">Search everything for “{query.trim()}”</span>
         </button>
 

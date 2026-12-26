@@ -292,7 +292,7 @@ impl StdioConn {
         let log = self.stderr.lock().await;
         let tail = log.trim();
         if tail.is_empty() {
-            format!("{msg} (it printed nothing to stderr)")
+            format!("{msg} (it gave no reason)")
         } else {
             format!("{msg}. Its output:\n{tail}")
         }

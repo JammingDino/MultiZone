@@ -17,6 +17,7 @@ import { reportError } from "@/lib/reportError";
 import { useNewDraft } from "@/lib/kept";
 import { goneIsDone } from "@/lib/goneIsDone";
 import { keepInStep, keepKeys } from "@/lib/rebase";
+import { keyOf } from "@/lib/boardLive";
 import { ProblemNote } from "../ProblemNote";
 import { withScheme } from "@/lib/connect";
 import { PRIMARY_ACTION } from "@/lib/chrome";
@@ -217,11 +218,15 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
 }) {
   const refreshProviders = useApp((s) => s.refreshProviders);
   const [id, setId] = useState<string | null>(value.id ?? null);
-  const [start, keepNew] = useNewDraft("provider", value);
+  const providers = useApp((s) => s.providers);
+  const [words, keepNew] = useNewDraft<Partial<Provider> & { makes?: string }>("provider", value);
+  // Its last press did add it, though no answer came: with nothing typed since, the form starts afresh.
+  const [start] = useState(() => (providers.some((p) => p.id === words.makes && keyOf(asSent(p)) === keyOf(asSent({ ...p, ...words }))) ? value : words));
+  const newId = useRef((start as typeof words).makes ?? crypto.randomUUID());
   const [name, setName] = useState(start.name ?? "");
   const [baseUrl, setBaseUrl] = useState(start.baseUrl ?? "");
   const [apiKey, setApiKey] = useState(start.apiKey ?? "");
-  useEffect(() => { if (onConnected) keepNew(id ? null : { name, baseUrl, apiKey }); }, [id, name, baseUrl, apiKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (onConnected) keepNew(id ? null : { name, baseUrl, apiKey, makes: newId.current }); }, [id, name, baseUrl, apiKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [defaultModel, setDefaultModel] = useState(value.defaultModel ?? "");
   const [maxParallel, setMaxParallel] = useState(value.maxParallel == null ? "" : String(value.maxParallel));
   const [models, setModels] = useState<string[]>([]);
@@ -272,6 +277,8 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
   const latest = useRef(form);
   latest.current = form;
   const closed = useRef(false);
+  const failed = useRef(saveError);
+  failed.current = saveError;
   function save(): Promise<string | null> {
     saves.current = saves.current.then(async (known) => {
       // The form as it is now: while this waited, the save before it may have brought a change from elsewhere into it.
@@ -280,7 +287,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
       try {
         let id = known;
         if (!id) {
-          const made = await api.upsertProvider(f);
+          const made = await api.upsertProvider({ ...f, id: newId.current }); // the same when tried again: the first may have been made, and only its answer lost
           id = made.id;
           step.arrived({ ...f, id, updatedAt: made.updatedAt }, form);
           setId(id);
@@ -304,11 +311,11 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
     if (onConnected || !name.trim() || !baseUrl.trim()) return;
     timer.current = setTimeout(() => { timer.current = undefined; void save(); }, 500);
     return () => clearTimeout(timer.current);
-  }, [name, baseUrl, apiKey, defaultModel, maxParallel]);
-  // Done within the debounce would otherwise drop the last edit with the timer.
+  }, [name, baseUrl, apiKey, defaultModel, maxParallel, saveError && saved?.updatedAt]); // a failed save goes again once the stored one is heard of
+  // Done within the debounce, or after a failed save, would otherwise drop the last edit.
   useEffect(() => {
     closed.current = false;
-    return () => { closed.current = true; if (timer.current) void save(); };
+    return () => { closed.current = true; if (timer.current || failed.current) void save(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [askDelete, setAskDelete] = useState(false);

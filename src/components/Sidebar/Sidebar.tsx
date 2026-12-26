@@ -10,7 +10,7 @@ import { archiveProject } from "@/lib/archiveActions";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
 import { ChatList } from "./ChatList";
-import { ContextMenu, RowMore, SIDEBAR_ROW, ShowMore, useMarks } from "./rows";
+import { ContextMenu, RowMore, SIDEBAR_ROW, ShowMore, rowTone, useMarks } from "./rows";
 import { BoardTiles } from "./BoardTiles";
 import { ChatSearch } from "./ChatSearch";
 import { phoneStandalone } from "@/lib/remote/phone";
@@ -21,7 +21,7 @@ import { phoneNow } from "@/lib/mobileLayout";
 import { onPress } from "@/lib/onPress";
 import { setUi, usePersistentChoice, usePersistentSet } from "@/lib/uiState";
 import { HEADINGS, boardRow, byProject, chatTree, holdStill, mix, pinsFirst, projectOpen, projectSections, recentSections, type SideRow, type SideSection } from "@/lib/sideList";
-import { boardOf, chatOf, focusedGroup } from "@/lib/tabLayout";
+import { EVERYTHING_TAB, SETTINGS_TAB, boardOf, chatOf, focusedGroup, goalOf } from "@/lib/tabLayout";
 import { byId } from "@/lib/byId";
 import { usePoll } from "@/lib/usePoll";
 import type { Board, Chat, Project } from "@/lib/types";
@@ -97,7 +97,7 @@ export function Sidebar() {
     setSearchOpen(true);
   }, [searchNonce]);
   const searchBtn = useRef<HTMLButtonElement>(null);
-  const closeSearch = useCallback(() => { setSearchOpen(false); setSearching(false); requestAnimationFrame(() => searchBtn.current?.focus()); }, []);
+  const closeSearch = useCallback((left?: boolean) => { setSearchOpen(false); setSearching(false); if (!left) requestAnimationFrame(() => searchBtn.current?.focus()); }, []);
 
   // Tag filtering: a chat matches when no filter is set, or it carries any of
   // the selected tags (union). Built from the flat chat↔tag link list.
@@ -173,9 +173,14 @@ export function Sidebar() {
   const [extra, setExtra] = useState(0);
   const cap = chatLimit > 0 && !filtering ? Math.floor(chatLimit) + extra : Infinity;
 
+  // The place in front, marked as a chat's row is.
+  const place = useApp((s) => {
+    const front = focusedGroup(s.tabLayout).active;
+    return goalOf(front) ? "Goals" : front === EVERYTHING_TAB ? "Everything" : front !== SETTINGS_TAB ? "" : s.settingsTab === "automations" ? "Automations" : "Settings";
+  });
   const foot = (icon: React.ReactNode, label: string, run: () => void) => (
-    <button {...onPress(run)} title={label}
-      className="flex min-w-0 flex-col items-center gap-[3px] rounded-lg px-0.5 py-1.5 text-[0.625rem] text-[var(--color-text-muted)] @[17rem]:text-2xs transition-colors hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:min-h-11 coarse:flex-auto">
+    <button {...onPress(run)} title={label} aria-current={place === label || undefined}
+      className={`flex min-w-0 flex-col items-center gap-[3px] rounded-lg px-0.5 py-1.5 text-[0.625rem] @[17rem]:text-2xs transition-colors coarse:min-h-11 coarse:flex-auto ${place === label ? rowTone(true) : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}>
       {icon}
       {label}
     </button>

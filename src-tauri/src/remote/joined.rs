@@ -277,10 +277,26 @@ pub async fn cursor(db: &SqlitePool, j: &Joined, c: Value) -> AppResult<()> {
     call(db, j, reqwest::Method::POST, "/api/guest/board/cursor", Some(c)).await.map(|_| ())
 }
 
+/// The joins and questions no answer came to, each with the key it went out under.
+static UNHEARD: std::sync::LazyLock<Mutex<std::collections::HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+
+/// The key `what` goes out under: the one it had when it is sent again after no answer came, so the host doesn't do it twice.
+fn once_key(what: &str) -> String {
+    UNHEARD.lock().unwrap_or_else(|e| e.into_inner()).entry(what.to_string()).or_insert_with(crate::commands::new_id).clone()
+}
+
+/// An answer came: the next one like it is another.
+fn heard(key: &str) {
+    UNHEARD.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, k| k != key);
+}
+
 /// A question for the host's agent, through the guest message route: the host's room chat, its models,
 /// its guest limits. A refusal (402 cap, 403 view-only, 409 still answering, 400) is the host's own plain words.
 pub async fn ask(db: &SqlitePool, j: &Joined, text: &str) -> AppResult<()> {
-    call(db, j, reqwest::Method::POST, "/api/guest/messages", Some(json!({ "text": text }))).await.map(|_| ())
+    let key = once_key(&format!("{} {text}", j.board_id));
+    let done = call_with(db, j, reqwest::Method::POST, "/api/guest/messages", |rq| rq.header(crate::api::ONCE_KEY, &key).json(&json!({ "text": text }))).await;
+    if !matches!(done, Err(AppError::Other(_))) { heard(&key); }
+    done.map(|_| ())
 }
 
 /// The host's room chat as this guest sees it (what a re-read after a dropped stream needs).
@@ -298,16 +314,23 @@ pub async fn join(db: &SqlitePool, link: &str, name: &str) -> AppResult<Value> {
     if name.is_empty() {
         return Err(AppError::Invalid("Give your name: the others see it beside your cursor.".into()));
     }
+    let once = once_key(&format!("{} {} {name}", l.base, l.code));
     let r = http()
         .post(format!("{}/api/guest/join", l.base))
+        .header(crate::api::ONCE_KEY, &once)
         .json(&json!({ "code": l.code, "name": name }))
         .timeout(Duration::from_secs(10))
         .send()
         .await
         .map_err(|_| unreachable(&l.base))?;
     let status = r.status();
-    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let v: Value = match r.json().await {
+        Ok(v) => v,
+        Err(_) if status.is_success() => return Err(unreachable(&l.base)),
+        Err(_) => Value::Null,
+    };
     if !status.is_success() {
+        heard(&once);
         return Err(host_error(&v, status));
     }
     let (Some(token), Some(guest_id)) = (v["token"].as_str(), v["guestId"].as_str()) else { return Err(host_error(&v, status)) };
@@ -317,6 +340,7 @@ pub async fn join(db: &SqlitePool, link: &str, name: &str) -> AppResult<Value> {
     let r = http().get(format!("{}/api/guest/board", l.base)).bearer_auth(token).timeout(Duration::from_secs(10)).send().await.map_err(|_| unreachable(&l.base))?;
     let status = r.status();
     let v2: Value = r.json().await.unwrap_or(Value::Null);
+    heard(&once); // not before: tried again after a board that never came, it is the same guest
     if !status.is_success() {
         return Err(host_error(&v2, status));
     }
@@ -552,6 +576,37 @@ mod tests {
             assert!(open.expect("given up"), "it was open");
         }
         assert_eq!(*told.lock().unwrap(), [("boards-changed".to_string(), json!("local"))]);
+    }
+
+    /// The host did it, and the link dropped before it could say so: pressed again, it goes out under the same key.
+    #[tokio::test]
+    async fn a_question_or_a_join_sent_again_after_no_answer_is_the_same_one() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let j = Joined { base: format!("http://{}", l.local_addr().unwrap()), board_id: "asked-twice".into(), ..j() };
+        crate::secret_store::set(&db, &key(&j.board_id), "tok").await.unwrap();
+        let keys = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let heard = keys.clone();
+        tokio::spawn(async move {
+            for n in 0.. {
+                let (mut to, _) = l.accept().await.unwrap();
+                let (mut said, mut buf) = (String::new(), [0; 4096]);
+                while !said.contains("\r\n\r\n") { let n = to.read(&mut buf).await.unwrap(); said += &String::from_utf8_lossy(&buf[..n]); }
+                heard.lock().unwrap().push(said.lines().find_map(|l| l.strip_prefix("x-once-key: ").map(str::to_string)));
+                if n % 3 == 0 { continue; } // hangs up without a word
+                let _ = to.write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}").await;
+            }
+        });
+        for _ in 0..3 { let _ = ask(&db, &j, "What is this?").await; }
+        for _ in 0..3 { let _ = join(&db, &format!("{}/guest/board#ABCD-EFGH-JKMN", j.base), "Ben").await; }
+        let keys = keys.lock().unwrap().clone();
+        for k in keys.chunks(3) {
+            assert!(k[0].is_some() && k[0] == k[1], "{k:?}");
+            assert_ne!(k[1], k[2], "answered: the next is another");
+        }
+        assert_eq!(keys.len(), 6);
     }
 
     #[tokio::test]

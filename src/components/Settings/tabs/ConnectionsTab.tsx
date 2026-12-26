@@ -20,7 +20,8 @@ import { ZonePick } from "../connections/ZonePick";
 import { ProblemNote } from "../ProblemNote";
 import { KeychainNote } from "../KeychainNote";
 import { Field } from "../controls";
-import { GoogleSection, newAutomation } from "./AutomationsTab";
+import { GoogleSection } from "../connections/GoogleSection";
+import { newAutomation } from "./AutomationsTab";
 import { ApproveAllWaiting, ApproveCommand, ConnectorCatalogPanel, McpServerEditor } from "./McpTab";
 import { ProviderForm } from "./ProvidersTab";
 
@@ -344,7 +345,7 @@ function GoogleStep({ pasted, done }: { pasted?: string; done: () => void }) {
   return (
     <>
       {pasted && <Said>That is your Google client. Press Connect Google to sign in.</Said>}
-      <GoogleSection embedded pasted={pasted} onConnected={setOn} />
+      <GoogleSection pasted={pasted} onConnected={setOn} />
       {on && <ZonePick toolIds={["google"]} />}
       <Done onClick={done} quiet={!on} label={on ? "Done" : "Later"} />
     </>
@@ -506,7 +507,7 @@ function List({ go }: { go: (s: Step) => void }) {
         </section>
       )}
 
-      <section data-search="gmail|calendar|imap|github|ollama|lm studio|openai|searxng|mcp|microphone|phone|qr|shared board|connector|api key">
+      <section data-search="gmail|calendar|google|oauth|draft|read-only|imap|github|ollama|lm studio|openai|searxng|mcp|microphone|phone|qr|shared board|connector|api key">
         <h3 className="mb-2 text-sm font-medium">Add a connection</h3>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-2 narrow:grid-cols-2">
           <Tile icon={<Boxes size={17} />} name="Models" hint="OpenAI, Claude, Ollama…" onClick={() => go({ k: "model", value: {} })} />

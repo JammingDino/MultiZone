@@ -4,7 +4,7 @@ import { ArchivedLine } from "@/components/common/ArchivedLine";
 import { archiveProject, setProjectArchived } from "@/lib/archiveActions";
 import { chatsIn, liveProjects } from "@/lib/archive";
 import { keepInStep } from "@/lib/rebase";
-import { useMaker } from "@/lib/useMaker";
+import { useMaker, type Makes } from "@/lib/useMaker";
 import { create } from "zustand";
 import { useEffect, useState, type ReactNode } from "react";
 import { DeleteProjectDialog, useConfirmDelete } from "@/components/common/ConfirmDelete";
@@ -414,14 +414,13 @@ function ProjectForm({
     };
   }
 
-  const make = useMaker(form, (f, id) => api.upsertProject({ ...payload(f), id }));
+  const made = (p: Project) => { forgetKept([NEW_PROJECT]); onSaved(p); };
+  const make = useMaker(project ? null : form, (f, id) => api.upsertProject({ ...payload(f), id }), useKept<Makes | null>("makes", null), useApp((s) => s.projects), made);
   async function onCreate() {
     if (!name.trim()) return;
     setSaving(true);
     try {
-      const made = await make();
-      forgetKept([NEW_PROJECT]);
-      onSaved(made);
+      made(await make());
       setSaveError(null);
     } catch (e) {
       setSaveError(e);
@@ -1045,7 +1044,7 @@ function TagsTab({
       detail={
         showForm ? (
           <KeptScope key={isNew ? "new" : "made"} chat={isNew ? NEW_TAG : undefined} id="form">
-            <TagForm tag={isNew ? null : selected} onSaved={onSaveTag} onDeleted={onDeleteTag} />
+            <TagForm tag={isNew ? null : selected} onSaved={onSaveTag} onLanded={(t) => { setSelectedId(t.id); setIsNew(false); }} onDeleted={onDeleteTag} />
           </KeptScope>
         ) : (
           <div className="flex flex-1 items-center justify-center text-sm text-[var(--color-text-muted)]">
@@ -1060,10 +1059,13 @@ function TagsTab({
 function TagForm({
   tag,
   onSaved,
+  onLanded,
   onDeleted,
 }: {
   tag: Tag | null;
   onSaved: (t: Tag) => void;
+  /** It was made by an earlier press whose answer was lost: shown, as nobody pressed anything now. */
+  onLanded: (t: Tag) => void;
   onDeleted: () => void;
 }) {
   // Kept while it is a new tag, as a new project is.
@@ -1084,7 +1086,8 @@ function TagForm({
     setName(f.name); setColor(f.color); setContextSnippet(f.contextSnippet);
   }, [tag?.id, tag?.updatedAt]);
 
-  const make = useMaker(form, (f, id) => api.upsertTag({ id, name: f.name.trim(), color: f.color, contextSnippet: f.contextSnippet.trim() || null }));
+  const make = useMaker(tag ? null : form, (f, id) => api.upsertTag({ id, name: f.name.trim(), color: f.color, contextSnippet: f.contextSnippet.trim() || null }),
+    useKept<Makes | null>("makes", null), useApp((s) => s.tags), (t) => { forgetKept([NEW_TAG]); onLanded(t); });
   async function onCreate() {
     if (!name.trim()) return;
     setSaving(true);

@@ -79,14 +79,14 @@ export function typeaheadIndex(labels: string[], from: number, query: string): n
   return -1;
 }
 
-/** Letters typed in a menu within this long of each other make one word. */
+/** Letters typed in one menu within this long of each other make one word (`menu`: its first item, so a sub-menu starts afresh). */
 const TYPEAHEAD_MS = 700;
-let typed = { text: "", at: 0 };
+let typed: { text: string; at: number; menu?: unknown } = { text: "", at: 0 };
 
 /** A letter pressed in a menu: the item it jumps to (item `i` has the focus), or null for any other key and for no match. */
 export function typeahead(e: { key: string; timeStamp: number }, items: { textContent: string | null }[], i: number): number | null {
   if (e.key.length !== 1 || e.key === " ") return null;
-  typed = { text: (e.timeStamp - typed.at < TYPEAHEAD_MS ? typed.text : "") + e.key, at: e.timeStamp };
+  typed = { text: (typed.menu === items[0] && e.timeStamp - typed.at < TYPEAHEAD_MS ? typed.text : "") + e.key, at: e.timeStamp, menu: items[0] };
   const hit = typeaheadIndex(items.map((el) => el.textContent ?? ""), i, typed.text);
   return hit === -1 ? null : hit;
 }
@@ -180,17 +180,42 @@ export function sendsMessage(e: { key: string; shiftKey: boolean; ctrlKey: boole
   return sendKey === "ctrl_enter" || onScreen ? e.ctrlKey || e.metaKey : !e.shiftKey;
 }
 
-/** Whether the last thing pressed was a key, not a mouse, pen or finger (`keepFocus` keeps it). */
-export const lastPress = { key: false };
+/** Keys the Windows web view answers itself, as Edge does, when nothing in the app took them: load the page again, find, print, move by a text cursor. */
+export const browserKey = (e: { key: string; ctrlKey: boolean; altKey: boolean }): boolean =>
+  ["F3", "F5", "F7"].includes(e.key) || (e.ctrlKey && !e.altKey && "fgpr".includes(e.key.toLowerCase()));
+
+/**
+ * Keeps those keys from the web view once all of the app has had them: what listens on the page later than this still hears the
+ * key first (a chat's find leaves one alone that is already taken), and a box that stops a key on its way, as a board's do,
+ * doesn't hand it to the web view.
+ */
+export function holdBrowserKeys(page: EventTarget) {
+  page.addEventListener("keydown", (ev) => {
+    const e = ev as KeyboardEvent;
+    if (!browserKey(e)) return;
+    const hold = () => e.preventDefault();
+    for (const stop of ["stopPropagation", "stopImmediatePropagation"] as const) {
+      const was = e[stop];
+      e[stop] = () => { page.removeEventListener("keydown", hold); hold(); was.call(e); };
+    }
+    page.addEventListener("keydown", hold, { once: true }); // now, so behind every other one
+  }, true);
+}
+
+/** Whether the last thing pressed was a key or the mouse, not a pen or finger (`keepFocus` keeps it). */
+export const lastPress = { key: false, mouse: false };
 
 /** After a press that removes its own button, focus falls to the page. For someone at the keyboard,
- * put it back on the first of these that shows; with `move`, also from where it is now. */
+ * put it back on the first of these that shows; with `move`, also from where it is now. After a click only the message
+ * box takes it, so the next words typed have somewhere to go: a finger would bring up the on-screen keyboard. */
 export function focusBack(selector: string, move = false) {
-  if (typeof document === "undefined" || !lastPress.key) return;
+  if (typeof document === "undefined" || !(lastPress.key || lastPress.mouse)) return;
   // What takes the focus may still be on its way (a chat being opened): it is looked for a few times.
   const look = (more: number) => setTimeout(() => {
+    // A selection is words being copied: the box would take it away.
+    if (!lastPress.key && !getSelection()?.isCollapsed) return;
     if (!move && document.activeElement !== document.body) return;
-    const el = [...document.querySelectorAll<HTMLElement>(selector)].find((el) => el.getClientRects().length && el.checkVisibility?.() !== false);
+    const el = [...document.querySelectorAll<HTMLElement>(selector)].find((el) => el.getClientRects().length && el.checkVisibility?.() !== false && (lastPress.key || el.matches("[data-composer]")));
     el?.focus();
     if (more && (!el || document.activeElement !== el)) look(more - 1); // not there yet, or still switched off
   }, 100);

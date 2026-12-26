@@ -69,7 +69,7 @@ pub fn interfaces() -> Vec<NetworkInterface> {
     // Loopback first: it is the safe answer and the current behaviour, and a
     // list that opens on the choice that puts the app on the network is a list
     // that has made the decision for the user.
-    out.sort_by_key(|i| (!i.loopback, !i.private, i.address.clone()));
+    out.sort_by_key(place);
     out.dedup_by(|a, b| a.address == b.address);
 
     if out.is_empty() {
@@ -81,6 +81,12 @@ pub fn interfaces() -> Vec<NetworkInterface> {
         });
     }
     out
+}
+
+/// Where an address stands in the list; the first after loopback is the one used when none was picked. One an adapter gave
+/// itself (169.254) stands behind the rest: no phone reaches it, and as text it came before 192.168.
+fn place(i: &NetworkInterface) -> (bool, bool, bool, String) {
+    (!i.loopback, !i.private, i.address.starts_with("169.254."), i.address.clone())
 }
 
 /// RFC1918 plus IPv4 link-local (169.254/16), which is what a machine gives
@@ -205,6 +211,16 @@ mod tests {
         let list = interfaces();
         assert!(!list.is_empty(), "there is always at least loopback");
         assert!(list[0].loopback, "the picker must not open on a network address");
+    }
+
+    #[test]
+    fn an_address_an_adapter_gave_itself_is_not_the_one_a_phone_is_sent_to() {
+        let mut l: Vec<_> = ["8.8.8.8", "169.254.10.2", "192.168.1.5", "127.0.0.1"].map(|a| {
+            let ip: Ipv4Addr = a.parse().unwrap();
+            NetworkInterface { name: a.into(), address: a.into(), loopback: ip.is_loopback(), private: is_private(ip) }
+        }).into();
+        l.sort_by_key(place);
+        assert_eq!(l.iter().map(|i| i.address.as_str()).collect::<Vec<_>>(), ["127.0.0.1", "192.168.1.5", "169.254.10.2", "8.8.8.8"]);
     }
 
     #[test]

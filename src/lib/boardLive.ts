@@ -141,6 +141,53 @@ export function mergeKnown(base: BoardItem[], mine: BoardItem[], theirs: BoardIt
   return out;
 }
 
+/** `a` without what is in `b` (twins are counted). */
+const without = (a: BoardItem[], b: BoardItem[]) => { const m = tally(b.map(keyOf)); return a.filter((it) => !take(m, keyOf(it))); };
+
+/**
+ * `base` with what `theirs` shows was done of `tried`, a save of mine no answer came to. Merged from the board before it, an
+ * item moved again since it went would be there twice, and one rubbed out since would come back.
+ */
+export function landed(base: BoardItem[], tried: BoardItem[], theirs: BoardItem[]): BoardItem[] {
+  const came = tally(without(theirs, base).map(keyOf)), went = tally(without(base, theirs).map(keyOf));
+  const added = without(tried, base), gone = without(base, tried);
+  const not = new Set(added.filter((it) => !take(came, keyOf(it)))), still = gone.filter((it) => !take(went, keyOf(it)));
+  if (added.length === not.size && gone.length === still.length) return base; // it never arrived
+  return [...tried.filter((it) => !not.has(it)), ...still];
+}
+
+/** What a board's saves no answer came to yet added and took away, and the pages they went with. Kept on the device with the board. */
+export interface Sent { added: BoardItem[]; gone: BoardItem[]; pages: BoardPage[][] }
+type AsAgreed = { items: BoardItem[]; pages: BoardPage[] };
+
+/** A board's saves no answer came to yet, for `landed`. They were all made from the same board, so no more than one landed. */
+export class Unheard {
+  private all: Sent;
+  private last: (AsAgreed & { was: AsAgreed }) | null = null;
+  constructor(kept?: Sent) { this.all = kept ?? { added: [], gone: [], pages: [] }; }
+  add(was: AsAgreed, items: BoardItem[], pages: BoardPage[]) { this.sent(); this.last = { was, items, pages }; }
+  clear() { this.last = null; this.all = { added: [], gone: [], pages: [] }; }
+  /** All of them together. The last is told apart only here: most saves are heard, and a full board takes a while to compare. */
+  sent(): Sent {
+    const { last, all } = this;
+    if (last) {
+      this.last = null;
+      this.all = {
+        added: [...all.added, ...without(without(last.items, last.was.items), all.added)],
+        gone: [...all.gone, ...without(without(last.was.items, last.items), all.gone)],
+        pages: all.pages.some((p) => same(p, last.pages)) ? all.pages : [...all.pages, last.pages],
+      };
+    }
+    return this.all;
+  }
+  /** `was` (the board as last agreed) as `theirs` shows it became by one of them. */
+  since(was: AsAgreed, theirs: BoardItem[], pages: BoardPage[]): AsAgreed {
+    const s = this.sent();
+    if (!s.pages.length) return was;
+    return { items: landed(was.items, [...without(was.items, s.gone), ...s.added], theirs), pages: s.pages.find((p) => same(p, pages)) ?? was.pages };
+  }
+}
+
 /** What the app itself sizes, moves or fills after the step that put it there: automation frames (flow/canvas.tsx), a
  * notebook's card (grown to record in, and what it carries of the write-up), frames
  * that fill themselves (grid.rs), and the lines tied to an automation. The name says which one it is, whatever its size now. */
@@ -272,7 +319,7 @@ export interface LiveIo {
   idle(): boolean;
   error?(e: unknown): void;
   /** The host can't be reached (on) with these edits waiting, as made from `base` at `rev`; or it is back and they went (off). */
-  offline?(on: boolean, kept?: { items: BoardItem[]; pages: BoardPage[]; base: BoardItem[]; basePages: BoardPage[]; rev: number }): void;
+  offline?(on: boolean, kept?: { items: BoardItem[]; pages: BoardPage[]; base: BoardItem[]; basePages: BoardPage[]; rev: number; unheard: Sent }): void;
 }
 
 /**
@@ -288,6 +335,7 @@ export class LiveSync {
   private wantSave = false;
   private wantPull = false;
   private io: LiveIo;
+  unheard = new Unheard();
   offline = false;
   /** How long to wait before trying the host again while it is unreachable. */
   retryMs = 5000;
@@ -296,10 +344,14 @@ export class LiveSync {
 
   /** A fresh read of the whole board. */
   reset(items: BoardItem[], pages: BoardPage[], rev: number) {
+    if (rev !== this.rev) this.unheard.clear(); // else one of them may land yet
     this.base = items;
     this.basePages = pages;
     this.rev = rev;
   }
+
+  /** What a read of the board is merged from. */
+  since(theirs: BoardItem[], pages: BoardPage[]) { return this.unheard.since({ items: this.base, pages: this.basePages }, theirs, pages); }
 
   save() {
     this.wantSave = true;
@@ -321,9 +373,11 @@ export class LiveSync {
           const { items, pages } = this.io.local();
           const ids = withIds(items);
           if (ids !== items) this.io.apply(ids, pages);
-          if (sameList(ids, this.base) && same(pages, this.basePages)) { this.back(); continue; }
+          if (!this.unheard.sent().pages.length && sameList(ids, this.base) && same(pages, this.basePages)) { this.back(); continue; }
           try {
+            this.unheard.add({ items: this.base, pages: this.basePages }, ids, pages);
             this.rev = await this.io.put(ids, pages, this.rev);
+            this.unheard.clear();
             this.base = ids;
             this.basePages = pages;
             this.back();
@@ -354,7 +408,7 @@ export class LiveSync {
   /** What the editor holds now (edits made since the failed save too), with the host's board it was made from. */
   private keep() {
     const { items, pages } = this.io.local();
-    this.io.offline?.(true, { items: withIds(items), pages, base: this.base, basePages: this.basePages, rev: this.rev });
+    this.io.offline?.(true, { items: withIds(items), pages, base: this.base, basePages: this.basePages, rev: this.rev, unheard: this.unheard.sent() });
   }
 
   /** The host answered, or nothing is waiting any more. */
@@ -369,8 +423,9 @@ export class LiveSync {
     if (t.rev < this.rev) return;
     await this.handsOff();
     const { items, pages } = this.io.local();
-    const merged = merge3(this.base, withIds(items), t.items);
-    const mergedPages = mergePages(this.basePages, pages, t.pages);
+    const was = this.since(t.items, t.pages);
+    const merged = merge3(was.items, withIds(items), t.items);
+    const mergedPages = mergePages(was.pages, pages, t.pages);
     this.reset(t.items, t.pages, t.rev);
     this.io.apply(merged, mergedPages);
     if (!sameList(merged, t.items) || !same(mergedPages, t.pages)) this.wantSave = true;
