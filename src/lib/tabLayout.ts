@@ -321,14 +321,16 @@ export function parseLayout(raw: unknown): TabLayout | null {
 }
 
 /**
- * The maximized pane after a change. One that says so (`full` differs) is taken at its word; otherwise it stays while the
- * tabs do, or when what was opened is in it, and something opened in another pane brings all the panes back.
+ * The maximized pane after a change. One that says so (`full` differs) is taken at its word; otherwise it stays, unless
+ * something is opened or picked in another pane, which brings all the panes back.
  */
 export function stillFull(was: TabLayout, next: TabLayout): string | undefined {
   const full = next.full ?? was.full;
   if (!full || !allGroups(next).some((g) => g.id === full)) return undefined;
-  const tabs = (l: TabLayout) => JSON.stringify(allGroups(l).map((g) => [g.id, g.tabs]));
-  return full !== was.full || focusedGroup(next).id === full || tabs(was) === tabs(next) ? full : undefined;
+  const front = focusedGroup(next).id, before = new Map(allGroups(was).map((g) => [g.id, g.active]));
+  if (full !== was.full || front === full) return full;
+  const picked = allGroups(next).some((g) => g.id !== full && g.active !== before.get(g.id) && (!before.has(g.id) || !!groupOf(next, before.get(g.id)!)));
+  return picked || front !== focusedGroup(was).id ? undefined : full;
 }
 
 const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

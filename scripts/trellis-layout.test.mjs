@@ -182,7 +182,10 @@ test("the maximized pane is part of the layout, and goes only when another pane 
   assert.deepEqual(fromDocument(toDocument(l), l.focused), l);
   assert.equal(parseLayout(JSON.parse(JSON.stringify(l))).full, b, "read back at the next start");
   assert.equal(parseLayout({ ...l, full: "gone" }).full, undefined);
-  assert.equal(stillFull(l, focusGroup(l, a)), b);
+  assert.equal(stillFull(l, focusGroup(l, a)), undefined);
+  const side = { ...openTab(focusGroup(two, a), "/x"), full: b };
+  assert.equal(stillFull(side, closeTab(side, A)), b, "a tab closed behind it");
+  assert.equal(stillFull(side, openTab(side, A)), undefined, "one picked there");
   assert.equal(stillFull(l, openTab(l, "/x")), b);
   assert.equal(stillFull(l, openTab(focusGroup(l, a), "/x")), undefined);
   assert.equal(stillFull(l, closeTab(l, B)), undefined);

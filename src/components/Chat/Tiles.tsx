@@ -240,7 +240,8 @@ export function Tiles({ renderTab, renderBar }: {
     if (layout === fromTiles.current) return;
     // The empty group (nothing open) is not a panel Trellis has.
     const g = focusedGroup(shown);
-    if (g.tabs.length && ws.getSnapshot().focusedPanel !== g.id) ws.focus(g.id);
+    // Nor one behind the workspace or the sidebar, maximized: going to it would bring all the panes back.
+    if (g.tabs.length && ws.getSnapshot().focusedPanel !== g.id && (!shown.full || shown.full === g.id)) ws.focus(g.id);
   }, [ws, shown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Trellis scrolls a tab into view only as it is selected, so a strip laid

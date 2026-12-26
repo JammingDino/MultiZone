@@ -529,8 +529,19 @@ var RectSpring = class {`,
   [`    fromScreen,\n    toScreen,\n    panelScreen: (world) => inset(toScreen(world), pad()),\n    setGesture`, `    fromScreen,\n    toScreen,\n    mzStart,\n    mzStop,\n    panelScreen: (world) => inset(toScreen(world), pad()),\n    setGesture`],
   [`        return target ? nav.toggle(resolvePanel(target)?.id ?? target) : false;\n`, `        return target ? toggleFrame(resolvePanel(target)?.id ?? target) : false;\n`],
   // Which window is maximized is part of the document, as a maximized pane is: the layout keeps it over a restart.
-  [`    nav.restore(prepared.navigation);\n`, `    nav.restore(prepared.navigation);\n    if (mzFramed(prepared.navigation) !== mzFull) mzMaximize(mzFramed(prepared.navigation));\n`],
-  [`    nav.restore(doc.navigation);\n    camera.finish();\n`, `    nav.restore(doc.navigation);\n    camera.finish();\n    mzFull = mzFramed(doc.navigation);\n`],
+  // A document handed in is told about once, when what is maximized is in place too.
+  [
+    `    commit(prepared, { animate: o.animate ?? true });\n    nav.restore(prepared.navigation);\n`,
+    `    mzQuiet = true;
+    commit(prepared, { animate: o.animate ?? true });
+    nav.restore(prepared.navigation);
+    if (mzFramed(prepared.navigation) !== mzFull) mzMaximize(mzFramed(prepared.navigation));
+    mzQuiet = false;
+    emitChange();\n`,
+  ],
+  [`  function emitChange() {\n`, `  let mzQuiet = false;\n  function emitChange() {\n    if (mzQuiet) return;\n`],
+  [`    camera.finish();\n    const first = panelsOf(doc.root)[0]`, `    camera.finish();\n    mzFull = mzFramed(doc.navigation);\n    const first = panelsOf(doc.root)[0]`],
+  [`    if (first) setFocus(first.selected, false);\n    render();\n`, `    if (first) setFocus(first.selected, false);\n    render();\n    if (mzFull) mzMark();\n`],
   [`      overview: () => nav.overview(),\n`, `      overview: () => mzFull ? mzMaximize(null) : nav.overview(),\n`],
   [`      get framed() {\n        return nav.framed;\n`, `      get framed() {\n        return mzFull ?? nav.framed;\n`],
 ];
