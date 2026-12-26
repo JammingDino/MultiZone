@@ -711,7 +711,7 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
           <ActionsReady value={pageMounted}>
           <StoppedAnswers value={stopped}>
             {n > 0 && (
-              <div ref={rowsRef} data-wait={heightsRef.current.size ? undefined : ""} role="feed" aria-label="Messages" aria-busy={!!streaming} className="-mb-5" style={{ paddingTop: pad.above, paddingBottom: pad.below }}>
+              <div ref={rowsRef} data-wait={heightsRef.current.size ? undefined : ""} data-finding={findOpen && findQuery.trim() ? "" : undefined} role="feed" aria-label="Messages" aria-busy={!!streaming} className="-mb-5" style={{ paddingTop: pad.above, paddingBottom: pad.below }}>
                 {units.slice(start, end).map((unit, j) => {
                   const i = start + j;
                   const spansFull = columnsMode && unit.type === "bot" && unit.perspectives.length > 0;

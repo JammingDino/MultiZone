@@ -52,3 +52,12 @@ test("the board itself sets none of Tailwind's variables", () => {
   assert.ok(own);
   assert.doesNotMatch(own, /(?:^|[\s:"])(?:outline-|ring|shadow|border-(?!0)|translate|scale|rotate|blur|leading-|tracking-|font-)/);
 });
+
+// `::highlight(x)` with nothing before it is for every element, so the browser works out a second style for each, highlighted or
+// not: the two for Find in a chat were a third of what styling anything cost (T388).
+test("a highlight is only for where it is used", () => {
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, ""), BARE = /(?:^|[,}])\s*::highlight\(/;
+  assert.match(css, /::highlight\(/);
+  assert.doesNotMatch(css, BARE);
+  assert.ok(BARE.test("a { }\n::highlight(x) {") && !BARE.test("a { }\n[data-finding] ::highlight(x) {"));
+});

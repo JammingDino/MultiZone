@@ -3068,10 +3068,11 @@ html.light [data-board-tab] {
 :where(.mz-fields-zone, .mz-fields-project) .input:focus { outline: none; }
 /* Find in a chat (MessageThread): every match drawn, and the current one. */
 /* The notice colour, not the accent: a match inside the user's own bubble (accent) still shows. */
-::highlight(mz-find) {
+/* Only in a chat being searched: on its own the browser works out both styles for every element there is, a third of all styling. */
+[data-finding] ::highlight(mz-find) {
   background-color: color-mix(in srgb, var(--color-notice) 40%, transparent);
 }
-::highlight(mz-find-now) {
+[data-finding] ::highlight(mz-find-now) {
   background-color: var(--color-notice);
   color: #000;
 }
