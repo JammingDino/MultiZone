@@ -19,6 +19,8 @@ import { mcpToolRule, toolChange, withMcpToolRule, type McpToolRule } from "@/li
 import { WhatChanged } from "@/components/Chat/ToolChanged";
 import { phoneStandalone } from "@/lib/remote/phone";
 import type { McpDraft } from "@/lib/connect";
+import { openConnections } from "@/lib/connections";
+import { zonesWith } from "@/lib/zoneTools";
 import { ClaudeImportPanel } from "@/components/Settings/ClaudeImportPanel";
 
 /** A phone on its own: it runs hosted servers only, and connects one when something uses it. */
@@ -55,6 +57,7 @@ function StatusPill({ status }: { status: McpServerView["status"] }) {
 export function McpTab() {
   const [ask, askDialog] = useConfirmDelete();
   const mcpServers = useApp((s) => s.mcpServers);
+  const zones = useApp((s) => s.zones);
   const refreshMcpServers = useApp((s) => s.refreshMcpServers);
   const [editing, setEditing] = useState<McpServerView | "new" | null>(null);
   const [browsing, setBrowsing] = useState(false);
@@ -296,6 +299,12 @@ export function McpTab() {
                 />
               )}
 
+              {s.enabled && s.status.state === "connected" && s.tools.length > 0 && !zonesWith(zones, s.id).length && (
+                <p className="mt-2 text-xs text-[var(--color-text-muted)]">
+                  No zone has these tools yet, so no chat can use them.{" "}
+                  <button type="button" onClick={() => openConnections(`server:${s.id}`)} className="text-[var(--color-accent)] hover:underline coarse:min-h-10">Choose zones</button>
+                </p>
+              )}
               {s.tools.length > 0 && (
                 <McpToolList tools={s.tools} onSetDanger={setDanger} />
               )}

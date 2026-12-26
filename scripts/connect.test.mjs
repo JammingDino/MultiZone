@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { serverPrefix, toolsOn, withTools } from "../src/lib/zoneTools.ts";
+import { serverPrefix, toolsOn, withTools, zonesWith } from "../src/lib/zoneTools.ts";
 import { missingConnection, problemOf, recognise, samePlace, splitCommand, withScheme } from "../src/lib/connect.ts";
 
 const k = (t) => recognise(t);
@@ -114,6 +114,8 @@ test("giving a server's tools to a zone adds and takes only those", () => {
   assert.equal(on, '["read","mcp__0123abcd__a","mcp__0123abcd__b"]');
   assert.equal(toolsOn(on, ids), "all");
   assert.equal(toolsOn('["mcp__0123abcd__a"]', ids), "some");
+  const zones = [{ toolsEnabled: on }, { toolsEnabled: '["mcp__ffffffff__a","plan"]' }, { toolsEnabled: "" }];
+  assert.deepEqual(zonesWith(zones, "0123abcd-1111-2222-3333-444455556666"), [zones[0]]);
   assert.equal(withTools(on, ids, false), '["read"]');
   assert.equal(withTools("not json", ids, false), "[]");
   assert.ok(ids[0].startsWith(serverPrefix("0123abcd-1111-2222-3333-444455556666")));

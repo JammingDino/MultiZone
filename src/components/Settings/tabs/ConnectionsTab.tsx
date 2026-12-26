@@ -11,7 +11,7 @@ import { PROVIDER_PRESETS, presetForBaseUrl } from "@/lib/providerPresets";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { mcpToolEnableId, type GoogleStatus, type McpServerView, type PairedDevice, type Provider, type Trigger } from "@/lib/types";
 import { usePoll } from "@/lib/usePoll";
-import { parseTools, serverPrefix } from "@/lib/zoneTools";
+import { parseTools, zonesWith } from "@/lib/zoneTools";
 import { JOIN } from "@/components/Chat/ShareChat";
 import { pickModel } from "@/components/Onboarding/pick";
 import { ModelCombobox } from "@/components/common/ModelCombobox";
@@ -446,7 +446,7 @@ function List({ go }: { go: (s: Step) => void }) {
     });
   }
   for (const s of servers) {
-    const used = zones.filter((z) => parseTools(z.toolsEnabled).some((t) => t.startsWith(serverPrefix(s.id)))).length;
+    const used = zonesWith(zones, s.id).length;
     const st = s.trust.state === "pending" ? "wait" : !s.enabled || s.trust.state === "needsComputer" ? "off" : s.status.state === "error" ? "bad" : s.status.state === "connecting" ? "busy" : "ok";
     const idle = st === "ok" && s.status.state !== "connected";
     const unused = st === "ok" && s.tools.length > 0 && used === 0;
