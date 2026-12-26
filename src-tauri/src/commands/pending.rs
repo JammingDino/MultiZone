@@ -30,7 +30,7 @@ use sqlx::SqlitePool;
 use tauri::{AppHandle, State};
 
 use crate::chat_lock::seal::sealed_sql;
-use crate::commands::messages::{EngineCtx, InputPart, StreamPayload, StreamSink};
+use crate::commands::messages::{EngineCtx, InputPart, StreamPayload, StreamSink, SIMPLE_ZONE_ID, SMART_ZONE_ID};
 use crate::error::AppResult;
 use crate::state::AppState;
 
@@ -356,7 +356,14 @@ pub async fn keep_held(db: &SqlitePool, chat_id: &str, queued: Vec<Pending>) {
     for p in &queued {
         write_row(db, chat_id, &Pending { held: true, ..p.clone() }).await;
     }
+    let zones: std::collections::HashSet<String> = queued.iter().filter_map(|p| p.pick.zone_id.clone()).collect();
     hold(chat_id, queued);
+    // One deleted while these were out of the queue: `zone_gone` had nothing to find then.
+    for z in zones.iter().filter(|z| ![SIMPLE_ZONE_ID, SMART_ZONE_ID].contains(&z.as_str())) {
+        if let Ok(None) = sqlx::query_scalar::<_, i64>("SELECT 1 FROM zones WHERE id = ?1").bind(z).fetch_optional(db).await {
+            zone_gone(db, z).await;
+        }
+    }
 }
 
 /// A zone was deleted: what waits to be sent to it goes out in its chat's own zone instead.
@@ -541,8 +548,20 @@ mod tests {
         take_all(&chat);
         restore(&db).await;
         assert_eq!(list(&chat).into_iter().find(|p| p.text == "d").unwrap().pick, Pick::default());
-        remove(&chat, &format!("{chat}c"));
-        remove(&chat, &format!("{chat}d"));
+        // Deleted while it was on its way out: held again it is for the chat's own too, or Send now would fail each time. A quick chat's stays.
+        let quick = Pick::new(Some(SIMPLE_ZONE_ID.into()), None);
+        for (id, p) in [("e", &pick), ("f", &quick)] {
+            push_as(&chat, Some(format!("{chat}{id}")), id.into(), vec![], Mode::Next, p.clone(), false, false, None);
+        }
+        let out = take_all(&chat);
+        zone_gone(&db, "z").await;
+        keep_held(&db, &chat, out).await;
+        let picks = || list(&chat).into_iter().filter(|p| "ef".contains(&p.text)).map(|p| p.pick).collect::<Vec<_>>();
+        assert_eq!(picks(), [Pick::default(), quick.clone()]);
+        queues().lock().unwrap().remove(&chat);
+        restore(&db).await;
+        assert_eq!(picks(), [Pick::default(), quick]);
+        queues().lock().unwrap().remove(&chat);
     }
 
     #[test]
