@@ -1627,16 +1627,22 @@ pub(crate) fn opens(tool: &str, path: &str, zone_config: &Value, project_dir: Op
     checked_path(path, zone_config, project_dir).ok()
 }
 
-/// The git history in a folder (a `.git` folder, or a repository without a checkout), its own or that of one inside. Not a
-/// link's, nor that of a linked copy: its `.git` is a file, and the history is elsewhere.
+/// The git history in a folder (a `.git` folder, or a repository without a checkout), its own or that of one inside, or the one
+/// the folder is a part of. Not a link's, nor that of a linked copy: its `.git` is a file, and the history is elsewhere.
 fn git_history(dir: &Path) -> Option<PathBuf> {
+    let is_one = |d: &Path| {
+        let named = d.file_name().is_some_and(|n| n.eq_ignore_ascii_case(".git"));
+        d.is_dir() && (named || d.join("HEAD").is_file() && d.join("objects").is_dir() && d.join("refs").is_dir())
+    };
+    if !dir.is_dir() || dir.is_symlink() {
+        return None;
+    }
+    if let Some(above) = dir.ancestors().skip(1).find(|d| is_one(d)) {
+        return Some(above.to_path_buf());
+    }
     let mut dirs = vec![dir.to_path_buf()];
     while let Some(d) = dirs.pop() {
-        if d.is_symlink() {
-            continue;
-        }
-        let named = d.file_name().is_some_and(|n| n.eq_ignore_ascii_case(".git"));
-        if d.is_dir() && (named || d.join("HEAD").is_file() && d.join("objects").is_dir() && d.join("refs").is_dir()) {
+        if is_one(&d) {
             return Some(d);
         }
         dirs.extend(std::fs::read_dir(&d).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()));
@@ -1649,7 +1655,7 @@ async fn keeps_history(dir: &Path) -> Option<String> {
     let d = dir.to_path_buf();
     let found = tokio::task::spawn_blocking(move || git_history(&d)).await.ok()??;
     Some(json!({ "error": format!(
-        "{} holds a project's git history ({}), so it is not deleted or moved. Nothing was changed. If it should go, tell the user, who can do it themselves; don't do it with a command instead.",
+        "{} holds a project's git history, or a part of it ({}), so it is not deleted or moved. Nothing was changed. If it should go, tell the user, who can do it themselves; don't do it with a command instead.",
         dir.to_string_lossy(), found.to_string_lossy()
     ) }).to_string())
 }
@@ -3475,7 +3481,7 @@ mod tests {
         for d in ["objects", "refs"] {
             std::fs::create_dir(sb.root.join("bare.git").join(d)).unwrap();
         }
-        for path in ["code/app/.git", "code/app", "code", "bare.git"] {
+        for path in ["code/app/.git", "code/app", "code", "bare.git", "bare.git/objects"] {
             let (gone, moved) = (json!({ "path": path, "recursive": true }), json!({ "from": path, "to": "elsewhere" }));
             for out in [delete_file(&gone, &sb.zone_config(), sb.dir()).await.unwrap(), move_file(&moved, &sb.zone_config(), sb.dir()).await.unwrap()] {
                 assert!(out.contains("git history"), "{path}: {out}");
