@@ -192,6 +192,32 @@ test("edits made while the host is unreachable are kept, then sent and merged wi
   assert.equal(ed.states.at(-1), false);
 });
 
+test("what was deleted while the host is unreachable is gone there too when it is back, and does not come back", async () => {
+  const server = { items: [note("a", "A"), note("b", "B")], pages: [], rev: 1 };
+  const ed = offlineEditor(server);
+  ed.items = [server.items[1]];
+  ed.sync.save();
+  await wait();
+  assert.deepEqual(ed.kept.items.map((i) => i.u), ["b"]);
+  Object.assign(server, { items: [note("a", "A moved by them"), server.items[1], note("c", "C")], rev: 2 });
+  ed.up = true;
+  await wait(120);
+  assert.deepEqual([server.items, ed.items].map((l) => l.map((i) => i.u)), [["b", "c"], ["b", "c"]]);
+});
+
+test("what both sides changed while the host is unreachable keeps both changes, and what they deleted stays deleted", async () => {
+  const server = { items: [note("a", "A"), note("b", "B")], pages: [], rev: 1 };
+  const ed = offlineEditor(server);
+  ed.items = [note("a", "A mine"), note("b", "B mine")];
+  ed.sync.save();
+  await wait();
+  Object.assign(server, { items: [{ ...note("a", "A"), x: 99 }], rev: 2 });
+  ed.up = true;
+  await wait(120);
+  assert.deepEqual(server.items.map((i) => [i.u, i.s, i.x]), [["a", "A mine", 99]]);
+  assert.deepEqual(ed.items, server.items);
+});
+
 test("kept edits restored after a restart go through the same merge", async () => {
   const server = { items: [note("a", "A host"), note("z", "Z")], pages: [], rev: 5 };
   const ed = offlineEditor(server);
