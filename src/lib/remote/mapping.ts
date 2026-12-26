@@ -247,11 +247,15 @@ export function errorMessage(body: unknown, status: number): string {
   return `Your computer answered ${status}.`;
 }
 
-const LISTS = /^\/api\/(zones|zone-library|providers|projects|tags|skills|mcp)\b/;
+const LISTS = /^\/api\/(zones|zone-library|providers|projects|tags|skills|mcp|runs|plans|checkpoints)\b/;
+/** Of one chat: its name, place, tags and settings, and its messages changed or taken out. Not one being sent: that arrives as a stream. */
+const OF_CHAT = /^\/api\/chats\/:id\/(title|project|tags|zone$|models|perspective|spend-limit|smart|subagents|plan-|rolling-context|knowledge|compact|messages\/|participant-messages|restore-to|rewind)/;
 
-/** What a command changed, if it is a list other windows and phones keep a copy of and edit (`useAppData` reads it again). */
-export function changesList(b: RouteBinding | undefined): { method: string; path: string } | null {
-  return b && b.method !== "GET" && LISTS.test(b.path) ? { method: b.method, path: b.path } : null;
+/** What a command changed, if it is something other windows and phones keep a copy of (`useAppData` reads it again). */
+export function changesList(b: RouteBinding | undefined, args: Record<string, unknown> = {}): { method: string; path: string } | null {
+  if (!b || b.method === "GET") return null;
+  if (OF_CHAT.test(b.path)) return { method: b.method, path: fillPath(b.path, args).path };
+  return LISTS.test(b.path) ? { method: b.method, path: b.path } : null;
 }
 
 /** Build the request one command becomes. Exported whole so a test can assert

@@ -8,8 +8,8 @@
  * into prose, commands and paths for the composer's overlay and the transcript.
  */
 
-/** A command name: no spaces, no second slash (so `/usr/bin` is a path, not a command). */
-const NAME = /^[\w.:-]*$/;
+/** A command name, in any script: no spaces, no second slash (so `/usr/bin` is a path, not a command). */
+const NAME = /^[\p{L}\p{M}\p{N}_.:-]*$/u;
 
 /**
  * A skill's name as one `/word`: each run of characters a command name cannot
@@ -18,7 +18,7 @@ const NAME = /^[\w.:-]*$/;
  * real name against it. `command_name` in `src-tauri/src/tools/skills.rs` must agree.
  */
 export function commandName(name: string): string {
-  return name.split(/[^A-Za-z0-9_.:-]+/).filter(Boolean).join("-");
+  return name.split(/(?:[^\p{L}\p{M}\p{N}_.:-]\p{M}*)+/u).filter(Boolean).join("-");
 }
 
 /** The `/word` the caret is in, or null. It must start a word. */
@@ -62,7 +62,7 @@ export type Segment = { kind: "text" | "command" | "partial" | "path"; text: str
  */
 export function segments(text: string, commands: Set<string>, paths: string[] = [], caret?: number): Segment[] {
   const marks: { start: number; end: number; kind: "command" | "partial" | "path" }[] = [];
-  const cmd = /(^|\s)\/([\w.:-]+)(?=\s|$)/g;
+  const cmd = /(^|\s)\/([\p{L}\p{M}\p{N}_.:-]+)(?=\s|$)/gu;
   for (let m; (m = cmd.exec(text)); ) {
     if (commands.has(m[2].toLowerCase())) {
       const start = m.index + m[1].length;

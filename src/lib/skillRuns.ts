@@ -30,7 +30,7 @@ export type SkillPart = {
 };
 
 // The current wording, and the 0.20.1 one that chats sent before it carry.
-const HEAD = /^The user (?:ran the \/([\w.:-]+) skill\.|invoked \/([\w.:-]+) in their message\.)[^\n]*\n\n/;
+const HEAD = /^The user (?:ran the \/(\S+) skill\.|invoked \/(\S+) in their message\.)[^\n]*\n\n/;
 const FILES = /\n\nThis skill has more files[^\n]*? as its instructions direct: ([^\n]*)$/;
 
 /** The skill a hidden part loaded, or null when the part is something else. */

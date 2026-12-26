@@ -6,6 +6,7 @@ import { Search, X, Loader2, Library, PenLine, Folder } from "lucide-react";
 import { openEverything } from "@/lib/everything";
 import * as api from "@/lib/tauri";
 import { byId } from "@/lib/byId";
+import { useChatLocks } from "@/lib/chatLock";
 import { rovingKeyDown } from "@/lib/keyboard";
 import { useApp } from "@/store/app";
 import { drawnAt, shortTime } from "@/lib/sideList";
@@ -96,6 +97,10 @@ export function ChatSearch({
   }, [focusNonce]);
   useEffect(() => onActiveChange(active), [active, onActiveChange]);
 
+  // A chat locked since is not to be read here either, and one unlocked is found.
+  const shut = useChatLocks((s) => s.shut);
+  useEffect(() => setHits((l) => (l.some((h) => shut.has(h.chatId)) ? l.filter((h) => !shut.has(h.chatId)) : l)), [shut]);
+
   // How long the last search took: one that answers at once (this computer, a few thousand messages) needn't wait for a pause.
   const took = useRef(15);
   // Debounced so a fast typist runs one query per pause rather than one per
@@ -129,7 +134,7 @@ export function ChatSearch({
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [query]);
+  }, [query, shut]);
 
   // A sub-agent or branch is shown under the conversation it belongs to, since
   // its own title is rarely one anybody chose.

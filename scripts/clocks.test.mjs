@@ -40,6 +40,7 @@ test("find takes ё for е, but й for no other letter, as the search of all cha
 test("a file name is one Windows takes, in any script, and one title makes one name", async () => {
   const { fileSlug, fileBase } = await import("../src/lib/exportText.ts");
   assert.deepEqual(["CON", "lpt1", "Contents", "Cafe\u0301"].map((t) => fileSlug(t, "chat")), ["_con", "_lpt1", "contents", "café"]);
+  assert.deepEqual(["❤\ufe0f Recipes", "👨‍👩‍👧 🏳\ufe0f‍🌈", "น้ำ ❤\ufe0f"].map((t) => fileSlug(t, "chat")), ["recipes", "chat", "น้ำ"]); // T381
   assert.deepEqual(["東京の地図", "نص: عربي?", "nul.v2", "  ", "plan. . "].map((t) => fileBase(t, "board")), ["東京の地図", "نص- عربي-", "_nul.v2", "board", "plan"]);
   const long = fileBase("ก".repeat(200), "board");
   assert.ok(Buffer.byteLength(long) <= 200 && long.length > 50);

@@ -76,14 +76,26 @@ export function returnDraft(id: string, text: string, keep: (id: string, text: s
   if (!draftOf(id).trim()) keep(id, text);
 }
 
+/** The boxes of this window that show a draft. */
+const watching = new Set<{ id: string; changed: (was: string, now: string) => void }>();
+
+/** Words that lost their place (the message being edited was replaced elsewhere) go to their chat's box, after what is written there. */
+export function giveToBox(id: string, text: string, keep: (id: string, text: string) => void = keepDraft) {
+  const was = draftOf(id), now = was.trim() ? `${was.trimEnd()}\n\n${text}` : text;
+  keep(id, now);
+  for (const w of [...watching]) if (w.id === id) w.changed(was, now);
+}
+
 /**
  * Another window or tab changed this draft, from `was` to `now`. A box that still holds `was` takes `now`: the same words
  * are in both, and once sent from one they are gone from the other. A box with words of its own keeps them.
  */
 export function watchDraft(id: string, changed: (was: string, now: string) => void): () => void {
   const on = (e: StorageEvent) => { if (e.key === PREFIX + id) changed(words(e.oldValue), words(e.newValue)); };
+  const here = { id, changed };
+  watching.add(here);
   addEventListener("storage", on);
-  return () => removeEventListener("storage", on);
+  return () => { watching.delete(here); removeEventListener("storage", on); };
 }
 
 /** Signed out: no draft stays on this device, a file's unsaved edit included. */

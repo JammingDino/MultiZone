@@ -579,8 +579,8 @@ export const THIS_WINDOW = Math.random().toString(36).slice(2);
  * A change made in the computer's own window goes over IPC, where the server that tells phones, browser tabs and other
  * windows of every other change doesn't see it. Without this they keep the old copy, and an editor open there saves it back.
  */
-function tellOthers(command: string) {
-  const to = changesList(ROUTE_MAP[command]);
+function tellOthers(command: string, args: Record<string, any>) {
+  const to = changesList(ROUTE_MAP[command], args);
   if (to) void tauriEmit("app-data-changed", { ...to, from: THIS_WINDOW }).catch(() => {});
 }
 
@@ -599,7 +599,7 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
     // shell's `invoke` from a browser would go round in a circle.
     if (localBrowser || browserRemote) throw new Error("This browser tab is no longer signed in to MultiZone.");
     const out = await tauriInvoke<T>(command, args);
-    tellOthers(command);
+    tellOthers(command, args);
     return out;
   }
 

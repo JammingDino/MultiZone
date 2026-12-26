@@ -183,6 +183,10 @@ export function useChangesElsewhere() {
         const zones = /^\/api\/chats\/([^/]+)\/(perspectives|zone|models)$/.exec(path);
         if (zones) void s.loadChatZones(zones[1]);
         if (zones?.[2] === "models") void s.refreshZones();
+        // An answer edited, or messages taken out; tags put on or off the chat that is open. Only where they are held.
+        const of = /^\/api\/chats\/([^/]+)\/(messages\/|participant-messages|tags)/.exec(path);
+        if (of?.[2] === "tags") { if (s.tagsByChat[of[1]]) void s.loadChatTags(of[1]).catch(() => {}); }
+        else if (of && s.messagesByChat[of[1]] && !s.streamingByChat[of[1]]) void s.loadMessages(of[1]).catch(() => {});
         const rewound = /^\/api\/chats\/([^/]+)\/(restore-to|rewind)/.exec(path);
         if (rewound) void s.loadCheckpoints(rewound[1]).catch(() => {});
       }

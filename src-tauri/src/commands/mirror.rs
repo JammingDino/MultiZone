@@ -108,7 +108,7 @@ fn fmt_date(ms: i64) -> String {
 /// The name of a chat's file, from its title in any script (as exportText.ts `fileSlug`). At most 150 bytes: the id, "(your edit …)"
 /// and ".md" go after it, and a file system takes 255.
 fn slugify(title: &str) -> String {
-    static NOT_WORDS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"[^\p{L}\p{M}\p{N}]+").unwrap());
+    static NOT_WORDS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?:[^\p{L}\p{M}\p{N}]\p{M}*)+").unwrap());
     let mut slug: String = NOT_WORDS.replace_all(&title.to_lowercase(), "-").trim_matches('-').chars().take(60).collect();
     while slug.len() > 150 {
         slug.pop();
@@ -1168,6 +1168,7 @@ mod tests {
             super::write_chat_file(d.path(), "c1", "京都", md).unwrap();
             assert_eq!(names(d.path()), [format!("{}--c1.md", if old == "chat" { "chat" } else { "京都" })]);
         }
+        assert_eq!(super::slugify("❤\u{fe0f} Recipes"), "recipes"); // the heart's unseen half goes with it
         let long = super::slugify(&"ก่".repeat(200));
         assert!(long.len() <= 150 && format!("{long}--{}{}12345678).md", crate::commands::new_id(), super::KEPT).len() <= 255);
     }

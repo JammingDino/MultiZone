@@ -32,6 +32,8 @@ import {
 import { useDictation, MicButton, DictationMeter } from "@/components/Chat/useDictation";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
+import { giveToBox, holdDraft, keepDraft } from "@/lib/drafts";
+import { keepable } from "@/lib/chatLock";
 import { dropStaged, edits, pastedPictures } from "@/lib/stagedFiles";
 import { backToComposer, focusBack, sendsMessage } from "@/lib/keyboard";
 
@@ -103,9 +105,18 @@ export function EditComposer({
 
   // Closing takes the box, and the focus in it, away. Cancelled: back to this turn's Edit button. Saved: to the composer.
   const saved = useRef(false);
+  const typed = useRef(draft);
+  typed.current = draft;
   useEffect(() => {
     const turn = taRef.current?.closest("[data-msg]")?.getAttribute("data-msg");
     return () => {
+      // Its message was replaced or taken out on another screen, and this box with it: the words are not lost with them.
+      const [, of, id] = box.split(":"), { messagesByChat, chats } = useApp.getState(), words = typed.current.trim();
+      if (!saved.current && words && words !== initialText.trim() && messagesByChat[of] && !messagesByChat[of].some((m) => m.id === id)) {
+        forget();
+        giveToBox(of, words, keepable(chats, of) ? keepDraft : holdDraft);
+        reportError("The message you were editing was changed somewhere else")("Your words are in the message box.");
+      }
       if (turn && !saved.current) focusBack(`[data-msg="${turn}"] [aria-label="Edit"]`);
       const chat = useApp.getState().activeChatId;
       if (chat) backToComposer(chat);

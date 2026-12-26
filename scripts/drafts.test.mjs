@@ -10,7 +10,7 @@ globalThis.localStorage = {
 let heard, hide = () => {};
 globalThis.addEventListener = (type, f) => { if (type === "pagehide") hide = f; else heard = f; };
 globalThis.removeEventListener = () => { heard = undefined; };
-const { draftOf, holdDraft, keepDraft, pruneDrafts, returnDraft, watchDraft } = await import("../src/lib/drafts.ts");
+const { draftOf, giveToBox, holdDraft, keepDraft, pruneDrafts, returnDraft, watchDraft } = await import("../src/lib/drafts.ts");
 // The clock is the test's own: the hold passes at once, and exactly.
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
 const later = async () => mock.timers.tick(450);
@@ -154,4 +154,18 @@ test("words said into the box are in it before anything can stop the send", () =
   const box = readFileSync(new URL("../src/components/Chat/InputBar.tsx", import.meta.url), "utf8");
   // Both Send and Queue: the recording is gone by then, so a mode that won't switch would lose them.
   assert.equal(box.match(/await dictation\.finishForSend\(\).*;\n\s*if \(dictated === false\) return;\n\s*if \(dictated !== null\) setText\(dictated\);/g)?.length, 2);
+});
+
+test("words that lost their place go to the box after what is written there, on screen as well as kept", async () => {
+  const box = { text: "half a" };
+  keepDraft("g", box.text);
+  const off = watchDraft("g", (was, now) => { if (box.text === was) box.text = now; });
+  giveToBox("g", "edited words");
+  assert.deepEqual([box.text, draftOf("g")], ["half a\n\nedited words", "half a\n\nedited words"]);
+  off();
+  keepDraft("g", "");
+  giveToBox("g", "alone");
+  assert.equal(draftOf("g"), "alone");
+  assert.equal(box.text, "half a\n\nedited words", "a box that is gone hears nothing");
+  keepDraft("g", "");
 });

@@ -54,9 +54,11 @@ interface ChatLocks {
   unreadable?: Record<string, number>;
   /** Closed lock roots that could not be encrypted yet; true when the disk is full. */
   notEncrypted?: Record<string, boolean>;
+  /** The chats this page may not show now; a new set only when it changes, so a list of what was found can look again. */
+  shut: ReadonlySet<string>;
 }
 
-export const useChatLocks = create<ChatLocks>(() => ({ unlocked: [], appPasswordSet: false }));
+export const useChatLocks = create<ChatLocks>(() => ({ unlocked: [], appPasswordSet: false, shut: new Set() }));
 
 export function setUnlocked(root: string, open: boolean) {
   useChatLocks.setState((s) => ({
