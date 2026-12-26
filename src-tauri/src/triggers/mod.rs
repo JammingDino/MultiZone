@@ -1516,7 +1516,7 @@ async fn pause_at_cap(app: &AppHandle, t: &Row, run_id: &str, chat_id: Option<&s
     // Its folder is no longer watched. Not awaited: the folder watch itself may be what came here.
     let folders = app.clone();
     tauri::async_runtime::spawn(async move { folder::sync(&folders).await });
-    changed(app, json!({ "id": t.id, "runId": run_id, "approval": { "title": title, "message": message } }));
+    changed(app, json!({ "id": t.id, "runId": run_id, "approval": { "title": title, "message": message, "chatId": chat_id } }));
     if let Some(chat) = chat_id {
         crate::phone_notify::notify(app, &db, chat, crate::phone_notify::Kind::Waiting, &title, &message).await;
     }
@@ -1626,7 +1626,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         }
         let title = format!("\"{}\" is waiting for you", t.name);
         let short: String = message.chars().take(200).collect();
-        changed(app, json!({ "id": t.id, "runId": run.id, "approval": { "title": title, "message": short } }));
+        changed(app, json!({ "id": t.id, "runId": run.id, "approval": { "title": title, "message": short, "chatId": run.chat_id } }));
         if let Some(chat) = &run.chat_id {
             crate::phone_notify::notify(app, &db, chat, crate::phone_notify::Kind::Waiting, &title, &short).await;
         }

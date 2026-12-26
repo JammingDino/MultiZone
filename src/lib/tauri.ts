@@ -216,8 +216,8 @@ export interface KeychainStatus { refused: number; waiting: boolean }
 export const keychainStatus = () => invoke<KeychainStatus>("keychain_status");
 export const askKeychain = () => invoke<KeychainStatus>("ask_keychain");
 /** A trigger changed or fired; `approval` when a run now waits for the user. */
-export function onTriggersChanged(handler: (e: { id?: string; runId?: string; approval?: { title: string; message: string } }) => void): Promise<UnlistenFn> {
-  return listen<{ id?: string; runId?: string; approval?: { title: string; message: string } }>("triggers-changed", (e) => handler(e.payload ?? {}));
+export function onTriggersChanged(handler: (e: { id?: string; runId?: string; approval?: { title: string; message: string; chatId?: string } }) => void): Promise<UnlistenFn> {
+  return listen<{ id?: string; runId?: string; approval?: { title: string; message: string; chatId?: string } }>("triggers-changed", (e) => handler(e.payload ?? {}));
 }
 export const upsertSavedRun = (run: {
   id?: string;
@@ -480,8 +480,8 @@ export const setGoalItems = (id: string, items: { title: string; detail?: string
 export const answerGoalCard = (id: string, answer: { rating?: number; ticked?: boolean; comment?: string; waiting?: boolean }) =>
   invoke<import("./goals").GoalCard>("answer_goal_card", { id, ...answer });
 /** A goal changed; `notify` is a notice for the user (something needs them, or a check-in). */
-export function onGoalsChanged(handler: (e: { id: string; notify?: { title: string; body: string } }) => void): Promise<UnlistenFn> {
-  return listen<{ id: string; notify?: { title: string; body: string } }>("goals-changed", (e) => handler(e.payload));
+export function onGoalsChanged(handler: (e: { id: string; notify?: { title: string; body: string; chatId?: string } }) => void): Promise<UnlistenFn> {
+  return listen<{ id: string; notify?: { title: string; body: string; chatId?: string } }>("goals-changed", (e) => handler(e.payload));
 }
 
 // Boards (Workings phase 1): drawing canvases that open as `board:<id>` tabs.

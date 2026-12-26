@@ -11,7 +11,8 @@ import { stagedOf } from "@/lib/stagedFiles";
 import { browserRemoteOrigin, isLocalBrowser } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
 import { newBoard } from "@/components/Sidebar/BoardList";
-import { clearChatNotices, notifyWaiting } from "@/lib/notify";
+import { phoneNow } from "@/lib/mobileLayout";
+import { chatNoteId, clearChatNotices, notifyWaiting, onNoticeTap } from "@/lib/notify";
 import { afterPaint } from "@/lib/afterPaint";
 import { readAskedBefore } from "@/lib/askedBefore";
 import { whenSeen } from "@/lib/appActivity";
@@ -80,10 +81,12 @@ export function useAppData() {
   // A share from another app or a launcher shortcut (Android: ShareIntakePlugin): taken at start and whenever
   // MainActivity says a new one came in. The backend answers empty everywhere else.
   useEffect(() => {
+    onNoticeTap((note) => void openNoticed(note));
     const run = (p: ShareIntake | null) => {
       const plan = planIntake(p);
       const s = useApp.getState();
-      if (plan.kind === "chat" || plan.kind === "share") {
+      if (plan.kind === "notice") void openNoticed(plan.note);
+      else if (plan.kind === "chat" || plan.kind === "share") {
         if (plan.kind === "share") {
           setUi("home.start", "chat"); // a picture alone landed under Board or Goal, which don't take it
           // Added to a message half written there, never in its place.
@@ -129,10 +132,21 @@ export function useAppData() {
     const unlisten = api.onGoalsChanged(({ notify }) => {
       if (!notify) return;
       const { notifyWhenWaiting, notifyPreview, notifyFlashTaskbar } = useApp.getState().appSettings;
-      if (notifyWhenWaiting) void notifyWaiting(notify.title, notifyPreview ? notify.body : "", notifyFlashTaskbar);
+      if (notifyWhenWaiting) void notifyWaiting(notify.title, notifyPreview ? notify.body : "", notifyFlashTaskbar, notify.chatId);
     });
     return () => { unlisten.then((fn) => fn()); };
   }, []);
+}
+
+/** The chat a tapped notice is about, in front of whatever was open. A notice about no chat, or one deleted since, only opens the app. */
+async function openNoticed(note: number) {
+  const find = () => useApp.getState().chats.find((c) => chatNoteId(c.id) === note);
+  if (!find()) await useApp.getState().refreshChats(); // still starting, or a chat made while the page was asleep
+  const chat = find(), s = useApp.getState();
+  if (!chat) return;
+  if (s.settingsOpen) s.closeSettings();
+  if (phoneNow()) useApp.setState({ sidebarOpen: false, workspaceOpen: false });
+  await s.setActiveChat(chat.id);
 }
 
 /** Settings and lists changed outside this window (the other one, the HTTP API, a model) are read again. The quick window uses it too. */

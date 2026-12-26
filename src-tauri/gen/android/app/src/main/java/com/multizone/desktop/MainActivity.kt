@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import app.tauri.notification.NOTIFICATION_INTENT_KEY
 
 class MainActivity : TauriActivity() {
   private var web: WebView? = null
@@ -19,10 +20,10 @@ class MainActivity : TauriActivity() {
     web = webView
   }
 
-  // A share or a launcher shortcut is kept for the page to take (ShareIntakePlugin); a running page is told to look.
+  // A share, a launcher shortcut or a tapped notice is kept for the page to take (ShareIntakePlugin); a running page is told to look.
   private fun stash(i: Intent?) {
     if (i != null && (i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE ||
-        i.action == ShareIntakePlugin.ACTION_NEW_CHAT || i.action == ShareIntakePlugin.ACTION_NEW_BOARD)) pending = i
+        i.action == ShareIntakePlugin.ACTION_NEW_CHAT || i.action == ShareIntakePlugin.ACTION_NEW_BOARD || i.hasExtra(NOTIFICATION_INTENT_KEY))) pending = i
   }
 
   // The notification's Stop: the page owns the runs, so it is asked to stop them all.

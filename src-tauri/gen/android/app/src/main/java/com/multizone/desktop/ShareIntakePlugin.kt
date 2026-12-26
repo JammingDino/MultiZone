@@ -9,6 +9,7 @@ import android.util.Base64
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
+import app.tauri.notification.NOTIFICATION_INTENT_KEY
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
@@ -53,6 +54,8 @@ class ShareIntakePlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun describe(i: Intent): JSObject {
     val out = JSObject()
+    // A tapped notice: its id is its chat's (phone_notify.rs::chat_note_id), which the page looks up.
+    if (i.hasExtra(NOTIFICATION_INTENT_KEY)) return out.put("action", "notice").put("note", i.getIntExtra(NOTIFICATION_INTENT_KEY, 0))
     when (i.action) {
       ACTION_NEW_CHAT -> out.put("action", "chat")
       ACTION_NEW_BOARD -> out.put("action", "board")

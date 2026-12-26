@@ -1,11 +1,13 @@
 /**
- * What the Android app was opened for: a share from another app (text, a link, images, PDFs) or a launcher
- * shortcut. The Kotlin plugin hands the page one of these (`take_share_intake`); the page opens a new chat in the
+ * What the Android app was opened for: a share from another app (text, a link, images, PDFs), a launcher
+ * shortcut or a tapped notice. The Kotlin plugin hands the page one of these (`take_share_intake`); the page opens a new chat in the
  * default zone with the content in the composer, never sent. Pure here; the wiring is in `useAppData`.
  */
 export interface SharedFile { name: string; mime: string; b64: string }
 export interface ShareIntake {
-  action?: "chat" | "board" | "share" | "install" | null;
+  action?: "chat" | "board" | "share" | "install" | "notice" | null;
+  /** The tapped notice's id: `chatNoteId` of the chat it is about. */
+  note?: number;
   text?: string;
   subject?: string;
   files?: SharedFile[];
@@ -15,6 +17,7 @@ export type IntakePlan =
   | { kind: "none" }
   | { kind: "chat" }
   | { kind: "board" }
+  | { kind: "notice"; note: number }
   | { kind: "install"; link: string }
   | { kind: "share"; text: string; files: File[]; note: string };
 
@@ -28,6 +31,7 @@ function toFile(f: SharedFile): File {
 export function planIntake(p: ShareIntake | null | undefined): IntakePlan {
   if (!p?.action) return { kind: "none" };
   if (p.action === "chat" || p.action === "board") return { kind: p.action };
+  if (p.action === "notice") return p.note ? { kind: "notice", note: p.note } : { kind: "none" };
   if (p.action === "install") return p.text ? { kind: "install", link: p.text } : { kind: "none" }; // a multizone://install?url= link
   const text = p.text?.trim() ?? "";
   const subject = p.subject?.trim() ?? "";

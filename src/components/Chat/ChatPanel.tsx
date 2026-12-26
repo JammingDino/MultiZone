@@ -271,7 +271,7 @@ export function ChatPanel() {
     // user, as a tool approval does. A paired phone hears this over /api/events.
     api.onTriggersChanged(({ approval }) => {
       const st = useApp.getState().appSettings;
-      if (approval && st.notifyWhenWaiting) void notifyWaiting(approval.title, st.notifyPreview ? approval.message : "", st.notifyFlashTaskbar);
+      if (approval && st.notifyWhenWaiting) void notifyWaiting(approval.title, st.notifyPreview ? approval.message : "", st.notifyFlashTaskbar, approval.chatId);
     }).then((u) => {
       if (cancelled) u();
       else unlistenTriggers = u;

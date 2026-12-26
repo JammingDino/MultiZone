@@ -570,7 +570,7 @@ pub async fn retry_item(app: &AppHandle, goal_id: &str, item_id: &str, cap_usd: 
         enable_schedule(app, &goal, true).await;
     }
     drop(guard);
-    changed(app, goal_id, None);
+    changed(app, goal_id);
     kick(app, goal_id);
     item(&db, item_id).await
 }
@@ -845,7 +845,7 @@ pub async fn plan_tool(args: &Value, app: &AppHandle, db: &SqlitePool, chat_id: 
     let raw = args.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
     match apply_plan(db, &goal.id, &raw).await {
         Ok(all) => {
-            changed(app, &goal.id, None);
+            changed(app, &goal.id);
             let list: Vec<Value> = all.iter().map(|i| json!({ "n": i.position, "step": i.title, "status": i.status })).collect();
             Ok(json!({ "ok": true, "items": list, "note": "Workers start on the pending items after this turn." }).to_string())
         }
@@ -868,21 +868,18 @@ pub async fn card_tool(args: &Value, app: &AppHandle, db: &SqlitePool, chat_id: 
 
 // ── Events and notices ───────────────────────────────────────────────────────
 
-fn changed(app: &AppHandle, id: &str, notify: Option<(String, String)>) {
-    let payload = match notify {
-        Some((title, body)) => json!({ "id": id, "notify": { "title": title, "body": body } }),
-        None => json!({ "id": id }),
-    };
-    let _ = app.emit("goals-changed", payload);
+fn changed(app: &AppHandle, id: &str) {
+    let _ = app.emit("goals-changed", json!({ "id": id }));
 }
 
 /// Tell the windows; with a notice, also the phone (the paired phone and the window notify from the
 /// event; a standalone phone's backend says it itself).
 async fn announce(app: &AppHandle, db: &SqlitePool, goal: &Goal, notify: Option<(String, String)>) {
-    if let (Some((title, body)), Some(chat)) = (&notify, &goal.lead_chat_id) {
+    let Some((title, body)) = &notify else { return changed(app, &goal.id) };
+    if let Some(chat) = &goal.lead_chat_id {
         crate::phone_notify::notify(app, db, chat, crate::phone_notify::Kind::Waiting, title, body).await;
     }
-    changed(app, &goal.id, notify);
+    let _ = app.emit("goals-changed", json!({ "id": goal.id, "notify": { "title": title, "body": body, "chatId": goal.lead_chat_id } }));
 }
 
 // ── Concurrency guards ───────────────────────────────────────────────────────
@@ -1277,7 +1274,7 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
     }
     let _ = app.emit("chats-changed", json!({}));
     let _ = app.emit("schedules-changed", json!({ "id": schedule.id }));
-    changed(app, &id, None);
+    changed(app, &id);
     kick(app, &id);
     get(db, &id).await
 }
@@ -1290,7 +1287,7 @@ pub fn kick(app: &AppHandle, id: &str) {
             tracing::warn!("goal {id}: {e}");
             let db = app.state::<AppState>().db.clone();
             set_note(&db, &id, Some(&format!("Stuck: {e}"))).await;
-            changed(&app, &id, None);
+            changed(&app, &id);
         }
     });
 }
@@ -1326,7 +1323,7 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
         if waiting > 0 {
             let note = format!("Waiting for you: {} couldn't finish. Answer {}; the lead reads your {} at the next check-in.", count(waiting, "item"), if waiting == 1 { "its card" } else { "their cards" }, if waiting == 1 { "answer" } else { "answers" });
             set_note(&db, id, Some(&note)).await;
-            changed(app, id, None);
+            changed(app, id);
             return Ok(());
         }
         if goal.general() {
@@ -1347,7 +1344,7 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
         }
         Pace::Wait => {
             set_note(&db, id, Some("Waiting: spend is ahead of the line to the deadline; work picks up as it catches up.")).await;
-            changed(app, id, None);
+            changed(app, id);
             return Ok(());
         }
         Pace::Go => {}
@@ -1363,7 +1360,7 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
                 announce(app, &db, &goal, Some((format!("{}: waiting for disk space", goal.title), why.clone()))).await;
             }
             set_note(&db, id, Some(&why)).await;
-            changed(app, id, None);
+            changed(app, id);
             return Ok(());
         }
     }
@@ -1381,7 +1378,7 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
         }
     }
     set_note(&db, id, None).await;
-    changed(app, id, None);
+    changed(app, id);
     Ok(())
 }
 
@@ -1391,7 +1388,7 @@ async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
     let state = app.state::<AppState>();
     let db = state.db.clone();
     set_note(&db, &goal.id, Some("The lead is writing the plan.")).await;
-    changed(app, &goal.id, None);
+    changed(app, &goal.id);
     let (note, prompt) = if goal.general() {
         (
             format!("This message was sent by the goal \"{}\", not typed by the user. The goal is done when: {}", goal.title, goal.finish_text()),
@@ -1711,7 +1708,7 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
             let body = format!("{}{}\n\n{} · merged into {}", reply.trim(), files_note(&downloads(&db, &chat).await), stat, goal.goal_branch);
             let body = if retire_worktree(Path::new(&goal.folder), &dir, &branch, &leftovers).await { body } else { format!("{body}\n\nSome work there couldn't be committed; it is left in {}.", dir.display()) };
             add_card(&db, goal_id, Some(&it.id), "item", &format!("Done: {}", it.title), &body, None).await?;
-            changed(app, goal_id, None);
+            changed(app, goal_id);
             return Ok(());
         }
         Merge::NoChange => match turn_error {
@@ -1743,7 +1740,7 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
             .bind(now_ts())
             .execute(&db)
             .await?;
-        changed(app, goal_id, None);
+        changed(app, goal_id);
         spawn_worker_turn(app, &goal, &it.id, &chat, Some(back));
         return Ok(());
     }
@@ -1778,7 +1775,7 @@ async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: 
                 return Ok(());
             }
             sqlx::query("UPDATE goal_items SET attempts = attempts + 1, note = ?2, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&why, 300)).bind(now_ts()).execute(&db).await?;
-            changed(app, &goal.id, None);
+            changed(app, &goal.id);
             spawn_worker_turn(app, goal, &it.id, &chat, Some(back));
             return Ok(());
         }
@@ -1802,7 +1799,7 @@ async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: 
         add_to_board(app, &db, board, &format!("{}. {}\n\n{}{}", it.position, it.title, reply, files), "#bfdbfe").await;
     }
     add_card(&db, &goal.id, Some(&it.id), "item", &format!("Done: {}", it.title), &format!("{reply}{files}\n\n{note} · on the goal's board"), None).await?;
-    changed(app, &goal.id, None);
+    changed(app, &goal.id);
     Ok(())
 }
 
@@ -1864,7 +1861,7 @@ async fn finish_check(app: &AppHandle, goal: &Goal) -> AppResult<()> {
     let state = app.state::<AppState>();
     let db = state.db.clone();
     set_note(&db, &goal.id, Some("The lead is judging the results against the finish line.")).await;
-    changed(app, &goal.id, None);
+    changed(app, &goal.id);
     let all = items(&db, &goal.id).await?;
     let mut note = format!("This message was sent by the goal \"{}\", not typed by the user.\nThe finish line: {}\n\nThe results:\n", goal.title, goal.finish_text());
     for it in &all {
@@ -2004,7 +2001,7 @@ pub async fn apply_changes(app: &AppHandle, id: &str, seen: Option<&str>) -> App
     if !files.is_empty() {
         std::fs::write(goal_root(app, id)?.join("copy.json"), serde_json::to_string(&copy)?)?;
         add_card(&db, id, None, "note", "Changes applied", &format!("{} written to {}: {}", count(files.len() as i64, "file"), goal.folder, files.join(", ")), None).await?;
-        changed(app, id, None);
+        changed(app, id);
     }
     Ok(json!({ "applied": files }))
 }
@@ -2098,7 +2095,7 @@ pub async fn merge_goal(app: &AppHandle, id: &str) -> AppResult<Value> {
     let goal = mergeable(&db, id).await?;
     let files = merge_into(Path::new(&goal.folder), &goal.base_branch, &goal.goal_branch).await?;
     set_note(&db, id, Some(&format!("Merged into {} ({}). Nothing was pushed.", goal.base_branch, count(files as i64, "file")))).await;
-    changed(app, id, None);
+    changed(app, id);
     Ok(json!({ "into": goal.base_branch, "from": goal.goal_branch, "files": files }))
 }
 
@@ -2178,7 +2175,7 @@ pub async fn pause(app: &AppHandle, id: &str) -> AppResult<Goal> {
     }
     set_status(&db, id, "paused", Some("Paused: workers finish the item in hand; nothing new starts.")).await?;
     enable_schedule(app, &goal, false).await;
-    changed(app, id, None);
+    changed(app, id);
     get(&db, id).await
 }
 
@@ -2198,7 +2195,7 @@ pub async fn resume(app: &AppHandle, id: &str, cap_usd: Option<f64>) -> AppResul
     let status = if items(&db, id).await?.is_empty() { "planning" } else { "running" };
     set_status(&db, id, status, None).await?;
     enable_schedule(app, &goal, true).await;
-    changed(app, id, None);
+    changed(app, id);
     kick(app, id);
     get(&db, id).await
 }
@@ -2278,7 +2275,7 @@ async fn cancel_now(app: &AppHandle, id: &str) -> AppResult<Goal> {
         let _ = crate::schedule::delete(&db, sid).await;
         let _ = app.emit("schedules-changed", json!({ "id": sid }));
     }
-    changed(app, id, None);
+    changed(app, id);
     // Stopped first, then waited for: nothing may still be writing when the files are touched. A merge under way ends first.
     let working = |all: &[GoalItem]| all.iter().filter(|i| i.status == "working").filter_map(|i| i.chat_id.clone()).collect::<Vec<_>>();
     let mut chats: Vec<String> = goal.lead_chat_id.iter().cloned().collect();
@@ -2322,7 +2319,7 @@ async fn cancel_now(app: &AppHandle, id: &str) -> AppResult<Goal> {
         body.push_str(&format!("\n\nThe work in these folders couldn't be committed, so they are left as they are:\n{list}"));
     }
     add_card(&db, id, None, "note", "Goal cancelled", &body, None).await?;
-    changed(app, id, None);
+    changed(app, id);
     get(&db, id).await
 }
 
@@ -2356,7 +2353,7 @@ pub async fn delete(app: &AppHandle, id: &str, with_board: bool) -> AppResult<()
             crate::commands::boards::announce(app, &b, true, None);
         }
     }
-    changed(app, id, None);
+    changed(app, id);
     Ok(())
 }
 
@@ -2374,7 +2371,7 @@ pub async fn answer_card(app: &AppHandle, card_id: &str, rating: Option<i64>, ti
         .ok_or_else(|| AppError::NotFound(format!("goal card {card_id}")))?;
     if waiting {
         unanswer(&db, card_id).await?;
-        changed(app, &card.goal_id, None);
+        changed(app, &card.goal_id);
         return Ok(sqlx::query_as(&format!("SELECT {CARD_COLS} FROM goal_cards WHERE id = ?1")).bind(card_id).fetch_one(&db).await?);
     }
     let comment = comment.map(|c| c.trim().to_string());
@@ -2390,7 +2387,7 @@ pub async fn answer_card(app: &AppHandle, card_id: &str, rating: Option<i64>, ti
     .bind(now_ts())
     .execute(&db)
     .await?;
-    changed(app, &card.goal_id, None);
+    changed(app, &card.goal_id);
     Ok(sqlx::query_as(&format!("SELECT {CARD_COLS} FROM goal_cards WHERE id = ?1")).bind(card_id).fetch_one(&db).await?)
 }
 
@@ -2402,7 +2399,7 @@ pub async fn set_items(app: &AppHandle, id: &str, raw: &[Value]) -> AppResult<Ve
         return Err(AppError::Invalid(format!("the goal is {}, so its plan can't change", goal.status)));
     }
     let out = apply_plan(&db, id, raw).await?;
-    changed(app, id, None);
+    changed(app, id);
     kick(app, id);
     Ok(out)
 }
