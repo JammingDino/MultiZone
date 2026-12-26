@@ -349,6 +349,15 @@ pub fn hold(chat_id: &str, queued: Vec<Pending>) {
     map.entry(chat_id.to_string()).or_default().extend(queued.into_iter().map(|p| Pending { held: true, from_agent: false, stops_before: None, ..p }));
 }
 
+/// [`hold`], each row written first: only then is there anything for Send now to take. A row written as it was being sent
+/// came back after a crash, sent already.
+pub async fn keep_held(db: &SqlitePool, chat_id: &str, queued: Vec<Pending>) {
+    for p in &queued {
+        write_row(db, chat_id, &Pending { held: true, ..p.clone() }).await;
+    }
+    hold(chat_id, queued);
+}
+
 /// Drop one queued message before it is delivered (the ✕ on its chip).
 pub fn remove(chat_id: &str, id: &str) -> bool {
     let mut map = queues().lock().unwrap();
@@ -739,6 +748,22 @@ mod tests {
         streams.write().await.remove(&chat);
         assert_eq!(queue_if_running(&db, &streams, &chat, None, "late".into(), vec![], Mode::Next, Pick::default(), false, false, None, |_| ()).await, None);
         assert_eq!(rows(&db, &chat).await.len(), 1);
+    }
+
+    /// The database is busy as a failed send's message is held again, and Send now is pressed at that moment.
+    #[tokio::test]
+    async fn a_held_message_can_be_sent_only_once_its_row_is_written() {
+        let db = db().await; // one connection
+        let chat = format!("chat-{}", new_id());
+        push(&chat, Some("a".into()), "x".into(), vec![], Mode::Next);
+        let (q, busy) = (take_all(&chat), db.acquire().await.unwrap());
+        let held = tokio::spawn({ let (db, chat) = (db.clone(), chat.clone()); async move { keep_held(&db, &chat, q).await } });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(take_held(&chat, "a").is_none(), "sent now, its row would be written after it");
+        drop(busy);
+        held.await.unwrap();
+        assert_eq!(rows(&db, &chat).await, [("a".into(), "held".into())]);
+        assert!(take_held(&chat, "a").is_some());
     }
 
     #[tokio::test]
