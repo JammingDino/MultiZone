@@ -141,8 +141,9 @@ export function SettingsView() {
   useEffect(() => {
     if (!wantsFocus) return;
     useApp.setState({ settingsTabFocus: false });
-    // A frame later: the tiles focus the pane itself as it comes forward.
-    if (!window.matchMedia("(pointer: coarse)").matches) requestAnimationFrame(() => search.focus());
+    if (window.matchMedia("(pointer: coarse)").matches) return;
+    search.focus(); // at once, so what is typed straight after goes here; again a frame later: the tiles focus the pane as it comes forward
+    requestAnimationFrame(() => search.focus());
   }, [wantsFocus]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div ref={root} className="mz-settings-tab flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--color-panel)]">

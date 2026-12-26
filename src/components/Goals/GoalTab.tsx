@@ -112,7 +112,9 @@ function NewGoal() {
   // A frame later: the dialog it was asked from hands the focus back as it closes.
   useEffect(() => {
     if (!first) return;
-    const frame = requestAnimationFrame(() => { words.current?.focus({ preventScroll: true }); words.current?.closest("section")?.scrollIntoView({ block: "start" }); });
+    const show = () => { words.current?.focus({ preventScroll: true }); words.current?.closest("section")?.scrollIntoView({ block: "start" }); };
+    show(); // at once, so that what is typed straight after is not lost
+    const frame = requestAnimationFrame(show);
     return () => cancelAnimationFrame(frame);
   }, [first]);
   useEffect(() => { api.recentFolders(4).then(setRecent, () => setRecent([])); }, []);

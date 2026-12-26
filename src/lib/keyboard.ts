@@ -233,6 +233,22 @@ export const backToComposer = (chatId: string, move = false) => focusBack(`[data
 export const isModEnter = (e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }) =>
   e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
 
+/**
+ * While what was asked for by a key is still on its way (a screen's chunk, a board being made), what is typed or Enter
+ * pressed is held back: it was not meant for the box behind, whose draft it would fill or send. Returns the release.
+ */
+export function holdKeys(page: EventTarget = window) {
+  const hold = (e: Event) => {
+    const k = e as KeyboardEvent;
+    if (k.ctrlKey || k.metaKey || k.altKey || !(k.key.length === 1 || k.key === "Enter" || k.key === "Backspace" || k.key === "Delete")) return;
+    k.preventDefault(); k.stopImmediatePropagation();
+  };
+  const release = () => { clearTimeout(limit); page.removeEventListener("keydown", hold, true); };
+  const limit = setTimeout(release, 3000); // what never arrives must not leave the keyboard dead
+  page.addEventListener("keydown", hold, true);
+  return release;
+}
+
 /** True when focus is in a text-entry surface, where plain keys are content. */
 export function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;

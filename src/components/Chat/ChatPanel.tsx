@@ -71,7 +71,7 @@ import { foldedPanels, phoneNow } from "@/lib/mobileLayout";
 import { SectionBody } from "@/components/Workspace/WorkspacePanel";
 import { windowOf } from "@/lib/gridCards";
 
-const SettingsModal = part(() => import("@/components/Settings/SettingsModal").then((m) => m.SettingsModal));
+const SettingsModal = part(() => import("@/components/Settings/SettingsModal").then((m) => m.SettingsModal), true);
 const BoardTab = part(() => import("@/components/Board/BoardTab").then((m) => m.BoardTab));
 const FileViewer = part(() => import("@/components/Workspace/FileViewer").then((m) => m.FileViewer));
 const GoalTab = part(() => import("@/components/Goals/GoalTab").then((m) => m.GoalTab));
@@ -79,7 +79,7 @@ const StudyTab = part(() => import("@/components/Study/StudyTab").then((m) => m.
 const AutomationsTab = part(() => import("@/components/Settings/tabs/AutomationsTab").then((m) => m.AutomationsTab));
 const EverythingView = part(() => import("@/components/Everything/EverythingView").then((m) => m.default));
 const PlanTab = part(() => import("./PlanTab").then((m) => m.PlanTab));
-const ProjectsPanel = part(() => import("@/components/Projects/ProjectsPanel").then((m) => m.ProjectsPanel));
+const ProjectsPanel = part(() => import("@/components/Projects/ProjectsPanel").then((m) => m.ProjectsPanel), true);
 const ReplayView = part(() => import("@/components/Chat/ReplayView").then((m) => m.ReplayView));
 
 

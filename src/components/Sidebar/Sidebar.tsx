@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } from "react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ChevronRight, Flag, Folder, FolderOpen, PenLine, NotebookPen, Plus, Settings, Layers, Trash2, Tag as TagIcon, Check, Search, X, Zap, Library, MessageSquare, SplitSquareHorizontal, Archive } from "lucide-react";
 import { startSideBySide } from "@/components/Home/SideBySide";
@@ -92,7 +92,7 @@ export function Sidebar() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   const searchNonce = useApp((s) => s.focusChatSearchNonce);
-  useEffect(() => {
+  useLayoutEffect(() => { // in the same commit as what asked for it, so the first letters are the box's
     if (searchNonce === searchAsked) return;
     searchAsked = searchNonce;
     setSearchOpen(true);

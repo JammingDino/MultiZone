@@ -1,8 +1,17 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { tabbables, wrapTab } from "@/lib/keyboard";
 
 /** What had the focus before each open menu (Popover writes it). */
 export const menuOpeners = new WeakMap<Element, HTMLElement>();
+
+function take(panel: HTMLElement, now: boolean) {
+  const at = document.activeElement;
+  if (at !== panel && panel.contains(at)) return;
+  // On a touch screen not a field: that would open the keyboard over the dialog.
+  const touch = window.matchMedia("(pointer: coarse)").matches;
+  const first = tabbables(panel).find((el) => !el.closest("[data-dialog-close]") && !(touch && el.matches("input, textarea")));
+  ((now && !first?.matches("input, textarea") ? null : first) ?? panel).focus({ preventScroll: true });
+}
 
 /**
  * A modal's hold on focus (0.21): it takes focus when it opens, Tab and
@@ -25,17 +34,15 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, active = true
   }
   wasActive.current = active;
 
+  // At once, or what is typed before the next frame goes on into the box behind (a chat's draft). Only a field or the
+  // panel so soon: an Enter still on its way from the press that opened it must not land on a button.
+  useLayoutEffect(() => { if (active && ref.current) take(ref.current, true); }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     const panel = ref.current;
     if (!active || !panel) return;
     const opener = openerRef.current;
-    const raf = requestAnimationFrame(() => {
-      if (panel.contains(document.activeElement)) return;
-      // On a touch screen not a field: that would open the keyboard over the dialog.
-      const touch = window.matchMedia("(pointer: coarse)").matches;
-      const first = tabbables(panel).find((el) => !el.closest("[data-dialog-close]") && !(touch && el.matches("input, textarea")));
-      (first ?? panel).focus({ preventScroll: true });
-    });
+    const raf = requestAnimationFrame(() => take(panel, false));
     const onKey = (e: KeyboardEvent) => wrapTab(e, panel);
     panel.addEventListener("keydown", onKey);
     return () => {

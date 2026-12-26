@@ -1,4 +1,5 @@
 /** Everything (the second brain, docs/SECOND_BRAIN.md): opening it, and the chats left out of it. */
+import { flushSync } from "react-dom";
 import { useApp } from "@/store/app";
 import { EVERYTHING_TAB, navigate } from "@/lib/tabLayout";
 import * as api from "@/lib/tauri";
@@ -12,7 +13,9 @@ export const openEverything = (query?: unknown) => {
     pendingQuery = query.trim();
     window.dispatchEvent(new Event("everything-query"));
   }
-  useApp.getState().updateTabLayout((l) => navigate(l, EVERYTHING_TAB, "tab"));
+  flushSync(() => useApp.getState().updateTabLayout((l) => navigate(l, EVERYTHING_TAB, "tab")));
+  // A tab already open keeps its box without the keys (`autoFocus` is for a new one). Not by touch: no keyboard over the results.
+  if (!matchMedia("(pointer: coarse)").matches) document.querySelector<HTMLElement>(".mz-ev-ask input")?.focus({ preventScroll: true });
 };
 
 /** An email to show in the read view, handed to Everything the way a query is. */
