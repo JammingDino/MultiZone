@@ -75,7 +75,11 @@ fn joined(c: char) -> bool {
 /// Messages holding every word of `query` anywhere, newest first.
 // shortcut: reads every message's text; a trigram index when that takes too long to type against.
 async fn search_inside(db: &SqlitePool, query: &str) -> Result<Vec<SearchHit>, sqlx::Error> {
-    let words: Vec<&str> = query.split_whitespace().collect();
+    // Marks round a word are not part of it, as in the index. A whole page pasted in is looked for by how it starts: SQLite
+    // takes only so many words, and only so long a one.
+    let mark = |c: char| c.is_ascii_punctuation() || matches!(c as u32, 0x05BE | 0x05F3 | 0x05F4 | 0x060C | 0x061B | 0x061F | 0x06D4 | 0x2010..=0x203A | 0x3001..=0x3003 | 0x3008..=0x3011 | 0x3014..=0x301F | 0x30FB | 0xFF01..=0xFF0F | 0xFF1A..=0xFF20 | 0xFF5F..=0xFF65);
+    let start = query.char_indices().nth(1000).map_or(query, |(i, _)| &query[..i]);
+    let words: Vec<&str> = start.split_whitespace().map(|w| w.trim_matches(mark)).filter(|w| !w.is_empty()).collect();
     if words.is_empty() {
         return Ok(Vec::new());
     }
@@ -98,11 +102,11 @@ async fn search_inside(db: &SqlitePool, query: &str) -> Result<Vec<SearchHit>, s
     Ok(hits)
 }
 
-/// The stretch of `body` around `word`, marked as `snippet()` marks a hit.
+/// The stretch of `body` around `word` (case aside as `LIKE` has it), marked as `snippet()` marks a hit.
 fn around(body: &str, word: &str) -> String {
-    let Some(at) = body.find(word) else { return body.chars().take(60).collect() };
+    let Some(at) = body.to_ascii_lowercase().find(&word.to_ascii_lowercase()) else { return body.chars().take(60).collect() };
     let start = body[..at].char_indices().rev().nth(23).map_or(0, |(i, _)| i);
-    let rest = &body[at + word.len()..];
+    let (word, rest) = body[at..].split_at(word.len());
     let end = rest.char_indices().nth(40).map_or(rest.len(), |(i, _)| i);
     let cut = |yes: bool| if yes { "…" } else { "" };
     format!("{}{}\u{2}{word}\u{3}{}{}", cut(start > 0), &body[start..at], &rest[..end], cut(end < rest.len()))
@@ -254,6 +258,23 @@ mod tests {
             assert!(hits[0].snippet.contains('\u{2}'), "{word}: {:?}", hits[0].snippet);
         }
         assert!(search_messages(&pool, "議事録 销售").await.unwrap().is_empty(), "every word, not any");
+    }
+
+    /// As the index reads them: marks round a word are not part of it, and case is aside in what is shown too.
+    #[tokio::test]
+    async fn a_joined_word_is_found_by_its_letters_alone() {
+        let pool = pool().await;
+        add(&pool, "he", "c1", "user", &text("הנה דוח חשבון של API לשבוע")).await;
+        add(&pool, "ja", "c1", "user", &text(&format!("{}Tokyo会議の議事録", "前置き。".repeat(40)))).await;
+        for (query, id) in [("\"חשבון\"", "he"), ("דוח - חשבון,", "he"), ("(議事録)", "ja"), ("「議事録」", "ja"), ("tokyo 会議", "ja")] {
+            let hits = search_messages(&pool, query).await.unwrap();
+            assert_eq!(hits.iter().map(|h| h.message_id.as_str()).collect::<Vec<_>>(), [id], "{query}");
+            assert!(hits[0].snippet.contains('\u{2}'), "{query}: {}", hits[0].snippet);
+        }
+        assert!(search_messages(&pool, "—").await.unwrap().is_empty());
+        for long in ["会議".repeat(20_000), "会議 ".repeat(5_000)] {
+            search_messages(&pool, &long).await.unwrap();
+        }
     }
 
     /// Editing a message re-indexes it — the old words stop matching and the

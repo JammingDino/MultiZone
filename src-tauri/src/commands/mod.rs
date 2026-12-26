@@ -80,7 +80,7 @@ pub fn id_or_new(id: Option<String>) -> String {
 /// names (the zone library, the mirror's `zones/<id>.json`), and one from an
 /// imported file or the API must not name a path.
 pub fn plain_id(id: &str, what: &str) -> crate::error::AppResult<()> {
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || crate::util::names::plain(id) != id {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || !crate::util::names::is_plain_path(id) {
         return Err(crate::error::AppError::Invalid(format!("{what} id '{id}' may only contain letters, digits, - and _, and not be a name Windows keeps")));
     }
     Ok(())
