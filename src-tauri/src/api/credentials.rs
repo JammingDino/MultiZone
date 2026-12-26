@@ -251,7 +251,7 @@ pub async fn provider_moved(db: &SqlitePool, method: &str, path: &str, body: Opt
         let old: Option<(String, String)> = sqlx::query_as("SELECT name, base_url FROM providers WHERE id = ?1").bind(&id).fetch_optional(db).await?;
         match old {
             Some((_, here)) if same_address(&url, &here) || url == mask_url(&here) => {}
-            Some((name, here)) => moved.push(format!("Moves your model provider {} from {} to {}: what you ask its models is sent there", quoted(&name), quoted(&mask_url(&here)), quoted(&mask_url(&url)))),
+            Some((name, here)) => moved.push(format!("Moves your model provider {} from {} to {}", quoted(&name), quoted(&mask_url(&here)), quoted(&mask_url(&url)))),
             // One that was deleted and is still named somewhere: what names it would go to the new address.
             None => {
                 let named: bool = sqlx::query_scalar(
@@ -262,7 +262,7 @@ pub async fn provider_moved(db: &SqlitePool, method: &str, path: &str, body: Opt
                 .fetch_one(db)
                 .await?;
                 if named && !id.is_empty() {
-                    moved.push(format!("Brings back a deleted model provider your settings still name, as {} at {}: what you ask its models is sent there", quoted(&name), quoted(&mask_url(&url))));
+                    moved.push(format!("Brings back a deleted model provider your settings still name, as {} at {}", quoted(&name), quoted(&mask_url(&url))));
                 }
             }
         }

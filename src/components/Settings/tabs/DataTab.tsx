@@ -546,16 +546,18 @@ function OldResultsSection() {
       {found ? (
         <div data-old-results className="flex flex-wrap items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-2 text-xs">
           <span className="min-w-0 flex-1 basis-60">Delete {named(found.files)} ({formatBytes(found.bytes)})?{stay(found.kept)}</span>
-          <button
-            onClick={() => void remove(found)}
-            disabled={busy}
-            className="rounded border border-[var(--color-danger)]/50 px-2 py-1 coarse:min-h-10.5 text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)]/10 disabled:opacity-50"
-          >
-            Delete
-          </button>
-          <button onClick={() => setFound(null)} disabled={busy} className="rounded px-2 py-1 coarse:min-h-10.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
-            Keep
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={() => void remove(found)}
+              disabled={busy}
+              className="rounded border border-[var(--color-danger)]/50 px-2 py-1 coarse:min-h-10.5 text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)]/10 disabled:opacity-50"
+            >
+              Delete
+            </button>
+            <button onClick={() => setFound(null)} disabled={busy} className="rounded px-2 py-1 coarse:min-h-10.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+              Keep
+            </button>
+          </div>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
