@@ -131,7 +131,7 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
         {found.groups.map((g) => (
           <section key={g.title} className="mb-2 last:mb-0">
             <h3 className="px-1 pb-1 text-2xs coarse:text-xs font-medium text-[var(--color-text-muted)]">{g.title}</h3>
-            <div className={pop ? "grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-x-1.5" : mode === "sheet" ? "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-x-1.5" : "flex flex-col gap-0.5"}>{g.cards.map(card)}</div>
+            <div className={pop ? "grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-x-1.5" : mode === "sheet" ? "grid grid-cols-[repeat(auto-fill,minmax(184px,1fr))] gap-x-1.5" : "flex flex-col gap-0.5"}>{g.cards.map(card)}</div>
           </section>
         ))}
         {shown.length > 0 && (

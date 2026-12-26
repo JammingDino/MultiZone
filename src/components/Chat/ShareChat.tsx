@@ -14,6 +14,7 @@ import { Modal, ModalTitle } from "@/components/common/Modal";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText, plainError } from "@/lib/errors";
+import { toolLabel } from "@/lib/stepSummary";
 import { emptyAsk, onStream, refused, reread, sent, type HostAsk, HOST_LIMIT } from "@/lib/hostAsk";
 import { currentSession } from "@/lib/remote/transport";
 import { boardTab, chatTab, openBeside, openTab } from "@/lib/tabLayout";
@@ -365,7 +366,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
             </p>
             <p className="text-xs text-[var(--color-text-muted)]" data-share-limits>{CAN_ASK}</p>
             <label className="flex items-center gap-2 text-xs">
-              Daily limit for all guests together, $
+              Daily limit for all guests together, $
               <input className={`${INPUT} w-24`} value={cap} onChange={(e) => setCap(e.target.value)} inputMode="decimal" aria-label="Daily limit for all guests together, in dollars" />
             </label>
           </>
@@ -440,7 +441,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               )}
             </div>
             <label className="flex items-center gap-2 text-xs">
-              Daily limit for all guests together, $
+              Daily limit for all guests together, $
               <input className={`${INPUT} w-24`} value={cap} onChange={(e) => setCap(e.target.value)} inputMode="decimal" aria-label="Daily limit for all guests together, in dollars" />
               <button type="button" className={SECONDARY} disabled={busy || !capOk || capUsd === share.capUsd} onClick={() => void run(() => api.updateChatShare(chatId, { capUsd }))}>
                 Save
@@ -450,7 +451,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               Guests have used ${(share.spentUsd ?? 0).toFixed(2)} of ${(share.capUsd ?? 0).toFixed(2)} today{share.capped ? ": limit reached" : ""}. This counts guests you removed.
             </div>
             <div className="text-xs text-[var(--color-text-muted)]" data-share-limits>{CAN_ASK}</div>
-            <div className="text-xs text-[var(--color-text-muted)]">The agent here may use: {(share.guestTools ?? []).join(", ").replace(/_/g, " ") || "no tools"}.</div>
+            <div className="text-xs text-[var(--color-text-muted)]">What the agent may do here: {[...new Set((share.guestTools ?? []).map((t) => toolLabel(t).toLowerCase()))].join(", ") || "only answer"}.</div>
           </>
         )}
         {error && <div className="text-xs text-[var(--color-danger-ink)]">{error}</div>}

@@ -262,7 +262,7 @@ export function TitleBar() {
       data-tauri-drag-region
       data-overlay={mode === "autohide" ? "" : undefined}
       {...dragProps}
-      className={`mz-titlebar flex h-9 w-full coarse:h-10 shrink-0 items-center select-none ${mode === "autohide" ? "mz-chrome-reveal" : ""}`}
+      className={`mz-titlebar flex h-9 w-full coarse:h-11 shrink-0 items-center select-none ${mode === "autohide" ? "mz-chrome-reveal" : ""}`}
     >
       <div className="h-full w-1 shrink-0" style={{ background: accent }} />
       <div
