@@ -170,6 +170,7 @@ export const providerSaid = (raw: string): string | undefined => /"message"\s*:\
 export function plainError(e: unknown): string {
   const t = rawError(e).replace(PREFIX, "").trim();
   if (/database or disk is full/i.test(t)) return "The disk is full. Free up some space."; // SQLite's own words mean nothing to a user
+  if (/^(typeerror: )?(failed to fetch|load failed|networkerror)/i.test(t)) return "Can't reach your computer."; // nor do a browser's
   return t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
 }
 

@@ -187,7 +187,7 @@ function UnlockScreen({ root, chatId }: { root: string; chatId: string }) {
         <p className="text-xs text-[var(--color-text-muted)]">
           {perChat && appPasswordSet
             ? "Forgot it? The app password opens this chat too."
-            : "A forgotten password can't be recovered; the chat can still be deleted."}
+            : "A forgotten password can't be recovered. Without it this chat can't be opened or deleted."}
           {" "}It locks again when you lock it, after idling, or on restart.
         </p>
         {full !== undefined && <p role="status" className="text-xs text-[var(--color-danger-ink)]">Not encrypted yet. {notEncryptedText(full)}</p>}
@@ -203,10 +203,9 @@ export const keptGoes = (n: number) => `${n === 1 ? "Your edited copy" : `Your $
 export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () => void }) {
   const appPasswordSet = useChatLocks((s) => s.appPasswordSet);
   const refreshChats = useApp((s) => s.refreshChats);
-  // The first app password is made in the app's own window only (`set_app_lock_password`): said here, not after two typings.
-  const atComputer = !appPasswordSet && isRemote();
-  const [picked, setMode] = useState<"app" | "chat" | null>(null);
-  const mode = atComputer ? "chat" : picked ?? "app";
+  // A password is made in the app's own window only (`set_app_lock_password`, the lock route): said here, not after two typings.
+  const remote = isRemote(), atComputer = !appPasswordSet && remote;
+  const [mode, setMode] = useState<"app" | "chat">("app");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -214,8 +213,8 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
   const [kept, setKept] = useState(0);
   useEffect(() => void api.keptEdits(chatId, true).then(setKept, () => {}), [chatId]);
   // Typing a password is only needed when one is being made.
-  const making = mode === "chat" || !appPasswordSet;
-  const ready = !making || (password.length > 0 && password === confirm);
+  const making = !remote && (mode === "chat" || !appPasswordSet);
+  const ready = making ? password.length > 0 && password === confirm : !atComputer;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -251,8 +250,10 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
         <div className="flex flex-col gap-3 px-5 py-4">
           {atComputer ? (
             <p className="text-sm" data-testid="lock-at-computer">
-              There is no app password for locked chats yet. It has to be set at the computer: Settings → Data, in the app's own window. Until then you can give this chat its own password.
+              There is no app password for locked chats yet. It has to be set at the computer: Settings → Data, in the app's own window.
             </p>
+          ) : remote ? (
+            <p className="text-sm">It opens with the app password. A password of its own can only be set at the computer, in the app's own window.</p>
           ) : (
             <>
               {choice("app", appPasswordSet ? "Use the app password" : "Create an app password for all locked chats")}

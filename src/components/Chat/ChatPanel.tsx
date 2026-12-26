@@ -465,8 +465,9 @@ function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean
   const tagsLoaded = useApp((s) => !!s.tagsByChat[chatId]);
   useEffect(() => {
     if (!isRead(chatId)) void openMessages(chatId);
-    if (!tagsLoaded) void loadChatTags(chatId);
-    void loadChatZones(chatId);
+    // Refused for a locked chat drawn before the chat list says it is locked; unlocking draws this anew.
+    if (!tagsLoaded) loadChatTags(chatId).catch(() => {});
+    loadChatZones(chatId).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
   const zoneOf = useZoneById();

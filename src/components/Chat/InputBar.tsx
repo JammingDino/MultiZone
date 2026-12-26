@@ -612,6 +612,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
       }
       reportError("Couldn't hold the message for later. Try again")(e);
       setText((cur) => (cur.trim() ? cur : body));
+      returnDraft(chatId, body, keepable(useApp.getState().chats, chatId) ? keepDraft : holdDraft); // the box may be gone by now
     } finally {
       setSending(false);
     }
