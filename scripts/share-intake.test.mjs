@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { planIntake } from "../src/lib/shareIntake.ts";
+import { planIntake, withShared } from "../src/lib/shareIntake.ts";
 
 test("nothing waiting, and shortcuts", () => {
   assert.equal(planIntake({}).kind, "none");
@@ -18,6 +18,12 @@ test("a shared link keeps its title; a file becomes a File", async () => {
   assert.equal(p.files[0].name, "a.txt");
   assert.equal(await p.files[0].text(), "hi");
   assert.match(p.note, /2 shared files were/);
+});
+
+test("a share goes under a message half written, never in its place", () => {
+  assert.equal(withShared("Dear Ana, ", "https://x.test"), "Dear Ana,\n\nhttps://x.test");
+  assert.equal(withShared("Dear Ana, ", ""), "Dear Ana, "); // only files
+  assert.equal(withShared(" ", "https://x.test"), "https://x.test");
 });
 
 test("a subject already in the text is not repeated", () => {
