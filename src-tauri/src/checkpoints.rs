@@ -548,45 +548,40 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
     let mut rewound: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
     let mut out = Vec::with_capacity(heads.len());
     for (id, chat_id, message_id, zone_id, created_at, label, restored_at) in heads {
-        let rows: Vec<(String, String, i64, Option<String>, Option<String>, Option<String>, bool)> =
-            sqlx::query_as(
-                "SELECT path, display_path, existed, before_hash, after_hash, unstorable, undone_by IS NOT NULL
-                   FROM checkpoint_files WHERE checkpoint_id = ?1 ORDER BY display_path",
-            )
-            .bind(&id)
-            .fetch_all(db)
-            .await?;
+        let (mut rows, _) = rows_of(db, &id).await?;
+        rows.sort_by(|a, b| a.display_path.cmp(&b.display_path));
 
         let files = rows
             .into_iter()
-            .map(|(path, display_path, existed, before_hash, after_hash, unstorable, was_undone)| {
+            .map(|r| {
+                let now = read.entry(r.path.clone()).or_insert_with(|| current_hash(Path::new(&r.path))).clone();
+                let as_left = r.as_left(now.as_deref()) == Some(true);
+                let left_at = |state: Option<&str>| r.as_left(state) != Some(false);
+                let at_before = |state: Option<&str>| if r.existed == 0 { state.is_none() } else { r.before_hash.is_some() && state == r.before_hash.as_deref() };
+                let mut left_by_rewind = false;
+                if !matches!(label.as_deref(), Some(REWIND_MARK | REVERT)) && !gone.as_ref().is_some_and(|dir| r.path.starts_with(dir)) {
+                    let state = rewound.entry(r.path.clone()).or_insert_with(|| now.clone());
+                    if !at_before(state.as_deref()) && !left_at(state.as_deref()) {
+                        left_by_rewind = !r.undone;
+                    } else if r.unstorable.is_none() && (r.existed == 0 || r.before_hash.is_some()) {
+                        *state = r.before_hash.clone().filter(|_| r.existed != 0);
+                    }
+                }
+                let FileRow { path, display_path, existed, before_hash, after_hash, unstorable, undone: was_undone, .. } = r;
                 if gone.as_ref().is_some_and(|dir| path.starts_with(dir)) {
                     let change = if existed == 0 { "created" } else if after_hash.is_none() { "deleted" } else { "changed" };
                     return CheckpointFile { path, display_path, change: change.into(), unstorable: Some(COPY_GONE.into()), undone: false, diverged: false, left_by_rewind: false };
                 }
-                let now = read.entry(path.clone()).or_insert_with(|| current_hash(Path::new(&path))).clone();
                 let change = match (existed == 1, now.is_some()) {
                     (false, _) => "created",
                     (true, false) => "deleted",
                     (true, true) => "changed",
                 };
-                let as_left = after_hash.as_deref().is_some_and(|a| still_as_left(a, now.as_deref()));
                 let undone = (was_undone && !as_left)
                     || (now == before_hash
                         && after_hash != before_hash
                         && (existed == 0 || before_hash.is_some())
                         && (after_hash.is_some() || restored_at.is_some()));
-                let mut left_by_rewind = false;
-                if !matches!(label.as_deref(), Some(REWIND_MARK | REVERT)) {
-                    let state = rewound.entry(path.clone()).or_insert_with(|| now.clone());
-                    let at_before = if existed == 0 { state.is_none() } else { before_hash.is_some() && *state == before_hash };
-                    let as_left = after_hash.as_deref().is_none_or(|a| still_as_left(a, state.as_deref()));
-                    if !at_before && !as_left {
-                        left_by_rewind = !was_undone;
-                    } else if unstorable.is_none() && (existed == 0 || before_hash.is_some()) {
-                        *state = before_hash.clone().filter(|_| existed != 0);
-                    }
-                }
                 CheckpointFile {
                     path,
                     display_path,
@@ -637,6 +632,76 @@ pub struct RestoreReport {
     pub undo_checkpoint_id: Option<String>,
 }
 
+/// One path of a checkpoint as [`rows_of`] reads it.
+struct FileRow {
+    path: String,
+    display_path: String,
+    existed: i64,
+    before_hash: Option<String>,
+    after_hash: Option<String>,
+    /// Later states the app itself took the file to from there, by swapping the answer it came from.
+    swapped: Vec<String>,
+    unstorable: Option<String>,
+    undone: bool,
+    mode: Option<u32>,
+    link: Option<String>,
+}
+
+impl FileRow {
+    /// Whether `now` is a state the app left the file in; `None` when that was never recorded.
+    fn as_left(&self, now: Option<&str>) -> Option<bool> {
+        self.after_hash.as_deref().map(|a| still_as_left(a, now) || self.swapped.iter().any(|a| still_as_left(a, now)))
+    }
+}
+
+/// What a swap's turn id adds to the id of the turn that applied the change it swaps (Compete's "Use this one instead").
+pub const SWAP: &str = "+swap-";
+
+type StoredRow = (String, String, i64, Option<String>, Option<String>, Option<String>, bool, Option<u32>, Option<String>);
+
+/// A checkpoint's paths, with any later swap of its change folded in: without that, undoing the turn after a swap
+/// read the app's own write as an edit of the user's. A swap only counts for a file it found as the app had left it,
+/// so an edit made by hand (or a later turn's change) is still refused. A file only the swapped-in change touches
+/// joins the turn's. Also the swaps' own ids, ordered by path.
+async fn rows_of(db: &SqlitePool, checkpoint_id: &str) -> AppResult<(Vec<FileRow>, Vec<String>)> {
+    const COLS: &str = "f.path, f.display_path, f.existed, f.before_hash, f.after_hash, f.unstorable, f.undone_by IS NOT NULL, f.mode, f.link";
+    let row = |(path, display_path, existed, before_hash, after_hash, unstorable, undone, mode, link): StoredRow| {
+        FileRow { path, display_path, existed, before_hash, after_hash, swapped: Vec::new(), unstorable, undone, mode, link }
+    };
+    let own: Vec<StoredRow> = sqlx::query_as(&format!("SELECT {COLS} FROM checkpoint_files f WHERE f.checkpoint_id = ?1"))
+        .bind(checkpoint_id)
+        .fetch_all(db)
+        .await?;
+    let mut rows: std::collections::BTreeMap<String, FileRow> = own.into_iter().map(row).map(|r| (r.path.clone(), r)).collect();
+    let swaps: Vec<String> = sqlx::query_scalar(
+        "SELECT s.id FROM checkpoints x JOIN checkpoints s ON s.chat_id = x.chat_id AND s.rowid > x.rowid
+            AND instr(s.turn_id, substr(x.turn_id || ?2, 1, instr(x.turn_id || ?2, ?2) - 1) || ?2) = 1
+          WHERE x.id = ?1 ORDER BY s.rowid",
+    )
+    .bind(checkpoint_id)
+    .bind(SWAP)
+    .fetch_all(db)
+    .await?;
+    for swap in &swaps {
+        let theirs: Vec<StoredRow> = sqlx::query_as(&format!("SELECT {COLS} FROM checkpoint_files f WHERE f.checkpoint_id = ?1"))
+            .bind(swap)
+            .fetch_all(db)
+            .await?;
+        for new in theirs.into_iter().map(row) {
+            match rows.get_mut(&new.path) {
+                Some(old) => {
+                    let found = if new.existed == 0 { Some(GONE) } else { new.before_hash.as_deref() };
+                    if found.is_some_and(|f| old.after_hash.as_deref() == Some(f) || old.swapped.iter().any(|a| a == f)) {
+                        old.swapped.extend(new.after_hash);
+                    }
+                }
+                None => _ = rows.insert(new.path.clone(), new),
+            }
+        }
+    }
+    Ok((rows.into_values().collect(), swaps))
+}
+
 /// Put a checkpoint's paths back.
 ///
 /// `only` restricts the restore to a subset, so a run that got three edits
@@ -653,21 +718,14 @@ pub async fn restore(
     only: Option<&[String]>,
     force: bool,
 ) -> AppResult<RestoreReport> {
-    let rows: Vec<(String, String, i64, Option<String>, Option<String>, Option<String>, bool, Option<u32>, Option<String>)> =
-        sqlx::query_as(
-            "SELECT path, display_path, existed, before_hash, after_hash, unstorable, undone_by IS NOT NULL, mode, link
-               FROM checkpoint_files WHERE checkpoint_id = ?1 ORDER BY path",
-        )
-        .bind(checkpoint_id)
-        .fetch_all(db)
-        .await?;
+    let (rows, swaps) = rows_of(db, checkpoint_id).await?;
     if rows.is_empty() {
         return Err(AppError::NotFound(format!("checkpoint {checkpoint_id}")));
     }
 
     let chosen: Vec<_> = rows
         .into_iter()
-        .filter(|(path, ..)| only.is_none_or(|list| list.iter().any(|p| p == path)))
+        .filter(|r| only.is_none_or(|list| list.contains(&r.path)))
         .collect();
     // Naming only paths it doesn't hold would still stamp it restored (and use up a rewind mark).
     if chosen.is_empty() {
@@ -683,18 +741,20 @@ pub async fn restore(
     let undo_turn = new_id();
     let undo_id = open_checkpoint(db, &chat_id, &undo_turn, None, REVERT)
         .await?;
-    for (path, display, ..) in &chosen {
-        store_state(db, "INSERT OR REPLACE", &undo_id, path, display).await?;
+    for r in &chosen {
+        store_state(db, "INSERT OR REPLACE", &undo_id, &r.path, &r.display_path).await?;
     }
 
     let mut files = Vec::new();
-    for (path, display_path, existed, before_hash, after_hash, unstorable, was_undone, mode, link) in chosen {
+    for r in chosen {
+        let now = current_hash(Path::new(&r.path));
+        let as_left = r.as_left(now.as_deref());
+        let FileRow { path, display_path, existed, before_hash, unstorable, undone: was_undone, mode, link, .. } = r;
         if gone.as_ref().is_some_and(|dir| path.starts_with(dir)) {
             files.push(RestoredFile { path, display_path, outcome: "skipped".into(), detail: Some(COPY_GONE.into()) });
             continue;
         }
         let p = Path::new(&path);
-        let now = current_hash(p);
 
         // Already as the turn found it (that turn was reverted, or undone by
         // hand): nothing to put back and no edit to lose, so not a conflict.
@@ -706,7 +766,7 @@ pub async fn restore(
 
         // Undone before and edited since: there is no change of this turn's left to take out,
         // and forcing it would write over the later edit.
-        if was_undone && !after_hash.as_deref().is_some_and(|a| still_as_left(a, now.as_deref())) {
+        if was_undone && as_left != Some(true) {
             files.push(RestoredFile { path, display_path, outcome: "unchanged".into(), detail: None });
             continue;
         }
@@ -714,22 +774,18 @@ pub async fn restore(
         // Changed since the agent left it? Only meaningful when we know what it
         // left — a checkpoint whose turn was cancelled has no after_hash, and
         // guessing there would block restores for no reason.
-        if !force {
-            if let Some(after) = &after_hash {
-                if !still_as_left(after, now.as_deref()) {
-                    files.push(RestoredFile {
-                        path,
-                        display_path,
-                        outcome: "conflict".into(),
-                        detail: Some(
-                            "changed since the assistant last wrote it, by you or by a command it ran — restoring \
-                             would discard that change"
-                                .into(),
-                        ),
-                    });
-                    continue;
-                }
-            }
+        if !force && as_left == Some(false) {
+            files.push(RestoredFile {
+                path,
+                display_path,
+                outcome: "conflict".into(),
+                detail: Some(
+                    "changed since the assistant last wrote it, by you or by a command it ran — restoring \
+                     would discard that change"
+                        .into(),
+                ),
+            });
+            continue;
         }
 
         if let Some(why) = unstorable {
@@ -835,7 +891,10 @@ pub async fn restore(
         "UPDATE checkpoint_files SET undone_by = ?3 WHERE checkpoint_id = ?1 AND path = ?2"
     };
     for f in files.iter().filter(|f| matches!(f.outcome.as_str(), "restored" | "deleted")) {
-        sqlx::query(sql).bind(checkpoint_id).bind(&f.path).bind(&undo_id).execute(db).await?;
+        // The swaps' rows too, or a later rewind calls the undone file "changed since".
+        for id in std::iter::once(checkpoint_id).chain(swaps.iter().map(String::as_str)) {
+            sqlx::query(sql).bind(id).bind(&f.path).bind(&undo_id).execute(db).await?;
+        }
     }
 
     // Undoing this undo then stops at an edit made after it, like any other restore.
