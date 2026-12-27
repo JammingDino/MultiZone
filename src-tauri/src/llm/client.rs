@@ -360,10 +360,10 @@ impl<'a> LlmClient<'a> {
 
     /// The request as it goes on the wire: the endpoint path and the body.
     fn wire(&self, req: &ChatRequest) -> (&'static str, serde_json::Value) {
-        self.wire_with(req, default_token_field(&req.model))
+        self.wire_with(req, default_token_field(&req.model), false)
     }
 
-    fn wire_with(&self, req: &ChatRequest, token_field: TokenLimitField) -> (&'static str, serde_json::Value) {
+    fn wire_with(&self, req: &ChatRequest, token_field: TokenLimitField, strip_reasoning: bool) -> (&'static str, serde_json::Value) {
         match self.dialect(&req.model) {
             Dialect::ChatCompletions => {
                 let mut v = serde_json::to_value(req).unwrap_or(serde_json::Value::Null);
@@ -377,30 +377,34 @@ impl<'a> LlmClient<'a> {
                         obj.remove("temperature");
                     }
                 }
-                let replay = crate::llm::thinking::needs_reasoning_replay(&req.model, &self.base_url);
-                let thinking_on = req.reasoning_effort.is_some()
+                // DeepSeek requires `reasoning_content` on every previous assistant message
+                // whenever `tools` is present and thinking is not disabled
+                // (https://api-docs.deepseek.com/guides/thinking_mode).
+                let has_tools = req.tools.as_ref().is_some_and(|t| !t.is_empty());
+                let thinking_disabled = req
+                    .thinking_extra
+                    .get("thinking")
+                    .and_then(|t| t.get("type"))
+                    .and_then(|v| v.as_str())
+                    == Some("disabled")
+                    || req.thinking_extra.get("enable_thinking").and_then(|v| v.as_bool()) == Some(false)
                     || req
-                        .thinking_extra
-                        .get("thinking")
-                        .and_then(|t| t.get("type"))
-                        .and_then(|v| v.as_str())
-                        == Some("enabled")
-                    || req.model.to_lowercase().contains("reasoner")
-                    || req.model.to_lowercase().contains("r1");
+                        .chat_template_kwargs
+                        .as_ref()
+                        .and_then(|t| t.get("enable_thinking"))
+                        .and_then(|v| v.as_bool())
+                        == Some(false)
+                    || req.reasoning_effort.as_deref() == Some("none");
+                let replay = !strip_reasoning
+                    && has_tools
+                    && !thinking_disabled
+                    && crate::llm::thinking::needs_reasoning_replay(&req.model, &self.base_url);
                 if let Some(msgs) = v.get_mut("messages").and_then(|m| m.as_array_mut()) {
-                    let last_user = msgs
-                        .iter()
-                        .rposition(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"));
-                    for (i, m) in msgs.iter_mut().enumerate() {
+                    for m in msgs.iter_mut() {
                         let Some(obj) = m.as_object_mut() else { continue };
-                        let in_turn = last_user.is_none_or(|u| i > u);
-                        let is_tool_assistant = obj.get("role").and_then(|r| r.as_str()) == Some("assistant")
-                            && obj
-                                .get("tool_calls")
-                                .and_then(|t| t.as_array())
-                                .is_some_and(|a| !a.is_empty());
-                        if replay && in_turn && is_tool_assistant {
-                            if !obj.contains_key("reasoning_content") && thinking_on {
+                        let is_assistant = obj.get("role").and_then(|r| r.as_str()) == Some("assistant");
+                        if replay && is_assistant {
+                            if !obj.contains_key("reasoning_content") {
                                 obj.insert("reasoning_content".into(), serde_json::Value::String(String::new()));
                             }
                         } else {
@@ -525,6 +529,7 @@ impl<'a> LlmClient<'a> {
         let mut token_field = default_token_field(&req.model);
         let mut tried_alt_token_field = false;
         let mut dropped_temp = false;
+        let mut strip_reasoning = false;
         // Kept once a request without them goes through: one refused for something else (too long for the model, a name
         // it doesn't know) went on being refused, and thinking and token counts stayed off for that model until a restart.
         let (mut no_usage, mut shape) = (false, None);
@@ -535,7 +540,7 @@ impl<'a> LlmClient<'a> {
             let has_thinking = req.reasoning_effort.is_some()
                 || req.chat_template_kwargs.is_some()
                 || !req.thinking_extra.is_empty();
-            match self.post_request(&req, token_field, timeout).await {
+            match self.post_request(&req, token_field, strip_reasoning, timeout).await {
                 Ok(res) => {
                     if let (Some(key), Some(shape), Ok(mut map)) = (learned_key, shape, thinking_learned().lock()) {
                         map.insert(key, shape);
@@ -555,6 +560,15 @@ impl<'a> LlmClient<'a> {
                 Err(e) => {
                     let body = e.2.to_string();
                     let lower = body.to_lowercase();
+                    if !strip_reasoning
+                        && req.tools.as_ref().is_some_and(|t| !t.is_empty())
+                        && crate::llm::thinking::needs_reasoning_replay(&req.model, &self.base_url)
+                        && lower.contains("reasoning_content")
+                    {
+                        tracing::debug!("{} refused reasoning_content for {} ({body}); retrying without it", self.base_url, req.model);
+                        strip_reasoning = true;
+                        continue;
+                    }
                     if req.temperature.is_some() && !dropped_temp && lower.contains("temperature") {
                         tracing::debug!("{} refused temperature for {} ({body}); retrying without it", self.base_url, req.model);
                         req.temperature = None;
@@ -656,9 +670,10 @@ impl<'a> LlmClient<'a> {
         &self,
         req: &ChatRequest,
         token_field: TokenLimitField,
+        strip_reasoning: bool,
         timeout: Option<Duration>,
     ) -> Result<reqwest::Response, (Option<reqwest::StatusCode>, Option<Duration>, AppError)> {
-        let (path, body) = self.wire_with(req, token_field);
+        let (path, body) = self.wire_with(req, token_field, strip_reasoning);
         let mut http_req = self.http.post(self.url(path)).json(&body);
         if let Some(t) = timeout {
             http_req = http_req.timeout(t);
@@ -911,28 +926,31 @@ mod tests {
     }
 
     #[test]
-    fn reasoning_content_is_replayed_only_for_deepseek_in_turn_tool_steps() {
-        use crate::llm::types::{ChatMessage, FunctionCall, MessageContent, ToolCall};
+    fn reasoning_content_is_replayed_only_for_deepseek_with_tools() {
+        use crate::llm::types::{ChatMessage, FunctionCall, MessageContent, Tool, ToolCall, ToolFunction};
         let http = Client::new();
         let tc = |id: &str| ToolCall {
             id: id.into(),
             call_type: "function".into(),
             function: FunctionCall { name: "read".into(), arguments: "{}".into() },
         };
+        let sample_tool = vec![Tool {
+            tool_type: "function".into(),
+            function: ToolFunction { name: "read".into(), description: "read".into(), parameters: serde_json::json!({}) },
+        }];
         let req = ChatRequest {
-            model: "deepseek-reasoner".into(),
+            model: "deepseek-chat".into(),
             messages: vec![
                 ChatMessage { role: "user".into(), content: Some(MessageContent::Text("turn 1".into())), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None },
-                ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![tc("c1")]), tool_call_id: None, name: None, reasoning_content: Some("old thought".into()) },
-                ChatMessage { role: "tool".into(), content: Some(MessageContent::Text("r1".into())), tool_calls: None, tool_call_id: Some("c1".into()), name: None, reasoning_content: None },
+                ChatMessage { role: "assistant".into(), content: Some(MessageContent::Text("plain answer".into())), tool_calls: None, tool_call_id: None, name: None, reasoning_content: Some("turn 1 thought".into()) },
                 ChatMessage { role: "user".into(), content: Some(MessageContent::Text("turn 2".into())), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None },
-                ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![tc("c2")]), tool_call_id: None, name: None, reasoning_content: Some("active thought".into()) },
+                ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![tc("c2")]), tool_call_id: None, name: None, reasoning_content: Some("turn 2 thought".into()) },
                 ChatMessage { role: "tool".into(), content: Some(MessageContent::Text("r2".into())), tool_calls: None, tool_call_id: Some("c2".into()), name: None, reasoning_content: None },
             ],
             temperature: None,
             max_tokens: None,
             top_p: None,
-            tools: None,
+            tools: Some(sample_tool),
             tool_choice: None,
             reasoning_effort: None,
             chat_template_kwargs: None,
@@ -942,11 +960,18 @@ mod tests {
             stream: true,
         };
 
-        // DeepSeek gets active-turn reasoning_content and drops prior-turn reasoning_content.
+        // DeepSeek with tools keeps reasoning_content across ALL previous assistant turns (even non-tool turns, and even with no thinking field sent because thinking is on by default).
         let ds = LlmClient::new(&http, "https://api.deepseek.com/v1", None);
         let (_, ds_body) = ds.wire(&req);
-        assert!(ds_body["messages"][1].get("reasoning_content").is_none());
-        assert_eq!(ds_body["messages"][4]["reasoning_content"], "active thought");
+        assert_eq!(ds_body["messages"][1]["reasoning_content"], "turn 1 thought");
+        assert_eq!(ds_body["messages"][3]["reasoning_content"], "turn 2 thought");
+
+        // Without tools, DeepSeek ignores reasoning_content so we omit it.
+        let mut no_tools = req.clone();
+        no_tools.tools = None;
+        let (_, no_tools_body) = ds.wire(&no_tools);
+        assert!(no_tools_body["messages"][1].get("reasoning_content").is_none());
+        assert!(no_tools_body["messages"][3].get("reasoning_content").is_none());
 
         // Fallback to another maker strips reasoning_content completely (byte-for-byte identical to a request without it).
         let mut other_req = req.clone();
@@ -959,13 +984,20 @@ mod tests {
         let (_, fallback_body) = openai.wire(&other_req);
         let (_, clean_body) = openai.wire(&clean_req);
         assert_eq!(fallback_body, clean_body);
-        assert!(fallback_body["messages"][4].get("reasoning_content").is_none());
+        assert!(fallback_body["messages"][1].get("reasoning_content").is_none());
 
-        // Fallback from a non-thinking step into DeepSeek thinking mode fills empty reasoning_content.
+        // Assistant messages with no stored thinking (e.g. old chat or fallback into DeepSeek) get empty reasoning_content.
         let mut into_ds = clean_req;
-        into_ds.model = "deepseek-reasoner".into();
+        into_ds.model = "deepseek-chat".into();
         let (_, into_ds_body) = ds.wire(&into_ds);
-        assert_eq!(into_ds_body["messages"][4]["reasoning_content"], "");
+        assert_eq!(into_ds_body["messages"][1]["reasoning_content"], "");
+        assert_eq!(into_ds_body["messages"][3]["reasoning_content"], "");
+
+        // When thinking is explicitly disabled on DeepSeek, reasoning_content is omitted.
+        let mut disabled = req.clone();
+        disabled.thinking_extra.insert("thinking".into(), serde_json::json!({"type": "disabled"}));
+        let (_, dis_body) = ds.wire(&disabled);
+        assert!(dis_body["messages"][1].get("reasoning_content").is_none());
     }
 
     #[tokio::test]

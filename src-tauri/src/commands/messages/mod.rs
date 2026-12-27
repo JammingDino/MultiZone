@@ -4679,8 +4679,7 @@ async fn run_participant_turn_inner(
                 },
                 tool_call_id: None,
                 name: None,
-                reasoning_content: (!agg.tool_calls.is_empty() && !agg.reasoning.is_empty())
-                    .then(|| agg.reasoning.clone()),
+                reasoning_content: (!agg.reasoning.is_empty()).then(|| agg.reasoning.clone()),
             });
         }
 

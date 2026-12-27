@@ -128,6 +128,8 @@ pub fn measure_request(req: &ChatRequest, chars_per_token: f64) -> RequestMeasur
     let mut history_chars = 0i64;
     let mut images = 0i64;
 
+    let count_reasoning = req.tools.as_ref().is_some_and(|t| !t.is_empty())
+        && crate::llm::thinking::needs_reasoning_replay(&req.model, "");
     for m in &req.messages {
         let (chars, imgs) = message_chars(m);
         images += imgs;
@@ -135,6 +137,9 @@ pub fn measure_request(req: &ChatRequest, chars_per_token: f64) -> RequestMeasur
             system_chars += chars;
         } else {
             history_chars += chars;
+            if count_reasoning && m.role == "assistant" {
+                history_chars += m.reasoning_content.as_deref().map_or(0, |s| s.chars().count() as i64);
+            }
         }
     }
 

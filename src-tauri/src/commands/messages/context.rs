@@ -1107,6 +1107,8 @@ fn as_the_guest_sees(rows: &mut [Message], guest: &str) {
         if own {
             continue;
         }
+        // Host thinking stays hidden from a guest's turn, just like inline `<think>` blocks.
+        m.reasoning = None;
         if m.role == "tool" {
             m.content = serde_json::json!([{ "type": "text", "text": NOT_SHOWN }]).to_string();
             continue;
@@ -1449,9 +1451,8 @@ pub(crate) async fn history_for(
     // heuristic in both directions, for models the heuristic can't classify
     // (e.g. fine-tunes whose names hide the base family).
     let takes = Takes::of(db, &zone.model).await;
-    let last_user_idx = rows.iter().rposition(|m| m.role == "user");
 
-    for (idx, m) in rows.into_iter().enumerate() {
+    for m in rows.into_iter() {
         let mut content_parts: Vec<ContentPart> =
             serde_json::from_str(&m.content).unwrap_or_default();
         // For historical assistant turns, strip inline thinking blocks before
@@ -1488,10 +1489,7 @@ pub(crate) async fn history_for(
             Some(MessageContent::Parts(content_parts))
         };
 
-        let reasoning_content = if m.role == "assistant"
-            && last_user_idx.is_none_or(|u| idx > u)
-            && tool_calls.as_ref().is_some_and(|c| !c.is_empty())
-        {
+        let reasoning_content = if m.role == "assistant" {
             m.reasoning.filter(|s| !s.is_empty())
         } else {
             None
@@ -2793,35 +2791,42 @@ mod section_tests {
     }
 
     #[tokio::test]
-    async fn history_for_keeps_reasoning_only_on_active_turn_tool_steps() {
+    async fn history_for_keeps_reasoning_across_turns_and_hides_host_reasoning_from_guests() {
+        use crate::remote::share::{GuestRef, GuestTurn};
         let db = pool().await;
         sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('p1', 'DS', 'https://api.deepseek.com/v1', 1)")
             .execute(&db).await.unwrap();
-        sqlx::query("INSERT INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES ('z1', 'DS', 'p1', 'deepseek-reasoner', 1, 1)")
+        sqlx::query("INSERT INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES ('z1', 'DS', 'p1', 'deepseek-chat', 1, 1)")
             .execute(&db).await.unwrap();
         sqlx::query("INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c_ds', 'DS', 'z1', 1, 1)")
             .execute(&db).await.unwrap();
         let tc = serde_json::json!([{"id": "call_1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]).to_string();
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m1', 'c_ds', 'user', '[{\"type\":\"text\",\"text\":\"first\"}]', 10)")
             .execute(&db).await.unwrap();
-        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, reasoning, created_at) VALUES ('m2', 'c_ds', 'assistant', '[]', ?1, 'old reasoning', 20)")
-            .bind(&tc).execute(&db).await.unwrap();
-        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_call_id, created_at) VALUES ('m3', 'c_ds', 'tool', '[{\"type\":\"text\",\"text\":\"ok\"}]', 'call_1', 30)")
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, reasoning, created_at) VALUES ('m2', 'c_ds', 'assistant', '[{\"type\":\"text\",\"text\":\"answer 1\"}]', 'host turn 1 thought', 20)")
             .execute(&db).await.unwrap();
-        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m4', 'c_ds', 'user', '[{\"type\":\"text\",\"text\":\"second\"}]', 40)")
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, author_id, created_at) VALUES ('m4', 'c_ds', 'user', '[{\"type\":\"text\",\"text\":\"second\"}]', 'g1', 40)")
             .execute(&db).await.unwrap();
-        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, reasoning, created_at) VALUES ('m5', 'c_ds', 'assistant', '[]', ?1, 'resumed reasoning', 50)")
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, reasoning, created_at) VALUES ('m5', 'c_ds', 'assistant', '[]', ?1, 'guest turn 2 thought', 50)")
             .bind(&tc).execute(&db).await.unwrap();
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_call_id, created_at) VALUES ('m6', 'c_ds', 'tool', '[{\"type\":\"text\",\"text\":\"ok2\"}]', 'call_1', 60)")
             .execute(&db).await.unwrap();
 
         let zone: Zone = sqlx::query_as(&format!("SELECT {} FROM zones WHERE id = 'z1'", crate::db::models::ZONE_COLS))
             .fetch_one(&db).await.unwrap();
+        // Host turn keeps reasoning from all previous assistant turns (including non-tool turns).
         let msgs = history_for(&db, "c_ds", &zone, None, None, None).await.unwrap();
         let assistants: Vec<_> = msgs.iter().filter(|m| m.role == "assistant").collect();
         assert_eq!(assistants.len(), 2);
-        assert_eq!(assistants[0].reasoning_content, None, "prior turn reasoning is dropped");
-        assert_eq!(assistants[1].reasoning_content.as_deref(), Some("resumed reasoning"));
+        assert_eq!(assistants[0].reasoning_content.as_deref(), Some("host turn 1 thought"));
+        assert_eq!(assistants[1].reasoning_content.as_deref(), Some("guest turn 2 thought"));
+
+        // Guest turn hides host's earlier reasoning while keeping the guest's own turn's reasoning.
+        let _turn = GuestTurn::enter("c_ds", Some(&GuestRef { id: "g1".into(), name: "G".into(), icon: None, own_key: None }));
+        let g_msgs = history_for(&db, "c_ds", &zone, None, Some("g1"), None).await.unwrap();
+        let g_assistants: Vec<_> = g_msgs.iter().filter(|m| m.role == "assistant").collect();
+        assert_eq!(g_assistants[0].reasoning_content, None, "host reasoning must not leak to guest");
+        assert_eq!(g_assistants[1].reasoning_content.as_deref(), Some("guest turn 2 thought"));
     }
 
     #[tokio::test]
