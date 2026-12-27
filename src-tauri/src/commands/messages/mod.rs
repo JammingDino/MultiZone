@@ -3854,6 +3854,7 @@ async fn run_participant_turn_inner(
     )
     .await;
 
+    let clock = partial::turn_began(chat_id, persp);
     for step in 0..max_steps {
         if cancel.load(Ordering::Relaxed) {
             sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
@@ -4254,6 +4255,8 @@ async fn run_participant_turn_inner(
         let persp_for_emit = persp_zone_id.clone();
         let said = partial::Said::default();
         partial::began(chat_id, persp, &assistant_msg_id, &said);
+        clock.lock().unwrap().step_began();
+        let clock = clock.clone();
         let (mut said_len, mut thought_len) = (0, 0);
         let keeper = (!(unattended || agent_driven || sandbox.unattended) && consult_id.is_none()).then(|| {
             let answer = partial::Answer {
@@ -4269,10 +4272,12 @@ async fn run_participant_turn_inner(
             let persp = persp_for_emit.as_deref();
             match ev {
                 StreamEvent::Token { delta } => {
+                    clock.lock().unwrap().heard(&delta, std::time::Instant::now());
                     let at = partial::say(&mut said.lock().unwrap().0, &mut said_len, &delta);
                     sink_for_emit.emit_for(&chat_id_for_emit, persp, StreamPayload::Token { delta, at });
                 }
                 StreamEvent::ThinkingToken { delta } => {
+                    clock.lock().unwrap().heard(&delta, std::time::Instant::now());
                     let at = partial::say(&mut said.lock().unwrap().1, &mut thought_len, &delta);
                     sink_for_emit.emit_for(
                         &chat_id_for_emit,
@@ -4288,6 +4293,7 @@ async fn run_participant_turn_inner(
                     );
                 }
                 StreamEvent::ToolCallDeltaArgs { index, delta } => {
+                    clock.lock().unwrap().heard(&delta, std::time::Instant::now());
                     sink_for_emit.emit_for(
                         &chat_id_for_emit,
                         persp,

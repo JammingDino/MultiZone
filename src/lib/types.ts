@@ -3530,6 +3530,8 @@ export interface TurnState {
   asksFirst?: "always" | "now" | null;
   /** What is being written now, as far as it goes. */
   writing?: import("./catchUp").Writing[];
+  /** How long each running lane's turn has been writing (ages, not clock times). */
+  timings?: import("./joinTurn").Timing[];
 }
 
 /** A chat waiting out a usage limit: the continue message goes at `resetsAt` + 1 min. */
