@@ -75,17 +75,29 @@ pub fn host_of(url: &str) -> Option<String> {
     }
 }
 
-/// Registrable-domain approximation: the last two labels of a host. This is a
-/// deliberate simplification — it treats `bbc.co.uk` as `co.uk` — but it is only
-/// used to keep a shallow same-site crawl on the same site, where "same last two
-/// labels" is close enough and never leaves the seed's neighbourhood.
+/// Registrable-domain approximation: the last two labels of a host, or the
+/// last three under common two-level public suffixes (`.co.uk`, `.co.nz`,
+/// `.com.au`, `.github.io`, etc.) so a same-site crawl on `bbc.co.uk` does not
+/// wander onto `amazon.co.uk`.
 fn registrable(host: &str) -> String {
+    const TWO_LEVEL: &[&str] = &[
+        "co.uk", "org.uk", "ac.uk", "gov.uk",
+        "co.nz", "org.nz", "govt.nz",
+        "com.au", "org.au", "gov.au",
+        "co.jp", "or.jp", "ne.jp",
+        "com.br", "co.za", "co.in", "com.cn", "com.tw", "com.hk", "com.sg", "co.kr",
+        "github.io", "gitlab.io", "pages.dev", "vercel.app", "netlify.app", "readthedocs.io",
+    ];
     let labels: Vec<&str> = host.split('.').filter(|s| !s.is_empty()).collect();
     let n = labels.len();
     if n <= 2 {
-        host.to_string()
+        return host.to_string();
+    }
+    let tail2 = labels[n - 2..].join(".");
+    if n >= 3 && TWO_LEVEL.contains(&tail2.as_str()) {
+        labels[n - 3..].join(".")
     } else {
-        labels[n - 2..].join(".")
+        tail2
     }
 }
 
@@ -359,8 +371,10 @@ pub struct RenderedPage {
     pub title: String,
     pub content: String,
     pub truncated: bool,
-    /// "html" | "pdf" | "text"
+    /// "html" | "pdf" | "text" | "json"
     pub kind: &'static str,
+    /// ISO date (`YYYY-MM-DD`) when the page declares a publication date in meta/time tags.
+    pub published: Option<String>,
     /// Same-document absolute links with anchor text (HTML only).
     pub links: Vec<Link>,
     pub images: Vec<String>,
@@ -427,25 +441,33 @@ pub async fn fetch_and_render(
         if text.trim().is_empty() {
             return Err("PDF contained no extractable text (it may be a scanned image — OCR is not applied here)".into());
         }
-        let (content, truncated) = trim_to(&text, max_chars);
+        let (content, truncated) = trim_or_rerank(&text, query, max_chars);
         return Ok(RenderedPage {
             title: String::new(),
             content,
             truncated,
             kind: "pdf",
+            published: None,
             links: Vec::new(),
             images: Vec::new(),
             final_url,
         });
     }
 
+    let is_json = content_type.contains("json");
+    let is_plain = content_type.contains("text/plain")
+        || content_type.contains("text/markdown")
+        || content_type.contains("text/csv")
+        || content_type.contains("text/yaml")
+        || content_type.contains("text/tab-separated-values");
     let is_texty = content_type.is_empty()
         || content_type.contains("html")
         || content_type.contains("xml")
-        || content_type.contains("text/plain");
+        || is_json
+        || is_plain;
     if !is_texty {
         return Err(format!(
-            "unsupported content-type '{content_type}' — smart_fetch reads HTML, plain text, and PDF"
+            "unsupported content-type '{content_type}' — smart_fetch reads HTML, JSON, Markdown, plain text, and PDF"
         ));
     }
 
@@ -457,14 +479,15 @@ pub async fn fetch_and_render(
         return Err(format!("the page is binary data, not text (served as '{content_type}')"));
     }
 
-    // Plain text that isn't markup: return it as-is, trimmed.
-    if content_type.contains("text/plain") && !body.trim_start().starts_with('<') {
-        let (content, truncated) = trim_to(&body, max_chars);
+    // Plain text, JSON, Markdown, CSV, YAML (not HTML markup): trim or rerank by query.
+    if (is_json || is_plain) && !body.trim_start().starts_with('<') {
+        let (content, truncated) = trim_or_rerank(&body, query, max_chars);
         return Ok(RenderedPage {
             title: String::new(),
             content,
             truncated: truncated || cut,
-            kind: "text",
+            kind: if is_json { "json" } else { "text" },
+            published: None,
             links: Vec::new(),
             images: Vec::new(),
             final_url,
@@ -704,16 +727,28 @@ fn render_html(
         .and_then(|sel| doc.select(&sel).next())
         .map(|t| collapse_ws(&t.text().collect::<String>()))
         .unwrap_or_default();
+    let published = extract_published(&doc);
 
-    // Prefer a semantic content root so site chrome is skipped; fall back to
-    // <body>, then the whole document.
-    let root = ["main", "article", "body"]
-        .iter()
-        .find_map(|s| Selector::parse(s).ok().and_then(|sel| doc.select(&sel).next()))
-        .unwrap_or_else(|| doc.root_element());
+    // Prefer a semantic content root so site chrome is skipped, but only use
+    // `<main>` when it holds meaningful text and `<article>` when there is a
+    // single article (multi-article pages like blogs/forums/listings would
+    // otherwise lose every article after the first).
+    let has_text = |el: &ElementRef| el.text().map(str::trim).map(str::len).sum::<usize>() >= BARE_PAGE;
+    let main_root = Selector::parse("main").ok().and_then(|sel| doc.select(&sel).find(has_text));
+    let single_article = Selector::parse("article").ok().and_then(|sel| {
+        let mut iter = doc.select(&sel);
+        let first = iter.next()?;
+        if iter.next().is_none() && has_text(&first) { Some(first) } else { None }
+    });
+    let body_root = Selector::parse("body").ok().and_then(|sel| doc.select(&sel).next());
+    let root = main_root.or(single_article).or(body_root).unwrap_or_else(|| doc.root_element());
 
     let block_sel =
         Selector::parse("h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, tr, dd").expect("valid selector");
+    // A list item or blockquote that wraps structured child blocks (e.g. `<li><h3>...</h3><p>...</p></li>`)
+    // is skipped as a flat blob so its children are emitted once in their own structure, not twice.
+    let nested_block_sel =
+        Selector::parse("h1, h2, h3, h4, h5, h6, p, table, dl, pre, blockquote").expect("valid selector");
     // A table row is one passage, its cells kept apart: a fact sheet keeps its
     // facts in tables ("Launch Date | December 25, 2021"), and the cells' own
     // paragraphs would only repeat them. A definition list's `dd` is the same,
@@ -737,6 +772,9 @@ fn render_html(
             break;
         }
         if is_in_chrome(&el) || in_row(&el) {
+            continue;
+        }
+        if matches!(el.value().name(), "li" | "blockquote") && el.select(&nested_block_sel).next().is_some() {
             continue;
         }
         let text = if el.value().name() == "dd" {
@@ -857,10 +895,115 @@ fn render_html(
         content,
         truncated,
         kind: "html",
+        published,
         links,
         images,
         final_url: page_url.to_string(),
     }
+}
+
+/// Extract an ISO `YYYY-MM-DD` publication date from standard `<meta>` or `<time>` tags.
+fn extract_published(doc: &Html) -> Option<String> {
+    let iso_date = |raw: &str| -> Option<String> {
+        let s = raw.trim();
+        let bytes = s.as_bytes();
+        if bytes.len() >= 10
+            && bytes[0..4].iter().all(u8::is_ascii_digit)
+            && bytes[4] == b'-'
+            && bytes[5..7].iter().all(u8::is_ascii_digit)
+            && bytes[7] == b'-'
+            && bytes[8..10].iter().all(u8::is_ascii_digit)
+        {
+            return Some(s[..10].to_string());
+        }
+        None
+    };
+    if let Ok(sel) = Selector::parse("meta[content]") {
+        for m in doc.select(&sel) {
+            let key = m
+                .value()
+                .attr("property")
+                .or_else(|| m.value().attr("name"))
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if matches!(
+                key.as_str(),
+                "article:published_time" | "og:published_time" | "pubdate" | "publish_date" | "datepublished" | "dc.date.issued" | "date"
+            ) {
+                if let Some(d) = m.value().attr("content").and_then(iso_date) {
+                    return Some(d);
+                }
+            }
+        }
+    }
+    if let Ok(sel) = Selector::parse("time[datetime]") {
+        for t in doc.select(&sel) {
+            if let Some(d) = t.value().attr("datetime").and_then(iso_date) {
+                return Some(d);
+            }
+        }
+    }
+    None
+}
+
+/// Trim plain text / PDF / JSON to `max_chars`, or rerank its chunks against `query` when
+/// `query` has searchable terms and the text exceeds `max_chars`.
+fn trim_or_rerank(text: &str, query: Option<&str>, max_chars: usize) -> (String, bool) {
+    let trimmed = text.trim();
+    if trimmed.len() <= max_chars {
+        return (trimmed.to_string(), false);
+    }
+    let terms = query.map(query_terms).unwrap_or_default();
+    if terms.is_empty() {
+        return trim_to(trimmed, max_chars);
+    }
+    let target = (max_chars / 4).max(200);
+    let mut pieces: Vec<String> = Vec::new();
+    for block in trimmed.split("\n\n").map(str::trim).filter(|b| !b.is_empty()) {
+        if block.len() <= target {
+            pieces.push(block.to_string());
+        } else {
+            // Split long blocks (e.g. source files or JSON without blank lines) by lines into target-sized chunks.
+            let mut cur = String::new();
+            for line in block.lines() {
+                if !cur.is_empty() && cur.len() + line.len() + 1 > target {
+                    pieces.push(std::mem::take(&mut cur));
+                }
+                if !cur.is_empty() {
+                    cur.push('\n');
+                }
+                cur.push_str(line);
+            }
+            if !cur.is_empty() {
+                pieces.push(cur);
+            }
+        }
+    }
+    if pieces.len() <= 1 {
+        return trim_to(trimmed, max_chars);
+    }
+    let mut ranked: Vec<(usize, f64)> = passage_scores(&pieces, &terms, query.is_some_and(asks_number))
+        .into_iter()
+        .enumerate()
+        .collect();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    let mut kept: Vec<usize> = Vec::new();
+    let mut used = 0;
+    let mut truncated = false;
+    for (i, _) in ranked {
+        if used + pieces[i].len() + 2 > max_chars {
+            truncated = true;
+            continue;
+        }
+        used += pieces[i].len() + 2;
+        kept.push(i);
+    }
+    if kept.is_empty() {
+        return trim_to(trimmed, max_chars);
+    }
+    kept.sort_unstable();
+    let content = kept.iter().map(|&i| pieces[i].as_str()).collect::<Vec<_>>().join("\n\n");
+    (content, truncated)
 }
 
 fn is_in_chrome(el: &ElementRef) -> bool {
@@ -1075,6 +1218,71 @@ mod tests {
         assert!(!same_site("example.com", "docs.example.com", false));
         assert!(!same_site("example.com", "evil.com", true));
         assert!(same_site("example.com", "example.com", false));
+        // Two-level public suffixes stay on the actual site.
+        assert!(!same_site("www.bbc.co.uk", "amazon.co.uk", true));
+        assert!(same_site("www.bbc.co.uk", "news.bbc.co.uk", true));
+        assert!(!same_site("stuff.co.nz", "rnz.co.nz", true));
+        assert!(!same_site("alice.github.io", "bob.github.io", true));
+    }
+
+    #[test]
+    fn list_items_with_nested_blocks_are_not_duplicated() {
+        let html = "<html><body><main><ul>\
+            <li><h3>1. Dylan's</h3><p>Specialty coffee on Lambton Quay.</p><dl><dt>Address</dt><dd>330 Lambton Quay</dd></dl></li>\
+            <li>Simple item without nested blocks.</li>\
+            </ul></main></body></html>";
+        let p = render_html(html, "https://x.example/", None, 4000, false, false);
+        assert_eq!(p.content.matches("Specialty coffee on Lambton Quay.").count(), 1, "{}", p.content);
+        assert_eq!(p.content.matches("330 Lambton Quay").count(), 1, "{}", p.content);
+        assert!(p.content.contains("- Simple item without nested blocks."), "{}", p.content);
+    }
+
+    #[test]
+    fn multi_article_page_keeps_all_articles_and_extracts_published_date() {
+        let html = r#"<html><head>
+            <meta property="article:published_time" content="2026-12-18T10:30:00Z">
+        </head><body>
+            <article><p>First article with enough text to be meaningful on its own, discussing the launch.</p></article>
+            <article><p>Second article with enough text to be meaningful on its own, discussing the landing.</p></article>
+        </body></html>"#;
+        let p = render_html(html, "https://x.example/", None, 4000, false, false);
+        assert!(p.content.contains("First article") && p.content.contains("Second article"), "{}", p.content);
+        assert_eq!(p.published.as_deref(), Some("2026-12-18"));
+    }
+
+    #[test]
+    fn plain_text_and_json_rerank_by_query() {
+        let filler = "fn unrelated() { println!(\"noise\"); }\n".repeat(40);
+        let text = format!("{filler}\npub fn busy_timeout(mut self, timeout: Duration) -> Self {{ self }}\n\n{filler}");
+        let (out, trunc) = trim_or_rerank(&text, Some("busy_timeout duration"), 400);
+        assert!(trunc && out.contains("pub fn busy_timeout"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn fetch_accepts_json_and_markdown_content_types() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut s = stream.unwrap();
+                let mut req = [0u8; 2048];
+                let n = s.read(&mut req).unwrap_or(0);
+                let path = String::from_utf8_lossy(&req[..n]).split_whitespace().nth(1).unwrap_or("").to_string();
+                let (ct, body) = if path == "/dl.json" {
+                    ("application/json; charset=utf-8", r#"[{"version":"go1.27.0","stable":true}]"#)
+                } else {
+                    ("text/markdown; charset=utf-8", "# Docs\n\nWelcome to llms.txt")
+                };
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            }
+        });
+        let j = fetch_and_render(&format!("http://127.0.0.1:{port}/dl.json"), None, 2000, false, false).await.unwrap();
+        assert_eq!(j.kind, "json");
+        assert!(j.content.contains("go1.27.0"), "{}", j.content);
+        let md = fetch_and_render(&format!("http://127.0.0.1:{port}/llms.txt"), None, 2000, false, false).await.unwrap();
+        assert_eq!(md.kind, "text");
+        assert!(md.content.contains("llms.txt"), "{}", md.content);
     }
 
     #[test]

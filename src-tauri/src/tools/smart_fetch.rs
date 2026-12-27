@@ -25,13 +25,12 @@ pub fn definition() -> Tool {
         tool_type: "function".into(),
         function: ToolFunction {
             name: "smart_fetch".into(),
-            description: "Fetch one or more web pages or PDFs and return their clean main text as \
-                lightweight markdown, with navigation, scripts, and boilerplate removed. Handles \
-                both HTML pages and PDF documents. Use it after smart_search to read a promising \
-                result in full, or whenever the user gives you a URL. An optional `query` trims a \
-                long page to its most relevant parts. Note: this is an HTTP-only reader with no \
-                headless browser, so pages that render entirely via JavaScript, or that sit behind \
-                an interactive bot challenge, are reported as such rather than returned blank."
+            description: "Fetch one or more web pages, JSON/Markdown/plain-text files, or PDFs and \
+                return clean text with navigation, scripts, and boilerplate removed. Use it after \
+                smart_search to read promising results in full (pass 2–3 URLs together in `urls` to \
+                fetch them in parallel), or whenever the user gives you a URL. An optional `query` \
+                trims a long page, text file, or PDF to its most relevant parts. HTTP-only (no \
+                headless browser): JS-only pages or bot challenges are reported honestly."
                 .into(),
             parameters: json!({
                 "type": "object",
@@ -138,6 +137,9 @@ pub async fn run(args: &Value) -> AppResult<String> {
                     "content": page.content,
                     "truncated": page.truncated,
                 });
+                if let Some(pub_date) = page.published {
+                    obj["published"] = json!(pub_date);
+                }
                 if include_images {
                     obj["images"] = json!(page.images);
                 }
