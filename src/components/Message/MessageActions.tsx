@@ -1,3 +1,4 @@
+import { restoreSummary } from "@/lib/restoreSummary";
 import { createContext, useContext, useMemo, useRef, useState } from "react";
 import { backToComposer } from "@/lib/keyboard";
 import { Copy, Check, RotateCcw, BarChart3, Pencil, GitBranch, History, Redo2, Volume2, Pause, Play, Square, TriangleAlert } from "lucide-react";
@@ -639,16 +640,6 @@ function leftAsFound(reports: RestoreReport[]): string | null {
     edited > 0 && `${files(edited)} changed since, by you or a command, and left as found.`,
     lost > 0 && `${files(lost)} not put back: no copy could be used.`,
   ].filter(Boolean).join(" ") || null;
-}
-
-/** "3 restored, 1 conflict" — what actually happened, counted by outcome. */
-function restoreSummary(reports: RestoreReport[]): string {
-  const counts = new Map<string, number>();
-  for (const f of reports.flatMap((r) => r.files)) {
-    counts.set(f.outcome, (counts.get(f.outcome) ?? 0) + 1);
-  }
-  if (counts.size === 0) return "Nothing to change.";
-  return [...counts].map(([outcome, n]) => `${n} ${outcome}`).join(", ");
 }
 
 /**
