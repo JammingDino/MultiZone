@@ -11,8 +11,8 @@ use std::time::Duration;
 /// believed, once. `Some(shape)` is the shape to try after the guess was
 /// refused (0.18.1); `None` means every shape was refused and nothing is sent
 /// again. A shape the user chose is never recorded here.
-fn thinking_learned() -> &'static Mutex<HashMap<(String, String), Option<crate::llm::thinking::Control>>> {
-    static MAP: OnceLock<Mutex<HashMap<(String, String), Option<crate::llm::thinking::Control>>>> = OnceLock::new();
+fn thinking_learned() -> &'static Mutex<HashMap<(String, String, bool), Option<crate::llm::thinking::Control>>> {
+    static MAP: OnceLock<Mutex<HashMap<(String, String, bool), Option<crate::llm::thinking::Control>>>> = OnceLock::new();
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -474,7 +474,10 @@ impl<'a> LlmClient<'a> {
         &self,
         req: &ChatRequest,
     ) -> Result<reqwest::Response, (Option<reqwest::StatusCode>, Option<Duration>, AppError)> {
-        let key = (self.base_url.clone(), req.model.clone());
+        let learned_key = req
+            .thinking_ask
+            .as_ref()
+            .map(|a| (self.base_url.clone(), req.model.clone(), a.enabled));
         let mut req = self.prepared(req);
         // Kept once a request without them goes through: one refused for something else (too long for the model, a name
         // it doesn't know) went on being refused, and thinking and token counts stayed off for that model until a restart.
@@ -488,7 +491,7 @@ impl<'a> LlmClient<'a> {
                 || !req.thinking_extra.is_empty();
             match self.post_stream(&req).await {
                 Ok(res) => {
-                    if let (Some(shape), Ok(mut map)) = (shape, thinking_learned().lock()) {
+                    if let (Some(key), Some(shape), Ok(mut map)) = (learned_key, shape, thinking_learned().lock()) {
                         map.insert(key, shape);
                     }
                     if let (true, Ok(mut set)) = (no_usage, no_stream_options().lock()) {
@@ -546,7 +549,6 @@ impl<'a> LlmClient<'a> {
     /// The request as this provider is first sent it: what it is known to
     /// refuse taken out, before any probing.
     fn prepared(&self, req: &ChatRequest) -> ChatRequest {
-        let key = (self.base_url.clone(), req.model.clone());
         let mut req = req.clone();
         // The Responses body has no `stream_options`; usage rides on the
         // final event unasked. Dropping the field keeps the probe in
@@ -560,7 +562,8 @@ impl<'a> LlmClient<'a> {
         // Only a guess is corrected from memory. A shape the user picked is
         // sent as picked every time — they may have picked it *because* the
         // guesses all failed.
-        if req.thinking_ask.is_some() {
+        if let Some(enabled) = req.thinking_ask.as_ref().map(|a| a.enabled) {
+            let key = (self.base_url.clone(), req.model.clone(), enabled);
             if let Some(learned) = thinking_learned().lock().ok().and_then(|m| m.get(&key).copied()) {
                 set_thinking(&mut req, learned);
             }
@@ -890,5 +893,86 @@ mod tests {
         into_ds.model = "deepseek-reasoner".into();
         let (_, into_ds_body) = ds.wire(&into_ds);
         assert_eq!(into_ds_body["messages"][4]["reasoning_content"], "");
+    }
+
+    #[tokio::test]
+    async fn refused_thinking_off_is_remembered_without_disabling_thinking_on() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let seen_srv = seen.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { break };
+                let mut buf = vec![0u8; 16_384];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
+                let raw = String::from_utf8_lossy(&buf[..n]);
+                let body_str = raw.split("\r\n\r\n").nth(1).unwrap_or("");
+                let body: serde_json::Value = serde_json::from_str(body_str).unwrap_or_default();
+                seen_srv.lock().unwrap().push(body.clone());
+
+                let rejects = body.get("reasoning_effort").and_then(|v| v.as_str()) == Some("none")
+                    || body.get("reasoning").is_some()
+                    || body.get("thinking").is_some()
+                    || body.get("enable_thinking").is_some();
+                let resp = if rejects {
+                    "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: 48\r\n\r\n{\"error\":{\"message\":\"reasoning_effort invalid\"}}"
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 14\r\n\r\ndata: [DONE]\n\n"
+                };
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let http = Client::new();
+        let base = format!("http://{addr}/v1");
+        let client = LlmClient::new(&http, &base, None);
+        let mk_req = |enabled: bool| {
+            let c = crate::llm::thinking::controls_with(
+                "gemini-2.5-flash",
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+                enabled,
+                "high",
+                &crate::llm::thinking::Hint::default(),
+            );
+            ChatRequest {
+                model: "gemini-2.5-flash".into(),
+                messages: vec![],
+                temperature: None,
+                max_tokens: None,
+                top_p: None,
+                tools: None,
+                tool_choice: None,
+                reasoning_effort: c.reasoning_effort,
+                chat_template_kwargs: c.chat_template_kwargs,
+                thinking_extra: c.extra,
+                thinking_ask: c.ask,
+                stream_options: None,
+                stream: true,
+            }
+        };
+
+        // First thinking-off call probes and succeeds after stripping the refused off-fields.
+        client.chat_stream(&mk_req(false), &|_, _, _| true).await.unwrap();
+        let after_first = seen.lock().unwrap().len();
+        assert!(after_first > 1, "first call should have retried after 400");
+
+        // Second thinking-off call remembers the refusal and succeeds in one request.
+        client.chat_stream(&mk_req(false), &|_, _, _| true).await.unwrap();
+        assert_eq!(seen.lock().unwrap().len(), after_first + 1, "second off call must not pay a 400");
+
+        // Turning thinking back ON still sends reasoning_effort: high.
+        client.chat_stream(&mk_req(true), &|_, _, _| true).await.unwrap();
+        let last = seen.lock().unwrap().last().unwrap().clone();
+        assert_eq!(last["reasoning_effort"], "high");
+
+        server.abort();
     }
 }

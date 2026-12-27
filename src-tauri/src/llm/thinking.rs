@@ -307,8 +307,13 @@ fn guess(model: &str, base_url: &str) -> Profile {
             "Extended thinking, asked for as reasoning_effort (Anthropic's and OpenRouter's OpenAI-compatible endpoints both read it). Off sends nothing: Claude does not think unless asked.".into());
     }
     if has("gemini") {
+        // Gemini 2.5 Pro and Gemini 3 cannot disable thinking (https://ai.google.dev/gemini-api/docs/openai).
+        if has("gemini-2.5-pro") || has("gemini-3") {
+            return p("Gemini (always-thinking)", Control::Effort, levels3, false,
+                "Sent as reasoning_effort; this model cannot turn thinking off, so off sends nothing.".into());
+        }
         return p("Gemini", Control::Effort, levels3, true,
-            "Sent as reasoning_effort; off sends 'none' (2.5 Flash honours it; Pro cannot stop thinking and the app falls back to the default).".into());
+            "Sent as reasoning_effort; off sends 'none' (2.5 Flash honours it).".into());
     }
     if has("grok") {
         return p("Grok", Control::Effort, vec!["low", "high"], false,
@@ -375,7 +380,7 @@ pub fn controls_with(model: &str, base_url: &str, enabled: bool, effort: &str, h
     let sends_something =
         c.reasoning_effort.is_some() || c.chat_template_kwargs.is_some() || !c.extra.is_empty();
     let chosen = hint.control.is_some() || hint.detected.is_some();
-    if !chosen && sends_something && FALLBACK_CHAIN.contains(&prof.control) && enabled {
+    if !chosen && sends_something && FALLBACK_CHAIN.contains(&prof.control) {
         c.ask = Some(Ask { enabled, level, style: prof.control, family: prof.family });
     }
     c
@@ -786,6 +791,23 @@ mod tests {
     fn gpt5_off_is_minimal() {
         let off = controls("gpt-5", "https://api.openai.com/v1", false, "medium");
         assert_eq!(off.reasoning_effort.as_deref(), Some("minimal"));
+        assert!(off.ask.is_some(), "a hosted off-guess can be remembered if refused");
+    }
+
+    #[test]
+    fn gemini_pro_and_3_do_not_send_none_when_off() {
+        let base = "https://generativelanguage.googleapis.com/v1beta/openai";
+        for model in ["gemini-2.5-pro", "google/gemini-2.5-pro", "gemini-3-pro-preview", "gemini-3-flash"] {
+            let p = profile_with(model, base, &Hint::default());
+            assert!(!p.can_disable, "{model}");
+            let off = controls(model, base, false, "medium");
+            assert_eq!(off.reasoning_effort, None, "{model} must not send reasoning_effort: none");
+            let on = controls(model, base, true, "high");
+            assert_eq!(on.reasoning_effort.as_deref(), Some("high"), "{model}");
+        }
+        let flash_off = controls("gemini-2.5-flash", base, false, "medium");
+        assert_eq!(flash_off.reasoning_effort.as_deref(), Some("none"));
+        assert!(flash_off.ask.is_some());
     }
 
     #[test]
