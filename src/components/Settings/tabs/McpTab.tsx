@@ -244,7 +244,7 @@ export function McpTab() {
                     {s.transport === "stdio" ? s.command : s.url}
                   </div>
                   {/* Spelled out, not only the pill's tooltip: a touch screen has no hover. */}
-                  {s.status.state === "error" && s.status.error && (
+                  {s.status.error && (
                     <ClampText text={s.status.error} className="mt-1 text-2xs text-[var(--color-danger-ink)] [overflow-wrap:anywhere] [&>:first-child]:first-letter:uppercase" />
                   )}
                 </div>

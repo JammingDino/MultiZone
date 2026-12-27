@@ -250,6 +250,11 @@ pub fn pace(spent: f64, cap: Option<f64>, start: i64, deadline: Option<i64>, now
 const PACING: &str = "Waiting: it is spending the";
 const PAUSED_BY_USER: &str = "Paused: workers finish the item in hand; nothing new starts.";
 
+/// [`PAUSED_BY_USER`] as it reads with no item in hand: no worker is finishing anything. The note kept stays as it was.
+fn idle_pause(goal: &Goal, items: &[GoalItem]) -> Option<&'static str> {
+    (goal.status == "paused" && goal.note.as_deref() == Some(PAUSED_BY_USER) && !items.iter().any(|i| i.status == "working")).then_some("Paused: nothing new starts.")
+}
+
 /// "Waiting: ...", with when the line reaches what is spent.
 fn pace_note(spent: f64, goal: &Goal) -> String {
     let (cap, at) = (goal.cap_usd.unwrap_or_default(), line_reaches(spent, goal));
@@ -559,6 +564,9 @@ pub async fn view(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
     let cards = cards(db, &goal.id).await?;
     v["waiting"] = waiting_of(goal, cards.iter().filter(|c| c.kind == "question" && c.answered_at.is_none()).count() as i64, spent);
     v["cards"] = serde_json::to_value(cards)?;
+    if let Some(note) = idle_pause(goal, &items(db, &goal.id).await?) {
+        v["note"] = json!(note);
+    }
     if let Some(note) = cannot_merge(goal).await {
         v["note"] = json!(note);
     }
@@ -711,9 +719,13 @@ pub async fn summary(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
     if shut {
         results::blank(&mut goal);
     }
+    let idle = idle_pause(&goal, &all);
     let mut v = serde_json::to_value(goal)?;
     if shut {
         v["locked"] = json!(true);
+    }
+    if let Some(note) = idle {
+        v["note"] = json!(note);
     }
     v["spentUsd"] = json!(spent);
     v["openQuestions"] = json!(questions);
@@ -3324,6 +3336,8 @@ mod tests {
         assert_eq!(standstill("running", Some("Waiting for your answer: which?"), 1, None, None)["kind"], "you");
         assert_eq!(standstill("paused", Some("Paused: the model can't be used."), 1, None, None)["kind"], "you");
         assert!(standstill("paused", Some(PAUSED_BY_USER), 1, None, None).is_null(), "an answer doesn't start a goal the user paused");
+        let paused: Goal = serde_json::from_value(json!({ "id": "g", "title": "t", "description": "d", "folder": "/f", "baseBranch": "main", "goalBranch": "goal/g", "status": "paused", "note": PAUSED_BY_USER, "createdAt": 0, "updatedAt": 0, "checkinMinutes": 60, "maxWorkers": 1, "sandboxed": false, "kind": "general", "finishChecks": 0 })).unwrap();
+        assert_eq!(idle_pause(&paused, &[]), Some("Paused: nothing new starts."), "no worker is finishing anything");
         for (status, note) in [("running", None), ("done", Some("Waiting: the disk")), ("capped", Some("Stopped."))] {
             assert!(standstill(status, note, 0, None, Some(1)).is_null(), "{status}");
         }
