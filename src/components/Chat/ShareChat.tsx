@@ -367,7 +367,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               </p>
             )}
             <p className="text-xs text-[var(--color-text-muted)]">
-              Guests see {board ? "this board and its chat" : "this whole chat"}, but nothing else on your computer. While shared, the agent only searches the web and draws charts: no files, commands, browser, MCP servers, memories or settings. You pay for the model, up to one daily limit for all guests together.
+              Guests see {board ? "this board and its chat" : "this whole chat"}, but nothing else on your computer. While shared, the agent only searches the web{board ? ", draws on this board" : ""} and makes charts. Guests see that it made one, not the chart itself. It gets no files, commands, browser, MCP servers, memories or settings. You pay for the model, up to one daily limit for all guests together.
             </p>
             <p className="text-xs text-[var(--color-text-muted)]" data-share-limits>{CAN_ASK}</p>
             <label className="flex items-center gap-2 text-xs">
