@@ -147,8 +147,8 @@ fn stated_time(r: &str, now: i64) -> Option<i64> {
     let word = rest.split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or_default();
     let utc = matches!(word, "utc" | "gmt" | "z") && !rest[word.len()..].starts_with(['+', '-']);
     // Another zone's clock can't be read without its rules, so it is left to the guess.
-    const ZONES: [&str; 16] = ["pt", "pst", "pdt", "et", "est", "edt", "ct", "cst", "cdt", "bst", "cet", "cest", "ist", "jst", "nzst", "nzdt"];
-    if !utc && (rest.starts_with(['(', '+', '-']) || ZONES.contains(&word) || matches!(word, "utc" | "gmt")) {
+    const ZONES: [&str; 20] = ["aest", "aedt", "awst", "sgt", "pt", "pst", "pdt", "et", "est", "edt", "ct", "cst", "cdt", "bst", "cet", "cest", "ist", "jst", "nzst", "nzdt"];
+    if !utc && (rest.starts_with(['(', '+', '-']) || rest[word.len()..].starts_with(['/', '_']) || ZONES.contains(&word) || matches!(word, "utc" | "gmt")) {
         return None;
     }
     fn next<Z: TimeZone>(zone: Z, now: i64, hour: u32, minute: u32) -> Option<i64> {
@@ -829,7 +829,7 @@ mod tests {
         assert_eq!(at("Try again in 2h13m."), Some(NOW + 133 * min));
         assert_eq!(at("try again in 1 hour and 5 minutes"), Some(NOW + 65 * min));
         assert_eq!(at("try again in 8.6s"), Some(NOW + MIN_STATED_MS), "never sooner than the app's own floor");
-        for absurd in ["try again in 9 days", "try again in 5", "resets at 2001-01-01T00:00:00Z", "resets at 9pm (Europe/Paris)", "resets at 9pm PST", "resets at 25:00", "resets soon"] {
+        for absurd in ["try again in 9 days", "try again in 5", "resets at 2001-01-01T00:00:00Z", "resets at 9pm (Europe/Paris)", "resets at 9pm PST", "resets at 9pm America/New_York", "resets at 25:00", "resets soon"] {
             assert_eq!(at(absurd), None, "{absurd}");
         }
         assert_eq!(at("resets at 2026-12-03T00:00:00Z"), Some(chrono::DateTime::parse_from_rfc3339("2026-12-03T00:00:00Z").unwrap().timestamp_millis()).filter(|t| *t >= NOW && t - NOW <= MAX_STATED_MS));
