@@ -198,7 +198,7 @@ export function SavedRunsTab() {
           </Field>
           <ChangedNote show={changed && !gone} />
           <GoneNote show={gone} />
-          <div className="mt-3 flex gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
               onClick={() => void one(save)}
               disabled={!draft.name.trim() || !draft.template.trim()}
@@ -209,6 +209,7 @@ export function SavedRunsTab() {
             <button onClick={() => setDraft(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">
               Cancel
             </button>
+            {(!draft.name.trim() || !draft.template.trim()) && <span role="status" className="text-2xs text-[var(--color-text-muted)]">{draft.name.trim() ? "Write the prompt." : "Give it a name."}</span>}
           </div>
         </EditBox>
       )}

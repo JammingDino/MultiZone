@@ -1626,6 +1626,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
         {askDelete && zone && (
           <ConfirmDelete name={zone.name} detail={ZONE_GOES} onConfirm={() => { setAskDelete(false); void handleDelete().catch(reportError("Couldn't delete the zone")); }} onCancel={() => setAskDelete(false)} />
         )}
+        {!zone && !name.trim() && <span role="status" className="text-2xs text-[var(--color-text-muted)]">Give it a name.</span>}
         {!zone && (
           <button
             onClick={onCreate}

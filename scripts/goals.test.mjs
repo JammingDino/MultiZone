@@ -54,7 +54,7 @@ test("template blanks are filled where a value is given and left where not", () 
 test("a described goal that can't start yet says what is missing", () => {
   const g = { kind: "code", description: "Ship it", folder: "", blanksLeft: [], capBad: false };
   assert.match(startNeeds(g), /git folder/);
-  assert.equal(startNeeds({ ...g, description: " " }), null);
+  assert.match(startNeeds({ ...g, description: " " }), /what the goal is/);
   assert.equal(startNeeds({ ...g, folder: "/work/app" }), null);
   assert.equal(startNeeds({ ...g, kind: "general" }), null);
   assert.equal(startNeeds({ ...g, kind: "general", blanksLeft: ["city", "month"] }), "Fill in the city first.");

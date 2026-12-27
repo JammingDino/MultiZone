@@ -102,9 +102,9 @@ export type GoalChanges = { folder: string; files: string[]; added: number; remo
 
 export type GoalKind = "code" | "general";
 
-/** What a described goal still needs before it can start; null when nothing, or nothing is described yet. */
+/** What a goal still needs before it can start; null when nothing. */
 export const startNeeds = (g: { kind: GoalKind; description: string; folder: string; blanksLeft: string[]; capBad: boolean }): string | null =>
-  !g.description.trim() ? null
+  !g.description.trim() ? "Say what the goal is first."
     : g.blanksLeft.length ? `Fill in the ${g.blanksLeft[0]} first.`
     : g.kind === "code" && !g.folder.trim() ? "It needs a git folder first. For anything but code, pick “Research, writing or planning”."
     : g.capBad ? "The spending limit has to be a number above 0, or empty."

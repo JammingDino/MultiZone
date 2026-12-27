@@ -664,6 +664,7 @@ function ProjectForm({
       {(!project || !!saveError) && (
         <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
           {!!saveError && <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger-ink)]" />}
+          {!project && !name.trim() && <span role="status" className="text-2xs text-[var(--color-text-muted)]">Give it a name.</span>}
           {!project && (
             <button onClick={onCreate} disabled={saving || !name.trim()} className={`rounded-md px-4 py-2 text-sm disabled:opacity-50 coarse:min-h-11 ${PRIMARY_ACTION}`}>
               Create project
