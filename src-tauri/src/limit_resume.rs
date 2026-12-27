@@ -538,6 +538,7 @@ pub async fn get_limit_resume(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Option<LimitResume>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     get(&state.db, &chat_id).await
 }
 
@@ -552,6 +553,7 @@ pub async fn cancel_limit_resume(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     if !cancel(&state.db, &app, &chat_id).await {
         return Err(crate::error::AppError::NotFound(format!("limit resume for chat {chat_id}")));
     }
