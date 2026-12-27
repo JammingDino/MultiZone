@@ -96,3 +96,16 @@ test("while panes glide, a chat is laid out at the width it will have, and what 
   assert.equal(wrapped("chat:1", { was: [] }), "live", "a pane that has only just come starts at its own size");
   assert.equal(wrapped("chat:1", { held: { id: "p" } }), "live", "the one in the hand follows the hand");
 });
+
+test("a dragged pane's neighbours glide by columns read at that moment, also when nothing has glided before", () => {
+  const out = patchTrellis(read("dist/index.js")), from = out.indexOf("  const tween = new LayoutTween()");
+  assert.equal(out.match(/mzGlide = \{/g).length, 1);
+  const box = (left) => ({ getBoundingClientRect: () => ({ left }) });
+  const run = new Function("LayoutTween", "mzOnce", "panelsOf", "doc", "records", `let mzGlide = null; ${out.slice(from, out.indexOf("  };\n", from) + 5)}; return { tween, glide: () => mzGlide };`);
+  class Tween { progress = 1; begin(was, now) { this.was = was; this.at = now; this.progress = 0; } }
+  const records = new Map([["chat:1", { shell: box(100), content: { querySelector: () => box(130) } }]]);
+  const { tween, glide } = run(Tween, zoom.mzOnce, () => [{ selected: "chat:1" }, { selected: "@ws:files" }, { selected: "chat:gone" }], { root: {} }, records);
+  const was = new Map(); tween.begin(was, 5); // as the drag does, without a commit
+  assert.deepEqual([tween.was, tween.at, glide().s, [...glide().cols.keys()]], [was, 5, 0, ["chat:1"]]);
+  assert.deepEqual(glide().cols.get("chat:1").at, [30, null]);
+});

@@ -538,7 +538,8 @@ function TurnBody({
   // sits at the top level of the turn rather than inside a collapsed block.
   const compact = useApp((s) => s.appSettings.compactSteps);
   const asked = useApp((s) => (latest ? s.pendingApprovalByChat[chatId] : undefined)?.find((a) => (a.zoneId ?? undefined) === lane));
-  const held = heldSteps(blocks.flatMap((b) => (b.kind === "step" ? [b.step] : [])), asked);
+  const turn = blocks.flatMap((b) => (b.kind === "step" ? [b.step] : []));
+  const held = heldSteps(turn, asked);
   const blockElements: React.ReactNode[] = [];
   let stepIdx = 0;
   let run: Step[] = [];
@@ -555,6 +556,7 @@ function TurnBody({
           chatId={chatId}
           asked={asked}
           held={held}
+          turn={turn}
         />,
       );
     } else {

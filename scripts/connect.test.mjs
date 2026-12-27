@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { serverPrefix, toolsOn, withTools, zonesWith } from "../src/lib/zoneTools.ts";
-import { missingConnection, problemOf, recognise, samePlace, splitCommand, withScheme } from "../src/lib/connect.ts";
+import { missingConnection, searchFound, problemOf, recognise, samePlace, splitCommand, withScheme } from "../src/lib/connect.ts";
 
 const k = (t) => recognise(t);
 const server = (t) => { const r = k(t); assert.equal(r.kind, "mcp", JSON.stringify(r)); return r.servers[0]; };
@@ -108,6 +109,9 @@ test("a failed tool points at Connections only when the connection is why", () =
   assert.equal(missingConnection("smart_search", { error: "x", for_the_user: "adding a SearXNG address" }, []).target, "search");
   assert.equal(missingConnection("smart_search", { results: [], for_the_user: "adding a SearXNG address" }, []).target, "search");
   assert.equal(missingConnection("smart_search", { results: [{ url: "https://en.wikipedia.org/wiki/X" }], web_search: "unavailable", for_the_user: "adding a SearXNG address" }, []), null);
+  // One answer can search in several runs with words between them: what one of them found counts for all.
+  assert.ok(searchFound("smart_search", { results: [{}] }) && !searchFound("smart_search", { results: [] }) && !searchFound("smart_search", null) && !searchFound("smart_fetch", { results: [{}] }));
+  assert.match(readFileSync(new URL("../src/components/Message/Message.tsx", import.meta.url), "utf8"), /<ActivityRail[^/]*turn=\{turn\}/);
 });
 
 test("giving a server's tools to a zone adds and takes only those", () => {

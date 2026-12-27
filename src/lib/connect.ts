@@ -296,6 +296,10 @@ export function samePlace(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+/** A web search that came back with something to read. */
+export const searchFound = (tool: string, result: { results?: unknown } | null | undefined) =>
+  tool === "smart_search" && Array.isArray(result?.results) && result.results.length > 0;
+
 /**
  * A tool call that failed because something isn't connected: what to say, and
  * where Connections should open. Null for every other failure. `servers` are
@@ -314,7 +318,7 @@ export function missingConnection(
   }
   if (tool === "smart_search" && typeof result.for_the_user === "string" && result.for_the_user.includes("SearXNG")) {
     // Only show the bar when search brought no results at all (fallback answers keep note/for_the_user for the model).
-    if (Array.isArray(result.results) && result.results.length > 0) return null;
+    if (searchFound(tool, result)) return null;
     return { text: "The free search engines are refusing just now.", button: "Use your own", target: "search" };
   }
   const short = /^mcp__([0-9a-f]+)__/.exec(tool)?.[1];

@@ -247,3 +247,9 @@ test("a call that asks is named in plain words, and no name in it can pass for t
   const long = askTitle("write", JSON.stringify({ path: `${"a".repeat(90)}\u202E.md` }));
   assert.ok(long.length < 55 && long.endsWith(".md”") && !long.includes("\u202E"), long);
 });
+
+test("a question waits its moment out once, however often others come and go beside it", () => {
+  const bar = readFileSync(new URL("../src/components/Remote/ApprovalQueue.tsx", import.meta.url), "utf8");
+  assert.match(bar, /useEffect\(\(\) => \{ setTimeout\(\(\) => setDue\(keys\), MOMENT_MS\); \}, \[keys\]\);/);
+  assert.doesNotMatch(bar, /clearTimeout/);
+});

@@ -201,6 +201,8 @@ impl Engine {
 struct State {
     engines: HashMap<&'static str, Engine>,
     answers: HashMap<String, (Instant, Lists)>,
+    /// The SearXNG address the last search had.
+    server: Option<String>,
 }
 
 /// Every chat's searches go through one of these, so an engine that refused one
@@ -240,7 +242,7 @@ impl Engines {
     fn snapshot(&self, now_wall: u64, now_mono: Instant) -> Value {
         let st = self.state();
         let mut map = serde_json::Map::new();
-        for (&name, e) in &st.engines {
+        for (&name, e) in st.engines.iter().filter(|(n, _)| **n != SEARXNG) {
             let rest_left = e.rest_left(now_mono).map(|d| d.as_secs()).unwrap_or(0);
             let rest_until_wall = if rest_left > 0 { now_wall.saturating_add(rest_left) } else { 0 };
             let last_ok_at = e
@@ -256,6 +258,7 @@ impl Engines {
                 json!({
                     "strikes": e.strikes,
                     "rest_until": rest_until_wall,
+                    "rest_left": rest_left,
                     "last_ok_at": last_ok_at,
                     "why": e.why,
                 }),
@@ -268,13 +271,14 @@ impl Engines {
     fn restore(&self, data: &Value, now_wall: u64, now_mono: Instant) {
         let Some(obj) = data.as_object() else { return };
         let mut st = self.state();
-        for name in WEB.into_iter().chain(OPEN).chain([SEARXNG]) {
+        for name in WEB.into_iter().chain(OPEN) {
             let Some(v) = obj.get(name) else { continue };
             let strikes = v["strikes"].as_u64().unwrap_or(0).min(100) as u32;
             let rest_wall = v["rest_until"].as_u64().unwrap_or(0);
             let rest_until = if rest_wall > now_wall {
-                let left = Duration::from_secs(rest_wall - now_wall).min(MAX_REST);
-                Some(now_mono + left)
+                // No more than was left when it was saved: the clock may have been put back since.
+                let left = (rest_wall - now_wall).min(v["rest_left"].as_u64().unwrap_or(MAX_REST.as_secs()));
+                Some(now_mono + Duration::from_secs(left).min(MAX_RETRY_AFTER))
             } else {
                 None
             };
@@ -302,6 +306,14 @@ impl Engines {
 
     /// `server`: the user's SearXNG address.
     async fn search(&self, query: &str, n: usize, server: Option<&str>) -> Value {
+        {
+            // Another address is another server: the last one's rest is not its own.
+            let mut st = self.state();
+            if st.server.as_deref() != server {
+                st.server = server.map(String::from);
+                st.engines.remove(SEARXNG);
+            }
+        }
         // With the address, so a server added or changed answers from the next search.
         let key = format!("{}\n{}", server.unwrap_or_default(), query.to_lowercase());
         let kept = self.state().answers.get(&key).filter(|(at, _)| at.elapsed() < self.keep).map(|(_, l)| l.clone());
@@ -565,23 +577,24 @@ impl Engines {
             })
             .collect();
         resting.sort_by_key(|(left, _)| *left);
-        let error = match resting.first() {
-            Some((left, _)) => format!(
+        // When the web can be searched again: a small source back from its pause brings no web results.
+        let back = WEB.into_iter().chain(server.then_some(SEARXNG)).filter_map(|e| st.engines.get(e)?.rest_left(now)).min();
+        let error = match back {
+            Some(left) => format!(
                 "Search is unavailable for about {} min: the engines are refusing automated searches from this \
                  connection. This does NOT mean the topic has no results. Don't search again before then. You can \
                  still read pages with smart_fetch when you know the address, such as a project's or company's own \
                  site, its documentation, or https://en.wikipedia.org/wiki/<Topic>. Otherwise answer from what you \
                  already have, and tell the user that search was unavailable.",
-                minutes(*left)
+                minutes(left)
             ),
             None => "No search engine could be reached: this device may be offline. This does NOT mean the topic has \
                      no results. Answer from what you already have, and tell the user that search was unavailable."
                 .into(),
         };
-        let any_resting = !resting.is_empty();
-        let why: Vec<String> = if resting.is_empty() { failures } else { resting.into_iter().map(|(_, l)| l).collect() };
+        let why: Vec<String> = if back.is_none() { failures } else { resting.into_iter().map(|(_, l)| l).collect() };
         let mut out = json!({ "query": query, "results": [], "error": error, "engine_failures": why });
-        if any_resting {
+        if back.is_some() {
             unavailable(&mut out, server);
         }
         out
@@ -732,7 +745,18 @@ fn strip_news_words(query: &str) -> String {
     if kept.is_empty() { query.to_string() } else { kept.join(" ") }
 }
 
+/// Written without spaces, or with endings joined to the word (Korean): the pieces between spaces are phrases, not
+/// words to look for in a result.
+fn unspaced(query: &str) -> bool {
+    query.chars().any(|c| matches!(c, '\u{0e00}'..='\u{0eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}'
+        | '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'))
+}
+
+/// No stems means the query can't be judged by its words.
 fn stem_matcher(query: &str, drop_qualifiers: bool) -> (Vec<String>, usize) {
+    if unspaced(query) {
+        return (Vec::new(), 0);
+    }
     let mut terms: Vec<String> = crate::tools::web_util::query_terms(query)
         .into_iter()
         .filter(|t| !drop_qualifiers || !GENERIC_QUALIFIERS.contains(&t.as_str()))
@@ -1302,6 +1326,10 @@ mod tests {
         assert!(!related("bicycles history", &[hit("Clear your browser history"), hit("HISTORY channel")]));
         assert!(related("rust", &[hit("Anything")]), "one word can't be told apart");
         assert!(related("自転車の歴史", &[hit("自転車")]), "no spaces to split on");
+        // Two phrases, no words: pages that answer hold neither phrase whole.
+        assert!(related("東京の天気 明日の予報は？", &[hit("東京 明日の天気 - 天気予報")]));
+        assert!(related("서울의 날씨는 어떻습니까", &[hit("서울 날씨 예보")]));
+        assert_eq!(filter_on_topic("北京今天的天气怎么样？明天呢", vec![hit("北京天气预报")]).len(), 1);
     }
 
     #[test]
@@ -1491,12 +1519,29 @@ mod tests {
         assert!(st2.engines["duckduckgo"].rest_left(now_mono).is_some_and(|d| d >= Duration::from_secs(299)));
         assert_eq!(st2.engines["duckduckgo"].strikes, 2);
 
-        // Clock jumped backward: future last_ok is ignored and huge rest_until is clamped to MAX_REST.
+        // Clock jumped backward: future last_ok is ignored and a rest is no longer than it was.
         let e3 = Engines::default();
         e3.restore(&snap, now_wall - 100_000, now_mono);
         let st3 = e3.state();
         assert!(st3.engines.get("yandex").is_none_or(|e| e.last_ok.is_none()));
         assert!(st3.engines["duckduckgo"].rest_left(now_mono).unwrap() <= MAX_REST);
+
+        // An engine that asked for a day gets it, over a restart too, and no more than what was left when the clock jumps back.
+        let day = Engines::default();
+        day.state().engines.insert("bing", Engine { rest_until: Some(now_mono + MAX_RETRY_AFTER), ..Default::default() });
+        let snap_day = day.snapshot(now_wall, now_mono);
+        for (at, hours) in [(now_wall + 3600, 23), (now_wall - 100_000, 24)] {
+            let e = Engines::default();
+            e.restore(&snap_day, at, now_mono);
+            assert_eq!(e.state().engines["bing"].rest_left(now_mono), Some(Duration::from_secs(hours * 3600)));
+        }
+
+        // A damaged row: nothing breaks, and no rest is longer than a day.
+        for bad in [json!([1]), json!("x"), json!({ "yandex": 5 }), json!({ "yandex": { "strikes": -1, "rest_until": u64::MAX, "rest_left": u64::MAX, "last_ok_at": u64::MAX, "why": [] } })] {
+            let e = Engines::default();
+            e.restore(&bad, now_wall, now_mono);
+            assert!(e.state().engines.values().all(|s| s.rest_left(now_mono).is_none_or(|d| d <= MAX_RETRY_AFTER)), "{bad}");
+        }
 
         // Clock jumped far forward: rest has expired.
         let e4 = Engines::default();
@@ -1573,6 +1618,7 @@ mod tests {
         let out = e.search(BICYCLE, 8, None).await;
         assert!(out.get("error").is_some() && out.get("for_the_user").is_some(), "{out}");
         e.search("another bicycle question", 8, None).await;
+        assert!(out["error"].as_str().unwrap().contains("about 2 min"), "the web engines' rest, not the minute Stack Overflow asked for: {out}");
         let seen = seen.lock().unwrap();
         assert_eq!(seen.iter().filter(|s| *s == STACKOVERFLOW).count(), 1);
         assert_eq!(seen.iter().filter(|s| *s == HACKERNEWS).count(), 2);
@@ -1715,6 +1761,21 @@ mod tests {
         let out = e.search("another bicycle question", 8, Some(&server)).await;
         assert!(out["engine_failures"].to_string().contains("not answering it (google)"), "{out}");
         assert_eq!(seen.lock().unwrap().len(), 11, "the six engines and three open sources are asked after it");
+    }
+
+    /// An address put right is asked at the next search: the wrong one's minute of rest would send the words to the public engines.
+    #[tokio::test]
+    async fn a_corrected_searxng_address_is_asked_at_once() {
+        let ok = r#"{"results":[{"title":"Bicycle","url":"https://cycling.org/h","content":"history"}]}"#;
+        let (e, seen) = fake(move |engine, _| match engine { "right" => (200, "", ok.into()), "yandex" => (200, "", yandex_page()), _ => refused() }).await;
+        let at = |name: &str| format!("{}/{name}", e.base.clone().unwrap());
+        assert_eq!(e.search("bicycle history one", 8, Some(&at("wrong"))).await["engines_used"], json!(["yandex"]));
+        assert_eq!(e.search("bicycle history two", 8, Some(&at("right"))).await["engines_used"], json!(["searxng"]));
+        assert_eq!(seen.lock().unwrap().last().unwrap(), "right");
+        // Taken away, then put back: the public engines, then the server again.
+        assert_eq!(e.search("bicycle history three", 8, None).await["engines_used"], json!(["yandex"]));
+        assert_eq!(e.search("bicycle history four", 8, Some(&at("right"))).await["engines_used"], json!(["searxng"]));
+        assert!(e.snapshot(2_000_000_000, Instant::now()).get(SEARXNG).is_none(), "nothing about the user's own server is kept");
     }
 
     #[tokio::test]
