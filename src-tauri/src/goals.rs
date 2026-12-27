@@ -27,7 +27,7 @@
 use crate::chat_lock::results;
 use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
 use crate::commands::{new_id, now_ts};
-use crate::compete::{add_worktree, git};
+use crate::compete::{add_worktree, git, unfinished_worktree};
 use crate::error::{AppError, AppResult};
 use crate::goal_wait::{self, Trouble};
 use crate::llm::types::{Tool, ToolFunction};
@@ -1443,6 +1443,9 @@ async fn commit_left(dir: &Path, branch: &str, message: &str) -> AppResult<bool>
     if !dir.join(".git").exists() {
         return Ok(!dir.exists() || std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none()));
     }
+    if unfinished_worktree(dir) {
+        return Ok(true); // nobody worked in it yet, and a commit would delete what isn't written
+    }
     let Ok(head) = git(dir, &["symbolic-ref", "-q", "HEAD"]).await else { return Ok(false) }; // detached: a commit would go with the worktree
     let status = ["status", "--porcelain", "--untracked-files=normal"]; // said, or a user's config can hide the new files
     let clean = |s: AppResult<String>| s.is_ok_and(|s| s.trim().is_empty());
@@ -1504,7 +1507,7 @@ fn goal_root(app: &AppHandle, id: &str) -> AppResult<PathBuf> {
 /// The goal worktree, made again if something removed it.
 async fn goal_dir(app: &AppHandle, goal: &Goal) -> AppResult<PathBuf> {
     let dir = goal_root(app, &goal.id)?.join("goal");
-    if !dir.join(".git").exists() {
+    if !dir.join(".git").exists() || unfinished_worktree(&dir) {
         let _ = git(Path::new(&goal.folder), &["worktree", "prune"]).await;
         add_worktree(Path::new(&goal.folder), &dir, &[&dir.to_string_lossy(), &goal.goal_branch]).await?;
     }
@@ -2008,7 +2011,7 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
         // The goal's one copy of the user's folder: every worker works in it.
     } else if goal.general() {
         std::fs::create_dir_all(&dir)?;
-    } else if !dir.join(".git").exists() {
+    } else if !dir.join(".git").exists() || unfinished_worktree(&dir) {
         let _ = git(folder, &["worktree", "prune"]).await;
         let path = dir.to_string_lossy().into_owned();
         if git(folder, &["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")]).await.is_ok() {
@@ -3566,6 +3569,24 @@ mod tests {
         add_worktree(&repo, &wt, &["-b", branch, &wt.to_string_lossy(), "main"]).await.unwrap();
         std::fs::write(wt.join("a.txt"), "a").unwrap();
         assert!(commit_left(&wt, branch, "left").await.unwrap());
+    }
+
+    /// Killed while the files of a worker's folder were being written, its next commit deleted the whole project.
+    #[tokio::test]
+    async fn a_worktree_cut_off_half_way_is_finished_before_it_is_worked_in() {
+        let (base, repo, root) = item_tree("cutoff");
+        let dir = root.join("item-2");
+        sh(&repo, &format!("git worktree add -q --no-checkout -b two '{}' goal", dir.display()));
+        sh(&dir, "touch \"$(git rev-parse --git-path index.lock)\"");
+        assert!(unfinished_worktree(&dir) && !unfinished_worktree(&root.join("item-1")) && !unfinished_worktree(&repo));
+        assert!(commit_left(&dir, "two", "left").await.unwrap());
+        assert_eq!(out(&repo, &["show", "two:a.txt"]), "one\n", "nothing was deleted");
+        add_worktree(&repo, &dir, &[&dir.to_string_lossy(), "two"]).await.unwrap();
+        assert!(!unfinished_worktree(&dir));
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+        assert!(commit_left(&dir, "two", "left").await.unwrap());
+        assert_eq!(out(&repo, &["ls-tree", "--name-only", "two"]), ".gitignore\na.txt\nb.txt\n");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[tokio::test]
