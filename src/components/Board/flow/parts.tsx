@@ -12,7 +12,7 @@ import { useApp } from "@/store/app";
 import { ReviewBody } from "../ReviewCards";
 import type { AddCard, AddGroup, AddRow } from "../addMenu";
 import { drawChip } from "../cardFace";
-import { TOKEN, before, checkWords, givable, givers, into, nameOf, newId, onWords, runId, stepOf, tokenWords, type Check, type Flow, type Step } from "./model";
+import { TOKEN, apart, before, checkWords, givable, givers, into, nameOf, newId, onWords, runId, stepOf, tokenWords, type Check, type Flow, type Step } from "./model";
 import { nodeEl } from "./link";
 import { got, type Did } from "./run";
 import { didsOf, useDid, useF, useFlow, useRun } from "./store";
@@ -64,7 +64,13 @@ function PromptEditor({ id, value, onChange, handle }: { id: string; value: stri
   const read = () => { let t = ""; const walk = (n: Node) => { for (const c of n.childNodes) { if (c instanceof HTMLElement && c.dataset.token) t += c.dataset.token; else if (c.nodeName === "BR") { if (c.nextSibling) t += "\n"; } else if (c.nodeType === 3) t += c.textContent; else { if (t && !t.endsWith("\n")) t += "\n"; walk(c); } } }; walk(el.current!); return t; };
   const pill = (token: string) => { const s = document.createElement("span"); s.className = "fe-pill"; s.contentEditable = "false"; s.dataset.token = token; s.textContent = tokenWords(F.get().flow, token, id); return s; };
   const keep = () => { const s = getSelection(); if (s?.rangeCount && el.current?.contains(s.anchorNode)) caret.current = s.getRangeAt(0).cloneRange(); };
-  const tell = () => { last.current = read(); onChange(last.current); keep(); };
+  const tell = () => {
+    // The line break goes in beside the pill, so the caret stays with what is being typed.
+    const fix = apart(last.current ?? value, read()), p = fix && el.current!.querySelector(`[data-token="${fix.token}"]`);
+    if (fix?.before) p?.before("\n\n");
+    if (fix?.after) p?.after("\n\n");
+    last.current = read(); onChange(last.current); keep();
+  };
   // Built again only when the words changed elsewhere (an undo, a pill put in or taken out): never under the caret.
   useEffect(() => { if (value === last.current) return; last.current = value; el.current!.replaceChildren(...pieces(value).map((p) => (typeof p === "string" ? document.createTextNode(p) : pill(p.token)))); caret.current = null; }, [id, value]); // eslint-disable-line react-hooks/exhaustive-deps
   useImperativeHandle(handle, () => ({ insert: (token) => {

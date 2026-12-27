@@ -145,6 +145,8 @@ const autoTitledChats = new Set<string>();
 const seededRunaway = new Set<string>();
 /** Interrupted turns the user dismissed in this window. */
 const dismissedInterrupted = new Set<string>();
+/** Chats whose dismissed card was a close's: their cut-off calls still aren't running. */
+export const cutChats = new Set<string>();
 /** Failed turns this window has already put on screen (or had dismissed), so a dismissed card is not brought back by the next refresh. */
 const seededFailed = new Set<string>();
 const seededNotes = new Set<string>();
@@ -2976,6 +2978,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const run = s.interruptedByChat[chatId];
       if (!run) return {};
       dismissedInterrupted.add(run.turnId);
+      if (run.reason === "crash") cutChats.add(chatId);
       const interruptedByChat = { ...s.interruptedByChat };
       delete interruptedByChat[chatId];
       return { interruptedByChat };

@@ -404,6 +404,15 @@ export function groupMessages(
   return units;
 }
 
+/** For a chat whose run a close cut off and that isn't running: a call it left unanswered reads as stopped, not as a
+ * spinner that never ends. For drawing only; nothing is stored, so Resume still sees the call as unanswered. */
+export function closedCalls(messages: Message[]): Message[] {
+  const answered = new Set(messages.filter((m) => m.role === "tool").map((m) => m.toolCallId));
+  const content = JSON.stringify([{ type: "text", text: JSON.stringify({ error: "MultiZone closed while this ran.", error_kind: "stopped" }) }]);
+  return messages.flatMap((m) => [m, ...(m.role !== "assistant" ? [] : callsOf(m).filter((c) => !answered.has(c.id))
+    .map((c): Message => ({ ...m, id: `cut-${m.id}-${c.id}`, role: "tool", content, toolCalls: null, toolCallId: c.id })))]);
+}
+
 /**
  * `groupMessages`, regrouping only what a token can change. Everything before the chat's last question is settled, so
  * it is grouped once per message list and handed back as the same units; the last round is grouped each time.

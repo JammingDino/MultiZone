@@ -4,6 +4,7 @@ import type { CompeteCandidate, CompeteRun } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
 import { CHROME_ACTIVE, CHROME_OUTLINED, CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
+import { competeShown } from "@/lib/competeShown";
 import { usePoll } from "@/lib/usePoll";
 import { useApp } from "@/store/app";
 
@@ -102,7 +103,7 @@ function DiffView({ runId, k }: { runId: string; k: number }) {
 
 function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate; rank: number | null; lead: boolean; now: number }) {
   const setActiveChat = useApp((s) => s.setActiveChat);
-  const time = elapsed(c, now);
+  const time = elapsed(c, run.status === "running" ? now : run.updatedAt); // a stopped run's clock stands still
   const [diff, setDiff] = useState(false);
   const winner = run.winner === c.k;
   // The lead picks while its turn runs; afterwards (or after an apply) the user may.
@@ -141,7 +142,7 @@ function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate
         <Tests c={c} />
         {c.tests && (
           <span className="text-[var(--color-text-muted)]" title="Each candidate writes a test that shows the bug. Whether this one passes its own, and how many of the others' it passes">
-            own test {c.ownRepro ? "passes" : "fails"} · passes {c.crossPassed} of the others’
+            {c.reproCommand && c.reproFiles.length ? `own test ${c.ownRepro ? "passes" : "fails"}` : "wrote no test"} · passes {c.crossPassed} of the others’
           </span>
         )}
         <span className="tabular-nums" title={c.diffStat.files.join("\n")}>
@@ -180,6 +181,10 @@ function useNow(on: boolean) {
 
 // Cards hidden this session. shortcut: not stored, so a reload shows an open run's card again; keep it per run if that grates.
 const hidden = new Set<string>();
+// Shut cards, kept so that a stopped run shut by the user stays shut after a reload.
+const CLOSED = "mz.competeClosed";
+const closed = (): string[] => { try { return JSON.parse(localStorage.getItem(CLOSED) ?? "[]") as string[]; } catch { return []; } };
+const shut = (id: string) => { hidden.add(id); try { localStorage.setItem(CLOSED, JSON.stringify([...closed(), id].slice(-200))); } catch { /* storage full or off: shut for this session */ } };
 
 /**
  * The chat's compete run above the composer (0.23.3): the task, where it is,
@@ -195,7 +200,7 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
   // An applied run stays (folded, unless it finished in view) so its pick can still be swapped.
   const [fold, setFold] = useState<{ id: string; open: boolean } | null>(null);
   const now = useNow(run?.status === "running");
-  if (!run || hidden.has(run.id) || (!open(run) && run.status !== "applied" && !heard.has(run.id))) return null;
+  if (!run || hidden.has(run.id) || !competeShown(run, heard.has(run.id), closed().includes(run.id))) return null;
   const expanded = fold?.id === run.id ? fold.open : open(run) || heard.has(run.id);
   const setExpanded = () => setFold({ id: run.id, open: !expanded });
   const Chevron = expanded ? ChevronDown : ChevronRight;
@@ -243,7 +248,7 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
           </button>
         )}
         <button
-          onClick={() => { hidden.add(run.id); rerender((n) => n + 1); }}
+          onClick={() => { shut(run.id); rerender((n) => n + 1); }}
           aria-label="Hide the compete card"
           title="Hide this card. The run carries on"
           className={`shrink-0 rounded p-0.5 ${CHROME_QUIET}`}

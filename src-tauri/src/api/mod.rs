@@ -41,7 +41,6 @@ pub mod credentials;
 pub mod events;
 pub mod routes;
 
-use crate::commands::chats::CHAT_COLS;
 const MSG_COLS: &str =
     "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories";
 
@@ -1405,9 +1404,7 @@ async fn list_chats(
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Json<Vec<Chat>>> {
     let archived = archived_query(&q)?;
-    let rows = sqlx::query_as::<_, Chat>(&format!(
-        "SELECT {CHAT_COLS} FROM chats WHERE deleting_at IS NULL ORDER BY updated_at DESC"
-    ))
+    let rows = sqlx::query_as::<_, Chat>(&crate::commands::chats::list_sql())
     .fetch_all(&st.db)
     .await
     .map_err(AppError::from)?;

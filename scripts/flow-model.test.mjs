@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { didOf } from "../src/components/Board/flow/run.ts";
-import { connect, fromTrigger, full, givable, landing, missing, move, nameOf, needs, newId, NODE, order, outY, places, put, runId, take, toInput } from "../src/components/Board/flow/model.ts";
+import { apart, connect, fromTrigger, full, givable, landing, missing, move, nameOf, needs, newId, NODE, order, outY, places, put, runId, take, toInput } from "../src/components/Board/flow/model.ts";
 
 const base = { id: "t", name: "Mail", kind: "imap", config: { host: "h", username: "u" }, prompt: "Sum up {{body}}", zoneId: "z1", projectId: null, retries: 1, steps: [], enabled: true, carryOn: false, catchUp: false, maxPerHour: null, backoffSeconds: null, dailyCapUsd: null };
 const again = (t) => { const i = toInput(fromTrigger(t), t); return { ...t, ...i, zoneId: i.zoneId, steps: i.steps }; };
@@ -92,4 +92,13 @@ test("a failed step with no words of its own says why the run failed", () => {
   const run = { error: "The app closed during this run.", event: {}, steps: [{ id: "a", status: "done" }, { id: "b", status: "failed" }, { id: "c", status: "failed", error: "no model" }] };
   const did = didOf(run);
   assert.deepEqual([did.a.error, did.b.error, did.c.error], [undefined, "The app closed during this run.", "no model"]);
+});
+
+test("words typed beside an answer that stands alone go on their own line, and a prompt written on purpose is left", () => {
+  const p = "{{previous}}";
+  assert.deepEqual(apart(p, `s${p}`), { token: p, before: true, after: false });
+  assert.deepEqual(apart(`\n\n${p}`, `\n\n${p}s`), { token: p, before: false, after: true });
+  assert.deepEqual(apart(p, `second\n${p}`), { token: p, before: false, after: false });
+  assert.equal(apart("Sum up {{previous}}", "Sum up {{previous}}s"), null);
+  assert.equal(apart("", `s${p}`), null);
 });

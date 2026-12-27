@@ -86,6 +86,13 @@ pub struct Candidate {
     pub stopped_by_lead: bool,
 }
 
+impl Candidate {
+    /// Whether its own test passes; `None` when it wrote none (no test file, or no command to run it).
+    fn own_test(&self) -> Option<bool> {
+        (self.repro_command.is_some() && !self.repro_files.is_empty()).then_some(self.own_repro)
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
@@ -1105,7 +1112,7 @@ async fn compete(
         .map(|c| super::Score {
             regressions: c.tests.as_ref().map_or(0, |t| t.regressions.len()),
             cross_passed: c.cross_passed,
-            own_repro_passed: c.own_repro,
+            own_repro_passed: c.own_test(),
             diff_lines: c.diff_stat.added + c.diff_stat.removed,
             empty: c.diff.trim().is_empty(),
         })
@@ -1153,7 +1160,7 @@ pub fn report(run: &Run) -> String {
                 "regressions": c.tests.as_ref().map(|t| &t.regressions),
                 "fixed": c.tests.as_ref().map(|t| &t.fixed),
                 "testsPass": c.tests.as_ref().map(|t| t.passed),
-                "ownReproPasses": c.own_repro,
+                "ownReproPasses": c.own_test(),
                 "othersReprosPassed": c.cross_passed,
                 "tokens": c.tokens,
                 "costUsd": c.cost_usd,
@@ -1286,7 +1293,7 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
         "candidate": k,
         "changed": c.diff_stat,
         "tests": c.tests,
-        "ownReproPasses": c.own_repro,
+        "ownReproPasses": c.own_test(),
         "fixRounds": rounds,
         "review": review,
         "note": "Applied to the project as part of this turn. Your file tools are back.",
@@ -1315,12 +1322,13 @@ async fn apply_pick(db: &SqlitePool, id: &str, k: usize, turn_id: &str, zone_id:
     if let Err(e) = apply_diff(db, &run.chat_id, turn_id, zone_id, &project, &c.diff, false).await {
         return Ok(Err(format!("Candidate {k}'s change could not be applied to the project: {e}. The run is still open: pick another, or stop.")));
     }
-    sqlx::query("UPDATE compete_runs SET status = 'applied', winner = ?2, reason = ?3, review = ?4, updated_at = ?5 WHERE id = ?1")
+    sqlx::query("UPDATE compete_runs SET status = 'applied', winner = ?2, reason = ?3, review = ?4, updated_at = ?5, turn_id = ?6 WHERE id = ?1")
         .bind(&run.id)
         .bind(k as i64)
         .bind(reason)
         .bind(review.map(Value::to_string))
         .bind(now_ts())
+        .bind(turn_id)
         .execute(db)
         .await?;
     discard_copies(&run).await;
@@ -1340,7 +1348,13 @@ pub async fn repick(db: &SqlitePool, id: &str, k: usize, reason: Option<&str>, t
         return Err(AppError::Invalid(format!("candidate {k} changed nothing, so there is nothing to apply; the run is still open for another pick")));
     }
     let project = run.project_dir.clone().ok_or_else(|| AppError::Invalid("the run never started".into()))?;
-    let turn = format!("compete-pick-{}", new_id());
+    // A swap is tied to the turn that applied what it swaps out, so that turn's Undo still knows the app wrote the files.
+    let turn = match run.turn_id.as_deref().filter(|_| run.status == "applied") {
+        Some(applied) => format!("{applied}{}{}", crate::checkpoints::SWAP, new_id()),
+        None => format!("compete-pick-{}", new_id()),
+    };
+    // What the run remembers as that turn.
+    let applied_by = turn.split(crate::checkpoints::SWAP).next().unwrap_or_default().to_string();
     match run.status.as_str() {
         "ranked" if turn_live => return Err(AppError::Invalid("the lead is still choosing: wait for its pick, or stop its turn first".into())),
         "ranked" => {
@@ -1364,11 +1378,12 @@ pub async fn repick(db: &SqlitePool, id: &str, k: usize, reason: Option<&str>, t
         }
         s => return Err(AppError::Invalid(format!("this run is {s}: only a ranked or applied run can be picked from"))),
     }
-    sqlx::query("UPDATE compete_runs SET status = 'applied', winner = ?2, reason = ?3, updated_at = ?4 WHERE id = ?1")
+    sqlx::query("UPDATE compete_runs SET status = 'applied', winner = ?2, reason = ?3, updated_at = ?4, turn_id = ?5 WHERE id = ?1")
         .bind(id)
         .bind(k as i64)
         .bind(reason.map(str::trim).filter(|r| !r.is_empty()).unwrap_or("picked by the user"))
         .bind(now_ts())
+        .bind(applied_by)
         .execute(db)
         .await?;
     get(db, id).await
@@ -1796,6 +1811,78 @@ mod tests {
         sqlx::query("UPDATE chat_usage SET output_tokens = 151").execute(&db).await.unwrap();
         assert!(!budget_left(&db, "lead").await);
     }
+    /// "Undo these changes" on the reply after "Use this one instead": the app's own swap is not the user's edit (T421).
+    #[tokio::test]
+    async fn the_replys_undo_still_works_after_a_swap_and_still_refuses_an_edit_by_hand() {
+        use crate::checkpoints::{list_for_chat, restore};
+        let store: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
+        crate::checkpoints::set_store_root(store.path().join("store"));
+        const START: &str = "a - b\n1\n2\n3\n4\n5\n6\nend\n";
+        // Candidate 1 changes the first line, 2 does too, adds a file and removes one, 3 is a third fix.
+        for case in ["once", "twice", "edit", "edit before", "later turn", "rewind"] {
+            let db = pool().await;
+            let project = tempfile::tempdir().unwrap();
+            let at = |f: &str| project.path().join(f);
+            let read = |f: &str| std::fs::read_to_string(at(f)).ok();
+            sh(project.path(), "git init -q && git config core.autocrlf false");
+            std::fs::write(at("calc.py"), START).unwrap();
+            std::fs::write(at("old.py"), "old\n").unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let mut cands = Vec::new();
+            for (k, fix) in [(1, "echo"), (2, "echo n > new.py && rm old.py"), (3, "echo")] {
+                let copy = super::super::isolate(project.path(), &root.path().join(k.to_string())).await.unwrap();
+                sh(&copy.dir, fix);
+                std::fs::write(copy.dir.join("calc.py"), START.replace("a - b", &format!("fix {k}"))).unwrap();
+                cands.push(Candidate { k, diff: super::super::diff(&copy).await.unwrap(), status: "done".into(), ..Default::default() });
+                super::super::remove(&copy).await;
+            }
+            let run = arm(&db, "lead", "fix").await.unwrap();
+            sqlx::query("UPDATE compete_runs SET status = 'ranked', project_dir = ?2, candidates = ?3 WHERE id = ?1")
+                .bind(&run.id).bind(project.path().to_string_lossy().as_ref()).bind(serde_json::to_string(&cands).unwrap())
+                .execute(&db).await.unwrap();
+            apply_pick(&db, &run.id, 1, "turn1", None, "r", None).await.unwrap().unwrap();
+            let reply: String = sqlx::query_scalar("SELECT id FROM checkpoints WHERE turn_id = 'turn1'").fetch_one(&db).await.unwrap();
+            let hand = |text: &str| std::fs::write(at("calc.py"), read("calc.py").unwrap().replace("end", text)).unwrap();
+            if case == "edit before" {
+                hand("mine");
+            }
+            if case == "later turn" {
+                let t = [("calc.py".to_string(), crate::checkpoints::key(&at("calc.py")))];
+                crate::checkpoints::capture_files(&db, "lead", "turn2", None, "write", &t).await.unwrap();
+                hand("later");
+                crate::checkpoints::record_files(&db, "lead", "turn2", None, &t).await.unwrap();
+            }
+            repick(&db, &run.id, 2, None, false).await.unwrap();
+            if case == "twice" {
+                repick(&db, &run.id, 3, None, false).await.unwrap();
+                repick(&db, &run.id, 2, None, false).await.unwrap();
+            }
+            if case == "edit" {
+                hand("mine");
+            }
+            if case == "rewind" {
+                // Newest first, as Rewind goes.
+                for cp in list_for_chat(&db, "lead").await.unwrap() {
+                    let r = restore(&db, &cp.id, None, false).await.unwrap();
+                    assert!(r.files.iter().all(|f| f.outcome != "conflict"), "{case}: {:?}", r.files);
+                }
+            } else {
+                let listed = list_for_chat(&db, "lead").await.unwrap().into_iter().find(|c| c.id == reply).unwrap();
+                assert_eq!(listed.files.len(), 3, "{case}: the swapped-in files are the reply's too");
+                restore(&db, &reply, None, false).await.unwrap();
+            }
+            assert_eq!(read("new.py"), None, "{case}");
+            assert_eq!(read("old.py").as_deref(), Some("old\n"), "{case}");
+            let want = match case {
+                // The file the user or a later turn wrote is left as found.
+                "edit" | "edit before" => START.replace("a - b", "fix 2").replace("end", "mine"),
+                "later turn" => START.replace("a - b", "fix 2").replace("end", "later"),
+                _ => START.into(),
+            };
+            assert_eq!(read("calc.py"), Some(want), "{case}");
+        }
+    }
+
     #[tokio::test]
     async fn a_pick_from_the_window_applies_a_ranked_candidate_and_swaps_an_applied_one() {
         let store: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));

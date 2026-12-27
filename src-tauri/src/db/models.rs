@@ -155,6 +155,10 @@ pub struct Chat {
     pub pinned_at: Option<i64>,
     /// When it was archived; null: it is in the lists.
     pub archived_at: Option<i64>,
+    /// A plan waits for the user's approval. Only the chat list reads it (the sidebar's and Home's "needs you").
+    #[sqlx(default)]
+    #[serde(default)]
+    pub plan_waiting: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

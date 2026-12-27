@@ -18,7 +18,7 @@ import { ContextMenu } from "@/components/Sidebar/rows";
 import { reportError } from "@/lib/reportError";
 import { cardOpen, type GoalSummary } from "@/lib/goals";
 import { keptSteps } from "@/lib/errorCards";
-import { dayLog, homeRows, relTime, type DayEvent, type HomeRow, type TryKind } from "@/lib/homeFeed";
+import { dayLog, homeRows, planWaits, relTime, type DayEvent, type HomeRow, type TryKind } from "@/lib/homeFeed";
 import { useAutomationRuns } from "@/lib/automationRuns";
 import { studyReviewTab } from "@/lib/tabLayout";
 import type { PendingQuestion } from "@/lib/types";
@@ -30,6 +30,7 @@ export function useHomeFeed(on: boolean) {
   const projects = useApp((s) => s.projects);
   const approvalsBy = useApp((s) => s.pendingApprovalByChat);
   const questionsBy = useApp((s) => s.questionsByChat);
+  const plansBy = useApp((s) => s.pendingPlanByChat);
   // Archived chats leave home, except one that waits for you.
   const chats = useMemo(() => {
     const gone = goneChats(allChats, projects);
@@ -104,10 +105,11 @@ export function useHomeFeed(on: boolean) {
     const names = new Map(projects.map((p) => [p.id, p.name]));
     return homeRows({
       chats, homeChats, approvals, questions, stopped, unanswered, goals, boards, runs, study, lastLines,
+      plans: chats.filter((c) => planWaits(plansBy, c)).map((c) => c.id),
       locked: (id) => lockRoot(chats, id) !== null,
       projectName: (id) => (id ? names.get(id) : undefined),
     });
-  }, [chats, homeChats, approvalsBy, questionsBy, asked, interrupted, unanswered, spend, goals, boards, runs, study, projects, lastLines]);
+  }, [chats, homeChats, approvalsBy, questionsBy, plansBy, asked, interrupted, unanswered, spend, goals, boards, runs, study, projects, lastLines]);
 
   return { all, goals, ready };
 }

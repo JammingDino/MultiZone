@@ -35,8 +35,9 @@ test("a sidebar row says its state by name, not only by an icon", () => {
   // These three are the row's own wait, or that of one folded under it.
   for (const [mark, name] of [["awaitingApproval", "Waiting for your approval"], ["asked", "Waiting for your answer"], ["limitWaits", "Waiting for the plan limit"]]) {
     assert.ok(s.includes(`aria-label={${mark}} title={${mark}}`), mark);
-    assert.match(s, new RegExp(`${mark}=\\{.{0,60}"${name}" : .{0,40}"A chat folded under this one is waiting for `), name);
+    assert.match(s, new RegExp(`${mark}=\\{.{0,60}"${name}" : .{0,100}"A chat folded under this one is waiting for `), name);
   }
+  assert.match(s, /asked=\{.{0,200}"A plan is waiting for you" : .{0,200}"A plan in a chat folded under this one/);
   for (const name of ["Locked", "Working", "Cut off when MultiZone closed"]) assert.match(s, new RegExp(`aria-label=.{0,60}${name}`), name);
 });
 

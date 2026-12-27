@@ -14,6 +14,16 @@ use tauri::{AppHandle, Emitter, State};
 pub const CHAT_COLS: &str =
     "id, title, zone_id, project_id, project_context_enabled, knowledge_enabled, perspective_mode, zone_layout, smart_routing, parent_chat_id, branched_from_message_id, initiated_by_zone_id, context_summary, context_summary_through, plan_mode, plan_entry, spend_limit, rolling_context_tokens, lock_kind, created_at, updated_at, archived_at, (SELECT pinned_at FROM pins WHERE kind = 'chat' AND pins.id = chats.id) AS pinned_at";
 
+/// Every chat for a list (the window's and `GET /api/chats`), each saying whether a plan of its waits for the user.
+/// One the user has since talked past doesn't: an old draft nobody answered would mark its chat for ever.
+pub fn list_sql() -> String {
+    format!(
+        "SELECT {CHAT_COLS}, chats.id IN (SELECT p.chat_id FROM plans p WHERE p.status = 'draft' AND NOT EXISTS (
+             SELECT 1 FROM messages m WHERE m.chat_id = p.chat_id AND m.role = 'user' AND m.created_at > p.created_at)) AS plan_waiting
+           FROM chats WHERE deleting_at IS NULL ORDER BY updated_at DESC"
+    )
+}
+
 /// The global default for whether new chats start with knowledge enabled, read
 /// from the `knowledgeDefaultEnabled` field of the `app_settings` JSON blob.
 async fn knowledge_default_setting(db: impl sqlx::SqliteExecutor<'_>) -> bool {
@@ -30,9 +40,7 @@ async fn knowledge_default_setting(db: impl sqlx::SqliteExecutor<'_>) -> bool {
 
 #[tauri::command(root = "crate")]
 pub async fn list_chats(state: State<'_, AppState>) -> AppResult<Vec<Chat>> {
-    let rows = sqlx::query_as::<_, Chat>(&format!(
-        "SELECT {CHAT_COLS} FROM chats WHERE deleting_at IS NULL ORDER BY updated_at DESC"
-    ))
+    let rows = sqlx::query_as::<_, Chat>(&list_sql())
     .fetch_all(&state.db)
     .await?;
     let mut rows = rows;
@@ -2724,6 +2732,20 @@ mod home_tests {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_plan_waits_until_it_is_settled_or_talked_past() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for (chat, status, said) in [("waits", "draft", 1), ("past", "draft", 9), ("settled", "approved", 1)] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 't', 0, 0)").bind(chat).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, ?1, 'user', '[]', ?2)").bind(chat).bind(said).execute(&db).await.unwrap();
+            let plan = crate::plans::save_draft(&db, chat, None, "P", None, None, &[]).await.unwrap();
+            sqlx::query("UPDATE plans SET status = ?2, created_at = 5 WHERE id = ?1").bind(&plan.id).bind(status).execute(&db).await.unwrap();
+        }
+        let chats: Vec<crate::db::models::Chat> = sqlx::query_as(&super::list_sql()).fetch_all(&db).await.unwrap();
+        assert_eq!(chats.iter().filter(|c| c.plan_waiting).map(|c| c.id.as_str()).collect::<Vec<_>>(), ["waits"]);
+    }
+
     #[tokio::test]
     async fn moving_a_chat_takes_its_sub_agents_and_leaves_your_branches() {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();

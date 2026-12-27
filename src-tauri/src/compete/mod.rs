@@ -606,7 +606,8 @@ pub struct Score {
     pub regressions: usize,
     /// Repro tests (every candidate's) this candidate's code passes.
     pub cross_passed: usize,
-    pub own_repro_passed: bool,
+    /// None: it wrote no test of its own, which is not a failed one.
+    pub own_repro_passed: Option<bool>,
     /// Lines added plus removed.
     pub diff_lines: usize,
     /// No diff at all: never picked over one that changed something.
@@ -614,12 +615,12 @@ pub struct Score {
 }
 
 /// Indices of `scores`, best first: something changed, no regressions, the most
-/// cross repro tests passed, its own repro passing, the smaller diff.
+/// cross repro tests passed, its own repro (passing, then none written, then failing), the smaller diff.
 pub fn rank(scores: &[Score]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..scores.len()).collect();
     order.sort_by_key(|&i| {
         let s = &scores[i];
-        (s.empty, s.regressions > 0, std::cmp::Reverse(s.cross_passed), !s.own_repro_passed, s.diff_lines, i)
+        (s.empty, s.regressions > 0, std::cmp::Reverse(s.cross_passed), s.own_repro_passed.map_or(1, |p| if p { 0 } else { 2 }), s.diff_lines, i)
     });
     order
 }
@@ -791,7 +792,7 @@ collected 12 items";
 
     #[test]
     fn ranking_puts_no_regressions_then_cross_tests_then_own_repro_then_size() {
-        let s = |regressions, cross_passed, own_repro_passed, diff_lines| Score { regressions, cross_passed, own_repro_passed, diff_lines, empty: false };
+        let s = |regressions, cross_passed, own_repro_passed, diff_lines| Score { regressions, cross_passed, own_repro_passed: Some(own_repro_passed), diff_lines, empty: false };
         let scores = [
             s(1, 3, true, 5),   // 0: a regression sinks it
             s(0, 1, true, 4),   // 1
@@ -800,6 +801,9 @@ collected 12 items";
             Score { empty: true, ..s(0, 3, true, 0) }, // 4: changed nothing
         ];
         assert_eq!(rank(&scores), [2, 3, 1, 0, 4]);
+        // A missing test is not a failed one: below a passing one, above a failing one, whatever the sizes.
+        let none = Score { own_repro_passed: None, ..s(0, 0, true, 5) };
+        assert_eq!(rank(&[s(0, 0, false, 1), none, s(0, 0, true, 9)]), [2, 1, 0]);
     }
 
     #[test]

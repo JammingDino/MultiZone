@@ -1,7 +1,7 @@
 // The home screen's list (docs/designs/home-screen.md): what counts as waiting for you, what is left out, locked chats.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dayLog, homeRows, pickRows, relTime, rowsFor, tryRows } from "../src/lib/homeFeed.ts";
+import { dayLog, homeRows, planWaits, pickRows, relTime, rowsFor, tryRows } from "../src/lib/homeFeed.ts";
 
 const chat = (id, updatedAt, extra = {}) => ({ id, title: `Chat ${id}`, zoneId: null, projectId: null, initiatedByZoneId: null, updatedAt, ...extra });
 const base = (extra = {}) => ({
@@ -144,4 +144,13 @@ test("a goal that stands still says why on its row, and a question of its own fi
   assert.equal(row({ note: "Waiting: the plan's usage limit is reached. It", openCards: 4, openQuestions: 1 }).text, "1 question for you · Waiting: the plan's usage limit is reached");
   assert.equal(row({ openCards: 4, openQuestions: 1 }).text, "1 question for you, 3 to look over");
   assert.equal(row({ openCards: 4, openQuestions: 0 }).text, "4 to look over");
+});
+
+test("a waiting plan needs you, until this window has seen it approved or discarded", () => {
+  const c = chat("a", 10, { planWaiting: true });
+  assert.equal(planWaits({}, c), true);
+  assert.equal(planWaits({ a: null }, c), false, "newer than the chat list");
+  assert.equal(planWaits({ b: {} }, chat("b", 1)), true, "filed since the list was read");
+  const { needs } = homeRows(base({ chats: [c], plans: ["a"] }));
+  assert.deepEqual(needs.map((r) => [r.id, r.need.what, r.need.action]), [["a", "plan", "Review"]]);
 });
