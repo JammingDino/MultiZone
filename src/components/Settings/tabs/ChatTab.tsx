@@ -282,16 +282,7 @@ export function ChatTab() {
       </section>
       <section data-search="ocr|images|recognition|ocr fallback">
         <h3 className="mb-1 text-sm font-medium">Reading text in pictures</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">For models that can't see pictures. The language of the text, as a three-letter code: eng for English.</p>
-        <TypedInput
-          type="text"
-          aria-label="Text recognition language"
-          value={appSettings.ocrLanguage}
-          onSave={(v) => setAppSettings({ ocrLanguage: v.trim() })}
-          placeholder="eng"
-          spellCheck={false}
-          className="w-32 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]"
-        />
+        <p className="text-xs text-[var(--color-text-muted)]">For models that can't see pictures. It reads English and other text in Latin letters.</p>
       </section>
       <section data-search="directory|working directory|default file directory|no default directory">
         <h3 className="mb-3 text-sm font-medium">Default folder</h3>

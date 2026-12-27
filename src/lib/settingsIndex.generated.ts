@@ -506,7 +506,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Reading text in pictures",
-    "description": "For models that can't see pictures. The language of the text, as a three-letter code: eng for English.",
+    "description": "For models that can't see pictures. It reads English and other text in Latin letters.",
     "keywords": [
       "ocr",
       "images",
