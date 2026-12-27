@@ -658,7 +658,7 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
         </span>
       )}
       {running && !awaitingApproval && !asked && (
-        <span role="img" aria-label="Working on an answer" title="Working on an answer" className="h-[7px] w-[7px] shrink-0 rounded-full bg-[var(--color-accent)]" />
+        <span role="img" aria-label="Working on an answer" title="Working on an answer" className="mz-live h-[7px] w-[7px] shrink-0 rounded-full bg-[var(--color-accent)]" />
       )}
       {/* A run a crash or an outage interrupted (0.22.0): open it to resume. */}
       {interrupted && (

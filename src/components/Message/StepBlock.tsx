@@ -120,7 +120,7 @@ function ThinkingStepView({ step, index }: { step: ThinkingStep; index: number }
         </span>
         <span className="ml-auto flex items-center gap-1">
           {step.streaming ? (
-            <Loader2 size={12} className="animate-spin text-violet-400" />
+            <Loader2 size={12} className="mz-live animate-spin text-violet-400" />
           ) : (
             <CheckCircle2 size={12} className="text-emerald-400" />
           )}
@@ -132,7 +132,7 @@ function ThinkingStepView({ step, index }: { step: ThinkingStep; index: number }
             <pre className="whitespace-pre-wrap text-xs leading-relaxed text-[var(--color-text-muted)]">
               {text}
               {step.streaming && (
-                <span className="animate-pulse text-violet-400">▌</span>
+                <span className="mz-live animate-pulse text-violet-400">▌</span>
               )}
             </pre>
           </div>
@@ -208,7 +208,7 @@ function ToolStepView({
     held ? (
       held === "asks" && <ShieldQuestion size={12} className="text-[var(--color-accent)]" />
     ) : status === "running" || status === "pending" ? (
-      <Loader2 size={12} className="animate-spin text-[var(--color-accent)]" />
+      <Loader2 size={12} className="mz-live animate-spin text-[var(--color-accent)]" />
     ) : status === "error" && redone ? (
       <span className="flex items-center gap-1 text-2xs text-amber-500" title="Refused, then done again in a later step">
         <Redo2 size={12} /> redone
@@ -280,7 +280,7 @@ function ToolStepView({
           </div>
           <pre className="max-h-[9.375rem] overflow-y-auto whitespace-pre-wrap text-[var(--color-text-muted)]">
             {toolCall.function.arguments || ""}
-            <span className="animate-pulse text-[var(--color-accent)]">▌</span>
+            <span className="mz-live animate-pulse text-[var(--color-accent)]">▌</span>
           </pre>
         </div>
       )}
@@ -294,7 +294,7 @@ function ToolStepView({
       {status === "running" && !held && (
         <div className="border-t border-[var(--color-border)] px-3 py-2.5 text-xs">
           <div className="flex items-center gap-2 text-[var(--color-text-muted)]">
-            <Loader2 size={12} className="animate-spin text-[var(--color-accent)]" />
+            <Loader2 size={12} className="mz-live animate-spin text-[var(--color-accent)]" />
             {shown.server ? <span>Running <span className="text-[var(--color-text)]">{shown.label}</span> on {shown.server}…</span> : <span>{runningWords(toolCall.function.name)}</span>}
           </div>
         </div>

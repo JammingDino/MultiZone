@@ -11,13 +11,16 @@ export function isTurnHeader(line: string): boolean {
 }
 
 /**
- * A line in a message that reads as a turn header (a pasted export) gets one
- * more leading backslash, so importing the export keeps the message whole; the
+ * A line in a message that reads as a turn header (a pasted export), or as the
+ * heading of the export's own log, gets one more leading backslash, so importing the export keeps the message whole; the
  * importer takes one off. Markdown shows `\##` as "##" text.
  */
 export function escapeTurnHeaders(text: string): string {
   return text
     .split("\n")
-    .map((l) => (isTurnHeader(l.replace(/^\\+/, "")) ? "\\" + l : l))
+    .map((l) => {
+      const bare = l.replace(/^\\+/, "").replace(/\r$/, "");
+      return isTurnHeader(bare) || bare === "## Session log" ? "\\" + l : l;
+    })
     .join("\n");
 }

@@ -1,6 +1,6 @@
 import { runningWords } from "@/lib/stepSummary";
 import { useContext, useState } from "react";
-import { Loader2, Wrench, Cog, Brain, ShieldQuestion } from "lucide-react";
+import { Loader2, Wrench, Cog, Brain, ShieldQuestion, CloudOff } from "lucide-react";
 import { LIVE_RATE_WINDOW_MS, useApp, type StreamingState, type TurnAggregate } from "@/store/app";
 import { formatTokens } from "@/lib/format";
 import { CardDrawn, useInFront } from "@/lib/paneChat";
@@ -68,7 +68,11 @@ function ZoneStatusLine({
 
   let icon = <Loader2 size={12} className="animate-spin" />;
   let label = "Generating…";
-  if (approving) {
+  const away = streaming.phase === "away";
+  if (away) {
+    icon = <CloudOff size={12} />;
+    label = "Connection lost";
+  } else if (approving) {
     // Nothing moves until the user answers; a spinner reading "Waiting for
     // first token…" here sent people looking for a slow model.
     icon = <ShieldQuestion size={12} className="text-[var(--color-accent)]" />;
@@ -170,7 +174,7 @@ function ZoneStatusLine({
     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 py-0.5 text-xs text-[var(--color-text-muted)]">
       {icon}
       <span>{label}</span>
-      {firstTokenAt !== null && (
+      {firstTokenAt !== null && !away && (
         <>
           <span className="font-mono tabular-nums">{formatElapsed(elapsed)}</span>
           <span className="text-[var(--color-text-muted)]/70">·</span>

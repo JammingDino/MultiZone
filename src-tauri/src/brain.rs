@@ -21,6 +21,7 @@
 //! model the user set (or the chat's own provider on its side model), at most
 //! `perHour` chats an hour, into `brain_facts`.
 
+use crate::search::spellings;
 use crate::brain_snippet;
 use crate::commands::{new_id, now_ts};
 use crate::error::{AppError, AppResult};
@@ -962,7 +963,7 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
             let sql = format!("{} SELECT MIN(rid), title FROM shown WHERE kind = 'chat' GROUP BY source_id ORDER BY MAX(at) DESC", src_sql());
             let titles: Vec<(i64, String)> = sqlx::query_as(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).fetch_all(db).await?;
             // Matched here, not in SQL: SQLite's lower() leaves É as it is.
-            titles.into_iter().filter(|(_, t)| { let t = t.to_lowercase(); stems.iter().all(|s| t.contains(s)) }).map(|(rid, _)| rid).take(DEPTH as usize).collect()
+            titles.into_iter().filter(|(_, t)| { let t = t.to_lowercase(); stems.iter().all(|s| spellings(s).iter().any(|w| t.contains(w.as_str()))) }).map(|(rid, _)| rid).take(DEPTH as usize).collect()
         };
         let first: std::collections::HashSet<i64> = named.iter().copied().collect();
         named.extend(found.into_iter().filter(|r| !first.contains(r)));
@@ -1010,7 +1011,7 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
 /// "conflicts" find "decided" and "conflict"), OR-ed for bm25 to rank. FTS5's
 /// tokenizer here has no stemmer, and a question rarely uses the passage's form.
 pub fn stem_query(query: &str) -> Option<String> {
-    let words: Vec<String> = stems(query).iter().map(|w| format!("\"{}\"*", w.replace('"', "\"\""))).collect();
+    let words: Vec<String> = stems(query).iter().flat_map(|w| spellings(w)).map(|w| format!("\"{}\"*", w.replace('"', "\"\""))).collect();
     if words.is_empty() { None } else { Some(words.join(" OR ")) }
 }
 
@@ -1132,6 +1133,7 @@ pub(crate) async fn all_facts(db: &SqlitePool, kind: Option<&str>, q: Option<&st
         .filter(|w| w.chars().count() > 2)
         .map(str::to_lowercase)
         .filter(|w| !STOP.contains(&w.as_str()))
+        .flat_map(|w| spellings(&w))
         .collect();
     if words.is_empty() {
         return Ok(all);
@@ -1713,6 +1715,22 @@ mod tests {
         assert_eq!(parse_facts(a, 3), vec![("decision".into(), "Use last-write-wins".into(), Some(1)), ("todo".into(), "Write the test".into(), None)]);
         assert!(parse_facts("none", 3).is_empty());
         assert!(parse_facts("] [", 3).is_empty());
+    }
+
+    #[tokio::test]
+    async fn everything_reads_yo_as_e_and_keeps_short_i_apart() {
+        let db = db().await;
+        let http = reqwest::Client::new();
+        chat(&db, "yo", "Ёлка", None, &[("user", "Купить ёлку")]).await;
+        chat(&db, "i", "Дом", None, &[("user", "мой дом")]).await;
+        chat(&db, "ii", "Дома", None, &[("user", "мои дома")]).await;
+        pass(&db, &http).await.unwrap();
+        for (asked, found) in [("елку", "yo"), ("ЕЛКА", "yo"), ("мой", "i"), ("мои", "ii")] {
+            let hits = search(&db, &http, &Query { q: asked.into(), ..Default::default() }).await.unwrap();
+            assert_eq!(hits.iter().map(|h| h.source_id.as_str()).collect::<Vec<_>>(), [found], "{asked}");
+        }
+        let marked = search(&db, &http, &Query { q: "елку".into(), ..Default::default() }).await.unwrap();
+        assert!(!marked[0].marks.is_empty(), "the word is marked: {}", marked[0].text);
     }
 
     #[test]

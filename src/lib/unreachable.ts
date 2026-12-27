@@ -122,8 +122,18 @@ export async function gradeArrived<C extends { id: string; lastReviewedAt: numbe
   return card;
 }
 
+/** MultiZone gone, as a browser tab on the computer it runs on says it (the banner, the held message, toasts). */
+export const OWN_AWAY = { headline: "MultiZone isn't answering", hint: "It may have been closed. Start it again and it opens a new tab." };
+let own = false;
+/** This page is such a tab (the transport says so as it starts). */
+export function onThisComputer(yes = true): void {
+  own = yes;
+}
+export const isOnThisComputer = (): boolean => own;
+
 export function unreachableText(u: Unreachable): { headline: string; hint: string } {
   if (u.kind === "computer") {
+    if (own) return { headline: OWN_AWAY.headline, hint: `${OWN_AWAY.hint} Your message sends when it's back.` };
     return {
       headline: "Can't reach your computer",
       hint: "It may be asleep, or Tailscale or Wi-Fi may be off. Your message sends when it's back.",

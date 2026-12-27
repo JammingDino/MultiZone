@@ -1014,7 +1014,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
                 className="flex items-center gap-1 rounded bg-[var(--color-panel-hover)] p-1.5 coarse:min-h-11 coarse:min-w-11 coarse:justify-center text-[var(--color-text)] hover:bg-[var(--color-border)]"
                 title="Stop the answer"
               >
-                <Loader2 size={14} className="animate-spin text-[var(--color-accent)]" />
+                <Loader2 size={14} className="mz-live animate-spin text-[var(--color-accent)]" />
                 <Square size={12} />
               </button>
             </>

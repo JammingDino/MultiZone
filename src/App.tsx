@@ -20,7 +20,8 @@ import { ReminderToasts } from "@/components/common/ReminderToasts";
 import { ConnectionBanner } from "@/components/Remote/ConnectionBanner";
 import { ApprovalQueue } from "@/components/Remote/ApprovalQueue";
 import { useRemote } from "@/lib/remote/useRemote";
-import { isLocalBrowser, missedEvents } from "@/lib/remote/transport";
+import { isLocalBrowser, missedEvents, onConnectionChange } from "@/lib/remote/transport";
+import { watchAway } from "@/lib/remote/away";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { useApp } from "./store/app";
 import { useGlobalShortcuts } from "./lib/useGlobalShortcuts";
@@ -119,6 +120,7 @@ export default function App() {
   useEffect(() => {
     if (remote.needsPairing) setPairingOpen(true);
   }, [remote.needsPairing]);
+  useEffect(() => watchAway(onConnectionChange, (away) => useApp.getState().setAway(away)), []);
   // Each time a remote's stream comes (back) up, catch up on what it missed, if anything.
   useEffect(() => {
     if (remote.session && remote.connection === "live" && missedEvents()) void useApp.getState().resyncAfterReconnect();

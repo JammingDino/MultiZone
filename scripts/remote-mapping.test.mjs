@@ -21,6 +21,7 @@ import {
   olderVersion,
   parsePairingLink,
   isBrowserRemote,
+  isLocalTab,
   browserDeviceName,
   singularId,
   unwrapValue,
@@ -362,4 +363,14 @@ test("so is a change to one chat, by its own address: its name, project, tags, z
 test("a computer older than a feature is told apart, so the page does not offer what it would ignore", () => {
   for (const v of ["0.23.13", "0.23.9", "0.9.99"]) assert.equal(olderVersion(v, "0.23.14"), true, v);
   for (const v of ["0.23.14", "0.23.100", "0.24.0", "1.0.0", "", undefined]) assert.equal(olderVersion(v, "0.23.14"), false, String(v));
+});
+
+test("this computer's tab is still one after a restart and F5, and no other page becomes one", () => {
+  const tab = { tauri: false, link: false, stored: false, was: true, host: "127.0.0.1" };
+  assert.equal(isLocalTab(tab), true);
+  assert.equal(isLocalTab({ ...tab, host: "localhost" }), true);
+  assert.equal(isLocalTab({ ...tab, host: "192.168.1.20" }), false, "a phone pairs");
+  assert.equal(isLocalTab({ ...tab, host: "desk.tail1234.ts.net" }), false);
+  assert.equal(isLocalTab({ ...tab, was: false }), false, "never signed in here");
+  assert.equal(isLocalTab({ ...tab, tauri: true }), false);
 });

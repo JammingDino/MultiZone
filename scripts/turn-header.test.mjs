@@ -14,3 +14,7 @@ test("a pasted turn header is escaped, other lines are left alone", () => {
   );
   assert.equal(escapeTurnHeaders("plain\r\ntext"), "plain\r\ntext");
 });
+
+test("a message's own \"## Session log\" is escaped, so an import does not take it for ours", () => {
+  assert.equal(escapeTurnHeaders("a\n## Session log\n## Session logs"), "a\n\\## Session log\n## Session logs");
+});

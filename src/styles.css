@@ -3195,3 +3195,8 @@ nav.mz-fade-end::after { height: 1rem; } @media (max-width: 767px) { nav.mz-fade
   .mz-totals th:is(:first-child, :nth-child(8)) { display: none; } /* the heading over the table and the price itself say it */
   .mz-totals thead tr { border-bottom: 1px solid var(--color-border); }
 }
+
+/* Gone a while (watchAway): nothing here knows that anything is still running. */
+html[data-away] .mz-live {
+  display: none;
+}

@@ -595,17 +595,40 @@ fn turn_header(line: &str) -> Option<&str> {
     (date.len() <= 40 && date.matches(':').count() == 2 && digits >= 6).then_some(who.trim())
 }
 
+/// The heading over the event log that the window's export appends (export.ts).
+const LOG_HEADING: &str = "## Session log";
+
+fn reads_as_ours(line: &str) -> bool {
+    turn_header(line).is_some() || line == LOG_HEADING
+}
+
+/// Where the export's own event log begins: only its exact shape, rows as many
+/// as it says, and nothing after it. A heading or table of the user's stays.
+fn session_log_start(lines: &[&str]) -> Option<usize> {
+    let at = lines.iter().rposition(|l| *l == LOG_HEADING)?;
+    let [rule, gap] = lines[..at].last_chunk::<2>()?;
+    let ["", count, "", "| Time | Event | Detail |", "| --- | --- | --- |", rows @ ..] = &lines[at + 1..] else { return None };
+    let (n, words) = count.strip_prefix('_')?.split_once(" recorded event")?;
+    let end = rows.iter().rposition(|l| !l.trim().is_empty())? + 1;
+    let ours = *rule == "---"
+        && gap.is_empty()
+        && words.ends_with(", in order, timed from the first._")
+        && n.parse() == Ok(end)
+        && rows[..end].iter().all(|r| r.starts_with("| ") && r.ends_with('|'));
+    ours.then_some(at - 2)
+}
+
 /// A line in a message that reads as a turn header ("## User · <date>", as in
-/// a pasted export) gets one more leading backslash, so an import does not split
+/// a pasted export) or as the log's heading gets one more leading backslash, so an import does not split
 /// the message there; `parse_markdown` takes one off. Markdown shows `\##` as
 /// "##" text. shortcut: inside a code fence the backslash shows; rare enough.
 fn escape_turn_headers(text: &str) -> String {
-    if !text.lines().any(|l| turn_header(l.trim_start_matches('\\')).is_some()) {
+    if !text.lines().any(|l| reads_as_ours(l.trim_start_matches('\\'))) {
         return text.to_string();
     }
     let lines: Vec<String> = text
         .lines()
-        .map(|l| if turn_header(l.trim_start_matches('\\')).is_some() { format!("\\{l}") } else { l.to_string() })
+        .map(|l| if reads_as_ours(l.trim_start_matches('\\')) { format!("\\{l}") } else { l.to_string() })
         .collect();
     lines.join("\n")
 }
@@ -667,7 +690,8 @@ fn parse_markdown(src: &str) -> ParsedChat {
         buf.clear();
     };
 
-    while idx < lines.len() {
+    let end = session_log_start(&lines).unwrap_or(lines.len());
+    while idx < end {
         let line = lines[idx];
         if let Some(who) = turn_header(line) {
             flush(&cur_role, &mut buf, &mut messages);
@@ -678,7 +702,7 @@ fn parse_markdown(src: &str) -> ParsedChat {
             });
         } else if cur_role.is_some() {
             let line = match line.strip_prefix('\\') {
-                Some(rest) if turn_header(rest.trim_start_matches('\\')).is_some() => rest,
+                Some(rest) if reads_as_ours(rest.trim_start_matches('\\')) => rest,
                 _ => line,
             };
             buf.push(line.to_string());
@@ -1418,6 +1442,22 @@ mod tests {
         assert_eq!(p.messages[0].1, pasted);
         // Plain text is written as it was.
         assert_eq!(escape_turn_headers("a\r\n## Notes"), "a\r\n## Notes");
+    }
+
+    #[test]
+    fn an_export_comes_back_without_its_session_log() {
+        // The user's own heading and table, then the appendix as export.ts writes it.
+        let reply = "Done.\n\n---\n\n## Session log\n\n| Time | Event | Detail |\n| --- | --- | --- |\n| 9am | mine | kept |";
+        let log = "\n\n---\n\n## Session log\n\n_2 recorded events, in order, timed from the first._\n\n| Time | Event | Detail |\n| --- | --- | --- |\n| 0:00 | Turn started |  |\n| 0:01 | Turn finished | a \\| b |\n";
+        let turns = format!("---\ntitle: T\n---\n\n# T\n\n## User · 28/12/2026, 10:00:00\n\nhi\n\n## Bot · 28/12/2026, 10:00:05\n\n{reply}");
+        for file in [format!("{turns}{log}"), format!("{turns}{log}").replace('\n', "\r\n")] {
+            assert_eq!(parse_markdown(&file).messages[1].1, reply);
+        }
+        // A pasted export at the end of a message is written escaped, so it is not taken for ours.
+        let pasted = format!("see{}", log.trim_end());
+        assert_eq!(parse_markdown(&format!("{turns}\n\n## User · 28/12/2026, 10:01:00\n\n{}\n", escape_turn_headers(&pasted))).messages[2].1, pasted);
+        // Not the whole shape, or more after it: it is text.
+        assert_eq!(parse_markdown(&format!("{turns}{log}\nand then\n")).messages[1].1.ends_with("and then"), true);
     }
 
     #[test]

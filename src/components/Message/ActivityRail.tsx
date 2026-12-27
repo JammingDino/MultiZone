@@ -114,7 +114,7 @@ export function ActivityRail({
   const icon = asking ? (
     <ShieldQuestion size={14} className="text-[var(--color-accent)]" />
   ) : active ? (
-    <Loader2 size={14} className="animate-spin text-[var(--color-accent)]" />
+    <Loader2 size={14} className="mz-live animate-spin text-[var(--color-accent)]" />
   ) : allFailed ? (
     <AlertCircle size={14} className="text-[var(--color-danger-ink)]" />
   ) : issues > 0 ? (
