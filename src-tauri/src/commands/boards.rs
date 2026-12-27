@@ -1083,6 +1083,15 @@ pub(crate) async fn keep_pictures(c: &mut sqlx::SqliteConnection, id: &str, stor
     Ok(())
 }
 
+/// Whether the items refer to a picture board `id` itself doesn't keep.
+pub(crate) async fn names_another_boards_picture(db: &SqlitePool, id: &str, items: &str) -> AppResult<bool> {
+    let refs = refs_in(items);
+    let here: std::collections::HashSet<String> = if refs.is_empty() { return Ok(false) } else {
+        sqlx::query_scalar("SELECT hash FROM board_blobs WHERE board_id = ?1").bind(id).fetch_all(db).await?.into_iter().collect()
+    };
+    Ok(refs.iter().any(|h| !here.contains(*h)))
+}
+
 /// What the pictures beside the board weigh, each once.
 pub(crate) async fn pictures_beside(db: &SqlitePool, id: &str, stored: &str) -> AppResult<usize> {
     let refs = refs_in(stored);
@@ -2926,6 +2935,11 @@ mod tests {
         let y = create(&pool, &json!({ "title": "Y" })).await.unwrap();
         update(&pool, &y.id, &json!({ "items": [r["items"][0].clone()] })).await.unwrap();
         assert_eq!(blob_rows(&pool, &y.id).await, 1, "Y has its own copy");
+        let z = create(&pool, &json!({ "title": "Z" })).await.unwrap();
+        let named = json!([r["items"][0]]).to_string();
+        assert!(names_another_boards_picture(&pool, &z.id, &named).await.unwrap(), "a guest of Z can't bring it over");
+        assert!(!names_another_boards_picture(&pool, &y.id, &named).await.unwrap());
+        assert!(!names_another_boards_picture(&pool, &z.id, &json!([img(&a)]).to_string()).await.unwrap());
         delete(&pool, &x.id).await.unwrap();
         assert_eq!(get(&pool, &y.id).await.unwrap().items.unwrap()[0]["src"], json!(a));
         // A version, a restore and a copy of a version keep the one row; the copy gets its own.
