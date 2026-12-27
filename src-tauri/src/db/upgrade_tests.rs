@@ -507,7 +507,7 @@ async fn a_repair_cut_off_part_way_leaves_nothing_behind() {
     // Every page goes to the file at once, as in a library too big for memory.
     sqlx::raw_sql("PRAGMA cache_size = 1; PRAGMA cache_spill = 1").execute(&db).await.unwrap();
     for n in 1..=statements.len() {
-        let mut tx = db.begin().await.unwrap();
+        let mut tx = db.begin_with(crate::db::WRITE).await.unwrap();
         for s in &statements[..n] {
             sqlx::raw_sql(s).execute(&mut *tx).await.unwrap();
         }
