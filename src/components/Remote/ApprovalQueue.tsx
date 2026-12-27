@@ -250,7 +250,8 @@ function Answer({
 /** What Approve here would run: the app's own reason for asking (a place with saved keys, a form about to be sent), then the call itself,
  *  whole, since this bar can approve it. */
 function Asked({ item }: { item: PendingApproval }) {
-  const { said, call, extra, does, sent } = askedOf(item.tool, item.arguments);
+  const zones = useApp((s) => s.zones);
+  const { said, call, extra, does, sent } = askedOf(item.tool, item.arguments, zones);
   return (
     <>
       {said && <div data-testid="approval-reason" className="mt-0.5 text-[0.8125rem] [overflow-wrap:anywhere]">{said}</div>}

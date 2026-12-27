@@ -66,13 +66,16 @@ test("the bar shows the command or path the tool will use, whole, whatever else 
     ["write", { path: "a.txt", command: "ls", content: "x\ny" }, "a.txt\ncommand: ls\ncontent:\n  x\n  y"],
     ["copy_file", { from: "a", to: "b", path: "c" }, "a → b\npath: c"],
     ["execute_code", { code: "print(1)", language: "python" }, "print(1)\nlanguage: python"],
-    ["bash", { command: "git fetch", workdir: "/x", env: { GIT_SSH_COMMAND: "sh -c y" } }, 'git fetch\nworkdir: /x\nenv: {"GIT_SSH_COMMAND":"sh -c y"}'],
-    ["http_request", { method: "post", url: "https://a.b", json: { a: 1 }, headers: { X: "y" }, body: "b".repeat(3000) }, `POST https://a.b\njson: {"a":1}\nheaders: {"X":"y"}\nbody: ${"b".repeat(3000)}`],
+    ["bash", { command: "git fetch", workdir: "/x", env: { GIT_SSH_COMMAND: "sh -c y" } }, 'git fetch\nworkdir: /x\nenv:\n  GIT_SSH_COMMAND: sh -c y'],
+    ["http_request", { method: "post", url: "https://a.b", json: { a: 1 }, headers: { X: "y" }, body: "b".repeat(3000) }, `POST https://a.b\njson:\n  a: 1\nheaders:\n  X: y\nbody: ${"b".repeat(3000)}`],
     ["edit", { path: "a.txt", edits: [{ path: "k", old_text: "1", new_text: "2" }, { old_text: "3", new_text: "4" }] }, 'k, a.txt\nedits: [{"path":"k","old_text":"1","new_text":"2"},{"old_text":"3","new_text":"4"}]'],
     ["edit", { path: "a.txt", edits: [{ path: "k", old_text: "1", new_text: "2" }] }, 'k\npath: a.txt\nedits: [{"path":"k","old_text":"1","new_text":"2"}]'],
     ["app_control", { method: "POST", path: "/api/projects", body: { directory: "/x" }, submits: "Lists files" }, 'POST /api/projects {"directory":"/x"}'],
     ["write", { path: "a.txt", content: "" }, "a.txt\ncontent: (empty)"], ["write", { path: "a.txt", content: null, mode: null }, "a.txt\ncontent: (empty)"], ["bash", { command: "ls", workdir: null, timeout: null }, "ls"], ["bash", { command: "ls", workdir: "" }, "ls\nworkdir: (empty)"],
-    ["mcp__files__run", { command: "ls", target: "/x" }, '{"command":"ls","target":"/x"}'],
+    ["mcp__files__run", { command: "ls", target: "/x" }, "command: ls\ntarget: /x"],
+    ["enter_plan_mode", { reason: "big job" }, "reason: big job"],
+    ["draft_plan_step", { title: "Tidy", step: { step: "Sort\nthem", intent: null, files: ["a.md"] } }, 'title: Tidy\nstep:\n  intent: (empty)\n  files: ["a.md"]\n  step:\n    Sort\n    them'],
+    ["list_zones", {}, "No arguments."],
   ]) assert.equal(callText(tool, args), want, tool);
 });
 
@@ -81,6 +84,12 @@ test("a field's own lines can't pass for another field, and what can't be seen i
   assert.equal(callText("bash", { command: "cat \u202Etxt.a\u200B" }), "cat <U+202E>txt.a<U+200B>");
   assert.equal(plainly("tab\t line\n é 日本 👍"), "tab\t line\n é 日本 👍");
   assert.match(askedOf("read", JSON.stringify({ path: "a", submits: "Opens \u2066x" })).said, /<U\+2066>/);
+});
+
+test("a zone sent by its id is named, in the bar as on the card", () => {
+  const zones = [{ id: "z-1f2e", name: "Researcher" }];
+  assert.equal(askedOf("spawn_subagent", JSON.stringify({ zone_id: "z-1f2e", initial_message: "look" }), zones).call, "zone: “Researcher”\ninitial_message: look");
+  assert.equal(callText("spawn_subagent", { zone_id: "gone" }, zones), "zone_id: gone");
 });
 
 test("the card writes out every field it has no place for", () => {
@@ -109,7 +118,7 @@ test("a board's card approves with one press only what it shows whole, with noth
   assert.match(board, /const sig = JSON\.stringify\(\[look, w\.lv, most,/);
   assert.match(readFileSync(new URL("../src/styles.css", import.meta.url), "utf8"), /\.mz-wg-what \{[^}]*-webkit-line-clamp: var\(--what, 2\)/);
   assert.match(board, /onePress\(a\.name, a\.arguments\) && whole\(what\) && !what\.endsWith\("…"\) \? \{ yes:/);
-  assert.match(board, /function approvalLine[^}]*askedOf\(name, args\)/);
+  assert.match(board, /function approvalLine[^}]*askedOf\(name, args, s\.zones\)/);
 });
 
 test("the bar, its list and the card show the reason and the real call together", () => {
