@@ -13,8 +13,8 @@ import { laneZone } from "@/lib/grouping";
 import type { Chat, InterruptedRun } from "@/lib/types";
 import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
 import { activeConnection } from "@/lib/remote/connections";
-import { isPhoneApp, wakeComputer } from "@/lib/remote/phone";
-import { useZoneById } from "@/lib/zoneById";
+import { isPhoneApp, phoneStandalone, wakeComputer } from "@/lib/remote/phone";
+import { goneZoneName, useZoneById, zoneGone } from "@/lib/zoneById";
 import { useShare } from "./ShareChat";
 
 const CARD_BUTTON = "mz-tap flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 coarse:min-h-11 coarse:px-3.5 text-[0.8125rem] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
@@ -146,6 +146,8 @@ export const TURN_FAILED = {
 export function TurnErrorNotice({ chatId }: { chatId: string }) {
   const errors = useApp((s) => s.errorsByChat[chatId]);
   const zoneOf = useZoneById();
+  const gone = useApp(useShallow((s) => (errors ?? []).flatMap((e) => (e.zoneId && zoneGone(s, laneZone(e.zoneId)) ? [e.zoneId] : []))));
+  const nameOf = (lane?: string) => (lane ? zoneOf(laneZone(lane))?.name ?? (gone.includes(lane) ? goneZoneName() : "A zone") : null);
   const interrupted = useApp((s) => s.interruptedByChat[chatId]);
   const limit = useApp((s) => s.limitResumeByChat[chatId]);
   const unsent = useApp((s) => s.unsentByChat[chatId]);
@@ -169,13 +171,13 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
               <X size={12} />
             </button>
           </div>
-        ) : e.kind !== "runaway" && classifyUnreachable(e.message)?.kind === "model" ? (
+        ) : e.kind !== "runaway" && !gone.includes(e.zoneId ?? "") && classifyUnreachable(e.message)?.kind === "model" ? (
           <ModelDownCard key={i} chatId={chatId} message={e.message} lane={e.zoneId} kept={keptSteps(messages, e.zoneId)} onDismiss={dismiss} />
         ) : e.kind === "runaway" ? (
           <RunawayCard
             key={i}
             message={e.message}
-            zoneName={e.zoneId ? zoneOf(laneZone(e.zoneId!))?.name ?? "A zone" : null}
+            zoneName={nameOf(e.zoneId)}
             onDismiss={dismiss}
           />
         ) : (
@@ -184,10 +186,11 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
             chatId={chatId}
             message={e.message}
             lane={e.zoneId}
-            zoneName={e.zoneId ? zoneOf(laneZone(e.zoneId!))?.name ?? "A zone" : null}
+            zoneName={nameOf(e.zoneId)}
             kept={keptSteps(messages, e.zoneId)}
             stuck={!e.zoneId && !cards.outage && cannotResume(messages)}
             resumable={!e.zoneId && cards.outage}
+            gone={gone.includes(e.zoneId ?? "")}
             onDismiss={dismiss}
             onOpenSettings={() => openConnections()}
           />
@@ -403,7 +406,7 @@ function RunawayCard({
 }
 
 function ErrorCard({
-  chatId, message, lane, zoneName, kept, stuck, resumable, onDismiss, onOpenSettings,
+  chatId, message, lane, zoneName, kept, stuck, resumable, gone, onDismiss, onOpenSettings,
 }: {
   chatId: string;
   message: string;
@@ -416,6 +419,8 @@ function ErrorCard({
   stuck: boolean;
   /** The run stopped on an outage: it can go on, whatever else the error asks for. */
   resumable: boolean;
+  /** Its zone was deleted: nothing can answer again, and no setting changes that. */
+  gone: boolean;
   onDismiss: () => void;
   onOpenSettings: () => void;
 }) {
@@ -426,11 +431,11 @@ function ErrorCard({
   const [busy, setBusy] = useState(false);
   const retry = () => { setBusy(true); void (lane ? retryAnswer(chatId, lane) : resume(chatId)).finally(() => setBusy(false)); };
   const f = failedAnswer(message, TURN_FAILED, lane, share?.active, kept);
-  const { headline, action } = f;
+  const headline = f.headline, action = gone ? null : f.action;
   // Something to put right in Settings first: that button leads, and Retry is there for after.
   const fixFirst = action === "settings" && !resumable;
   const go = !stuck && (resumable || action !== null);
-  const hint = stuck ? "What had arrived is kept above. Send a message to carry on." : kept && go ? `${f.hint} What's above is kept.` : f.hint;
+  const hint = gone ? `Its zone ${phoneStandalone() ? "is on your computer" : "was deleted"}, so it can't answer again.${kept ? " What had arrived is kept above." : ""}` : stuck ? "What had arrived is kept above. Send a message to carry on." : kept && go ? `${f.hint} What's above is kept.` : f.hint;
   const settings = (
     <button onClick={onOpenSettings} className={fixFirst ? CARD_PRIMARY : CARD_BUTTON}>
       <SettingsIcon size={12} />

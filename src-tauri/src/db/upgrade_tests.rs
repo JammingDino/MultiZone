@@ -237,3 +237,105 @@ async fn a_delete_takes_what_is_its_own_and_nothing_else() {
     sqlx::query("DELETE FROM goals WHERE id = 'g'").execute(&db).await.unwrap();
     assert_eq!(lost(&was, &dump(&db, Some(&was)).await), ["goal_cards 1", "goal_items 1", "goals 1"]);
 }
+
+/// Every index, trigger and table there is but the messages', as SQLite keeps them.
+async fn schema(db: &SqlitePool) -> Vec<(String, String, Option<String>)> {
+    sqlx::query_as("SELECT type, name, sql FROM sqlite_master WHERE name != 'messages' ORDER BY type, name").fetch_all(db).await.unwrap()
+}
+async fn check(db: &SqlitePool) {
+    assert_eq!(sqlx::query_scalar::<_, String>("PRAGMA integrity_check").fetch_all(db).await.unwrap(), ["ok"]);
+    let broken: Vec<String> = sqlx::query_scalar("SELECT \"table\" FROM pragma_foreign_key_check").fetch_all(db).await.unwrap();
+    assert!(broken.is_empty(), "{broken:?}");
+}
+
+/// Migration 800, on a file as the app has it: several connections open, foreign keys on.
+#[tokio::test]
+async fn a_side_answer_keeps_its_zone_when_the_zone_is_deleted() {
+    const BEFORE: i64 = 799;
+    const SQL: &str = "SELECT sql FROM sqlite_master WHERE name = 'messages'";
+    for (start, crlf) in [(0, false), (1, false), (6, true), (7, false), (300, true), (LAST_RELEASE, false), (BEFORE, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || SqliteConnectOptions::new().filename(dir.path().join("multizone.db")).create_if_missing(true).foreign_keys(true).journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+        let db = SqlitePoolOptions::new().max_connections(3).connect_with(open()).await.unwrap();
+        // A database whose first migrations ran on a computer that ends its lines the other way.
+        let mut first = up_to(start);
+        if crlf {
+            for m in first.migrations.to_mut() {
+                m.sql = m.sql.replace("\r\n", "\n").replace('\n', "\r\n").into();
+                m.checksum = sha384(&m.sql).into();
+            }
+        }
+        first.run(&db).await.unwrap();
+        if start > 0 {
+            assert_eq!(sqlx::query_scalar::<_, String>(SQL).fetch_one(&db).await.unwrap().contains("\r\n"), crlf);
+        }
+        repair_line_ending_checksums(&db).await.unwrap();
+        up_to(BEFORE).run(&db).await.unwrap();
+        sqlx::raw_sql(
+            r#"INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('main', 'Main', 'm', 1, 1), ('side', 'Side', 'm', 1, 1);
+             INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c', 'Seals', 'main', 1, 2);
+             INSERT INTO messages (id, chat_id, role, content, zone_id, consult_id, created_at) VALUES
+               ('q', 'c', 'user', '[{"type":"text","text":"why does the gasket weep"}]', NULL, NULL, 10),
+               ('own', 'c', 'assistant', '[{"type":"text","text":"a worn spring"}]', NULL, NULL, 11),
+               ('beside', 'c', 'assistant', '[{"type":"text","text":"a tired flange"}]', 'side', NULL, 12),
+               ('asked', 'c', 'assistant', '[{"type":"text","text":"a loose bolt"}]', 'side', 'main.k', 13);"#,
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        // Two more connections, which have read the schema as it was.
+        let mut others = (db.acquire().await.unwrap(), db.acquire().await.unwrap());
+        for c in [&mut others.0, &mut others.1] {
+            sqlx::query("SELECT zone_id FROM messages").fetch_all(&mut **c).await.unwrap();
+        }
+        let (was, text, others_were) = (dump(&db, None).await, sqlx::query_scalar::<_, String>(SQL).fetch_one(&db).await.unwrap(), schema(&db).await);
+
+        up_to(800).run(&db).await.unwrap_or_else(|e| panic!("from {start}: {e}"));
+        assert_eq!(dump(&db, None).await, was, "from {start}");
+        assert_eq!(schema(&db).await, others_were, "every index and trigger, from {start}");
+        let now: String = sqlx::query_scalar(SQL).fetch_one(&db).await.unwrap();
+        assert_eq!(now, text.replace(" REFERENCES zones(id) ON DELETE SET NULL", ""));
+        assert_eq!(now.len() + " REFERENCES zones(id) ON DELETE SET NULL".len(), text.len());
+        let keys: Vec<String> = sqlx::query_scalar("SELECT \"table\" FROM pragma_foreign_key_list('messages')").fetch_all(&db).await.unwrap();
+        assert_eq!(keys, ["chats"]);
+        check(&db).await;
+
+        // Each of the others knows too: the delete on one, the writes on the other.
+        sqlx::query("DELETE FROM zones WHERE id = 'side'").execute(&mut *others.0).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES ('late', 'c', 'assistant', '[{\"type\":\"text\",\"text\":\"a late gasket\"}]', 'side', 14)").execute(&mut *others.1).await.unwrap();
+        assert!(sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('no', 'no chat', 'user', '[]', 1)").execute(&mut *others.1).await.is_err());
+        drop(others);
+        let ids = |sql: &'static str| sqlx::query_scalar::<_, String>(sql).fetch_all(&db);
+        assert_eq!(ids("SELECT id FROM messages WHERE zone_id IS NULL ORDER BY created_at").await.unwrap(), ["q", "own"], "the chat's own is what it was");
+        assert_eq!(ids("SELECT id FROM messages WHERE zone_id = 'side' ORDER BY created_at").await.unwrap(), ["beside", "asked", "late"]);
+
+        // The search index goes on following.
+        let found = |w: &'static str| sqlx::query_scalar::<_, String>("SELECT m.id FROM messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE messages_fts MATCH ?1 ORDER BY m.created_at").bind(w).fetch_all(&db);
+        assert_eq!(found("gasket").await.unwrap(), ["q", "late"]);
+        sqlx::query("UPDATE messages SET content = '[{\"type\":\"text\",\"text\":\"a new washer\"}]' WHERE id = 'late'").execute(&db).await.unwrap();
+        assert_eq!((found("gasket").await.unwrap(), found("washer").await.unwrap()), (vec!["q".to_string()], vec!["late".to_string()]));
+        sqlx::query("DELETE FROM messages WHERE id = 'late'").execute(&db).await.unwrap();
+        assert!(found("washer").await.unwrap().is_empty());
+        MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("DELETE FROM chats WHERE id = 'c'").execute(&db).await.unwrap();
+        assert_eq!((count(&db, "SELECT COUNT(*) FROM messages").await, count(&db, "SELECT COUNT(*) FROM messages_fts").await), (0, 0), "a chat still takes its messages with it");
+        check(&db).await;
+    }
+}
+
+/// Text that is not what every version wrote: the upgrade stops, and the database is as it was.
+#[tokio::test]
+async fn an_unknown_messages_table_is_left_alone() {
+    let db = memory().await;
+    up_to(799).run(&db).await.unwrap();
+    sqlx::raw_sql("PRAGMA writable_schema = ON; UPDATE sqlite_schema SET sql = replace(sql, 'REFERENCES zones(id)', 'REFERENCES  zones(id)') WHERE name = 'messages'; PRAGMA writable_schema = RESET").execute(&db).await.unwrap();
+    let all = || async { sqlx::query_scalar::<_, String>("SELECT group_concat(name || COALESCE(sql, '')) FROM sqlite_master").fetch_one(&db).await.unwrap() };
+    let was = all().await;
+    let said = up_to(800).run(&db).await.unwrap_err().to_string();
+    assert!(said.contains("CHECK constraint failed"), "{said}");
+    assert_eq!(all().await, was);
+    assert_eq!(count(&db, "SELECT MAX(version) FROM _sqlx_migrations").await, 790);
+    // The schema can't be written by hand after it either.
+    assert!(sqlx::query("UPDATE sqlite_schema SET sql = sql").execute(&db).await.is_err());
+    check(&db).await;
+}

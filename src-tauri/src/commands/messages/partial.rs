@@ -195,13 +195,13 @@ async fn put_back(db: &SqlitePool, row: Row) -> AppResult<()> {
     Ok(())
 }
 
-/// The message in and the kept copy out, both or neither. False: the message was there already. A deleted zone's words become the chat's own.
+/// The message in and the kept copy out, both or neither. False: the message was there already.
 async fn insert(db: &SqlitePool, (id, chat, _, zone, active, content, reasoning, at): &Row) -> AppResult<bool> {
     let parts = if content.is_empty() { vec![] } else { vec![ContentPart::Text { text: content.clone() }] };
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     let added = sqlx::query(
         "INSERT OR IGNORE INTO messages (id, chat_id, role, content, reasoning, zone_id, active_zone_id, created_at)
-         VALUES (?1, ?2, 'assistant', ?3, ?4, (SELECT id FROM zones WHERE id = ?5), ?6, ?7)",
+         VALUES (?1, ?2, 'assistant', ?3, ?4, ?5, ?6, ?7)",
     )
     .bind(id)
     .bind(chat)
@@ -292,7 +292,7 @@ mod tests {
         save(&db, &half("a", "t1", Some("deleted zone")), "Half", "").await.unwrap();
         keep_stopped(&db, "t1").await.unwrap();
         let zone: Option<String> = sqlx::query_scalar("SELECT zone_id FROM messages WHERE id = 'a'").fetch_one(&db).await.unwrap();
-        assert_eq!(zone, None);
+        assert_eq!(zone.as_deref(), Some("deleted zone"), "still an answer beside the chat's own");
     }
 
     #[tokio::test]
@@ -303,7 +303,7 @@ mod tests {
         recover(&db).await.unwrap();
         let kept: Vec<(String, Option<String>)> = sqlx::query_as("SELECT content, zone_id FROM messages ORDER BY id").fetch_all(&db).await.unwrap();
         assert_eq!(kept.len(), 2, "{kept:?}");
-        assert!(kept[0].0.contains("Panel half") && kept[0].1.is_none(), "its zone is gone, its words are not");
+        assert!(kept[0].0.contains("Panel half") && kept[0].1.as_deref() == Some("deleted zone"), "its zone is gone; its words are not, nor whose they were");
         assert_eq!(count(&db, "partial_answers").await, 0, "nothing stays readable outside the chat");
     }
 

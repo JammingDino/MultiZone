@@ -1441,6 +1441,10 @@ fn stream_failure(zone: &str, error: &str, reported: bool, kept: bool) -> String
 /// Only a zone answering in this chat (a perspective now, or one with an answer
 /// in it) can be re-run: any other would add a voice nobody asked into it.
 async fn require_participant(db: &SqlitePool, chat_id: &str, zone_id: &str) -> AppResult<()> {
+    let there: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM zones WHERE id = ?1)").bind(zone_id).fetch_one(db).await?;
+    if !there {
+        return Err(AppError::Invalid("That zone was deleted, so it can't answer again.".into()));
+    }
     let found: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM chat_zones WHERE chat_id = ?1 AND zone_id = ?2)
              OR EXISTS (SELECT 1 FROM messages WHERE chat_id = ?1 AND zone_id = ?2)",
@@ -3059,7 +3063,7 @@ async fn save_injected_call(
     let active_zone: Option<&str> = if persp.is_some() { None } else { Some(zone_id) };
     sqlx::query(
         "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at, consult_id)
-         VALUES (?1, ?2, 'assistant', '[]', ?3, NULL, NULL, (SELECT id FROM zones WHERE id = ?4), ?5, ?6, ?7)",
+         VALUES (?1, ?2, 'assistant', '[]', ?3, NULL, NULL, ?4, ?5, ?6, ?7)",
     )
     .bind(&asst_id)
     .bind(chat_id)
@@ -3078,7 +3082,7 @@ async fn save_injected_call(
     let (parts, api_content) = parse_tool_result_content(&result);
     sqlx::query(
         "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, created_at, consult_id)
-         VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, (SELECT id FROM zones WHERE id = ?5), ?6, ?7)",
+         VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, ?5, ?6, ?7)",
     )
     .bind(&tool_id)
     .bind(chat_id)
@@ -3524,7 +3528,6 @@ async fn run_participant_turn_inner(
     }
     // A lane is a zone id, or `<zone id>~<consult id>` for a zone answering
     // another's `ask_zone` beside its own reply. Rows store the two apart.
-    // Every insert stores it as `(SELECT id FROM zones ...)`: a zone deleted mid-answer is NULL, as SET NULL leaves saved rows.
     let (store_zone, consult_id) = match persp.map(|l| l.split_once('~')) {
         Some(Some((z, c))) => (Some(z), Some(c)),
         Some(None) => (persp, None),
@@ -4577,7 +4580,7 @@ async fn run_participant_turn_inner(
             let mut tx = ctx.db.begin_with(crate::db::WRITE).await?;
             sqlx::query(
                 "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at, consult_id, recalled_memories)
-                 VALUES (?1, ?2, 'assistant', ?3, ?4, NULL, ?5, (SELECT id FROM zones WHERE id = ?6), ?7, ?8, ?9, ?10)",
+                 VALUES (?1, ?2, 'assistant', ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?10)",
             )
             .bind(&assistant_msg_id)
             .bind(chat_id)
@@ -5011,7 +5014,7 @@ async fn run_participant_turn_inner(
                 let msg_id = new_id();
                 sqlx::query(
                     "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, created_at, consult_id)
-                     VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, (SELECT id FROM zones WHERE id = ?5), ?6, ?7)",
+                     VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, ?5, ?6, ?7)",
                 )
                 .bind(&msg_id)
                 .bind(chat_id)
@@ -5164,7 +5167,7 @@ async fn run_participant_turn_inner(
                 let msg_id = new_id();
                 sqlx::query(
                     "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, created_at, consult_id)
-                     VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, (SELECT id FROM zones WHERE id = ?5), ?6, ?7)",
+                     VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, ?5, ?6, ?7)",
                 )
                 .bind(&msg_id)
                 .bind(chat_id)
@@ -5590,7 +5593,7 @@ async fn run_participant_turn_inner(
             // the right participant and stay out of the primary conversation.
             sqlx::query(
                 "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, created_at, consult_id)
-                 VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, (SELECT id FROM zones WHERE id = ?5), ?6, ?7)",
+                 VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, ?5, ?6, ?7)",
             )
             .bind(&tool_msg_id)
             .bind(chat_id)
@@ -5937,7 +5940,7 @@ async fn run_participant_turn_inner(
         let id = new_id();
         sqlx::query(
             "INSERT INTO messages (id, chat_id, role, content, zone_id, active_zone_id, created_at, consult_id)
-             VALUES (?1, ?2, 'assistant', ?3, (SELECT id FROM zones WHERE id = ?4), ?5, ?6, ?7)",
+             VALUES (?1, ?2, 'assistant', ?3, ?4, ?5, ?6, ?7)",
         )
         .bind(&id)
         .bind(chat_id)
@@ -7151,6 +7154,10 @@ mod tests {
         sqlx::query("DELETE FROM chat_zones WHERE zone_id = 'zb'").execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES ('b1', 'c1', 'assistant', '[]', 'zb', 30)").execute(&pool).await.unwrap();
         assert!(require_participant(&pool, "c1", "zb").await.is_ok());
+        // One that was deleted can't, and its answer stays: it is refused before anything is taken out.
+        crate::commands::zones::delete_zone_in(&pool, "zb").await.unwrap();
+        assert!(require_participant(&pool, "c1", "zb").await.unwrap_err().to_string().contains("was deleted"));
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT zone_id FROM messages WHERE id = 'b1'").fetch_one(&pool).await.unwrap(), "zb");
     }
 
     /// Chat c1 on zone "za" with "zb" added, one round asked, and za's reply to
@@ -7183,18 +7190,6 @@ mod tests {
         .await
         .unwrap();
         pool
-    }
-
-    #[test]
-    fn a_turn_never_stores_the_id_of_a_deleted_zone() {
-        for (file, code) in [("mod.rs", include_str!("mod.rs")), ("partial.rs", include_str!("partial.rs"))] {
-            let code = code.split("\nmod tests {").next().unwrap();
-            for insert in code.split("INTO messages (").skip(1) {
-                let (columns, values) = insert.split_once("VALUES (").unwrap();
-                let values = values.split('"').next().unwrap();
-                assert!(!columns.split(')').next().unwrap().split(", ").any(|c| c == "zone_id") || values.contains("(SELECT id FROM zones WHERE id = ?"), "{file}: {values}");
-            }
-        }
     }
 
     #[test]
@@ -7235,6 +7230,37 @@ mod tests {
             let sent = serde_json::to_string(&build_message_history(&pool, "c1", &zone_with_compact_tool(), lane).await.unwrap()).unwrap();
             assert!(sent.contains("THE FILE") && !sent.contains("hidden_text") && !sent.contains("input_audio"), "{sent}");
         }
+    }
+
+    /// Its answers became the chat's own: the next request held two answers in a row, the second under no name.
+    #[tokio::test]
+    async fn the_answers_of_a_deleted_zone_stay_out_of_the_chats_own() {
+        let pool = pool_with_two_zones("parallel").await;
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('zc', 'Gamma', 'm', 0, 0)").execute(&pool).await.unwrap();
+        sqlx::query(
+            r#"INSERT INTO messages (id, chat_id, role, content, zone_id, consult_id, created_at) VALUES
+             ('b1', 'c1', 'assistant', '[{"type":"text","text":"beta answer"}]', 'zb', NULL, 25),
+             ('b2', 'c1', 'assistant', '[{"type":"text","text":"beta asked"}]', 'zb', 'za.k', 26),
+             ('g1', 'c1', 'assistant', '[{"type":"text","text":"gamma answer"}]', 'zc', NULL, 27),
+             ('u2', 'c1', 'user', '[{"type":"text","text":"and then"}]', NULL, NULL, 30)"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let sent = || async { build_message_history(&pool, "c1", &zone_with_compact_tool(), None).await.unwrap().into_iter().filter(|m| m.role != "system").collect::<Vec<_>>() };
+        crate::commands::zones::delete_zone_in(&pool, "zb").await.unwrap();
+        let all = serde_json::to_string(&sent().await).unwrap();
+        assert!(all.contains("**Deleted zone:**\\nbeta answer") && all.contains("**Deleted zone (answering Alpha):**\\nbeta asked"), "Gamma answered beside it, so every answer has a name: {all}");
+        crate::commands::zones::delete_zone_in(&pool, "zc").await.unwrap();
+        let last = sent().await;
+        let all = serde_json::to_string(&last).unwrap();
+        assert!(all.contains("alpha answer") && !all.contains("beta") && !all.contains("gamma"), "{all}");
+        assert!(last.windows(2).all(|w| w[0].role != w[1].role), "{all}");
+        assert_eq!(count_sides(&pool).await, 3);
+    }
+
+    async fn count_sides(pool: &SqlitePool) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE zone_id IS NOT NULL").fetch_one(pool).await.unwrap()
     }
 
     async fn last_user_for(pool: &SqlitePool, persp: Option<&str>) -> String {
