@@ -14,6 +14,7 @@ import type { SharePerson } from "@/lib/types";
 import type { ThemePrefs } from "@/store/app";
 import { beOn, chatHere, chatWithCode, draftOf, forgetChat, fromBoard, keepChat, keepDraft, linkCode } from "./chats";
 import { askOnce } from "./once";
+import { follow } from "./stream";
 import { guestTheme, MODE, readTheme, system, THEME } from "./theme";
 import { thread } from "./thread";
 import { UnitView } from "./units";
@@ -219,7 +220,6 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
   const [ask, setAsk] = useState<HostAsk>({ ...emptyAsk, busy: first.busy });
   const [ended, setEnded] = useState(false);
   const [away, setAway] = useState(false);
-  const [tries, setTries] = useState(0);
   const [text, setText] = useState(() => draftOf(first.chat.id));
   useEffect(() => keepDraft(first.chat.id, text), [first.chat.id, text]);
   const log = useRef<HTMLDivElement>(null);
@@ -242,8 +242,8 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
   }, [end, wear]);
 
   useEffect(() => {
-    const es = new EventSource(`${API}/api/guest/events?token=${encodeURIComponent(token)}`);
-    const on = (name: string, f: (d: any) => void) => es.addEventListener(name, (e) => f(JSON.parse((e as MessageEvent).data)));
+    const stop = new AbortController(), heard: Record<string, (d: any) => void> = {};
+    const on = (name: string, f: (d: any) => void) => { heard[name] = f; };
     on("stream", (env) => {
       if (env.perspectiveZoneId) return;
       setAsk((s) => onStream(s, env.event)); // words come in steps of 33 ms (messages/hold.rs): one draw each
@@ -254,24 +254,19 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
     on("share-presence", (d) => { setRoom((r) => ({ ...r, people: d.people })); if (d.changed) void reload(); });
     on("chat-title-updated", (d) => d.title && setRoom((r) => ({ ...r, chat: { ...r.chat, title: d.title } })));
     on("theme", wear);
-    es.addEventListener("lagged", () => void reload(true));
+    on("lagged", () => void reload(true));
     // On every (re)connect: what was missed while the stream was down may be a whole answer, or the end of one.
-    es.addEventListener("ready", () => void reload(true));
-    es.addEventListener("ended", () => { es.close(); end(); });
-    let again = 0;
-    es.onerror = () => {
-      void reload();
-      // The browser tries again by itself, but gives up when something in between answers for the host.
-      if (es.readyState === EventSource.CLOSED) again = window.setTimeout(() => setTries((n) => n + 1), 5000);
-    };
+    on("ready", () => void reload(true));
+    on("ended", () => { stop.abort(); end(); });
+    void follow(`${API}/api/guest/events`, token, stop.signal, (name, d) => { if (!stop.signal.aborted) heard[name]?.(d); }, (status) => (status === 401 ? end() : location.reload()), () => void reload());
     // Closing the page ends the stream at once, and with it the guest's place in "who's here".
-    const bye = () => es.close();
+    const bye = () => stop.abort();
     addEventListener("pagehide", bye);
     // Back to a page the browser kept as it was: its stream is closed, so it starts afresh.
     const back = (e: PageTransitionEvent) => { if (e.persisted) location.reload(); };
     addEventListener("pageshow", back);
-    return () => { removeEventListener("pagehide", bye); removeEventListener("pageshow", back); clearTimeout(again); es.close(); };
-  }, [end, reload, wear, tries]);
+    return () => { removeEventListener("pagehide", bye); removeEventListener("pageshow", back); stop.abort(); };
+  }, [end, reload, wear]);
 
   useEffect(() => { document.title = `${room.chat.title || "Shared chat"} · shared`; }, [room.chat.title]);
   // Quiet for a while in the middle of an answer: is there one still? Its end may have been missed.
