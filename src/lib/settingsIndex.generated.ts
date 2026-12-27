@@ -181,10 +181,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "appearance",
     "tabLabel": "Appearance",
     "heading": "Settings opens",
-    "description": "Opens as a tab; docks, splits and floats like any other.",
+    "description": "",
     "keywords": [
       "In a dialog",
-      "As a tab"
+      "As a tab",
+      "Opens as a tab; docks, splits and floats like any other.",
+      "Opens over what you are doing; Escape closes it."
     ]
   },
   {
@@ -388,7 +390,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Clicking a chat",
-    "description": "In the sidebar and command palette. Middle-click opens a new tab; Ctrl+click opens to the side.",
+    "description": "In the sidebar and command palette. In the sidebar, middle-click opens a new tab and +click opens to the side.",
     "keywords": [
       "Opens a new tab",
       "Replaces the current tab"
@@ -1303,6 +1305,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "— the chat's zone —",
       "Save as new",
       "Cancel",
+      "Write the prompt.",
+      "Give it a name.",
       "No saved runs yet",
       "Save a prompt you use often, with blanks for what changes."
     ]
@@ -1837,6 +1841,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Search memories",
       "e.g. I take my coffee black",
       "Every chat sees it, until you move it.",
+      "Write the memory first.",
       "Save",
       "Cancel",
       "Save as new",

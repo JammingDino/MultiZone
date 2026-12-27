@@ -366,7 +366,7 @@ export function AppearanceTab() {
             ]}
           />
           <p className="mt-2 text-2xs text-[var(--color-text-muted)]">
-            Opens as a tab; docks, splits and floats like any other.
+            {appSettings.settingsOpenIn === "tab" ? "Opens as a tab; docks, splits and floats like any other." : "Opens over what you are doing; Escape closes it."}
           </p>
         </div>
       </section>
