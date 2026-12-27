@@ -64,7 +64,7 @@ fn set_thinking(req: &mut ChatRequest, shape: Option<crate::llm::thinking::Contr
     req.chat_template_kwargs = None;
     req.thinking_extra.clear();
     let (Some(shape), Some(ask)) = (shape, req.thinking_ask.as_mut()) else { return };
-    let c = crate::llm::thinking::fields_for(shape, ask.enabled, &ask.level, ask.family);
+    let c = crate::llm::thinking::fields_for(shape, ask.enabled, &ask.level, ask.off);
     req.reasoning_effort = c.reasoning_effort;
     req.chat_template_kwargs = c.chat_template_kwargs;
     req.thinking_extra = c.extra;
@@ -865,7 +865,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         let http = reqwest::Client::new();
         let client = LlmClient::new(&http, &base, None);
-        let ask = crate::llm::thinking::Ask { enabled: true, level: "high".into(), style: crate::llm::thinking::Control::Effort, family: "hosted model" };
+        let ask = crate::llm::thinking::Ask { enabled: true, level: "high".into(), style: crate::llm::thinking::Control::Effort, off: None };
         let req = |model: &str| ChatRequest {
             model: model.into(), messages: vec![], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
             reasoning_effort: Some("high".into()), chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: Some(ask.clone()),
@@ -901,7 +901,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         let http = reqwest::Client::new();
         let client = LlmClient::new(&http, &base, None);
-        let ask = crate::llm::thinking::Ask { enabled: true, level: "high".into(), style: crate::llm::thinking::Control::Effort, family: "hosted model" };
+        let ask = crate::llm::thinking::Ask { enabled: true, level: "high".into(), style: crate::llm::thinking::Control::Effort, off: None };
         for (model, guessed) in [("template", true), ("none", true), ("none", false)] {
             let req = ChatRequest {
                 model: model.into(), messages: vec![], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
