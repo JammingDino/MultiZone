@@ -383,6 +383,7 @@ function GoalView({ id }: { id: string }) {
   const [ask, askDialog] = useConfirmDelete();
   const [raise, setRaise] = useState<string | null>(null); // the new cap being typed, when a capped goal is resumed
   const [retrying, setRetrying] = useState<string | null>(null); // the item waiting for that cap, when Try again meets the limit
+  const [askedAfter, setAskedAfter] = useState<string | null>(null); // the lead's last report when "Check in now" was pressed
   const [allGood, setAllGood] = useState<string[]>([]); // what "Looks good to all" just marked, for Undo
   const [menu, setMenu] = useState<"more" | "board" | null>(null);
   const [templating, setTemplating] = useState(false);
@@ -453,7 +454,7 @@ function GoalView({ id }: { id: string }) {
         </p>
         {goal.note && <Markdown source={goal.note} className="text-sm" />}
         {!review && <div className="flex flex-wrap gap-1.5">
-          {live && <button type="button" className={BTN} onClick={act(() => api.checkInGoal(id), "Couldn't check in")}><RefreshCw size={13} /> Check in now</button>}
+          {live && <button type="button" className={BTN} onClick={act(() => api.checkInGoal(id).then(() => setAskedAfter(latest?.id ?? "")), "Couldn't check in")}><RefreshCw size={13} /> Check in now</button>}
           {live && <button type="button" className={BTN} onClick={act(() => api.pauseGoal(id), "Couldn't pause")}><Pause size={13} /> Pause</button>}
           {stopped && (
             <button type="button" className={BTN_MAIN} onClick={() => (goal.status === "capped" ? setRaise(String(Math.ceil((goal.capUsd ?? 0) * 2))) : act(() => api.resumeGoal(id), "Couldn't resume")())}><Play size={13} /> Resume</button>
@@ -481,6 +482,7 @@ function GoalView({ id }: { id: string }) {
           </Popover>
           <SaveAsTemplate goalId={id} title={goal.title} hasFolder={!!goal.folder} open={templating} setOpen={setTemplating} />
         </div>}
+        {live && askedAfter === (latest?.id ?? "") && <p role="status" className="text-xs text-[var(--color-text-muted)]">Asked the lead to check in. Its report appears here when it answers.</p>}
       </header>
       {askDialog}
       {raise !== null && (
