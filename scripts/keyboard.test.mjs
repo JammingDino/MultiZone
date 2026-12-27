@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceleratorOf, browserKey, holdBrowserKeys, rovingIndex, rovingTab, shortcutFires, typeahead, typeaheadIndex, imeEnter, isModEnter, sendsMessage } from "../src/lib/keyboard.ts";
+import { acceleratorOf, acceleratorText, browserKey, holdBrowserKeys, rovingIndex, rovingTab, shortcutFires, typeahead, typeaheadIndex, imeEnter, isModEnter, sendsMessage } from "../src/lib/keyboard.ts";
 
 const none = { settings: false, zones: false, projects: false, palette: false, help: false };
 
@@ -147,4 +147,10 @@ test("a browser's key is held after all of the app has had it, also when a box s
   assert.deepEqual(press("F5", (e) => e.stopPropagation(), false), [false, true, false]);
   assert.deepEqual(press("F5", (e) => e.stopImmediatePropagation(), false), [false, true, false]);
   assert.deepEqual(press("c"), [false, false, false]);
+});
+
+test("a saved accelerator reads as shortcuts are written elsewhere", () => {
+  assert.equal(acceleratorText("CmdOrCtrl+Shift+Space", true), "⌘⇧Space");
+  assert.equal(acceleratorText("Ctrl+Alt+Cmd+K", true), "⌃⌥⌘K");
+  assert.equal(acceleratorText("CmdOrCtrl+Shift+Space", false), "Ctrl+Shift+Space");
 });

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useApp } from "@/store/app";
 import { ToggleRow } from "@/components/common/Toggle";
 import { IS_MAC } from "@/lib/shortcuts";
-import { acceleratorOf } from "@/lib/keyboard";
+import { acceleratorOf, acceleratorText } from "@/lib/keyboard";
 import type { QuickStatus } from "@/lib/types";
 import * as api from "@/lib/tauri";
 
@@ -38,7 +38,7 @@ export function QuickAssistantSection() {
             aria-label="Quick assistant shortcut"
             data-testid="quick-shortcut"
             disabled={!appSettings.quickAssistant}
-            value={recording ? "Press the keys…" : IS_MAC ? appSettings.quickShortcut : appSettings.quickShortcut.replace("CmdOrCtrl", "Ctrl")}
+            value={recording ? "Press the keys…" : acceleratorText(appSettings.quickShortcut, IS_MAC)}
             onFocus={() => setRecording(true)}
             onBlur={() => setRecording(false)}
             onKeyDown={(e) => {
