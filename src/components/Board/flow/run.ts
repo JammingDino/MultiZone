@@ -26,7 +26,7 @@ export function didOf(r: TriggerRun): Record<string, Did> {
     const tries = e.attempts?.length ?? 0, yes = e.type === "split" && e.status === "done" && !r.locked ? e.output === "yes" : undefined, ask = r.waiting?.find((x) => x.step === i + 1);
     out[e.id ?? `s${i + 1}`] = {
       state: w[0], word: yes === undefined ? (e.status === "retrying" ? `Trying again (${tries + 1})` : w[1]) : yes ? "Yes" : "No", n: i + 1, cost: (e.costMicros ?? 0) / 1e6, tries, yes,
-      ...(e.output && e.type !== "split" ? { out: e.output } : {}), ...(e.error ? { error: e.error } : {}),
+      ...(e.output && e.type !== "split" ? { out: e.output } : {}), ...(e.error || (w[0] === "failed" && r.error) ? { error: e.error || r.error! } : {}),
       ...((e.chatId ?? e.attempts?.at(-1)?.chatId) ? { chat: (e.chatId ?? e.attempts!.at(-1)!.chatId)! } : {}),
       ...(w[0] === "waiting" ? { asks: ask?.message || e.message || "Shall I go on?" } : {}), ...(e.status === "cut_off" ? { cut: { canRepeat: !!e.canRepeat } } : {}),
       ...(e.note ? { note: e.note } : e.status === "off" ? { note: "The run went the other way" } : e.status === "skipped" ? { note: "The check said no, so it was skipped" } : e.status === "rejected" ? { note: "You turned it down" } : {}),
