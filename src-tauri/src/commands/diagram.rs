@@ -65,6 +65,7 @@ pub async fn fix_diagram(
             tool_calls: None,
             tool_call_id: None,
             name: None,
+            reasoning_content: None,
         }],
         // Deterministic: this is a syntax repair, not a creative task.
         temperature: Some(0.0),

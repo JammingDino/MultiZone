@@ -370,7 +370,7 @@ pub fn make_room(msgs: &mut Vec<ChatMessage>, input: i64, window: i64, cpt: f64)
         let at = gone.iter().position(|g| *g).unwrap_or(0);
         let mut gone = gone.into_iter();
         msgs.retain(|_| !gone.next().unwrap_or(false));
-        let note = ChatMessage { role: "user".into(), content: Some(MessageContent::Text(LEFT_OUT.into())), tool_calls: None, tool_call_id: None, name: None };
+        let note = ChatMessage { role: "user".into(), content: Some(MessageContent::Text(LEFT_OUT.into())), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None };
         crate::llm::cli::mark_note(&note);
         if !msgs.iter().any(|m| matches!(&m.content, Some(MessageContent::Text(t)) if t == LEFT_OUT)) {
             msgs.insert(at, note);
@@ -443,6 +443,7 @@ mod tests {
             tool_calls: id.filter(|_| role == "assistant").map(|i| vec![call(i)]),
             tool_call_id: id.filter(|_| role == "tool").map(String::from),
             name: None,
+            reasoning_content: None,
         };
         let chat = || {
             vec![

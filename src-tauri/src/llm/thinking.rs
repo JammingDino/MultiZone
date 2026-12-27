@@ -149,38 +149,7 @@ pub struct Detected {
 /// Is this base URL a server on this machine or LAN, rather than a hosted API?
 /// Local servers are the ones that read `chat_template_kwargs`.
 pub fn is_local_server(base_url: &str) -> bool {
-    let host = base_url
-        .trim()
-        .trim_start_matches("http://")
-        .trim_start_matches("https://")
-        .split('/')
-        .next()
-        .unwrap_or("")
-        .rsplit('@')
-        .next()
-        .unwrap_or("")
-        .to_lowercase();
-    // `[::1]:8000` keeps its colons; anything else loses the port.
-    let name = match host.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or(""),
-        None => host.split(':').next().unwrap_or(""),
-    };
-    name == "localhost"
-        || name == "0.0.0.0"
-        || name == "::1"
-        || name.starts_with("127.")
-        || name.starts_with("10.")
-        || name.starts_with("192.168.")
-        || name.ends_with(".local")
-        || name.ends_with(".lan")
-        || name.ends_with(".internal")
-        || (name.starts_with("172.")
-            && name
-                .split('.')
-                .nth(1)
-                .and_then(|s| s.parse::<u8>().ok())
-                .is_some_and(|n| (16..=31).contains(&n)))
-        || host.starts_with("host.docker.internal")
+    crate::llm::context_window::is_private_host(base_url)
 }
 
 /// Work out the family and its knob from a model name and where it is served,
@@ -257,7 +226,7 @@ fn guess(model: &str, base_url: &str) -> Profile {
     // Gateways prefix a vendor ("openai/gpt-5", "anthropic/claude-…"); the
     // last path segment is the model that decides.
     let leaf = m.rsplit('/').next().unwrap_or(&m).to_string();
-    let local = is_local_server(base_url) || crate::brain::is_local(base_url); // your own machine over Tailscale too
+    let local = is_local_server(base_url);
     let has = |needle: &str| m.contains(needle);
     let levels3 = vec!["low", "medium", "high"];
 
@@ -276,7 +245,7 @@ fn guess(model: &str, base_url: &str) -> Profile {
             "Sent to Claude Code as --effort. Off sends nothing, and Claude Code uses its own default.".into());
     }
     if cli == "cli://codex" {
-        return p("Codex", Control::Effort, levels3, true,
+        return p("Codex", Control::Effort, vec!["minimal", "low", "medium", "high", "xhigh"], true,
             "Sent to Codex as model_reasoning_effort. Off sends nothing, and Codex uses its own default.".into());
     }
     if has("claude") && crate::llm::context_window::host_of(base_url) == "api.anthropic.com" {
@@ -307,8 +276,13 @@ fn guess(model: &str, base_url: &str) -> Profile {
             "Extended thinking, asked for as reasoning_effort (Anthropic's and OpenRouter's OpenAI-compatible endpoints both read it). Off sends nothing: Claude does not think unless asked.".into());
     }
     if has("gemini") {
+        // Gemini 2.5 Pro and Gemini 3 cannot disable thinking (https://ai.google.dev/gemini-api/docs/openai).
+        if has("gemini-2.5-pro") || has("gemini-3") {
+            return p("Gemini (always-thinking)", Control::Effort, levels3, false,
+                "Sent as reasoning_effort; this model cannot turn thinking off, so off sends nothing.".into());
+        }
         return p("Gemini", Control::Effort, levels3, true,
-            "Sent as reasoning_effort; off sends 'none' (2.5 Flash honours it; Pro cannot stop thinking and the app falls back to the default).".into());
+            "Sent as reasoning_effort; off sends 'none' (2.5 Flash honours it).".into());
     }
     if has("grok") {
         return p("Grok", Control::Effort, vec!["low", "high"], false,
@@ -375,7 +349,7 @@ pub fn controls_with(model: &str, base_url: &str, enabled: bool, effort: &str, h
     let sends_something =
         c.reasoning_effort.is_some() || c.chat_template_kwargs.is_some() || !c.extra.is_empty();
     let chosen = hint.control.is_some() || hint.detected.is_some();
-    if !chosen && sends_something && FALLBACK_CHAIN.contains(&prof.control) && enabled {
+    if !chosen && sends_something && FALLBACK_CHAIN.contains(&prof.control) {
         c.ask = Some(Ask { enabled, level, style: prof.control, family: prof.family });
     }
     c
@@ -455,6 +429,15 @@ pub fn rejection_names_thinking(body: &str) -> bool {
         || b.contains("enable_thinking")
         || b.contains("reasoning")
         || b.contains("thinking")
+}
+
+/// DeepSeek's thinking mode requires `reasoning_content` echoed back on tool-call
+/// steps within the same turn (https://api-docs.deepseek.com/guides/thinking_mode).
+pub fn needs_reasoning_replay(model: &str, base_url: &str) -> bool {
+    let host = crate::llm::context_window::host_of(base_url);
+    host == "api.deepseek.com"
+        || host.ends_with(".deepseek.com")
+        || model.to_lowercase().contains("deepseek")
 }
 
 // ── Detection (0.24) ─────────────────────────────────────────────────────────
@@ -777,6 +760,23 @@ mod tests {
     fn gpt5_off_is_minimal() {
         let off = controls("gpt-5", "https://api.openai.com/v1", false, "medium");
         assert_eq!(off.reasoning_effort.as_deref(), Some("minimal"));
+        assert!(off.ask.is_some(), "a hosted off-guess can be remembered if refused");
+    }
+
+    #[test]
+    fn gemini_pro_and_3_do_not_send_none_when_off() {
+        let base = "https://generativelanguage.googleapis.com/v1beta/openai";
+        for model in ["gemini-2.5-pro", "google/gemini-2.5-pro", "gemini-3-pro-preview", "gemini-3-flash"] {
+            let p = profile_with(model, base, &Hint::default());
+            assert!(!p.can_disable, "{model}");
+            let off = controls(model, base, false, "medium");
+            assert_eq!(off.reasoning_effort, None, "{model} must not send reasoning_effort: none");
+            let on = controls(model, base, true, "high");
+            assert_eq!(on.reasoning_effort.as_deref(), Some("high"), "{model}");
+        }
+        let flash_off = controls("gemini-2.5-flash", base, false, "medium");
+        assert_eq!(flash_off.reasoning_effort.as_deref(), Some("none"));
+        assert!(flash_off.ask.is_some());
     }
 
     #[test]
@@ -846,6 +846,15 @@ mod tests {
         assert_eq!(p.levels, vec!["low", "medium", "high", "xhigh", "max"]);
         assert_eq!(controls("opus", "cli://claude", true, "max").reasoning_effort.as_deref(), Some("max"));
         assert_eq!(controls("opus", "cli://claude", false, "max").reasoning_effort, None);
+
+        // Codex exposes minimal through xhigh (https://developers.openai.com/codex/config-reference).
+        let cp = profile_with("default", "cli://codex", &Hint::default());
+        assert_eq!(cp.levels, vec!["minimal", "low", "medium", "high", "xhigh"]);
+        for lvl in ["minimal", "low", "medium", "high", "xhigh"] {
+            assert_eq!(controls("default", "cli://codex", true, lvl).reasoning_effort.as_deref(), Some(lvl));
+        }
+        assert_eq!(controls("default", "cli://codex", true, "max").reasoning_effort.as_deref(), Some("xhigh"));
+        assert_eq!(controls("default", "cli://codex", false, "high").reasoning_effort, None);
     }
 
     #[test]

@@ -38,7 +38,14 @@ const FAMILY_MIN_VERSION: [string, number][] = [
 
 // The Claude Code provider's model aliases, as whole names only (as in ocr.rs):
 // "sonnet" is a Claude, "magnum-opus-7b" is not.
-const EXACT_VISION_IDS = ["o1", "o1-mini", "o1-preview", "o3", "o3-mini", "haiku", "sonnet", "opus", "fable"];
+const EXACT_VISION_IDS = ["haiku", "sonnet", "opus", "fable"];
+
+/** OpenAI o1/o3 accept images (including -pro and dated snapshots), whereas
+ * o1-mini, o1-preview, and o3-mini are text-only. */
+function isVisionOSeries(m: string): boolean {
+  const leaf = m.slice(m.lastIndexOf("/") + 1);
+  return /^o[13](?:-(?:pro(?:-.*)?|\d.*))?$/.test(leaf);
+}
 
 /** "vl" as its own token — delimited ("qwen3-vl-8b") or directly after a digit
  * ("qwen2.5vl") — without firing on words that merely contain it ("vllm"). */
@@ -69,7 +76,7 @@ export function isVisionCapable(model: string | null | undefined): boolean {
     const v = familyVersion(m, family);
     if (v !== null && v >= min) return true;
   }
-  return EXACT_VISION_IDS.includes(m);
+  return EXACT_VISION_IDS.includes(m) || isVisionOSeries(m);
 }
 
 /** The user's manual per-model override map (the `visionOverrides` app setting).

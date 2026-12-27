@@ -1340,6 +1340,7 @@ pub async fn generate_title(
         tool_calls: None,
         tool_call_id: None,
         name: None,
+        reasoning_content: None,
     });
 
     let req = ChatRequest {
@@ -1686,6 +1687,7 @@ async fn build_title_context(
             tool_calls: None,
             tool_call_id: None,
             name: None,
+            reasoning_content: None,
         });
     }
 
@@ -2009,6 +2011,7 @@ mod title_tests {
             tool_calls: None,
             tool_call_id: None,
             name: None,
+            reasoning_content: None,
         }
     }
 
@@ -2036,6 +2039,7 @@ mod title_tests {
             tool_calls: None,
             tool_call_id: None,
             name: None,
+            reasoning_content: None,
         };
         assert!(only_stand_ins(&[stand_in(IMAGE_STAND_IN)]));
         assert!(only_stand_ins(&[stand_in(&format!("{IMAGE_STAND_IN}\n{IMAGE_STAND_IN}"))]));
@@ -2059,6 +2063,7 @@ mod title_tests {
             tool_calls: None,
             tool_call_id: None,
             name: None,
+            reasoning_content: None,
         }]));
     }
 

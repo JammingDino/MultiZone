@@ -241,6 +241,7 @@ async fn ask(
         tool_calls: None,
         tool_call_id: None,
         name: None,
+        reasoning_content: None,
     };
     let req = ChatRequest {
         model: model.clone(),
@@ -333,6 +334,7 @@ mod tests {
             }]),
             tool_call_id: None,
             name: None,
+            reasoning_content: None,
         };
         let res = |id: &str, t: &str| ChatMessage {
             role: "tool".into(),
@@ -340,6 +342,7 @@ mod tests {
             tool_calls: None,
             tool_call_id: Some(id.into()),
             name: None,
+            reasoning_content: None,
         };
         let m = vec![call("a", "bash"), res("a", "1 failed"), call("b", "read"), res("b", "file")];
         assert_eq!(last_test_output(&m).as_deref(), Some("1 failed"));

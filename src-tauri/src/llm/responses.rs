@@ -466,6 +466,7 @@ pub fn response(v: &Value) -> ChatResponse {
                 },
                 tool_call_id: None,
                 name: None,
+                reasoning_content: None,
             },
             finish_reason: None,
         }],
@@ -485,6 +486,7 @@ mod tests {
             tool_calls: None,
             tool_call_id: None,
             name: None,
+            reasoning_content: None,
         }
     }
 
@@ -527,6 +529,7 @@ mod tests {
                     }]),
                     tool_call_id: None,
                     name: None,
+                    reasoning_content: None,
                 },
                 ChatMessage {
                     role: "tool".into(),
@@ -534,6 +537,7 @@ mod tests {
                     tool_calls: None,
                     tool_call_id: Some("call_1".into()),
                     name: None,
+                    reasoning_content: None,
                 },
                 msg("system", "wrap up"),
             ],

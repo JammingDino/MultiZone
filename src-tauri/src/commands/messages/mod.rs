@@ -2477,6 +2477,7 @@ async fn route_zone_id(
             tool_calls: None,
             tool_call_id: None,
             name: None,
+            reasoning_content: None,
         }],
         temperature: Some(0.0),
         max_tokens: Some(2048),
@@ -3077,8 +3078,8 @@ async fn save_injected_call(
         .fetch_one(&ctx.db)
         .await?;
     sink.emit_for(chat_id, persp, StreamPayload::ToolMessageSaved { message: &saved });
-    api_messages.push(ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![call.clone()]), tool_call_id: None, name: None });
-    api_messages.push(ChatMessage { role: "tool".into(), content: Some(api_content), tool_call_id: Some(call.id), tool_calls: None, name: None });
+    api_messages.push(ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![call.clone()]), tool_call_id: None, name: None, reasoning_content: None });
+    api_messages.push(ChatMessage { role: "tool".into(), content: Some(api_content), tool_call_id: Some(call.id), tool_calls: None, name: None, reasoning_content: None });
     Ok(())
 }
 
@@ -3166,6 +3167,7 @@ fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
         tool_calls: None,
         tool_call_id: None,
         name: None,
+        reasoning_content: None,
     };
     crate::llm::cli::mark_note(&note);
     api_messages.push(note);
@@ -3274,6 +3276,7 @@ async fn deliver_steers(
             tool_calls: None,
             tool_call_id: None,
             name: None,
+            reasoning_content: None,
         });
         push_system_note(
             api_messages,
@@ -4209,6 +4212,9 @@ async fn run_participant_turn_inner(
                         .for_chat(chat_id)
                         .in_dir(project_dir.as_deref());
                 context::Takes::of(&ctx.db, &zone.model).await.fit(&mut api_messages).await;
+                if let Err(e) = context::refresh_system_prompt(&ctx.db, chat_id, &zone, persp.is_some(), &mut api_messages).await {
+                    tracing::warn!("system prompt refresh after fallback failed for {chat_id}: {e}");
+                }
                 sink.emit_event(
                     "chat-zone-updated",
                     serde_json::json!({ "chatId": chat_id, "zoneId": zone.id }),
@@ -4675,6 +4681,7 @@ async fn run_participant_turn_inner(
                 },
                 tool_call_id: None,
                 name: None,
+                reasoning_content: (!agg.reasoning.is_empty()).then(|| agg.reasoning.clone()),
             });
         }
 
@@ -5010,6 +5017,7 @@ async fn run_participant_turn_inner(
                     // No `name`: the current spec keys a tool result by `tool_call_id` alone,
                     // and strict gateways (OpenCode Go) reject the legacy field outright.
                     name: None,
+                    reasoning_content: None,
                 });
                 continue;
             }
@@ -5162,6 +5170,7 @@ async fn run_participant_turn_inner(
                     // No `name`: the current spec keys a tool result by `tool_call_id` alone,
                     // and strict gateways (OpenCode Go) reject the legacy field outright.
                     name: None,
+                    reasoning_content: None,
                 });
                 continue;
             }
@@ -5606,6 +5615,7 @@ async fn run_participant_turn_inner(
                 // No `name`: the current spec keys a tool result by `tool_call_id` alone,
                 // and strict gateways (OpenCode Go) reject the legacy field outright.
                 name: None,
+                reasoning_content: None,
             });
 
             // Path-triggered rules (0.14.5). A directory deeper in the tree can
@@ -5663,6 +5673,7 @@ async fn run_participant_turn_inner(
                     tool_calls: None,
                     tool_call_id: Some(tc.id.clone()),
                     name: None,
+                    reasoning_content: None,
                 });
             }
         }
@@ -5850,6 +5861,9 @@ async fn run_participant_turn_inner(
                         .for_chat(chat_id)
                         .in_dir(project_dir.as_deref());
                         context::Takes::of(&ctx.db, &zone.model).await.fit(&mut api_messages).await;
+                        if let Err(e) = context::refresh_system_prompt(&ctx.db, chat_id, &zone, persp.is_some(), &mut api_messages).await {
+                            tracing::warn!("system prompt refresh after zone switch failed for {chat_id}: {e}");
+                        }
                         sink.emit_event(
                             "chat-zone-updated",
                             serde_json::json!({ "chatId": chat_id, "zoneId": new_zone_id }),
@@ -5931,7 +5945,7 @@ async fn run_participant_turn_inner(
     // summary sees the whole exchange, and the next turn is the first to send
     // it. Primary conversation only — perspectives and multi-model chats never
     // read the compacted prefix (see `build_message_history`).
-    if !cancelled_turn && persp.is_none() && crate::tools::compact::worth_checking(last_context_tokens) && !is_multi_model(&ctx.db, chat_id).await {
+    if !cancelled_turn && persp.is_none() && crate::tools::compact::worth_checking(last_context_tokens, &provider.base_url) && !is_multi_model(&ctx.db, chat_id).await {
         let window = crate::tools::compact::context_window_tokens(&ctx.http, &provider, &zone.model).await;
         if crate::tools::compact::should_compact(last_context_tokens, window) {
             use crate::tools::compact::Condensed;
@@ -6670,7 +6684,7 @@ mod tests {
 
     #[test]
     fn show_me_is_read_from_the_users_message_not_the_loops_notes() {
-        let user = |t: &str| ChatMessage { role: "user".into(), content: Some(MessageContent::Text(t.into())), tool_calls: None, tool_call_id: None, name: None };
+        let user = |t: &str| ChatMessage { role: "user".into(), content: Some(MessageContent::Text(t.into())), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None };
         let mut msgs = vec![user("show me an example tool call")];
         assert!(asked_for_example(&msgs));
         push_system_note(&mut msgs, "Your last step did not work: unique-note-w1".into());
