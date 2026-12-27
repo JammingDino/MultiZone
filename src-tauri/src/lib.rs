@@ -439,7 +439,9 @@ pub fn run() {
                     }
                     compete::run::end_cut_off(&st.db).await;
                     let (db, copies) = (st.db.clone(), st.app_data_dir.join("compete"));
-                    tauri::async_runtime::spawn(async move { compete::run::sweep_orphans(&db, &copies).await });
+                    if !db::damaged::kept(&st.app_data_dir) {
+                        tauri::async_runtime::spawn(async move { compete::run::sweep_orphans(&db, &copies).await });
+                    }
                 }
                 let browser = remote::local::read_mode(&handle.state::<AppState>().db).await;
                 let tray_ok = match tray::init(&handle) {
