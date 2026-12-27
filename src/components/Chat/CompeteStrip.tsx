@@ -142,7 +142,7 @@ function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate
         <Tests c={c} />
         {c.tests && (
           <span className="text-[var(--color-text-muted)]" title="Each candidate writes a test that shows the bug. Whether this one passes its own, and how many of the others' it passes">
-            own test {c.ownRepro ? "passes" : "fails"} · passes {c.crossPassed} of the others’
+            {c.reproCommand && c.reproFiles.length ? `own test ${c.ownRepro ? "passes" : "fails"}` : "wrote no test"} · passes {c.crossPassed} of the others’
           </span>
         )}
         <span className="tabular-nums" title={c.diffStat.files.join("\n")}>

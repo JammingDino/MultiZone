@@ -86,6 +86,13 @@ pub struct Candidate {
     pub stopped_by_lead: bool,
 }
 
+impl Candidate {
+    /// Whether its own test passes; `None` when it wrote none (no test file, or no command to run it).
+    fn own_test(&self) -> Option<bool> {
+        (self.repro_command.is_some() && !self.repro_files.is_empty()).then_some(self.own_repro)
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
@@ -1105,7 +1112,7 @@ async fn compete(
         .map(|c| super::Score {
             regressions: c.tests.as_ref().map_or(0, |t| t.regressions.len()),
             cross_passed: c.cross_passed,
-            own_repro_passed: c.own_repro,
+            own_repro_passed: c.own_test(),
             diff_lines: c.diff_stat.added + c.diff_stat.removed,
             empty: c.diff.trim().is_empty(),
         })
@@ -1153,7 +1160,7 @@ pub fn report(run: &Run) -> String {
                 "regressions": c.tests.as_ref().map(|t| &t.regressions),
                 "fixed": c.tests.as_ref().map(|t| &t.fixed),
                 "testsPass": c.tests.as_ref().map(|t| t.passed),
-                "ownReproPasses": c.own_repro,
+                "ownReproPasses": c.own_test(),
                 "othersReprosPassed": c.cross_passed,
                 "tokens": c.tokens,
                 "costUsd": c.cost_usd,
@@ -1286,7 +1293,7 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
         "candidate": k,
         "changed": c.diff_stat,
         "tests": c.tests,
-        "ownReproPasses": c.own_repro,
+        "ownReproPasses": c.own_test(),
         "fixRounds": rounds,
         "review": review,
         "note": "Applied to the project as part of this turn. Your file tools are back.",
