@@ -406,6 +406,7 @@ export function useQuizAnswers(setId: string) {
         .getStudySet(setId)
         .then((d) => {
           if (!live) return;
+          setMissing(false);
           setChoices((cur) => {
             const next = { ...cur };
             for (const q of d.questions) {

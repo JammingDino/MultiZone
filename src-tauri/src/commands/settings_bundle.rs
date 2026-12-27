@@ -1099,7 +1099,6 @@ mod tests {
         assert_eq!((rows[0].3.as_str(), rows[0].4.as_str()), (r#"["date_time","mcp__m1__find"]"#, r#"{"mcpDeny":["m1"]}"#));
     }
 
-    /// A row that is refused is named and the rest go in; a full disk part-way leaves everything as it was.
     /// T419: every provider id in the preferences is the one here, or none that sends anything new.
     #[tokio::test]
     async fn provider_settings_are_rewritten_or_left_without_one() {
@@ -1130,6 +1129,7 @@ mod tests {
         assert_eq!((s["brain"]["extract"].clone(), s["brain"]["extractProviderId"].clone(), s["brain"]["extractModel"].clone()), (json!(true), json!("p1"), json!("mine")));
     }
 
+    /// A row that is refused is named and the rest go in; a full disk part-way leaves everything as it was.
     #[tokio::test]
     async fn an_import_that_breaks_off_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
