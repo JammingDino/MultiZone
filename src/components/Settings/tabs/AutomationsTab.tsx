@@ -439,7 +439,7 @@ export function AutomationsTab() {
                         <button className="line-clamp-2 min-w-0 text-left text-sm font-medium text-[var(--color-text)] hover:text-[var(--color-accent-ink)]" title={t.prompt || name} onClick={() => setDraft(asInput(t))}>{name}</button>
                         <AutoState waiting={waiting.some((r) => r.triggerId === t.id)} running={running.has(t.id)} />
                       </div>
-                      <div className="narrow:truncate" title={t.kind === "folder" ? t.config.path : undefined}>{about(t)}</div>
+                      <div title={t.kind === "folder" ? t.config.path : undefined}>{about(t)}</div>
                       {copied === t.id && <div className="text-[var(--color-text)]">Address copied</div>}
                       {t.kind === "webhook" && !settings.apiEnabled && <div className="text-amber-600 dark:text-amber-400">Its address works once the API is on (Settings → API)</div>}
                       {t.missing && <div className="text-amber-600 dark:text-amber-400">Not finished: {t.missing}</div>}
