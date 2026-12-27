@@ -236,9 +236,9 @@ impl LaneStop {
     }
 }
 
-/// The lanes still stopped at a limit in the latest round: the chat's own first, then its zones in their order.
-/// Every lane has its own turns, so each is read by its own last one.
-async fn stopped_lanes(db: &SqlitePool, chat_id: &str) -> Vec<LaneStop> {
+/// The lanes still stopped at a limit (or, with `by_user`, by Stop) in the latest round: the chat's own first, then its
+/// zones in their order. Every lane has its own turns, so each is read by its own last one.
+async fn stopped_lanes(db: &SqlitePool, chat_id: &str, by_user: bool) -> Vec<LaneStop> {
     let since: Option<i64> = sqlx::query_scalar(
         "SELECT created_at FROM session_events WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL
          ORDER BY created_at DESC, rowid DESC LIMIT 1",
@@ -286,10 +286,11 @@ async fn stopped_lanes(db: &SqlitePool, chat_id: &str) -> Vec<LaneStop> {
         .chain(zones.into_iter().map(Some))
         .filter_map(|lane| {
             let (_, turn_id, kind, detail, at) = last.remove(&lane)?;
-            if kind != "spend_limit" {
-                return None;
-            }
-            let detail = serde_json::from_str(&detail?).ok()?;
+            let detail = match kind.as_str() {
+                "spend_limit" => serde_json::from_str(&detail?).ok()?,
+                "cancelled" if by_user => serde_json::Value::Null,
+                _ => return None,
+            };
             Some(LaneStop { mid_turn: begun.contains(&lane), lane, turn_id: turn_id?, detail, at })
         })
         .collect()
@@ -298,7 +299,7 @@ async fn stopped_lanes(db: &SqlitePool, chat_id: &str) -> Vec<LaneStop> {
 /// What a limit left to say about the latest round: nothing once a lane ran again, a message was edited or removed,
 /// or (the token limit) the limit in force now is above what was spent.
 pub(crate) async fn limit_stop(db: &SqlitePool, chat_id: &str) -> (Option<SpendStop>, Option<StopNote>) {
-    let stops = stopped_lanes(db, chat_id).await;
+    let stops = stopped_lanes(db, chat_id, false).await;
     let Some(first) = stops.iter().map(|l| l.at).min() else { return (None, None) };
     if edited_since(db, chat_id, first).await {
         return (None, None);
@@ -380,7 +381,7 @@ pub async fn turn_to_resume(db: &SqlitePool, chat_id: &str, retry: bool) -> Opti
         Some(c) => c,
         None if retry && !failure_cleared(db, chat_id, at).await => match failed_error(&events, last) {
             Some(e) => ("failed", Some(e)),
-            None if stopped_lanes(db, chat_id).await.iter().any(LaneStop::at_token_limit) => ("limit", None),
+            None if stopped_lanes(db, chat_id, false).await.iter().any(LaneStop::at_token_limit) => ("limit", None),
             None => return None,
         },
         None if retry => return None,
@@ -689,9 +690,11 @@ async fn claim(ctx: &EngineCtx, chat_id: &str, ov: &mut TurnOverride) -> AppResu
         return Err(AppError::Invalid("This chat is already running.".into()));
     }
     let (i, at_limit) = resumable(&ctx.db, chat_id).await?;
-    let mut stops = stopped_lanes(&ctx.db, chat_id).await;
+    // After Stop, every column it cut off goes on, not the first alone.
+    let by_user = i.reason == "stopped";
+    let mut stops = stopped_lanes(&ctx.db, chat_id, by_user).await;
     // What the limit stopped waits until it is raised: run now, it would only stop again.
-    stops.retain(|l| !at_limit && l.at_token_limit());
+    stops.retain(|l| !at_limit && (l.at_token_limit() || (by_user && l.detail.is_null())));
     let held = super::hold(&ctx.active_streams, &mut streams, chat_id);
     // Whoever presses Continue, a turn an agent asked for still works for it: its Stop reaches it (as `limit_resumes.for_lead`).
     ov.for_lead |= sqlx::query_scalar::<_, i64>("SELECT 1 FROM session_events WHERE chat_id = ?1 AND turn_id = ?2 AND kind = 'turn_start' AND zone_id IS NULL AND json_extract(detail, '$.forLead')")
@@ -735,8 +738,8 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, mut ov: Tu
     let mut lanes = Vec::new();
     for l in sides {
         let Some(zone) = l.lane.clone() else { continue };
-        crate::events::record(&ctx.db, chat_id, Some(&l.turn_id), Some(&zone), "resumed", resumed_label("limit"), None).await;
-        let why = Interrupted { reason: "limit", ..i.clone() };
+        let why = Interrupted { reason: if l.detail.is_null() { "stopped" } else { "limit" }, ..i.clone() };
+        crate::events::record(&ctx.db, chat_id, Some(&l.turn_id), Some(&zone), "resumed", resumed_label(why.reason), None).await;
         let note = if l.mid_turn { Some(note_for(&ctx.db, chat_id, &why, Some(&zone)).await) } else { None };
         lanes.push((zone, note));
     }
@@ -860,6 +863,28 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert!(claim(&ctx, "w-dies", &mut TurnOverride::default()).await.is_ok());
+    }
+
+    /// Stop on a side-by-side answer, then Continue: both columns go on. One that finished is left alone (T421).
+    #[tokio::test]
+    async fn continue_after_stop_takes_every_column_stop_cut_off() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('w-cols', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'w-cols', 'user', '[]', 1)").execute(&db).await.unwrap();
+        for z in ["cut", "finished"] {
+            sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES (?1, ?1, 'm', 0, 0)").bind(z).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO chat_zones (chat_id, zone_id) VALUES ('w-cols', ?1)").bind(z).execute(&db).await.unwrap();
+        }
+        for (lane, end) in [(None, "cancelled"), (Some("cut"), "cancelled"), (Some("finished"), "turn_end")] {
+            let turn = lane.unwrap_or("own");
+            crate::events::record(&db, "w-cols", Some(turn), lane, "turn_start", "", None).await;
+            crate::events::record(&db, "w-cols", Some(turn), lane, end, "", None).await;
+        }
+        let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
+        let (i, sides, _held) = claim(&ctx, "w-cols", &mut TurnOverride::default()).await.unwrap();
+        assert_eq!(i.reason, "stopped");
+        assert_eq!(sides.iter().map(|l| l.lane.as_deref()).collect::<Vec<_>>(), [None, Some("cut")]);
     }
 
     #[tokio::test]
