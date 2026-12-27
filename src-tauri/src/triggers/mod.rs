@@ -2506,10 +2506,16 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
     .fetch_all(&db)
     .await?;
     let now = now_ts();
-    let plan = crate::limit_resume::plan_pause(&db).await;
     for t in rows {
         let state = t.state();
         if t.kind == "schedule" {
+            let plan = crate::limit_resume::plan_pause(
+                &db,
+                t.zone_id.as_deref(),
+                t.chat_id.as_deref(),
+                t.project_id.as_deref(),
+            )
+            .await;
             let running = busy(&t.id);
             let mut asking: Vec<String> = vec![];
             if running {

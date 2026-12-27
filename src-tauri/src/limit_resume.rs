@@ -510,24 +510,71 @@ pub fn start(app: AppHandle) {
     });
 }
 
-/// Why scheduled runs should wait now, if they should: the weekly plan use is
-/// at or above `planUsagePauseAt` (percent, off when unset). A report whose
-/// week has since reset no longer counts.
-pub async fn plan_pause(db: &SqlitePool) -> Option<String> {
+/// Why a scheduled run should wait now, if it should: the CLI plan this run
+/// uses has weekly usage at or above `planUsagePauseAt` (percent, off when
+/// unset). Runs on other plans or HTTP/local providers are not paused.
+pub async fn plan_pause(
+    db: &SqlitePool,
+    zone_id: Option<&str>,
+    chat_id: Option<&str>,
+    project_id: Option<&str>,
+) -> Option<String> {
     let at = app_setting(db, "planUsagePauseAt").await.as_f64()?;
-    pause_reason(at, &crate::llm::cli::plan_usage(), now_ts())
+    let program = plan_program(db, zone_id, chat_id, project_id).await?;
+    pause_reason(at, &crate::llm::cli::plan_usage(), program, now_ts())
 }
 
-fn pause_reason(at: f64, usage: &Value, now: i64) -> Option<String> {
-    // shortcut: any CLI's weekly use pauses every scheduled run, whatever its zone; fine while Claude Code is the only plan reporting.
-    let pct = usage
-        .as_object()?
-        .values()
-        .map(|i| &i["unifiedWindows"]["seven_day"])
-        .filter(|w| w["resetsAt"].as_i64().is_some_and(|r| r * 1000 > now))
-        .filter_map(|w| w["utilization"].as_f64())
-        .map(|u| u * 100.0)
-        .fold(None, |a: Option<f64>, u| Some(a.map_or(u, |a| a.max(u))))?;
+async fn plan_program(
+    db: &SqlitePool,
+    zone_id: Option<&str>,
+    chat_id: Option<&str>,
+    project_id: Option<&str>,
+) -> Option<&'static str> {
+    let base_url: Option<String> = if let Some(zid) = zone_id {
+        sqlx::query_scalar("SELECT p.base_url FROM zones z JOIN providers p ON p.id = z.provider_id WHERE z.id = ?1")
+            .bind(zid)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten()
+    } else if let Some(cid) = chat_id.filter(|s| !s.is_empty()) {
+        crate::commands::messages::effective_zone_and_provider(db, cid)
+            .await
+            .ok()
+            .map(|(_, p)| p.base_url)
+    } else if let Some(pid) = project_id {
+        let zid: Option<String> = sqlx::query_scalar("SELECT default_zone_id FROM projects WHERE id = ?1")
+            .bind(pid)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+        match zid {
+            Some(zid) => sqlx::query_scalar("SELECT p.base_url FROM zones z JOIN providers p ON p.id = z.provider_id WHERE z.id = ?1")
+                .bind(zid)
+                .fetch_optional(db)
+                .await
+                .ok()
+                .flatten(),
+            None => crate::commands::messages::base_zone_and_provider(db).await.ok().map(|(_, p)| p.base_url),
+        }
+    } else {
+        crate::commands::messages::base_zone_and_provider(db).await.ok().map(|(_, p)| p.base_url)
+    };
+    let cli = crate::llm::cli::Cli::from_base_url(base_url.as_deref()?)?;
+    Some(match cli {
+        crate::llm::cli::Cli::Claude => "claude",
+        crate::llm::cli::Cli::Codex => "codex",
+    })
+}
+
+fn pause_reason(at: f64, usage: &Value, program: &str, now: i64) -> Option<String> {
+    let w = &usage[program]["unifiedWindows"]["seven_day"];
+    if !w["resetsAt"].as_i64().is_some_and(|r| r * 1000 > now) {
+        return None;
+    }
+    let pct = w["utilization"].as_f64()? * 100.0;
     (pct >= at).then(|| format!("Waiting: the plan's weekly use is {pct:.0}%, at or above the {at:.0}% set to pause at."))
 }
 
@@ -666,16 +713,39 @@ mod tests {
     fn weekly_use_pauses_scheduled_runs_until_its_week_resets() {
         let week = |u: f64, r: i64| json!({"claude":{"unifiedWindows":{"seven_day":{"utilization":u,"resetsAt":r}}}});
         let later = NOW / 1000 + 3600;
-        assert!(pause_reason(90.0, &week(0.93, later), NOW)
+        assert!(pause_reason(90.0, &week(0.93, later), "claude", NOW)
             .unwrap()
             .contains("93%"));
-        assert_eq!(pause_reason(90.0, &week(0.5, later), NOW), None);
+        assert_eq!(pause_reason(90.0, &week(0.93, later), "codex", NOW), None, "claude's limit does not pause codex");
+        assert_eq!(pause_reason(90.0, &week(0.5, later), "claude", NOW), None);
         assert_eq!(
-            pause_reason(90.0, &week(0.93, NOW / 1000 - 1), NOW),
+            pause_reason(90.0, &week(0.93, NOW / 1000 - 1), "claude", NOW),
             None,
             "that week is over"
         );
-        assert_eq!(pause_reason(90.0, &json!({}), NOW), None);
+        assert_eq!(pause_reason(90.0, &json!({}), "claude", NOW), None);
+    }
+
+    #[tokio::test]
+    async fn plan_pause_only_pauses_zones_on_the_limited_plan() {
+        let db = db().await;
+        sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', '{\"planUsagePauseAt\":80}')")
+            .execute(&db).await.unwrap();
+        for (id, url) in [("p_claude", "cli://claude"), ("p_codex", "cli://codex"), ("p_local", "http://127.0.0.1:11434/v1")] {
+            sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES (?1, ?1, ?2, 0)")
+                .bind(id).bind(url).execute(&db).await.unwrap();
+        }
+        for (zid, pid) in [("z_claude", "p_claude"), ("z_codex", "p_codex"), ("z_local", "p_local")] {
+            sqlx::query("INSERT INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES (?1, ?1, ?2, 'm', 0, 0)")
+                .bind(zid).bind(pid).execute(&db).await.unwrap();
+        }
+        let future = chrono::Utc::now().timestamp() + 86_400;
+        crate::llm::cli::restore_plan_usage("claude", json!({"unifiedWindows":{"seven_day":{"utilization":0.95,"resetsAt":future}}}));
+        crate::llm::cli::restore_plan_usage("codex", json!({"unifiedWindows":{"seven_day":{"utilization":0.10,"resetsAt":future}}}));
+
+        assert!(plan_pause(&db, Some("z_claude"), None, None).await.is_some());
+        assert!(plan_pause(&db, Some("z_codex"), None, None).await.is_none());
+        assert!(plan_pause(&db, Some("z_local"), None, None).await.is_none());
     }
 
     async fn db() -> SqlitePool {
