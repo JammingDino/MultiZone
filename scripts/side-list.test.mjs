@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { thumbBox, tileNote } from "../src/lib/thumbBox.ts";
-import { byProject, chatTree, holdStill, mix, pinsFirst, projectOpen, projectSections, recentSections, shortTime, under } from "../src/lib/sideList.ts";
+import { byProject, chatTree, holdStill, mix, pinsFirst, projectOpen, projectTree, projectSections, recentSections, shortTime, under } from "../src/lib/sideList.ts";
 
 const at = (d, h = 12, m = 0) => new Date(2026, 11, d, h, m).getTime(); // December 2026: the 21st is a Monday
 const NOW = at(23, 14); // Wednesday
@@ -133,4 +133,11 @@ test("a row with its sub-agents folded knows of one below, at any depth, that wa
   assert.equal(waits("lead", "lead", "other"), false);
   assert.equal(waits("lead"), false, "answered");
   assert.equal(waits("other", "deep"), false);
+});
+
+test("in Projects a sub-agent's chat left behind hangs under its chat; your own branch stays where it is", () => {
+  const chat = (id, projectId, parentChatId = null, initiatedByZoneId = null) => ({ id, projectId, parentChatId, initiatedByZoneId });
+  const { roots, kids } = projectTree([chat("lead", "p"), chat("worker", null, "lead", "z"), chat("helper", null, "worker", "z"), chat("branch", null, "lead")]);
+  assert.deepEqual(roots.map((c) => c.id).sort(), ["branch", "lead"]);
+  assert.deepEqual([kids.lead.map((c) => c.id), kids.worker.map((c) => c.id)], [["worker"], ["helper"]]);
 });

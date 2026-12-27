@@ -3415,9 +3415,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   async setChatProject(chatId, projectId) {
     await api.setChatProject(chatId, projectId);
-    set((s) => ({
-      chats: s.chats.map((c) => (c.id === chatId ? { ...c, projectId } : c)),
-    }));
+    await get().refreshChats(); // its sub-agents' chats moved with it
   },
   async toggleProjectContext(chatId, enabled) {
     await api.setChatProjectContext(chatId, enabled);

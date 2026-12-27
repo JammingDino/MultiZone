@@ -165,7 +165,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
 
   async function onMoveToProject(chatId: string, targetProjectId: string | null) {
     setMenu(null);
-    await setChatProject(chatId, targetProjectId).then(refreshChats).catch(reportError("Couldn't move the chat"));
+    await setChatProject(chatId, targetProjectId).catch(reportError("Couldn't move the chat"));
   }
 
   const projectId = (menu && allChats.find((c) => c.id === menu.chatId)?.projectId) ?? null;
