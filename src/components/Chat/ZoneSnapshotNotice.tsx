@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import type { ZoneSnapshot } from "@/lib/types";
@@ -44,7 +44,7 @@ export function ZoneSnapshotNotice({ chatId, zoneId }: { chatId: string; zoneId:
     <div data-zone-snapshot-notice className="mx-auto mt-2 flex w-fit max-w-[calc(100%-2rem)] shrink-0 flex-col rounded-2xl border border-[var(--color-border)] bg-[var(--color-panel)] text-xs text-[var(--color-text-muted)] shadow-sm">
       <div className="flex items-center gap-2 py-1 pl-3 pr-1">
         <button onClick={() => setOpen(!open)} className="flex items-center gap-1 hover:text-[var(--color-text)]" aria-expanded={open}>
-          {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          <Disclosure open={open} size={12} />
           Zone edited since this chat started
         </button>
         <button onClick={update} disabled={busy} className="rounded-full px-2 py-0.5 text-[var(--color-accent)] hover:bg-[var(--color-hover)] disabled:opacity-50">

@@ -25,7 +25,9 @@ export function ContextMeter({ chatId }: { chatId: string }) {
   const focusWorkspace = useApp((s) => s.focusWorkspace);
   const u = useContextUsage(chatId, false);
   const plan = usePlanUse(chatId);
-  if (u.empty && !plan?.warn) return null;
+  // Not before the backend has counted: the messages alone are a tenth of it, and the number jumped a moment after a chat opened.
+  const empty = u.empty || !u.usage;
+  if (empty && !plan?.warn) return null;
   // The fuller of the two windows, the one to name when it is close.
   const planTop = plan?.warn ? plan.windows.reduce((a, b) => (b.pct > a.pct ? b : a)) : null;
 
@@ -46,9 +48,9 @@ export function ContextMeter({ chatId }: { chatId: string }) {
         onClick={() => focusWorkspace("context")}
         className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs ${shown ? CHROME_ACTIVE : CHROME_QUIET}`}
         data-testid="context-meter"
-        aria-label={u.empty ? "Context: nothing sent yet" : window ? `Context: ${formatTokens(u.chatTotal)} of ${formatTokens(window)} tokens used. Opens the breakdown.` : `Context: ${formatTokens(u.chatTotal)} ${u.chatTotal === 1 ? "token" : "tokens"} so far, window unknown. Opens the breakdown.`}
+        aria-label={empty ? "Context: nothing sent yet" : window ? `Context: ${formatTokens(u.chatTotal)} of ${formatTokens(window)} tokens used. Opens the breakdown.` : `Context: ${formatTokens(u.chatTotal)} ${u.chatTotal === 1 ? "token" : "tokens"} so far, window unknown. Opens the breakdown.`}
         title={[
-          u.empty
+          empty
             ? "Nothing sent yet. Opens the context breakdown."
             : window
             ? `Context: ${formatTokens(u.chatTotal)} of the model's ${formatTokens(window)} window (${Math.round((fraction ?? 0) * 100)}%, estimated). Opens the breakdown.`
@@ -60,7 +62,7 @@ export function ContextMeter({ chatId }: { chatId: string }) {
           .filter(Boolean)
           .join("\n")}
       >
-        {!u.empty && (
+        {!empty && (
           <>
             <Ring fraction={fraction} color={tone} />
             <span className="mz-meter-num font-mono tabular-nums">
@@ -72,7 +74,7 @@ export function ContextMeter({ chatId }: { chatId: string }) {
         )}
         {planTop && (
           <span data-testid="plan-usage" className="mz-meter-num font-mono tabular-nums">
-            {!u.empty && <span className="text-[var(--color-text-muted)]">· </span>}
+            {!empty && <span className="text-[var(--color-text-muted)]">· </span>}
             <span style={{ color: "#f59e0b" }}>{planTop.short} {planTop.pct}%</span>
           </span>
         )}

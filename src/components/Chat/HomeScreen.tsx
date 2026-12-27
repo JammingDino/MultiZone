@@ -1224,7 +1224,7 @@ export function HomeScreen() {
                           <span
                             className={`relative ml-auto h-3.5 w-6 shrink-0 rounded-full transition-colors ${drawIcon ? "bg-[var(--color-accent)]" : "bg-[var(--color-border)]"}`}
                           >
-                            <span className={`absolute left-0.5 top-0.5 h-2.5 w-2.5 rounded-full bg-white transition-all ${drawIcon ? "translate-x-2.5" : ""}`} />
+                            <span className={`absolute left-0.5 top-0.5 h-2.5 w-2.5 rounded-full bg-white transition-transform ${drawIcon ? "translate-x-2.5" : ""}`} />
                           </span>
                         </button>
                       )}

@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Chat, ChatTagLink } from "@/lib/types";
 import { AlertCircle, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ShieldAlert, Pin, PinOff, CircleHelp, PauseCircle, Hourglass, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard, Archive, Check, Flag } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { liveProjects } from "@/lib/archive";
@@ -25,7 +26,7 @@ import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock, keptGoes, 
 import { useZoneById } from "@/lib/zoneById";
 import { BoardRow } from "./BoardRow";
 import { openOnPress, openedByPress, undoPress } from "./press";
-import { ContextMenu, Disclosure, MenuHead, PinMark, RowEnd, SIDEBAR_ROW, ShowMore, TitleInput, rowHeight, rowTone, useMarks } from "./rows";
+import { ContextMenu, MenuHead, PinMark, RowEnd, SIDEBAR_ROW, ShowMore, TitleInput, rowHeight, rowTone, useMarks } from "./rows";
 const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
 
 interface Props {

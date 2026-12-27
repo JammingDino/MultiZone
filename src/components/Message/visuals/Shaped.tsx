@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { KeptScope, useKept } from "@/lib/kept";
 import { readJson } from "@/lib/exactJson";
-import { ChevronRight, ChevronDown } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 
 /**
  * The shaped fallback (0.13.0) — what a tool result looks like when no family
@@ -193,7 +193,7 @@ function Row({ label, value, depth }: { label: string; value: unknown; depth: nu
         aria-expanded={open}
         className="flex w-full items-center gap-1 text-left hover:text-[var(--color-text)]"
       >
-        {open ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
+        <Disclosure open={open} size={10} />
         <span className="text-[var(--color-text-muted)]">{label}</span>
         <span className="text-2xs text-[var(--color-text-muted)]">· {count}</span>
       </button>

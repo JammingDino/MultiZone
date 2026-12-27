@@ -7,10 +7,9 @@ import {
   Undo2,
   TriangleAlert,
   Loader2,
-  ChevronRight,
-  ChevronDown,
   ExternalLink,
 } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import type { ChangedFile, CheckpointFile, FileDiff, RestoreReport, TurnChangeSet } from "@/lib/types";
 import { useApp } from "@/store/app";
 import { openPath, turnChangeDiff } from "@/lib/tauri";
@@ -149,7 +148,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
           aria-expanded={open}
           className="flex min-w-0 items-center gap-1.5 text-left coarse:min-h-11 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:hover:text-[var(--color-text-muted)]"
         >
-          {shown.length > 0 && (open ? <ChevronDown size={12} /> : <ChevronRight size={12} />)}
+          {shown.length > 0 && <Disclosure open={open} size={12} />}
           <span>
             {shown.length > 0 ? plural(shown.length) : `${plural(rows.length)}, shown under their tools`}
             {changeSet?.truncated ? " (and more; big folder, partly checked)" : ""}
@@ -298,7 +297,7 @@ function FileRow({
           className="group flex min-w-0 items-center gap-2 text-left coarse:min-h-11"
           title={turnId ? `${file.path} : show what changed` : file.path}
         >
-          {turnId && (showDiff ? <ChevronDown size={12} className="-mr-1 shrink-0 text-[var(--color-text-muted)]" /> : <ChevronRight size={12} className="-mr-1 shrink-0 text-[var(--color-text-muted)]" />)}
+          {turnId && <Disclosure open={showDiff} size={12} className="-mr-1 text-[var(--color-text-muted)]" />}
           <span className="truncate font-mono group-hover:underline group-disabled:no-underline @max-[26rem]:hidden">{file.displayPath || basename(file.path)}</span>
           <span className="hidden truncate font-mono @max-[26rem]:inline">{basename(file.path)}</span>
           {/* The counts and the icon say it too: on a phone the name needs the room. */}

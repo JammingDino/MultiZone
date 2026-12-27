@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Brain,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
@@ -20,6 +19,7 @@ import {
   Wrench,
   Users,
 } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import { prettyJson, readJson } from "@/lib/exactJson";
 import * as api from "@/lib/tauri";
@@ -297,7 +297,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                         className="mt-1 flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-2xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
                         data-replay-turn={p.turn}
                       >
-                        <ChevronDown size={11} className={folded.has(p.turn) ? "-rotate-90" : ""} />
+                        <Disclosure open={!folded.has(p.turn)} size={11} />
                         {p.turn === 0 ? "Before the first message" : `Answer ${p.turn}`}
                         {t && (
                           <span className="font-normal normal-case tracking-normal">

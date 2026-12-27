@@ -72,15 +72,13 @@ function SidebarSlot() {
   // stays mounted off-screen.
   return (
     <>
-      {sidebarOpen && (
-        <div
-          className="absolute inset-0 z-20 bg-black/50"
-          onClick={() => setSidebarOpen(false)}
-          aria-hidden
-        />
-      )}
       <div
-        className={`absolute inset-y-0 left-0 z-30 flex w-[min(90vw,20rem)] shadow-2xl transition-[transform,visibility] duration-200 ease-in-out ${
+        className={`absolute inset-0 z-20 bg-black/50 transition-[opacity,visibility] duration-200 ease-in-out ${sidebarOpen ? "" : "invisible opacity-0"}`}
+        onClick={() => setSidebarOpen(false)}
+        aria-hidden
+      />
+      <div
+        className={`absolute inset-y-0 left-0 z-30 flex w-[min(90vw,20rem)] shadow-2xl transition-[translate,visibility] duration-200 ease-in-out ${
           sidebarOpen ? "" : "invisible -translate-x-full"
         }`}
         // Solid, whatever the theme's translucency: a drawer the chat shows

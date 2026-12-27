@@ -1,7 +1,6 @@
 import { liveChats } from "@/lib/archive";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
-  ChevronDown,
   ChevronRight,
   ExternalLink,
   FileCode2,
@@ -29,6 +28,7 @@ import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
 import { rovingKeyDown } from "@/lib/keyboard";
 import { Copy, Lock, MessageSquareShare, X } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import { EmptyState } from "@/components/common/EmptyState";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { IS_MAC } from "@/lib/shortcuts";
@@ -354,7 +354,7 @@ function Row({ entry, depth }: { entry: DirEntry; depth: number }) {
         >
           <Guides depth={depth} />
           <span className="flex w-3.5 shrink-0 justify-center text-[var(--color-text-muted)]">
-            {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+            <Disclosure open={open} size={11} />
           </span>
           {open ? (
             <FolderOpen size={13} className="shrink-0 text-[var(--viz-4)]" />

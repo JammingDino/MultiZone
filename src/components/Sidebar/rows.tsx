@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronRight, Pin } from "lucide-react";
+import { Pin } from "lucide-react";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { byId } from "@/lib/byId";
 import { markInk, mix, paletteOf } from "@/lib/gridTheme";
@@ -26,16 +26,6 @@ export function useMarks() {
     const project = (x: { accentColor: string | null }) => markInk(x.accentColor ?? p.accent, p);
     return { project, board: (x: { accentColor: string | null } | null | undefined) => (x ? project(x) : markInk(mix(p.accent, p.text, 0.25), p)) };
   }, [theme]);
-}
-
-/** The sidebar's one disclosure glyph: points right when closed, down when open. */
-export function Disclosure({ open }: { open: boolean }) {
-  return (
-    <ChevronRight
-      size={13}
-      className={`shrink-0 transition-transform duration-150 ${open ? "rotate-90" : ""}`}
-    />
-  );
 }
 
 /**

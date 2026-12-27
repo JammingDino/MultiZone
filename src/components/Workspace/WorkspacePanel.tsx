@@ -76,7 +76,7 @@ export function WorkspacePanel() {
   return (
     <>
       <div
-        className={`absolute inset-0 z-30 bg-black/40 transition-opacity duration-200 ${shown ? "opacity-100" : "opacity-0"}`}
+        className={`absolute inset-0 z-30 bg-black/40 transition-opacity duration-200 ease-in-out ${shown ? "opacity-100" : "opacity-0"}`}
         onClick={() => setOpen(false)}
       />
       <aside

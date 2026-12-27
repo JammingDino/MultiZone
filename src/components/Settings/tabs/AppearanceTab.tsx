@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { X, ChevronDown, ChevronRight, Check } from "lucide-react";
+import { X, Check } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import { useApp } from "@/store/app";
 import type { BackgroundEffect, GlassStyle, ThemeColorKey, TitleBarMode } from "@/store/app";
 import { MAX_CUSTOM_CSS, THEME_COLOR_KEYS } from "@/store/app";
@@ -876,7 +877,7 @@ function Advanced({ children }: { children: React.ReactNode }) {
         aria-expanded={open}
         className="flex items-center gap-1 text-sm font-medium hover:text-[var(--color-accent)]"
       >
-        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        <Disclosure open={open} size={14} />
         Advanced
         <span className="ml-1 text-xs font-normal text-[var(--color-text-muted)]">
           Accent, every colour, fonts, text streaming, layout, export, custom CSS
@@ -1004,7 +1005,7 @@ function CustomCssSection() {
         onClick={() => setExpanded((v) => !v)}
         className="mb-2 flex items-center gap-1 text-sm font-medium hover:text-[var(--color-accent)]"
       >
-        {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        <Disclosure open={expanded} size={14} />
         Custom CSS
       </button>
       {expanded && (

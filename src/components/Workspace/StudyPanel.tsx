@@ -3,8 +3,6 @@ import {
   CheckCircle2,
   Circle,
   FileText,
-  ChevronDown,
-  ChevronRight,
   FilePlus,
   GraduationCap,
   Layers,
@@ -17,6 +15,7 @@ import {
   SquareArrowOutUpRight,
   Trash2,
 } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import { open } from "@tauri-apps/plugin-dialog";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { onComputer } from "@/lib/remote/transport";
@@ -578,7 +577,7 @@ function SetRow({ set }: { set: StudySet }) {
           onClick={() => setOpen((v) => !v)}
           className="flex min-h-0 coarse:min-h-11 min-w-0 flex-1 items-center gap-1.5 text-left hover:text-[var(--color-text)]"
         >
-          {open ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />}
+          <Disclosure open={open} size={12} />
           <span className="truncate text-[var(--color-text)]">{set.title}</span>
         </button>
         <span
@@ -755,8 +754,8 @@ export function ReviewSession({
         <span>{queue.length} left</span>
         <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--color-border)]">
           <div
-            className="h-full rounded-full bg-[var(--color-accent)] transition-[width] duration-300"
-            style={{ width: `${pct}%` }}
+            className="h-full rounded-full bg-[var(--color-accent)] transition-transform"
+            style={{ translate: `${pct - 100}%` }}
           />
         </div>
         <button type="button" onClick={onDone} className={`mz-hit px-2 -mr-2 ${large ? "text-xs" : "text-2xs"} hover:text-[var(--color-text)]`}>

@@ -105,6 +105,7 @@ import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentPart
 import { HOME_TAB, allGroups, boardTab, chatTab, goalOf, openTab, sectionOf, showBeside, type Section } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardAuto, BoardGoal, BoardChat, BoardGraph, BoardNotebook, BoardPen, BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit, BoardWidget, Trigger, TriggerKind, WidgetFilter, WidgetKind, Notebook } from "@/lib/types";
 import { zoneById } from "@/lib/zoneById";
+import { smoothScroll } from "@/lib/smoothScroll";
 const ReviewBody = part(() => import("./ReviewCards").then((m) => m.ReviewBody)); // what waits for your yes, beside its card (The Grid, step 5)
 
 setPictureSource((hash) => api.getBoardPicture(hash).then((p) => p.src)); // a board is read with its pictures beside it (getBoard)
@@ -4097,7 +4098,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   // Every bar's button is one cell (`.mz-board-bar`), so a bar's height, and where the things over it start, follow from that.
   const cell = coarse || touched ? 44 : 28, barH = cell + 10, EDGE = 8;
   // ── The original's chrome: a tool rail on the left, a style panel on the right, a zoom bar bottom left ──
-  const railCls = (on: boolean) => `relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors duration-100 ${on ? "mz-ink-on" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`;
+  const railCls = (on: boolean) => `relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors ${on ? "mz-ink-on" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`;
   const GROUPS: Record<string, [Tool, string, typeof Pen][]> = {
     select: [["select", "Rectangle select (V)", MousePointer2], ["lasso", "Lasso select (G)", Lasso]],
     shapes: [["rect", "Rectangle (R)", Square], ["node", "Node (N): a process box; type its label", RectangleHorizontal], ["ellipse", "Ellipse (O)", Circle], ["circle", "Circle, from its centre", CircleDot], ["diamond", "Diamond (D)", Diamond], ["triangle", "Triangle", Triangle], ["polygon", "Polygon: sides in the right-click menu", Hexagon], ["line", "Line (L)", Slash], ["arrow", "Arrow (A)", MoveUpRight], ["polyline", "Polyline: drag to each corner; tap the last point, or Enter, to finish", Waypoints], ["force", "Force: a heavy arrow", ArrowBigRight], ["moment", "Moment: drag from the centre to where the head lands", RotateCcw], ["arc", "Arc: drag the chord, then click for the bulge", Spline]],
@@ -4231,7 +4232,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const r = railRef.current, b = r?.querySelector<HTMLElement>('[aria-pressed="true"]');
     if (!r || !b || r.scrollWidth <= r.clientWidth) return;
     const R = r.getBoundingClientRect(), B = b.getBoundingClientRect(), by = B.left < R.left + 20 ? B.left - R.left - 24 : B.right > R.right - 20 ? B.right - R.right + 24 : 0;
-    if (by) r.scrollBy({ left: by / uiK, behavior: "smooth" });
+    if (by) r.scrollBy({ left: by / uiK, behavior: smoothScroll() });
   }, [tool, uiK]);
   useEffect(() => { // whether the tool strip, the zoom bar and the pages fit on one line, measured as they change size
     const w = wrapRef.current;
@@ -4369,7 +4370,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   /** A colour in the style column: the chosen one ringed in itself. */
   const inkDot = (c: string, on: boolean, label: string, pick: () => void) => (
     <button key={c} type="button" aria-label={label} title={label} aria-pressed={on} onClick={pick} className="group grid h-8 w-10 shrink-0 place-items-center rounded-full coarse:h-9">
-      <span className={`block h-[22px] w-[22px] rounded-full transition-transform duration-100 group-hover:scale-110 coarse:h-[26px] coarse:w-[26px] ${on ? "shadow-[0_0_0_2px_var(--color-panel),0_0_0_4px_var(--dot)]" : "shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-text)_18%,transparent)]"}`}
+      <span className={`block h-[22px] w-[22px] rounded-full transition-transform group-hover:scale-110 coarse:h-[26px] coarse:w-[26px] ${on ? "shadow-[0_0_0_2px_var(--color-panel),0_0_0_4px_var(--dot)]" : "shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-text)_18%,transparent)]"}`}
         style={{ background: "var(--dot)", "--dot": c === "ink" ? "var(--color-text)" : c } as React.CSSProperties} />
     </button>
   );
@@ -4821,7 +4822,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         <div className={`grid items-end ${compact ? "grid-cols-1 gap-1.5" : "grid-cols-[auto_minmax(0,1fr)] gap-3"}`}>
         <div role="toolbar" aria-label="Zoom" className="mz-board-bar mz-ink-bare pointer-events-auto flex w-max max-w-full items-center gap-0.5 text-xs">
           <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+-)" onClick={() => zoomMid(0.8)} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Minus /></button>
-          <button type="button" aria-label="Zoom to 100%" title="Back to 100% (Ctrl+0)" ref={zoomText} onClick={() => zoomMid(1 / view.end.z)} className="min-w-[48px] rounded px-1 tabular-nums text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]">{Math.round(view.current.z * 100)}%</button>
+          <button type="button" aria-label="Zoom to 100%" title="Back to 100% (Ctrl+0)" ref={zoomText} onClick={() => zoomMid(1 / view.end.z)} style={{ minWidth: "3.25rem" }} className="rounded px-1 tabular-nums text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]">{Math.round(view.current.z * 100)}%</button>
           <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+=)" onClick={() => zoomMid(1.25)} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Plus /></button>
           {!fewActions && <>
           {canTouch && (

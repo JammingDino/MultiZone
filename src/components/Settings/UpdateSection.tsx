@@ -76,8 +76,8 @@ export function UpdateSection() {
             {u.progress != null && (
               <div className="mt-1.5 h-1 w-full overflow-hidden rounded bg-[var(--color-border)]">
                 <div
-                  className="h-full bg-[var(--color-accent)] transition-[width] duration-200"
-                  style={{ width: `${u.progress}%` }}
+                  className="h-full bg-[var(--color-accent)] transition-transform"
+                  style={{ translate: `${u.progress - 100}%` }}
                 />
               </div>
             )}

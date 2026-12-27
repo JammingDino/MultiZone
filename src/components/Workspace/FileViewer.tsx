@@ -20,6 +20,7 @@ import type { FileText as FileTextData } from "@/lib/types";
 import { errorText } from "@/lib/errors";
 import { draftOf, keepDraft } from "@/lib/drafts";
 import { saveText } from "@/lib/unheardText";
+import { smoothScroll } from "@/lib/smoothScroll";
 import { ErrorNote } from "@/components/common/ErrorNote";
 
 /**
@@ -648,7 +649,7 @@ function PdfPreview({ path, name, version, zoom, onZoom }: { path: string; name:
 
   // Bring the current hit to the middle of the view.
   useEffect(() => {
-    scroller.current?.querySelector("[data-pdf-current]")?.scrollIntoView({ block: "center", behavior: "smooth" });
+    scroller.current?.querySelector("[data-pdf-current]")?.scrollIntoView({ block: "center", behavior: smoothScroll() });
   }, [hits, at]);
 
   const step = (d: number) => hits.length && setAt((i) => (i + d + hits.length) % hits.length);

@@ -3,7 +3,8 @@ import { useEditForm } from "@/lib/useEditForm";
 import { useMaker, type Makes } from "@/lib/useMaker";
 import { useKept } from "@/lib/kept";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
-import { Brain, ChevronDown, ChevronRight, FolderPlus, Pin, Plus, PinOff, Trash2 } from "lucide-react";
+import { Brain, FolderPlus, Pin, Plus, PinOff, Trash2 } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import { EmptyState } from "@/components/common/EmptyState";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -259,7 +260,7 @@ export function MemoryTab() {
             aria-label={`${open ? "Collapse" : "Expand"} ${t.title}`}
             className="mt-0.5 shrink-0 rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
           >
-            {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            <Disclosure open={open} size={12} />
           </button>
           <div className="min-w-0 flex-1">
             {draft?.id === t.id ? (

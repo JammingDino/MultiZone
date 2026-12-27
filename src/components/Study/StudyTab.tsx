@@ -30,6 +30,7 @@ import { isNotFound } from "@/lib/goneIsDone";
 import { baseOf } from "@/lib/unheardText";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import type { StudyCard, StudyGrade, StudySetDetail } from "@/lib/types";
+import { smoothScroll } from "@/lib/smoothScroll";
 import {
   Flashcard,
   ProbeBlock,
@@ -337,7 +338,7 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
               type="button"
               aria-current={i === pos || undefined} onClick={() => {
                 setPos(i);
-                if (mode === "list") document.getElementById(`q-${q.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+                if (mode === "list") document.getElementById(`q-${q.id}`)?.scrollIntoView({ behavior: smoothScroll(), block: "center" });
               }}
               title={`Question ${i + 1}`}
               className={`mz-hit h-2 flex-1 basis-3 rounded-full ${tone} ${mode === "focus" && i === pos ? "ring-2 ring-[var(--color-accent)] ring-offset-1 ring-offset-[var(--color-bg)]" : ""}`}

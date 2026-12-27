@@ -83,3 +83,16 @@ test("a tab dropped on a pane's edge takes half of that pane, in a row that goes
   assert.deepEqual(drop("b", "left").children[2].children[0].weights, [0.5, 0.5]);
   assert.ok(Math.abs(drop("s", "right").weights[1] - 0.25) < 1e-9, "beside the sidebar it is one more pane in the row, as it was");
 });
+
+test("while panes glide, a chat is laid out at the width it will have, and what has no column is laid out as it goes", () => {
+  const out = patchTrellis(read("dist/index.js")), from = out.indexOf("  function reflowOf("), end = { x: 40, y: 10, w: 500, h: 800 };
+  const wrapped = (tab, { active = true, was = ["p"], held = null } = {}) =>
+    new Function("mzOnce", "end", "tab", "tween", "held", `const zooming = false, gesture = null, camera = { moving: false }; let mzZoom = null;
+      const findPanel = () => ({ selected: tab }), lifted = () => held, mzRect = () => end; ${out.slice(from, out.indexOf("  function placeSurface(", from))}; return reflowOf("p", false, 30);`)(
+      zoom.mzOnce, end, tab, { active, from: new Map(was.map((id) => [id, {}])) }, held);
+  assert.deepEqual(wrapped("chat:1"), { x: 40, y: 40, w: 500, h: 770, mz: true });
+  assert.equal(wrapped("@ws:files"), "live");
+  assert.equal(wrapped("chat:1", { active: false }), "live");
+  assert.equal(wrapped("chat:1", { was: [] }), "live", "a pane that has only just come starts at its own size");
+  assert.equal(wrapped("chat:1", { held: { id: "p" } }), "live", "the one in the hand follows the hand");
+});

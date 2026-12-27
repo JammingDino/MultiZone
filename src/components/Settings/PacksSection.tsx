@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, FileDown, FileUp, Loader2, Package } from "lucide-react";
+import { AlertTriangle, FileDown, FileUp, Loader2, Package } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { saveTextFile } from "@/lib/saveFile";
@@ -125,7 +126,7 @@ export function PacksSection() {
       </div>
 
       <button onClick={() => setChoosing((v) => !v)} className="flex items-center gap-1 text-xs text-[var(--color-accent)] hover:underline">
-        {choosing ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <Disclosure open={choosing} />
         Choose what to share{count ? ` (${count})` : ""}
       </button>
       {choosing && (

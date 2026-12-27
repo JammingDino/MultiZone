@@ -410,7 +410,7 @@ export function Onboarding() {
             {selectedPreset?.freeTier && <p className="text-2xs leading-relaxed text-[var(--color-text-muted)]">{FREE_TIER_CAVEAT}</p>}
             <button type="button" onClick={() => setMore(!more)} aria-expanded={more}
               className="flex min-h-9 items-center justify-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-2 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:min-h-10">
-              Another service, a Claude or Codex plan, or your own server <ChevronDown size={12} className={`shrink-0 ${more ? "rotate-180" : ""}`} />
+              Another service, a Claude or Codex plan, or your own server <ChevronDown size={12} className={`shrink-0 transition-transform ${more ? "rotate-180" : ""}`} />
             </button>
             {more && (
               <>

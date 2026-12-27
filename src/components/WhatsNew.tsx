@@ -15,6 +15,7 @@ import { openEverything } from "@/lib/everything";
 import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { reportError } from "@/lib/reportError";
+import { smoothScroll } from "@/lib/smoothScroll";
 
 /** Opens Settings at one section, scrolled to it. */
 function openSection(tab: string, heading: string) {
@@ -86,7 +87,7 @@ export function WhatsNewDialog({ version, onClose }: { version: string; onClose:
         )}
       </div>
       <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--color-border)] px-5 py-4">
-        {tries.length > 0 ? <button onClick={() => tryRef.current?.scrollIntoView({ block: "start", behavior: "smooth" })} className="text-xs text-[var(--color-accent)] underline-offset-2 hover:underline coarse:min-h-11">Try the new things ↓</button> : <span />}
+        {tries.length > 0 ? <button onClick={() => tryRef.current?.scrollIntoView({ block: "start", behavior: smoothScroll() })} className="text-xs text-[var(--color-accent)] underline-offset-2 hover:underline coarse:min-h-11">Try the new things ↓</button> : <span />}
         <button onClick={onClose} className={`rounded-lg px-5 py-2 text-[0.8125rem] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}>
           Got it
         </button>

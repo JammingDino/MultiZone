@@ -45,11 +45,22 @@ const POLL_MS = 2000;
 /** While a turn runs with nothing waiting, its event says when something does: this only covers one that was missed. */
 const BACKSTOP_MS = 15_000;
 
+/** A question is out of sight this long before the bar has it. One's card is drawn a frame or two after the queue is read, and
+ *  goes that much before the queue does: the bar came for as long, and pushed the whole app down and up again. */
+const MOMENT_MS = 200;
+
 export function ApprovalQueue() {
   const [all, setQueue] = useState<PendingApproval[]>([]);
   // The approvals whose own card in a chat is on the page and not covered: that card answers them, so the bar does not repeat them.
   const [here, setHere] = useState("");
-  const queue = queueForBar(all, new Set(here.split("\n")));
+  const waiting = queueForBar(all, new Set(here.split("\n"))), keys = waiting.map((i) => i.key).join("\n");
+  const [due, setDue] = useState("");
+  useEffect(() => {
+    if (!keys) return setDue("");
+    const t = setTimeout(() => setDue(keys), MOMENT_MS);
+    return () => clearTimeout(t);
+  }, [keys]);
+  const queue = waiting.filter((i) => due.split("\n").includes(i.key));
   const [expanded, setExpanded] = useState(false);
   const [answering, setAnswering] = useState<string | null>(null);
 

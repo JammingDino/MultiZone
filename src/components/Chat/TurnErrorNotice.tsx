@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Hourglass, PauseCircle, Play, RotateCw, Settings as SettingsIcon, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, Hourglass, PauseCircle, Play, RotateCw, Settings as SettingsIcon, X } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import { openConnections } from "@/lib/connections";
 import { HELD_TOO_LONG_MS, useApp } from "@/store/app";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
@@ -243,7 +244,7 @@ function useDetails(message: string | undefined) {
         onClick={() => setOpen((v) => !v)}
         className="mz-tap flex items-center gap-1 text-xs coarse:-ml-2 coarse:min-h-10 coarse:px-2 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
       >
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <Disclosure open={open} size={12} />
         {open ? "Hide details" : "Show details"}
       </button>
     ),

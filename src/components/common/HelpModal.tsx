@@ -42,7 +42,7 @@ export function HelpModal({ topic, onClose }: { topic: string | null; onClose: (
                     {t.title}
                     {query.trim() && !isOpen && <span className="mt-0.5 line-clamp-2 text-[0.8125rem] font-normal text-[var(--color-text-muted)]">{helpLine(t, query).map((s, i) => (i % 2 ? <mark key={i} className="mz-ev-mark">{s}</mark> : s))}</span>}
                   </span>
-                  <ChevronRight size={14} className={`shrink-0 text-[var(--color-text-muted)] transition-transform duration-150 ${isOpen ? "rotate-90" : ""}`} />
+                  <ChevronRight size={14} className={`shrink-0 text-[var(--color-text-muted)] transition-transform ${isOpen ? "rotate-90" : ""}`} />
                 </button>
                 {isOpen && (
                   <div className="whitespace-pre-line px-3 pb-3 text-[0.8125rem] leading-relaxed text-[var(--color-text-muted)]">{t.body.split("**").map((part, i) => (i % 2 ? <b key={i} className="font-medium text-[var(--color-text)]">{part}</b> : part))}</div>
