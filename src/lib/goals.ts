@@ -29,7 +29,7 @@ const num = (n: number) => (n < 10 ? n.toFixed(2) : n.toFixed(0));
 function timeSpan(lo: number, hi: number): string {
   const [a, b] = [Math.round(lo / 60_000), Math.round(hi / 60_000)];
   const one = (m: number) => (m >= 90 ? `${(m / 60).toFixed(1)} h` : `${Math.max(1, m)} min`);
-  if (a === b) return one(a);
+  if (one(a) === one(b)) return one(a); // 0 and 1 min both read "1 min"
   if (b < 90) return `${Math.max(1, a)}-${b} min`;
   return a >= 90 ? `${(a / 60).toFixed(1)}-${(b / 60).toFixed(1)} h` : `${one(a)} to ${one(b)}`;
 }
