@@ -138,15 +138,6 @@ pub async fn cancelled_since(db: &SqlitePool, chat_id: &str, since: i64) -> AppR
     Ok(n > 0)
 }
 
-/// Delete a chat's log — used when the chat itself goes.
-pub async fn clear(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
-    sqlx::query("DELETE FROM session_events WHERE chat_id = ?1")
-        .bind(chat_id)
-        .execute(db)
-        .await?;
-    Ok(())
-}
-
 /// The tools whose calls count as a change to the user's machine, so the log can
 /// say "this turn wrote three files" without the reader having to know which
 /// tool names mean writing. Deliberately its own list rather than "not

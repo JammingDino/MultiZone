@@ -672,14 +672,17 @@ async fn retry_check(db: &SqlitePool, goal_id: &str, item_id: &str, cap_usd: Opt
 
 async fn retry_in(db: &SqlitePool, goal_id: &str, item_id: &str, cap_usd: Option<f64>) -> AppResult<()> {
     let goal = retry_check(db, goal_id, item_id, cap_usd).await?;
+    // All or nothing: an item pending in a goal left done or capped would never be taken up.
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     if let Some(c) = cap_usd {
-        sqlx::query("UPDATE goals SET cap_usd = ?2 WHERE id = ?1").bind(goal_id).bind(c).execute(db).await?;
+        sqlx::query("UPDATE goals SET cap_usd = ?2 WHERE id = ?1").bind(goal_id).bind(c).execute(&mut *tx).await?;
     }
-    sqlx::query("UPDATE goal_items SET status = 'pending', note = NULL, finished_at = NULL, updated_at = ?2 WHERE id = ?1").bind(item_id).bind(now_ts()).execute(db).await?;
-    sqlx::query("UPDATE goal_cards SET answered_at = ?2, fed_back_at = COALESCE(fed_back_at, ?2) WHERE item_id = ?1 AND kind = 'question' AND answered_at IS NULL").bind(item_id).bind(now_ts()).execute(db).await?;
+    sqlx::query("UPDATE goal_items SET status = 'pending', note = NULL, finished_at = NULL, updated_at = ?2 WHERE id = ?1").bind(item_id).bind(now_ts()).execute(&mut *tx).await?;
+    sqlx::query("UPDATE goal_cards SET answered_at = ?2, fed_back_at = COALESCE(fed_back_at, ?2) WHERE item_id = ?1 AND kind = 'question' AND answered_at IS NULL").bind(item_id).bind(now_ts()).execute(&mut *tx).await?;
     if matches!(goal.status.as_str(), "done" | "capped") {
-        set_status(db, goal_id, "running", None).await?;
+        status_in(&mut tx, goal_id, "running", None).await?;
     }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -787,12 +790,18 @@ pub async fn add_card(db: impl sqlx::SqliteExecutor<'_>, goal_id: &str, item_id:
 /// named again after one of them is not added twice. One that waits part-way done (`chat_id`) keeps its chat, branch and
 /// tries when it is named again, and is "skipped" when it isn't: what it cost and wrote is not forgotten.
 pub async fn apply_plan(db: &SqlitePool, goal_id: &str, raw: &[Value]) -> AppResult<Vec<GoalItem>> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    plan_in(&mut tx, goal_id, raw).await?;
+    tx.commit().await?;
+    items(db, goal_id).await
+}
+
+async fn plan_in(tx: &mut sqlx::SqliteConnection, goal_id: &str, raw: &[Value]) -> AppResult<()> {
     let steps = plan_items(raw);
     if steps.is_empty() {
         return Err(AppError::Invalid("give at least one item, each with a `step` (its title)".into()));
     }
     let mut models = plan_models(raw);
-    let mut tx = db.begin_with(crate::db::WRITE).await?;
     // A re-plan by the lead (which doesn't know models) keeps the ones the user set on items it names again.
     let old: Vec<(String, String)> = sqlx::query_as("SELECT lower(title), model FROM goal_items WHERE goal_id = ?1 AND status = 'pending' AND model IS NOT NULL").bind(goal_id).fetch_all(&mut *tx).await?;
     // A `model` given blank on purpose (the user cleared it) is not restored.
@@ -826,8 +835,7 @@ pub async fn apply_plan(db: &SqlitePool, goal_id: &str, raw: &[Value]) -> AppRes
             .execute(&mut *tx)
             .await?;
     }
-    tx.commit().await?;
-    items(db, goal_id).await
+    Ok(())
 }
 
 /// Whether this chat belongs to a goal (its lead or a worker): its approval prompts are answered yes, and the goal itself goes on
@@ -1055,8 +1063,18 @@ async fn wait_out(app: &AppHandle, goal: &Goal, why: &str, until: Option<i64>, a
 async fn went_on(db: &SqlitePool, goal_id: &str) {
     lead_misses().lock().unwrap().remove(goal_id);
     if let Some(card) = goal_wait::over(goal_id).and_then(|w| w.card) {
-        let _ = sqlx::query("UPDATE goal_cards SET body = body || ?2 WHERE id = ?1").bind(&card).bind(format!("\n\nIt went on at {}.", goal_wait::clock(now_ts()))).execute(db).await;
-        let _ = sqlx::query("UPDATE goal_cards SET answered_at = ?2, fed_back_at = ?2 WHERE id = ?1 AND kind = 'question' AND answered_at IS NULL").bind(&card).bind(now_ts()).execute(db).await;
+        // One statement, so a card never says it went on and still asks.
+        let _ = sqlx::query(
+            "UPDATE goal_cards SET body = body || ?2,
+                answered_at = CASE WHEN kind = 'question' THEN COALESCE(answered_at, ?3) ELSE answered_at END,
+                fed_back_at = CASE WHEN kind = 'question' AND answered_at IS NULL THEN ?3 ELSE fed_back_at END
+              WHERE id = ?1",
+        )
+        .bind(&card)
+        .bind(format!("\n\nIt went on at {}.", goal_wait::clock(now_ts())))
+        .bind(now_ts())
+        .execute(db)
+        .await;
     }
 }
 
@@ -1558,6 +1576,88 @@ pub(crate) fn count(n: i64, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
+/// What [`create`] has worked out for a new goal's rows.
+struct NewGoal<'a> {
+    id: &'a str,
+    title: &'a str,
+    description: &'a str,
+    folder: &'a Path,
+    base: &'a str,
+    goal_branch: &'a str,
+    lead_zone: &'a str,
+    project: Option<String>,
+    dir: &'a Path,
+    kind: &'a str,
+    checkin: i64,
+    max_workers: i64,
+    board_id: Option<String>,
+    template_id: Option<String>,
+}
+
+/// The new goal's lead chat, check-in, row and template plan, saved together; the check-in's id.
+async fn save_new(db: &SqlitePool, input: GoalInput, g: NewGoal<'_>, plan: &[Value]) -> AppResult<String> {
+    // All or nothing: stopped halfway there would be a chat no goal owns, and a check-in that fires into it.
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let chat = crate::commands::chats::insert_chat_in(&mut tx, Some(g.lead_zone.to_string()), g.project).await?;
+    crate::commands::chats::set_title(&mut *tx, &chat.id, &format!("Goal: {}", g.title), false).await?;
+    sqlx::query("UPDATE chats SET work_dir = ?1 WHERE id = ?2").bind(g.dir.to_string_lossy().as_ref()).bind(&chat.id).execute(&mut *tx).await?;
+    let now = now_ts();
+    let schedule_id = crate::schedule::upsert_in(
+        &mut tx,
+        crate::schedule::ScheduleInput {
+            name: format!("Goal check-in: {}", g.title),
+            prompt: CHECKIN_PROMPT.into(),
+            target: Some("chat".into()),
+            chat_id: Some(chat.id.clone()),
+            repeat: Some("interval".into()),
+            interval_minutes: Some(g.checkin),
+            run_at: Some(now + g.checkin * 60_000),
+            ..Default::default()
+        },
+        None,
+    )
+    .await?;
+    sqlx::query(
+        "INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_zone_id, worker_zone_id, worker_model,
+                            lead_chat_id, test_command, cap_usd, deadline_at, checkin_minutes, schedule_id, max_workers, sandboxed,
+                            status, created_at, updated_at, kind, finish_line, board_id, template_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'planning', ?18, ?18, ?19, ?20, ?21, ?22)",
+    )
+    .bind(g.id)
+    .bind(g.title)
+    .bind(g.description)
+    .bind(g.folder.to_string_lossy().as_ref())
+    .bind(g.base)
+    .bind(g.goal_branch)
+    .bind(g.lead_zone)
+    .bind(input.worker_zone_id.filter(|z| !z.is_empty()))
+    .bind(input.worker_model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty()))
+    .bind(&chat.id)
+    .bind(input.test_command.map(|c| c.trim().to_string()).filter(|c| !c.is_empty() && g.kind != "general"))
+    .bind(input.cap_usd)
+    .bind(input.deadline_at)
+    .bind(g.checkin)
+    .bind(&schedule_id)
+    .bind(g.max_workers)
+    .bind(input.sandboxed.unwrap_or(true))
+    .bind(now)
+    .bind(g.kind)
+    .bind(input.finish_line.map(|f| f.trim().to_string()).filter(|f| !f.is_empty()))
+    .bind(&g.board_id)
+    .bind(&g.template_id)
+    .execute(&mut *tx)
+    .await?;
+    if g.template_id.is_some() {
+        sqlx::query("UPDATE goal_templates SET uses = uses + 1 WHERE id = ?1").bind(&g.template_id).execute(&mut *tx).await?;
+    }
+    // A template's plan: the lead starts from it instead of planning from scratch (it can still change it at a check-in).
+    if !plan.is_empty() {
+        plan_in(&mut tx, g.id, plan).await?;
+    }
+    tx.commit().await?;
+    Ok(schedule_id)
+}
+
 pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
     let db = &app.state::<AppState>().db.clone();
     let bad = |m: &str| AppError::Invalid(m.to_string());
@@ -1661,62 +1761,10 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
         }
         (goal_branch, None)
     };
-    let chat = crate::commands::chats::insert_titled_chat(db, Some(lead_zone.clone()), project, Some(&format!("Goal: {title}"))).await?;
-    sqlx::query("UPDATE chats SET work_dir = ?1 WHERE id = ?2").bind(dir.to_string_lossy().as_ref()).bind(&chat.id).execute(db).await?;
-    let now = now_ts();
-    let schedule = crate::schedule::upsert(
-        db,
-        crate::schedule::ScheduleInput {
-            name: format!("Goal check-in: {title}"),
-            prompt: CHECKIN_PROMPT.into(),
-            target: Some("chat".into()),
-            chat_id: Some(chat.id.clone()),
-            repeat: Some("interval".into()),
-            interval_minutes: Some(checkin),
-            run_at: Some(now + checkin * 60_000),
-            ..Default::default()
-        },
-    )
-    .await?;
-    sqlx::query(
-        "INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_zone_id, worker_zone_id, worker_model,
-                            lead_chat_id, test_command, cap_usd, deadline_at, checkin_minutes, schedule_id, max_workers, sandboxed,
-                            status, created_at, updated_at, kind, finish_line, board_id, template_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'planning', ?18, ?18, ?19, ?20, ?21, ?22)",
-    )
-    .bind(&id)
-    .bind(&title)
-    .bind(&description)
-    .bind(folder.to_string_lossy().as_ref())
-    .bind(&base)
-    .bind(&goal_branch)
-    .bind(&lead_zone)
-    .bind(input.worker_zone_id.filter(|z| !z.is_empty()))
-    .bind(input.worker_model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty()))
-    .bind(&chat.id)
-    .bind(input.test_command.map(|c| c.trim().to_string()).filter(|c| !c.is_empty() && !general))
-    .bind(input.cap_usd)
-    .bind(input.deadline_at)
-    .bind(checkin)
-    .bind(&schedule.id)
-    .bind(max_workers)
-    .bind(input.sandboxed.unwrap_or(true))
-    .bind(now)
-    .bind(&kind)
-    .bind(input.finish_line.map(|f| f.trim().to_string()).filter(|f| !f.is_empty()))
-    .bind(&board_id)
-    .bind(&template_id)
-    .execute(db)
-    .await?;
-    if template_id.is_some() {
-        sqlx::query("UPDATE goal_templates SET uses = uses + 1 WHERE id = ?1").bind(&template_id).execute(db).await?;
-    }
-    // A template's plan: the lead starts from it instead of planning from scratch (it can still change it at a check-in).
-    if !plan.is_empty() {
-        apply_plan(db, &id, &plan).await?;
-    }
+    let new = NewGoal { id: &id, title: &title, description: &description, folder: &folder, base: &base, goal_branch: &goal_branch, lead_zone: &lead_zone, project, dir: &dir, kind: &kind, checkin, max_workers, board_id, template_id };
+    let schedule_id = save_new(db, input, new, &plan).await?;
     let _ = app.emit("chats-changed", json!({}));
-    let _ = app.emit("schedules-changed", json!({ "id": schedule.id }));
+    let _ = app.emit("schedules-changed", json!({ "id": schedule_id }));
     changed(app, &id);
     kick(app, &id);
     get(db, &id).await
@@ -1999,9 +2047,12 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
         Some(c) => crate::commands::messages::resume::turn_to_resume(&db, c, true).await.is_some(),
         None => false,
     };
+    let past = crate::goal_estimate::history(&db, &goal.kind).await;
+    // All or nothing: a worker's chat that its item doesn't point at would be left beside the one made next time.
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     let chat = match reuse {
         Some(c) => {
-            sqlx::query("UPDATE chats SET agent_spec = ?2 WHERE id = ?1").bind(&c).bind(spec.to_string()).execute(&db).await?; // another model since, say
+            sqlx::query("UPDATE chats SET agent_spec = ?2 WHERE id = ?1").bind(&c).bind(spec.to_string()).execute(&mut *tx).await?; // another model since, say
             c
         }
         None => {
@@ -2022,16 +2073,16 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
             .bind(now)
             .bind(spec.to_string())
             .bind(dir.to_string_lossy().as_ref())
-            .execute(&db)
+            .execute(&mut *tx)
             .await?;
             sub
         }
     };
     // What we expect, kept once (a retry keeps the first guess) so the estimates can be scored later.
-    let guess = crate::goal_estimate::one(&crate::goal_estimate::history(&db, &goal.kind).await, it, goal);
+    let guess = crate::goal_estimate::one(&past, it, goal);
     if let Some((lo, hi)) = guess.ms {
         let _ = sqlx::query("UPDATE goal_items SET est_low_ms = ?2, est_high_ms = ?3, est_cost_micros = ?4 WHERE id = ?1 AND est_low_ms IS NULL")
-            .bind(&it.id).bind(lo).bind(hi).bind(guess.mid_micros()).execute(&db).await;
+            .bind(&it.id).bind(lo).bind(hi).bind(guess.mid_micros()).execute(&mut *tx).await;
     }
     sqlx::query("UPDATE goal_items SET status = 'working', branch = ?2, work_dir = ?3, chat_id = ?4, attempts = attempts + 1, note = NULL, updated_at = ?5 WHERE id = ?1")
         .bind(&it.id)
@@ -2039,8 +2090,9 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
         .bind(dir.to_string_lossy().as_ref())
         .bind(&chat)
         .bind(now_ts())
-        .execute(&db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     let _ = app.emit("chats-changed", json!({}));
     spawn_worker_turn(app, goal, &it.id, &chat, (!cut).then(|| item_text(it)));
     Ok(())
@@ -3954,6 +4006,21 @@ mod tests {
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('lead', 'l', 0, 0), ('w', 'w', 0, 0)").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, lead_chat_id, created_at, updated_at) VALUES ('g', 't', 'd', '/f', 'main', 'goal/t', 'running', 'lead', 0, 0)").execute(&db).await.unwrap();
         db
+    }
+
+    #[tokio::test]
+    async fn a_goal_is_saved_whole_or_not_at_all() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("CREATE TRIGGER full BEFORE INSERT ON goals BEGIN SELECT RAISE(ABORT, 'full'); END").execute(&db).await.unwrap();
+        let new = || NewGoal { id: "g", title: "Tea", description: "d", folder: Path::new(""), base: "", goal_branch: "", lead_zone: "z", project: None, dir: Path::new("/d"), kind: "general", checkin: 60, max_workers: 1, board_id: None, template_id: None };
+        let left = || sqlx::query_scalar::<_, i64>("SELECT (SELECT COUNT(*) FROM chats) + (SELECT COUNT(*) FROM triggers) + (SELECT COUNT(*) FROM goals) + (SELECT COUNT(*) FROM goal_items)").fetch_one(&db);
+        assert!(save_new(&db, GoalInput::default(), new(), &[json!("A")]).await.is_err());
+        assert_eq!(left().await.unwrap(), 0);
+        sqlx::query("DROP TRIGGER full").execute(&db).await.unwrap();
+        save_new(&db, GoalInput::default(), new(), &[json!("A")]).await.unwrap();
+        assert_eq!(left().await.unwrap(), 4);
     }
 
     #[tokio::test]

@@ -16,7 +16,7 @@ pub const CHAT_COLS: &str =
 
 /// The global default for whether new chats start with knowledge enabled, read
 /// from the `knowledgeDefaultEnabled` field of the `app_settings` JSON blob.
-async fn knowledge_default_setting(db: &sqlx::SqlitePool) -> bool {
+async fn knowledge_default_setting(db: impl sqlx::SqliteExecutor<'_>) -> bool {
     let raw: Option<String> =
         sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
             .fetch_optional(db)
@@ -65,11 +65,16 @@ pub async fn insert_titled_chat(db: &sqlx::SqlitePool, zone_id: Option<String>, 
 /// `create_chat` without the Tauri state, for callers that hold only the pool
 /// (the quick assistant, 0.22.2).
 pub async fn insert_chat(db: &sqlx::SqlitePool, zone_id: Option<String>, project_id: Option<String>) -> AppResult<Chat> {
+    insert_chat_in(&mut *db.acquire().await?, zone_id, project_id).await
+}
+
+/// [`insert_chat`] as part of the caller's transaction.
+pub async fn insert_chat_in(db: &mut sqlx::SqliteConnection, zone_id: Option<String>, project_id: Option<String>) -> AppResult<Chat> {
     let id = new_id();
     let now = now_ts();
 
     // Global default for whether new chats start with knowledge enabled.
-    let global_knowledge_default = knowledge_default_setting(db).await;
+    let global_knowledge_default = knowledge_default_setting(&mut *db).await;
 
     // Inherit default zone, default_context_enabled, and the knowledge default
     // from the project when set (the project's override beats the global setting).
@@ -79,7 +84,7 @@ pub async fn insert_chat(db: &sqlx::SqlitePool, zone_id: Option<String>, project
                 "SELECT default_zone_id, default_context_enabled, kb_default_enabled FROM projects WHERE id = ?1",
             )
             .bind(pid)
-            .fetch_optional(db)
+            .fetch_optional(&mut *db)
             .await?;
             let (proj_zone, proj_ctx, proj_kb) = row.unwrap_or((None, false, None));
             let effective_zone = zone_id.clone().or(proj_zone);
@@ -99,14 +104,14 @@ pub async fn insert_chat(db: &sqlx::SqlitePool, zone_id: Option<String>, project
     .bind(knowledge_enabled)
     .bind(now)
     .bind(UNTITLED)
-    .execute(db)
+    .execute(&mut *db)
     .await?;
 
     let chat = sqlx::query_as::<_, Chat>(&format!(
         "SELECT {CHAT_COLS} FROM chats WHERE id = ?1"
     ))
     .bind(&id)
-    .fetch_one(db)
+    .fetch_one(&mut *db)
     .await?;
     Ok(chat)
 }
@@ -138,7 +143,7 @@ pub const UNTITLED: &str = "New Chat";
 
 /// Store a chat's title; with `only_if_untitled`, only over [`UNTITLED`].
 /// Whether it was written.
-async fn set_title(db: &sqlx::SqlitePool, id: &str, title: &str, only_if_untitled: bool) -> AppResult<bool> {
+pub(crate) async fn set_title(db: impl sqlx::SqliteExecutor<'_>, id: &str, title: &str, only_if_untitled: bool) -> AppResult<bool> {
     let title = crate::util::names::shown(title);
     if title.is_empty() {
         return Ok(false);
@@ -1170,6 +1175,10 @@ pub(crate) async fn delete_now(app: &AppHandle, state: &AppState, id: &str, sets
     Ok(())
 }
 
+/// A chat's rows that no foreign key takes with it: the event log (0.12.2, deliberately without one), its queued edits and
+/// messages, its team's notes, and its own memories (part of it, as sync already has it).
+const LEFT_BEHIND: [(&str, &str); 5] = [("session_events", "chat_id"), ("staged_edits", "chat_id"), ("pending_messages", "chat_id"), ("work_notes", "session_id"), ("memories", "scope = 'chat' AND scope_id")];
+
 /// Delete a chat's row, its messages, and their words in the search indexes. False: there was no such chat.
 pub(crate) async fn delete_row(db: &sqlx::SqlitePool, id: &str) -> AppResult<bool> {
     Ok(!delete_rows(db, "id", id).await?.is_empty())
@@ -1188,6 +1197,11 @@ pub(crate) async fn delete_rows(db: &sqlx::SqlitePool, column: &str, value: &str
     // One of the project's deleted by itself a moment ago (`undelete`) ends by its own time, as it was asked.
     let gone: Vec<String> = sqlx::query_scalar(&format!("DELETE FROM chats WHERE {column} = ?1 AND ('{column}' = 'id' OR deleting_at IS NULL) RETURNING id")).bind(value).fetch_all(&mut *tx).await?;
     crate::db::wipe_search_words(&mut tx, false).await?;
+    for id in &gone {
+        for (table, column) in LEFT_BEHIND {
+            sqlx::query(&format!("DELETE FROM {table} WHERE {column} = ?1")).bind(id).execute(&mut *tx).await?;
+        }
+    }
     tx.commit().await?;
     crate::commands::attachments::remove_unused(db, files, &gone).await;
     Ok(gone)
@@ -1210,18 +1224,12 @@ pub async fn after_delete(db: &sqlx::SqlitePool, id: &str) {
     crate::remote::share::chat_deleted(); // a guest reading it is out now
     // Remove the chat's mirrored markdown file too (0.7.2).
     crate::commands::mirror::unmirror_chat_best_effort(db, &id).await;
-    // The event log (0.12.2) has no foreign key onto chats — it is deliberately
-    // append-only and denormalised so it survives what it describes — so a
-    // deleted chat's log has to be swept explicitly rather than cascading.
-    crate::events::clear(db, &id).await.ok();
-    crate::plans::delete_for_chat(db, &id).await;
-    crate::tools::outputs::remove(&id);
-    // Without a foreign key onto chats, like the log: its queued edits, its queued messages and its team's notes.
-    for (table, column) in [("staged_edits", "chat_id"), ("pending_messages", "chat_id"), ("work_notes", "session_id")] {
+    // Gone with the row already where [`delete_rows`] deleted it; sync and others delete rows their own way.
+    for (table, column) in LEFT_BEHIND {
         sqlx::query(&format!("DELETE FROM {table} WHERE {column} = ?1")).bind(&id).execute(db).await.ok();
     }
-    // A chat's own memories are part of it, as sync already has it.
-    sqlx::query("DELETE FROM memories WHERE scope = 'chat' AND scope_id = ?1").bind(&id).execute(db).await.ok();
+    crate::plans::delete_for_chat(db, &id).await;
+    crate::tools::outputs::remove(&id);
     if let Err(e) = crate::checkpoints::forget_deleted_chats(db).await {
         tracing::warn!("could not remove a deleted chat's checkpoints: {e}");
     }
@@ -2090,6 +2098,25 @@ mod fork_tests {
             sqlx::query_as("SELECT title, updated_at, edited_at FROM chats WHERE id = 'c'").fetch_one(&db).await.unwrap();
         assert_eq!((title.as_str(), moved), ("Named", 1));
         assert!(edited.is_some_and(|e| e > 1));
+    }
+
+    #[tokio::test]
+    async fn a_chat_is_deleted_whole_or_not_at_all() {
+        let db = pool().await;
+        for sql in [
+            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 1, 1)",
+            "INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'c', 'user', '[]', 1)",
+            "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at) VALUES ('n', 'chat', 'c', 'x', 1, 1)",
+            "CREATE TRIGGER full BEFORE DELETE ON memories BEGIN SELECT RAISE(ABORT, 'full'); END",
+        ] {
+            sqlx::query(sql).execute(&db).await.unwrap();
+        }
+        let left = || sqlx::query_scalar::<_, i64>("SELECT (SELECT COUNT(*) FROM chats) + (SELECT COUNT(*) FROM messages) + (SELECT COUNT(*) FROM memories)").fetch_one(&db);
+        assert!(super::delete_row(&db, "c").await.is_err());
+        assert_eq!(left().await.unwrap(), 3);
+        sqlx::query("DROP TRIGGER full").execute(&db).await.unwrap();
+        assert!(super::delete_row(&db, "c").await.unwrap());
+        assert_eq!(left().await.unwrap(), 0);
     }
 
     async fn pool() -> SqlitePool {
