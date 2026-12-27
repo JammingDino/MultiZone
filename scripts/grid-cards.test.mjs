@@ -21,6 +21,9 @@ test("a card says its state in a word, so colour is never the only sign", () => 
   assert.equal(stateOf("c", { ...facts, locked: true, approvals: 1 }).state, "locked", "a locked chat shows nothing, not even that it waits");
   assert.equal(stateOf("c", { ...facts, approvals: 1, streaming: { content: "x" } }).state, "needs", "needing you comes before working");
   assert.equal(stateOf("c", { ...facts, questions: 1 }).word, "Needs your answer");
+  const planned = stateOf("c", { ...facts, plan: true });
+  assert.deepEqual([planned.state, planned.word, stateOfWord(planned.word)], ["needs", "A plan is waiting for you", "needs"]);
+  assert.equal(stateOf("c", { ...facts, plan: true, approvals: 1 }).word, "Needs you", "the call to approve comes first");
   assert.equal(stateOf("c", { ...facts, streaming: { runningTool: "read_file" } }).word, "Using read file");
   assert.equal(stateOf("c", { ...facts, streaming: { content: "hi" } }).word, "Writing");
   assert.equal(stateOf("c", { ...facts, unseen: true }).state, "done");

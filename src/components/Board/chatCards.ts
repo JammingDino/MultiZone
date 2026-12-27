@@ -20,6 +20,7 @@
 // sharing the `gridLiveWindows` places with the chats in use; it takes the pointer and the keys only once clicked into.
 import { readAskedBefore } from "@/lib/askedBefore";
 import { goneChats, liveProjects } from "@/lib/archive";
+import { planWaits } from "@/lib/homeFeed";
 import { cardScale, useApp, type StreamingState, type ThemePrefs } from "@/store/app";
 import { BOARD_PHONE_QUERY, phoneNow } from "@/lib/mobileLayout";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
@@ -235,6 +236,7 @@ function stagedOf(chat: string): number {
   return 0;
 }
 /** What waits for a yes in chat `chat` but a question: its tool approvals and its changes staged for review. */
+const planOf = (chat: string, row = useApp.getState().chats.find((c) => c.id === chat)) => planWaits(useApp.getState().pendingPlanByChat, row);
 const yesOf = (chat: string) => (chat ? (useApp.getState().pendingApprovalByChat[chat]?.length ?? 0) + stagedOf(chat) : 0);
 const stagedAre = (chat: string, l: StagedEdit[]) => { const was = staged.get(chat)?.n ?? 0; staged.set(chat, stagedNow(l)); if (l.length !== was) stagedWatch.forEach((f) => f()); };
 /** Read chat `chat`'s staged changes again (its turn ended, or its review card was answered). One that fails is asked once more, not for ever: a list asks for every chat there is, also while your computer is away. */
@@ -509,7 +511,7 @@ export class ChatCards {
     wear(useApp.getState().theme);
     this.unsub.push(useApp.subscribe((s, p) => { if (s.theme === p.theme) return; wear(s.theme); if (lookOf(s.theme.gridCards) !== lookOf(p.theme.gridCards)) this.relook(); }));
     this.unsub.push(useApp.subscribe((s, p) => {
-      if (s.streamingByChat !== p.streamingByChat || s.pendingApprovalByChat !== p.pendingApprovalByChat || s.questionsByChat !== p.questionsByChat || s.chats !== p.chats || s.zones !== p.zones) this.changed();
+      if (s.streamingByChat !== p.streamingByChat || s.pendingApprovalByChat !== p.pendingApprovalByChat || s.questionsByChat !== p.questionsByChat || s.pendingPlanByChat !== p.pendingPlanByChat || s.chats !== p.chats || s.zones !== p.zones) this.changed();
       if (s.activeChatId !== p.activeChatId && s.activeChatId && this.has(s.activeChatId)) { markSeen(s.activeChatId); this.changed(); }
     }));
     this.unsub.push(useChatLocks.subscribe(() => this.changed()));
@@ -911,7 +913,7 @@ export class ChatCards {
       if (st) c.last = st.content;
       const sn = seenOf();
       if (row && (sn[chat] === undefined || (this.entered?.chat === chat && sn[chat]! < row.updatedAt))) { sn[chat] = row.updatedAt; saveSeen(); } // the chat you are in is seen as it goes
-      const said = stateOf(chat, { exists: !!row || !s.chats.length, locked: !!row && isLockedNow(s.chats, chat, unlocked), streaming: st, approvals: yesOf(chat), questions: s.questionsByChat[chat]?.length ?? 0, unseen: fresh.has(chat) || (!!row && row.updatedAt > (sn[chat] ?? row.updatedAt)) });
+      const said = stateOf(chat, { exists: !!row || !s.chats.length, locked: !!row && isLockedNow(s.chats, chat, unlocked), streaming: st, approvals: yesOf(chat), questions: s.questionsByChat[chat]?.length ?? 0, plan: planOf(chat, row), unseen: fresh.has(chat) || (!!row && row.updatedAt > (sn[chat] ?? row.updatedAt)) });
       const { state } = c.it.sub?.status ? subState(c.it.sub.status, said) : said;
       if (state !== c.state) { waits ||= state === "needs" || c.state === "needs"; c.state = state; this.tone(c); c.want = true; if (c.L) this.place(c); listed = false; }
       if ((row?.title ?? "") !== c.named) { c.named = row?.title ?? ""; listed = false; }
@@ -923,7 +925,7 @@ export class ChatCards {
     if (!listed) { // made only when a state, a name or the cards changed, not for every new word written
       this.listN = this.cards.size;
       const rows: CardRow[] = [...this.cards.values()].map((c) => ({ key: c.key, chat: c.it.chat, x: c.it.x, y: c.it.y, w: c.it.w, h: c.it.h, state: c.state, title: !c.it.chat ? "Private chat" : c.it.sub?.title || c.named || (c.state === "gone" ? (this.away ? "A chat" : "Deleted chat") : "Untitled chat"),
-        word: c.state === "gone" && this.away ? "On your computer" : stateOf(c.it.chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: s.streamingByChat[c.it.chat] ?? null, approvals: yesOf(c.it.chat), questions: s.questionsByChat[c.it.chat]?.length ?? 0, unseen: c.state === "done" }).word }));
+        word: c.state === "gone" && this.away ? "On your computer" : stateOf(c.it.chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: s.streamingByChat[c.it.chat] ?? null, approvals: yesOf(c.it.chat), questions: s.questionsByChat[c.it.chat]?.length ?? 0, plan: planOf(c.it.chat), unseen: c.state === "done" }).word }));
       this.opts.needs?.(rows); this.frameBadges(needing);
     }
     for (const l of this.live) { // at most a few: their heads follow every change
@@ -1047,7 +1049,7 @@ export class ChatCards {
     const s = useApp.getState(), chat = c.it.chat, row = chat ? s.chats.find((x) => x.id === chat) : undefined, st = chat ? s.streamingByChat[chat] ?? null : null;
     c.drawn = this.sigOf(c, row, st);
     if (c.lv < 0) return;
-    const said = stateOf(chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: st, approvals: c.state === "needs" ? yesOf(chat) : 0, questions: c.state === "needs" ? s.questionsByChat[chat]?.length ?? 0 : 0, unseen: c.state === "done" });
+    const said = stateOf(chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: st, approvals: c.state === "needs" ? yesOf(chat) : 0, questions: c.state === "needs" ? s.questionsByChat[chat]?.length ?? 0 : 0, plan: c.state === "needs" && planOf(chat, row), unseen: c.state === "done" });
     const sub = c.it.sub, { word } = sub?.status ? subState(sub.status, said, sub.note) : said;
     const away = c.state === "gone" && this.away; // a board from the computer, on a phone working on its own
     const title = !chat ? "Private chat" : sub?.title || row?.title || (c.state === "gone" ? (away ? "A chat" : "Deleted chat") : "Untitled chat");
@@ -1084,7 +1086,7 @@ export class ChatCards {
   /** What chat `chat` waits for, in a line; it is answered on its review card beside it, with the chat's own buttons (step 5). */
   private asks(chat: string): string {
     const s = useApp.getState(), a = s.pendingApprovalByChat[chat]?.[0], q = s.questionsByChat[chat]?.[0], ch = staged.get(chat)?.n ?? 0;
-    return a ? approvalLine(a.name, a.arguments) : q ? (q.questions.length === 1 ? q.questions[0]!.question : `${q.questions.length} questions`) : ch ? reviewWord("changes", ch) : "";
+    return a ? approvalLine(a.name, a.arguments) : q ? (q.questions.length === 1 ? q.questions[0]!.question : `${q.questions.length} questions`) : ch ? reviewWord("changes", ch) : planOf(chat) ? "A plan is waiting for you" : "";
   }
 
   /** Close up: the end of the chat in its own message components. False when there is no room for one more (MAX_THREADS). */
@@ -1419,7 +1421,7 @@ export class ChatCards {
     for (const [id, st] of Object.entries(s.streamingByChat)) if (st) { now.add(id); sig += `${id}:${st.runningTool ?? st.pendingTools?.at(-1)?.name ?? ""}:${st.content ? 1 : 0},`; }
     for (const id of this.wStreaming) if (!now.has(id)) { spendStale(); break; } // a turn ended: today's spend moved
     this.wStreaming = now;
-    const seen = [s.chats, s.pendingApprovalByChat, s.questionsByChat, useChatLocks.getState().unlocked, sig, s.activeChatId];
+    const seen = [s.chats, s.pendingApprovalByChat, s.questionsByChat, s.pendingPlanByChat, useChatLocks.getState().unlocked, sig, s.activeChatId];
     if (seen.every((v, i) => v === this.wSeen[i])) return;
     this.wSeen = seen;
     this.wDirty = true;
@@ -1460,11 +1462,11 @@ export class ChatCards {
   private widgetChats(): WidgetChat[] {
     const s = useApp.getState(), gone = goneChats(s.chats, s.projects);
     // An archived chat still shows while it writes or waits for you.
-    return s.chats.filter((c) => !c.initiatedByZoneId && (!gone.has(c.id) || !!s.streamingByChat[c.id] || !!yesOf(c.id) || !!s.questionsByChat[c.id]?.length)).map((c) => ({ id: c.id, title: c.title || "Untitled chat", zoneId: c.zoneId, projectId: c.projectId, updatedAt: c.updatedAt, ...this.howIs(c) }));
+    return s.chats.filter((c) => !c.initiatedByZoneId && (!gone.has(c.id) || !!s.streamingByChat[c.id] || !!yesOf(c.id) || !!s.questionsByChat[c.id]?.length || planOf(c.id, c))).map((c) => ({ id: c.id, title: c.title || "Untitled chat", zoneId: c.zoneId, projectId: c.projectId, updatedAt: c.updatedAt, ...this.howIs(c) }));
   }
   private howIs(c: Chat): { state: CardState; word: string } {
     const s = useApp.getState();
-    return stateOf(c.id, { exists: true, locked: isLockedNow(s.chats, c.id, useChatLocks.getState().unlocked), streaming: s.streamingByChat[c.id] ?? null, approvals: yesOf(c.id), questions: s.questionsByChat[c.id]?.length ?? 0, unseen: fresh.has(c.id) || c.updatedAt > (seenOf()[c.id] ?? c.updatedAt) });
+    return stateOf(c.id, { exists: true, locked: isLockedNow(s.chats, c.id, useChatLocks.getState().unlocked), streaming: s.streamingByChat[c.id] ?? null, approvals: yesOf(c.id), questions: s.questionsByChat[c.id]?.length ?? 0, plan: planOf(c.id, c), unseen: fresh.has(c.id) || c.updatedAt > (seenOf()[c.id] ?? c.updatedAt) });
   }
 
   /** What chat `c` asks, to answer on a widget: a tool through the chat's own approval; a question, changes to look over, or a tool whose
@@ -1652,7 +1654,7 @@ export class ChatCards {
 
   /** A window's chat, its name or a lock changed: each window's head and picture are drawn again (the same draws nothing). */
   private winsChanged() {
-    const s = useApp.getState(), seen = [s.chats, useChatLocks.getState().unlocked, goalVer, s.pendingApprovalByChat, s.questionsByChat, Object.keys(s.streamingByChat).filter((k) => s.streamingByChat[k]).join()];
+    const s = useApp.getState(), seen = [s.chats, useChatLocks.getState().unlocked, goalVer, s.pendingApprovalByChat, s.questionsByChat, s.pendingPlanByChat, Object.keys(s.streamingByChat).filter((k) => s.streamingByChat[k]).join()];
     if (seen.every((v, i) => v === this.winSeen[i])) return;
     this.winSeen = seen;
     for (const w of this.wins.values()) if (w.lv >= 0) this.drawWin(w);
@@ -2085,7 +2087,7 @@ export class ChatCards {
 
   private headCard(l: Live, c: Card, row = useApp.getState().chats.find((x) => x.id === l.chat)) {
     const s = useApp.getState();
-    this.headLive(l, row?.title || "Untitled chat", stateOf(l.chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: s.streamingByChat[l.chat] ?? null, approvals: yesOf(l.chat), questions: s.questionsByChat[l.chat]?.length ?? 0, unseen: c.state === "done" }).word, c.state);
+    this.headLive(l, row?.title || "Untitled chat", stateOf(l.chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: s.streamingByChat[l.chat] ?? null, approvals: yesOf(l.chat), questions: s.questionsByChat[l.chat]?.length ?? 0, plan: planOf(l.chat), unseen: c.state === "done" }).word, c.state);
   }
 
   private headLive(l: Live, title: string, word: string, state: string) {
@@ -2161,7 +2163,7 @@ export class ChatCards {
 export function dressCard(it: BoardChat): BoardChat {
   const s = useApp.getState(), row = s.chats.find((c) => c.id === it.chat), st = s.streamingByChat[it.chat] ?? null;
   const locked = !!row && isLockedNow(s.chats, it.chat, useChatLocks.getState().unlocked);
-  const { word } = stateOf(it.chat, { exists: !!row, locked, streaming: st, approvals: s.pendingApprovalByChat[it.chat]?.length ?? 0, questions: s.questionsByChat[it.chat]?.length ?? 0, unseen: false });
+  const { word } = stateOf(it.chat, { exists: !!row, locked, streaming: st, approvals: s.pendingApprovalByChat[it.chat]?.length ?? 0, questions: s.questionsByChat[it.chat]?.length ?? 0, plan: planOf(it.chat, row), unseen: false });
   if (!row || locked) return { ...it, title: row ? row.title || "Untitled chat" : "Deleted chat", state: word };
   // Close up a card holds the chat's messages, further out only its last words: whichever was read.
   const msgs = tails.peek(it.chat)?.messages?.map((m) => ({ role: m.role, text: m.text })) ?? (newest.peek(it.chat) ?? []).flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ role: m.role, text: textOf(m) }] : [])).filter((m) => m.text);

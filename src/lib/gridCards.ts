@@ -121,10 +121,12 @@ export function waitingSize(it: Box, others: Box[], z: number): [number, number]
   return [w, h];
 }
 
+const PLAN_WAITS = "A plan is waiting for you";
+
 /** The state behind a card's word, for a card given only its word (an export that includes the chats). */
 export function stateOfWord(word: string): CardState {
   const k = word.toLowerCase();
-  return k.startsWith("needs") ? "needs" : /^(working|writing|thinking|using)/.test(k) ? "working" : k.startsWith("done") || k.startsWith("new") ? "done" : k === "locked" ? "locked" : k.includes("deleted") ? "gone" : "idle";
+  return k.startsWith("needs") || word === PLAN_WAITS ? "needs" : /^(working|writing|thinking|using)/.test(k) ? "working" : k.startsWith("done") || k.startsWith("new") ? "done" : k === "locked" ? "locked" : k.includes("deleted") ? "gone" : "idle";
 }
 
 /** A card's state in a word or two for its chip, whatever its size: the colour is never the only sign. */
@@ -153,6 +155,8 @@ export interface CardFacts {
   streaming: { phase?: string; runningTool?: string | null; pendingTools?: { name: string; args?: string }[]; content?: string } | null;
   approvals: number;
   questions: number;
+  /** A plan of its waits for the user (homeFeed's `planWaits`). */
+  plan?: boolean;
   unseen: boolean;
 }
 /** The state, and the word that says it (colour is never the only sign). */
@@ -161,6 +165,7 @@ export function stateOf(chat: string, f: CardFacts): { state: CardState; word: s
   if (!f.exists) return { state: "gone", word: "This chat was deleted" };
   if (f.locked) return { state: "locked", word: "Locked" };
   if (f.approvals || f.questions) return { state: "needs", word: f.questions && !f.approvals ? "Needs your answer" : "Needs you" };
+  if (f.plan) return { state: "needs", word: PLAN_WAITS };
   const st = f.streaming;
   if (st?.phase === "away") return { state: "idle", word: "Connection lost" };
   if (st) {
