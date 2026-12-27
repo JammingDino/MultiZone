@@ -53,10 +53,12 @@ async fn run_raw(dir: &Path, prog: &str, args: &[&str], env: &[(&str, &str)]) ->
         .await
         .map_err(|e| AppError::Other(format!("{prog}: {e}")))?;
     if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr);
+        let silent = || format!("it failed and printed no error ({})", out.status);
         return Err(AppError::Other(format!(
             "{prog} {}: {}",
             args[programs::settings_end(args)..].join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
+            Some(said.trim()).filter(|s| !s.is_empty()).map_or_else(silent, str::to_string)
         )));
     }
     Ok(out.stdout)
