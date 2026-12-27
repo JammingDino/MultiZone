@@ -183,7 +183,8 @@ export function Sidebar() {
         {icon}
         {waits > 0 && <span className="absolute -right-1 -top-0.5 h-[7px] w-[7px] rounded-full bg-amber-500" />}
       </span>
-      {label}
+      {/* Below this the five words run into each other: icons alone, the names kept for a title and a screen reader. */}
+      <span className="sr-only @[14rem]:not-sr-only">{label}</span>
     </button>
   );
   const away = () => { if (phoneNow()) setSidebarOpen(false); };
