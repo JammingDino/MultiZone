@@ -239,6 +239,8 @@ export const renderSavedRun = (id: string, values: Record<string, string> = {}) 
 /** A chat nobody named is stored as "New Chat" (`UNTITLED` in chats.rs); every screen says it as the app writes it. */
 const shownTitle = (title: string) => (title === "New Chat" ? "New chat" : title);
 const shownChat = (c: Chat) => (c.title === "New Chat" ? { ...c, title: "New chat" } : c);
+const titled = <T extends { title: string }>(rows: T[]): T[] => rows.map((r) => ({ ...r, title: shownTitle(r.title) }));
+const inChat = <T extends { chatTitle: string }>(rows: T[]): T[] => rows.map((r) => ({ ...r, chatTitle: shownTitle(r.chatTitle) }));
 export const listChats = () => invoke<Chat[]>("list_chats").then((chats) => chats.map(shownChat));
 /** The home screen's latest chats with words in them, each with its last line (null where it may not show). */
 export const homeChats = (limit?: number) => invoke<{ id: string; line: string | null; at: number }[]>("home_chats", { limit });
@@ -246,21 +248,21 @@ export const homeChats = (limit?: number) => invoke<{ id: string; line: string |
 /** The start of a very long paste says which message it is; all of it would be too long an address to ask at (64 KB, nine bytes to a Korean letter). */
 export const searchMessages = (query: string) =>
   invoke<SearchHit[]>("search_messages", { query: query.slice(0, 7_000).replace(/[\uD800-\uDBFF]$/, "") })
-    .then((hits) => hits.map((h) => ({ ...h, chatTitle: shownTitle(h.chatTitle) })));
+    .then(inChat);
 /** Everything, the second brain (docs/SECOND_BRAIN.md). */
 export const brainSearch = (opts: { q?: string; kinds?: string; from?: number; to?: number; projectId?: string; sort?: "relevance" | "date"; limit?: number; entities?: string }) =>
-  invoke<BrainHit[]>("brain_search", opts);
-export const brainAsk = (question: string, entities?: string[]) => invoke<BrainAnswer>("brain_ask", { question, entities: entities?.length ? entities : null });
+  invoke<BrainHit[]>("brain_search", opts).then(titled);
+export const brainAsk = (question: string, entities?: string[]) => invoke<BrainAnswer>("brain_ask", { question, entities: entities?.length ? entities : null }).then((a) => ({ ...a, sources: titled(a.sources) }));
 export const brainStatus = () => invoke<BrainStatus>("brain_status");
 export const brainRefresh = (full?: boolean) => invoke<{ changed: number; extracted: number; seq: number; errors: string[] }>("brain_refresh", { full: full ?? null });
-export const brainFacts = (kind?: "decision" | "todo", q?: string) => invoke<BrainFact[]>("brain_facts", { kind: kind ?? null, q: q ?? null });
+export const brainFacts = (kind?: "decision" | "todo", q?: string) => invoke<BrainFact[]>("brain_facts", { kind: kind ?? null, q: q ?? null }).then(inChat);
 export const brainDeleteFact = (id: string) => gone("brain_delete_fact", { id });
 export const brainMailSources = () => invoke<BrainMailSource[]>("brain_mail_sources");
 export const brainMailSetSource = (s: { id: string; enabled: boolean; folder?: string | null; fromDate?: number | null; facts?: boolean }) =>
   invoke<void>("brain_mail_set_source", { id: s.id, enabled: s.enabled, folder: s.folder ?? null, fromDate: s.fromDate ?? null, facts: s.facts ?? false });
 export const brainMailGet = (id: string) => invoke<BrainMail>("brain_mail_get", { id });
 export const brainEntities = (opts: { kind?: "person" | "topic"; q?: string; hidden?: boolean; all?: boolean } = {}) => invoke<BrainEntity[]>("brain_entities", { kind: opts.kind ?? null, q: opts.q ?? null, hidden: opts.hidden ?? null, all: opts.all ?? null });
-export const brainEntity = (id: string) => invoke<BrainEntityPage>("brain_entity", { id });
+export const brainEntity = (id: string) => invoke<BrainEntityPage>("brain_entity", { id }).then((p) => ({ ...p, chats: titled(p.chats), facts: inChat(p.facts) }));
 export const brainEntityUpdate = (id: string, patch: { name?: string; hidden?: boolean }) => invoke<void>("brain_entity_update", { id, name: patch.name ?? null, hidden: patch.hidden ?? null });
 export const brainEntityMerge = (id: string, into: string) => invoke<void>("brain_entity_merge", { id, into });
 export const brainSetOptout = (kind: "chat" | "project", id: string, excluded: boolean) => invoke<void>("brain_set_optout", { kind, id, excluded });
@@ -1510,7 +1512,7 @@ export function onChatTitleUpdated(
   handler: (e: { chatId: string; title: string }) => void,
 ): Promise<UnlistenFn> {
   return listen<{ chatId: string; title: string }>("chat-title-updated", (e) =>
-    handler(e.payload),
+    handler({ ...e.payload, title: shownTitle(e.payload.title) }),
   );
 }
 export function onChatTagsUpdated(

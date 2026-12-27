@@ -1,7 +1,7 @@
 // The replay as turns and steps, with run numbers and search (0.22).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { categoryOf, place, runStats, matches, turnSummaries, toolLine, plainLabel } from "../src/lib/replayModel.ts";
+import { categoryOf, place, runStats, matches, turnSummaries, toolLine, plainLabel, noMarks } from "../src/lib/replayModel.ts";
 
 const e = (kind, at, label = kind, extra = {}) => ({ id: `${kind}-${at}`, kind, at, label, ...extra });
 const run = [
@@ -100,4 +100,6 @@ test("list lines carry no Markdown marks, and a turn is an answer", () => {
   assert.equal(plainLabel("Saved **pump.md**"), "Saved pump.md");
   assert.equal(plainLabel("Workshop started a turn"), "Workshop started an answer");
   assert.equal(plainLabel("Turn finished"), "Answer finished");
+  for (const said of ["What is 2**3 and 4**5?", "rm **/*.tmp", "f(*a, **kw)", "src/**/a/**"]) assert.equal(noMarks(said), said);
+  assert.equal(noMarks("**Note:** run ```ls``` in **a b**, she started a turn"), "Note: run ls in a b, she started a turn");
 });

@@ -183,7 +183,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
             <button
               onClick={() => takeOver(true)}
               aria-label="Take over on the picture"
-              className="absolute inset-0 flex items-center justify-center rounded opacity-0 transition-opacity hover:bg-black/30 hover:opacity-100 focus-visible:bg-black/30 focus-visible:opacity-100"
+              className="absolute inset-0 flex items-center justify-center rounded opacity-0 transition-opacity group-hover:bg-black/30 group-hover:opacity-100 focus-visible:bg-black/30 focus-visible:opacity-100"
             >
               <span className="flex items-center gap-1.5 rounded bg-[var(--color-panel)] px-2.5 py-1.5 text-xs text-[var(--color-text)] shadow">
                 <Hand size={13} /> Click to take over here
