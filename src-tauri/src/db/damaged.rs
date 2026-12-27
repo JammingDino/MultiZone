@@ -80,18 +80,16 @@ mod tests {
     #[tokio::test]
     async fn a_damaged_database_is_told_from_every_other_trouble() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("multizone.db");
         start(dir.path()).await.unwrap().close().await;
-        let good = std::fs::read(&file).unwrap();
 
-        // Not a database at all, and one whose pages are overwritten.
-        std::fs::write(&file, vec![7u8; 20_000]).unwrap();
-        assert!(is_damage(&start(dir.path()).await.unwrap_err()));
-        let mut bad = good.clone();
+        // Not a database at all, and one whose pages are overwritten. A folder each: a start that failed may still be closing its file.
+        let mut bad = std::fs::read(dir.path().join("multizone.db")).unwrap();
         bad[100..8000].fill(0xee);
-        std::fs::write(&file, &bad).unwrap();
-        assert!(is_damage(&start(dir.path()).await.unwrap_err()));
-        std::fs::write(&file, &good).unwrap();
+        for bytes in [vec![7u8; 20_000], bad] {
+            let hurt = tempfile::tempdir().unwrap();
+            std::fs::write(hurt.path().join("multizone.db"), bytes).unwrap();
+            assert!(is_damage(&start(hurt.path()).await.unwrap_err()));
+        }
 
         let db = start(dir.path()).await.unwrap();
         // From a newer version.
