@@ -660,42 +660,114 @@ async fn fetch_catalog(http: &reqwest::Client) -> Option<String> {
 
 // ── 4. Family names ─────────────────────────────────────────────────────────
 
-/// A ceiling by what the name says the model is. Ordered so the more specific
-/// pattern is tried first.
+/// The last resort, for a model nothing else knows. The smallest size a family is served with, because too large breaks a
+/// chat and too small only shortens it sooner. From the makers' model pages (OpenAI's counts what may go in, not the
+/// answer: https://developers.openai.com/api/docs/models) and https://models.dev/api.json, 27 Dec 2026.
 pub fn heuristic(model: &str) -> Option<i64> {
-    let m = model.to_lowercase();
+    let name = model.to_lowercase();
+    // Claude Code's own mark for the long window: https://code.claude.com/docs/en/model-config
+    let (m, long) = name.strip_suffix("[1m]").map_or((&name[..], false), |m| (m, true));
     // The Claude Code provider's aliases; whole names only, so "magnum-opus-7b" isn't one.
-    if ["haiku", "sonnet", "opus", "fable"].contains(&m.as_str()) {
-        return Some(200_000);
+    if ["haiku", "sonnet", "opus", "fable"].contains(&m) {
+        return Some(if long { 1_000_000 } else { 200_000 });
     }
-    const TABLE: &[(&str, i64)] = &[
-        ("claude", 200_000),
-        ("gpt-5", 400_000),
-        ("gpt-4.1", 1_047_576),
-        ("gpt-4o", 128_000),
-        ("o3", 200_000),
-        ("o4", 200_000),
-        ("gemini", 1_048_576),
-        ("grok", 131_072),
+    // Models whose weights anyone can run, first: "Qwen3-14B-Claude-Distill" is a Qwen.
+    const OPEN: &[(&str, i64)] = &[
+        ("gpt-oss", 128_000),
         ("deepseek", 128_000),
-        ("qwen3", 131_072),
+        ("qwen3-coder", 131_072),
+        ("qwen3-next", 131_072),
+        ("qwen3-vl", 131_072),
+        ("qwen3.", 131_072),
+        ("qwen4", 131_072),
+        ("qwen3", 40_960),
         ("qwen2.5", 32_768),
-        ("llama-4", 1_048_576),
-        ("llama4", 1_048_576),
-        ("llama-3", 131_072),
-        ("llama3", 131_072),
-        ("mistral", 128_000),
+        ("qwen-plus", 131_072),
+        ("qwen-max", 32_768),
+        ("llama-4", 128_000),
+        ("llama4", 128_000),
+        ("llama-3.", 131_072),
+        ("llama3.", 131_072),
+        ("llama3-1", 128_000),
+        ("llama3-2", 128_000),
+        ("llama3-3", 128_000),
+        ("llama-3", 8_192),
+        ("llama3", 8_192),
+        ("mistral-small-latest", 128_000),
+        ("mistral-small", 32_768),
+        ("mistral-7b", 32_768),
+        ("ministral", 128_000),
+        ("magistral", 32_768),
+        ("devstral", 128_000),
+        ("codestral", 32_768),
         ("mixtral", 32_768),
+        ("mistral", 128_000),
+        ("gemma-4", 131_072),
+        ("gemma4", 131_072),
         ("gemma-3", 131_072),
         ("gemma3", 131_072),
         ("gemma", 8_192),
         ("phi-4", 16_384),
         ("phi4", 16_384),
-        ("phi", 128_000),
+        ("phi-3", 4_096),
+        ("phi3", 4_096),
         ("command-r", 128_000),
-        ("codestral", 32_768),
+        ("command-a", 128_000),
+        ("kimi", 128_000),
+        ("glm-4.5v", 64_000),
+        ("glm-4", 128_000),
+        ("glm-5", 200_000),
+        ("minimax-m", 196_000),
     ];
-    TABLE.iter().find(|(needle, _)| m.contains(needle)).map(|(_, n)| *n)
+    if let Some((_, n)) = OPEN.iter().find(|(needle, _)| m.contains(needle)) {
+        return Some(*n);
+    }
+    // Only served by their makers, so a name that speaks of weights ("claude-style-8b-gguf") is something else.
+    let mut words = m.split(|c: char| !c.is_alphanumeric() && c != '.');
+    let weights = |w: &str| {
+        ["gguf", "mlx", "awq", "gptq", "distill", "distilled", "finetune", "finetuned"].contains(&w)
+            || ["b", "bit"].iter().any(|unit| w.strip_suffix(unit).is_some_and(|n| n.parse::<f64>().is_ok()))
+    };
+    if words.any(weights) {
+        return None;
+    }
+    const HOSTED: &[(&str, i64)] = &[
+        ("claude", 200_000),
+        ("gpt-5-chat", 128_000),
+        ("gpt-5.1-chat", 128_000),
+        ("gpt-5.2-chat", 128_000),
+        ("gpt-5.3-chat", 128_000),
+        ("gpt-5.4-mini", 272_000),
+        ("gpt-5.4-nano", 272_000),
+        ("gpt-5.4", 922_000),
+        ("gpt-5.5", 922_000),
+        ("gpt-5.6", 922_000),
+        ("gpt-5", 272_000),
+        ("gpt-6", 922_000),
+        ("gpt-4.1", 1_047_576),
+        ("gpt-4o", 128_000),
+        ("chatgpt-4o", 128_000),
+        ("gpt-4-turbo", 128_000),
+        ("gpt-4", 8_192),
+        ("gpt-3.5", 16_384),
+        ("o1-mini", 128_000),
+        ("o1-preview", 128_000),
+        ("o1", 200_000),
+        ("o3", 200_000),
+        ("o4", 200_000),
+        ("gemini", 1_048_576),
+        ("grok-4", 256_000),
+        ("grok-code", 256_000),
+        ("grok", 131_072),
+    ];
+    // At the start of a word: "o1" is not in "solo1".
+    let named = |needle: &str| m.match_indices(needle).any(|(i, _)| !m[..i].ends_with(|c: char| c.is_alphanumeric()));
+    let (needle, n) = HOSTED.iter().find(|(needle, _)| named(needle))?;
+    Some(match *needle {
+        "claude" if long => 1_000_000,
+        "gemini" if m.contains("image") => 32_768,
+        _ => *n,
+    })
 }
 
 #[cfg(test)]
@@ -853,10 +925,48 @@ mod tests {
 
     #[test]
     fn family_names_fall_back() {
-        assert_eq!(heuristic("my-claude-finetune"), Some(200_000));
         assert_eq!(heuristic("Llama-3.1-8B-Instruct-Q4"), Some(131_072));
         assert_eq!(heuristic("totally-unknown"), None);
         assert_eq!(heuristic("haiku"), Some(200_000));
         assert_eq!(heuristic("magnum-opus-7b"), None);
+        for (model, tokens) in [
+            ("o1", 200_000),
+            ("openai/o1-mini", 128_000),
+            ("o3-pro", 200_000),
+            ("grok-4", 256_000),
+            ("claude-sonnet-4-6", 200_000),
+            ("anthropic.claude-sonnet-4-5-v1:0", 200_000),
+            ("claude-opus-5-5[1m]", 1_000_000),
+            ("opus[1m]", 1_000_000),
+            ("gpt-4-1106-preview", 8_192),
+            ("gpt-5-mini", 272_000),
+            ("gpt-5.4-pro", 922_000),
+            ("gpt-5.4-mini", 272_000),
+            ("gpt-6.2-sol", 922_000),
+            ("gemini-3-flash", 1_048_576),
+            ("qwen2.5-72b-instruct", 32_768),
+            ("qwen3:8b", 40_960),
+            ("meta-llama/Meta-Llama-3-8B-Instruct", 8_192),
+            ("mistral-large-latest", 128_000),
+        ] {
+            assert_eq!(heuristic(model), Some(tokens), "{model}");
+        }
+    }
+
+    /// A model run at home named after a hosted one doesn't get its size.
+    #[test]
+    fn a_local_name_never_gets_a_hosted_models_window() {
+        for (model, tokens) in [
+            ("Qwen3-14B-Claude-Opus-Distill-GGUF", Some(40_960)),
+            ("llama-3-8b-gpt-4o-style", Some(8_192)),
+            ("gemini-writer-9b", None),
+            ("claude-style-7B-Q4", None),
+            ("my-claude-finetune", None),
+            ("tiny-gpt-5-mlx-4bit", None),
+            ("solo1", None),
+            ("dolphin-2.9", None),
+        ] {
+            assert_eq!(heuristic(model), tokens, "{model}");
+        }
     }
 }
