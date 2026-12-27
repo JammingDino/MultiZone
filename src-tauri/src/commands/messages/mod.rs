@@ -3829,6 +3829,12 @@ async fn run_participant_turn_inner(
     let turn_id = turn_id.to_string();
 
     let for_lead = persp.is_none() && LEADS_TURNS.lock().unwrap().contains(chat_id);
+    // The zones to answer beside it: one a close leaves waiting is taken up by Continue (`resume`).
+    let columns: Vec<String> = if persp.is_none() {
+        sqlx::query_scalar("SELECT zone_id FROM chat_zones WHERE chat_id = ?1").bind(chat_id).fetch_all(&ctx.db).await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     // The session event log (0.12.2). Written alongside the turn rather than
     // derived from it afterwards, because the things worth replaying — an
     // approval denied, a zone switched, a turn that died on a provider error —
@@ -3840,7 +3846,7 @@ async fn run_participant_turn_inner(
         persp,
         "turn_start",
         format!("{} started a turn", zone.name),
-        Some(serde_json::json!({ "zoneId": zone.id, "model": zone.model, "forLead": for_lead })),
+        Some(serde_json::json!({ "zoneId": zone.id, "model": zone.model, "forLead": for_lead, "beside": columns })),
     )
     .await;
 
