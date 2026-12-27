@@ -1,6 +1,8 @@
 import { pageMayReachWeb, showOnce, usePictureRules, wasShown } from "@/lib/webPictures";
 import { HeldBack } from "@/components/Renderers/WebPicture";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { movedCaret } from "@/lib/movedCaret";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { AlertCircle, ChevronDown, ChevronUp, Code2, Eye, Search, X, FileText as FileTextIcon, Loader2, Minus, Plus, RefreshCw, Save } from "lucide-react";
 import { useCloseGuard, useViewBadge } from "@danfessler/trellis-react";
@@ -116,6 +118,46 @@ const boxed = (text: string) => text.replace(/\r\n?/g, "\n");
  */
 const asTyped = (f: FileTextData) => ({ ...f, content: boxed(f.content), oldMac: f.content.includes("\r") && !f.content.includes("\n") });
 
+/** Calls `changed` when the file at `path` is written, only while `el` is on screen and the window can be seen (and once
+ * when they come back), so a hidden view costs nothing. A look reads the folder's listing, never the file: that is left to `changed`. */
+function followFile(el: Element, path: string, changed: () => void): () => void {
+  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  const dir = path.slice(0, cut) || "/", name = path.slice(cut + 1);
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/$/, "");
+  // (Not randomUUID: a phone on plain http has none.)
+  const id = Math.random().toString(36).slice(2);
+  let seen = "", stop: (() => void) | null = null;
+  const look = async () => {
+    if (document.hidden) return;
+    const e = (await api.listDir(dir).catch(() => null))?.find((x) => x.name === name);
+    const now = e ? `${e.modifiedMs} ${e.size}` : "";
+    if (now && now !== seen) { seen = now; changed(); }
+  };
+  const start = () => {
+    const watch = () => { if (!document.hidden) void api.watchDir(id, dir).catch(() => {}); }; // the focus re-read covers a refusal
+    watch();
+    const beat = window.setInterval(watch, 30_000); // the watch is a lease
+    const off = api.onFilesChanged((dirs) => { if (dirs.some((d) => norm(d) === norm(dir))) void look(); });
+    const onBack = () => { watch(); void look(); };
+    window.addEventListener("focus", onBack);
+    document.addEventListener("visibilitychange", onBack);
+    void look();
+    return () => {
+      window.clearInterval(beat);
+      void api.watchDir(id, null).catch(() => {});
+      void off.then((f) => f());
+      window.removeEventListener("focus", onBack);
+      document.removeEventListener("visibilitychange", onBack);
+    };
+  };
+  const view = new IntersectionObserver(([x]) => {
+    if (x!.isIntersecting) stop ??= start();
+    else { stop?.(); stop = null; }
+  });
+  view.observe(el);
+  return () => { view.disconnect(); stop?.(); };
+}
+
 export function FileViewer({ path }: { path: string }) {
   const [file, setFile] = useState<ReturnType<typeof asTyped> | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -188,6 +230,10 @@ export function FileViewer({ path }: { path: string }) {
   /** The file can't be read, and words typed into it before are still kept. */
   const stranded = error !== null && unsavedIn(path) !== null;
 
+  const pane = useRef<HTMLDivElement | null>(null);
+  const zoomRef = useCtrlWheelZoom(setZoom);
+  const paneRef = useCallback((node: HTMLDivElement | null) => { pane.current = node; return zoomRef(node); }, [zoomRef]);
+
   const save = useCallback(async (over = false) => {
     if (!file || !dirty || saving) return;
     setSaving(true);
@@ -215,6 +261,30 @@ export function FileViewer({ path }: { path: string }) {
     }
   }, [file, dirty, saving, path, draft, tried]);
 
+  // What is on screen, for the look that runs when the file is written (`followFile`).
+  const now = useRef({ file, draft, dirty, saving });
+  now.current = { file, draft, dirty, saving };
+  const reread = useCallback(async () => {
+    if (viewOnlyKind(path)) return setVersion((v) => v + 1);
+    const was = now.current.file;
+    if (!was || was.path !== path || now.current.saving) return;
+    const f = await api.readWorkspaceFile(path).then(asTyped).catch(() => null);
+    const at = now.current;
+    if (!f || at.file !== was || at.saving) return;
+    // Unsaved words are never replaced: said instead, and Save refuses as before.
+    if (at.dirty) return setNewer(f.content !== was.content);
+    if (f.content === was.content) return setFile(f);
+    const box = pane.current?.querySelector("textarea");
+    const kept = box && { start: movedCaret(at.draft, f.content, box.selectionStart), end: movedCaret(at.draft, f.content, box.selectionEnd), top: box.scrollTop, left: box.scrollLeft };
+    flushSync(() => { setFile(f); setDraft(f.content); setNewer(false); setSavedAt(null); setVersion((v) => v + 1); });
+    if (box && kept) {
+      box.setSelectionRange(kept.start, kept.end);
+      box.scrollTop = kept.top;
+      box.scrollLeft = kept.left;
+    }
+  }, [path]);
+  useEffect(() => (pane.current ? followFile(pane.current, path, () => void reread()) : undefined), [path, reread]);
+
   useViewBadge(dirty || null);
   // Ctrl+W is one slip away from Ctrl+S; closing must not drop an unsaved edit.
   const [ask, askDialog] = useConfirmDelete();
@@ -225,7 +295,6 @@ export function FileViewer({ path }: { path: string }) {
     return true;
   });
 
-  const paneRef = useCtrlWheelZoom(setZoom);
   const name = file?.name ?? path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
 
   return (

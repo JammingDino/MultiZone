@@ -64,6 +64,7 @@ test("nothing in a panel ticks while the window can't be seen", () => {
     "Chat/ShareChat.tsx": 2, // guests are told the owner is there
     "Chat/useDictation.tsx": 2, // while the microphone is on
     "Settings/RemoteAccess.tsx": 1, // while a pairing code is up
+    "Workspace/FileViewer.tsx": 1, // renews an open file's watch, only while its view is on screen and the window seen
     "Workspace/FilesPanel.tsx": 2, // twice a minute; and while macOS asks about a folder
     "Workspace/StudyPanel.tsx": 2, // once a minute
   });
