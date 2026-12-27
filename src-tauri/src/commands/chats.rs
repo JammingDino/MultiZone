@@ -778,6 +778,14 @@ async fn branch(db: &SqlitePool, chat_id: String, message_id: String, solo: bool
     .await?
     .ok_or_else(|| AppError::NotFound(format!("chat {chat_id}")))?;
 
+    // A deleted zone can't go on in the branch: the source's own does.
+    let gone: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM messages WHERE chat_id = ?1 AND zone_id = ?2) AND NOT EXISTS (SELECT 1 FROM zones WHERE id = ?2)")
+        .bind(&chat_id)
+        .bind(&zone_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let zone_id = zone_id.filter(|_| !gone);
+
     let new_id = new_id();
     let now = now_ts();
     let new_title = format!("{} (branch)", source.title);
@@ -2158,6 +2166,22 @@ mod fork_tests {
         )
         .bind(id).bind(chat_id).bind(json!([{"type":"text","text":id}]).to_string()).bind(ts)
         .execute(pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_branch_from_a_deleted_zones_answer_goes_on_with_the_chats_own_zone() {
+        let pool = pool().await;
+        chat(&pool, "a", None, None).await;
+        msg(&pool, "q", "a", 1).await;
+        sqlx::raw_sql("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('own', 'Own', 'm', 0, 0), ('z', 'Z', 'm', 0, 0);
+            UPDATE chats SET zone_id = 'own';
+            INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES ('main', 'a', 'assistant', '[]', NULL, 2), ('side', 'a', 'assistant', '[]', 'z', 3)").execute(&pool).await.unwrap();
+        crate::commands::zones::delete_zone_in(&pool, "z").await.unwrap();
+        let new = branch(&pool, "a".into(), "side".into(), true, Some("z".into()), ForkScope::VisiblePath, false).await.unwrap();
+        assert_eq!(new.zone_id.as_deref(), Some("own"));
+        let zones: Vec<Option<String>> = sqlx::query_scalar("SELECT zone_id FROM messages WHERE chat_id = ?1 ORDER BY created_at").bind(&new.id).fetch_all(&pool).await.unwrap();
+        assert_eq!(zones, [None, None, Some("z".into())], "still beside the chat's own");
+        assert!(branch(&pool, "a".into(), "side".into(), true, Some("never was".into()), ForkScope::VisiblePath, false).await.is_err());
     }
 
     /// Edit & resend took the message out before the new one was sent: refused, both were gone.

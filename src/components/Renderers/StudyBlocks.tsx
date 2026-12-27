@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useKept } from "@/lib/kept";
 import {
   Check,
@@ -20,6 +20,7 @@ import { isNotFound } from "@/lib/goneIsDone";
 import { useApp } from "@/store/app";
 import { studySetTab } from "@/lib/tabLayout";
 import { studyMath } from "@/lib/studyMath";
+import { mergeAnswers } from "@/lib/quizAnswers";
 import { frameDoc, sheetFrame } from "@/lib/sheetFrame";
 import type { StudyGrade, StudyProbe, StudyQuestion } from "@/lib/types";
 import { MermaidBlock } from "./MermaidBlock";
@@ -399,6 +400,8 @@ export function useQuizAnswers(setId: string) {
   // Cleared on screen by "Retry": a later re-read must not bring them back.
   const [cleared, setCleared] = useState<Set<string>>(() => new Set());
 
+  const seen = useRef<ReadonlyMap<string, number>>(new Map());
+
   useEffect(() => {
     let live = true;
     const load = () =>
@@ -407,13 +410,10 @@ export function useQuizAnswers(setId: string) {
         .then((d) => {
           if (!live) return;
           setMissing(false);
-          setChoices((cur) => {
-            const next = { ...cur };
-            for (const q of d.questions) {
-              if (q.lastChoice !== null && next[q.id] === undefined && !cleared.has(q.id)) next[q.id] = q.lastChoice;
-            }
-            return next;
-          });
+          const before = seen.current;
+          // Never downwards: an older read can arrive after a newer one.
+          seen.current = new Map(d.questions.map((q) => [q.id, Math.max(q.attempts, before.get(q.id) ?? 0)]));
+          setChoices((cur) => mergeAnswers(cur, d.questions, before, cleared));
         })
         .catch((e) => live && isNotFound(e) && setMissing(true));
     load();

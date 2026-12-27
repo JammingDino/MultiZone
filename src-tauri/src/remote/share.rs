@@ -3145,7 +3145,7 @@ mod tests {
     const ID: &str = "chat-zeppelin-id";
     /// The chat's id, title and words, and what its own shared page never shows either.
     const OF_THE_CHAT: [&str; 4] = [ID, "Zeppelin budget", "walrus-question", "walrus-answer"];
-    const WITHHELD: [&str; 5] = ["thought-aloud", "reasoned-privately", "/Users/host/ledger.xls", "tool-found-this", "other-zone-said"];
+    const WITHHELD: [&str; 6] = ["deleted-zone-said", "thought-aloud", "reasoned-privately", "/Users/host/ledger.xls", "tool-found-this", "other-zone-said"];
 
     fn holds_none(raw: &str, words: &[&str]) {
         for w in words { assert!(!raw.contains(w), "{w} reached the guest: {raw}"); }
@@ -3168,6 +3168,9 @@ mod tests {
         }
         sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z1', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES ('m4', ?1, 'assistant', 'other-zone-said', 'z1', 1)").bind(ID).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z2', 'Z2', 'm', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES ('m5', ?1, 'assistant', 'deleted-zone-said', 'z2', 1)").bind(ID).execute(&db).await.unwrap();
+        crate::commands::zones::delete_zone_in(&db, "z2").await.unwrap();
         sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_chat_id, status, created_at, updated_at) VALUES ('goal-id', 'Goal errand', 'd', '/f', 'main', 'goal/x', 'lead-chat-id', 'done', 0, 0)").execute(&db).await.unwrap();
         crate::goals::apply_plan(&db, "goal-id", &[json!("Goal step")]).await.unwrap();
         sqlx::query("UPDATE goal_items SET chat_id = 'sub-chat-id' WHERE goal_id = 'goal-id'").execute(&db).await.unwrap();

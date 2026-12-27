@@ -195,12 +195,20 @@ function EverythingBody() {
     setStatus(now);
     await Promise.all([search(query, true), loadFacts(query)]).catch(() => {});
   }, 10_000, inFront);
+  // A meeting's write-up, its to-dos and a delete say so at once; the poll above is for the index's own reading.
+  const reread = useRef(() => {});
+  reread.current = () => { loadStatus(); void loadFacts(query).catch(() => {}); };
+  useEffect(() => {
+    const offs = [api.onRemindersChanged(() => reread.current()), api.onNotebooksChanged(() => reread.current())];
+    return () => offs.forEach((o) => void o.then((f) => f()).catch(() => {}));
+  }, []);
   // What is deleted leaves the lists at once: the app's own search has no more of it, but is asked again only now and then.
   const had = useRef(chats);
   useEffect(() => {
     const left = new Set(chats.map((c) => c.id)), out = new Set(had.current.map((c) => c.id).filter((id) => !left.has(id)));
     had.current = chats;
     if (!out.size) return;
+    loadStatus(); // the counts on the tabs
     setHits((l) => l.filter((h) => h.kind !== "chat" || !out.has(h.sourceId)));
     setFacts((l) => l.filter((f) => !f.chatId || !out.has(f.chatId)));
   }, [chats]);
@@ -216,6 +224,7 @@ function EverythingBody() {
       setAnswer((a) => (a?.sources.some((s) => hidden(s.sourceKind, s.sourceId)) ? null : a));
       setLocked((n) => n + 1);
     }
+    if (changed) loadStatus();
     if (changed) void Promise.all([search(query, true), loadFacts(query)]).catch(() => {});
   }, [shut]);
   useEffect(() => {
@@ -491,7 +500,7 @@ function EverythingBody() {
                   <span className="mz-ev-meta" title={fullTime(f.at)}><time>{relTime(f.at, now)}</time></span>
                   <span className="mz-ev-text text-[var(--color-text-muted)]">{f.chatTitle}</span>
                 </button>
-                <button title="Delete: it's wrong" aria-label={`Delete: ${f.text}`} onClick={() => void api.brainDeleteFact(f.id).then(() => setFacts((now) => now.filter((x) => x.id !== f.id))).catch(reportError("Couldn't delete it"))} className="mz-ev-del">
+                <button title="Delete: it's wrong" aria-label={`Delete: ${f.text}`} onClick={() => void api.brainDeleteFact(f.id).then(() => { setFacts((now) => now.filter((x) => x.id !== f.id)); loadStatus(); }).catch(reportError("Couldn't delete it"))} className="mz-ev-del">
                   <Trash2 size={14} />
                 </button>
               </li>

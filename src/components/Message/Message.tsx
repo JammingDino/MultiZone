@@ -56,7 +56,7 @@ import { segments, sentPaths } from "@/lib/promptTokens";
 import { withAgentsCommand } from "@/lib/agentsMode";
 import { heldSteps, redoneKeys } from "@/lib/stepSummary";
 import { byId, indexOfId } from "@/lib/byId";
-import { zoneById } from "@/lib/zoneById";
+import { goneZoneName, zoneById, zoneGone } from "@/lib/zoneById";
 
 const NO_MESSAGES: Message[] = [];
 
@@ -1018,6 +1018,8 @@ function ParticipantCard({
   const asker = useApp((s) => (askedBy ? zoneById(s, askedBy) : undefined));
   const ZoneIcon = getZoneIcon(zone?.icon);
   const color = zone?.accentColor ?? null;
+  // An answer beside the chat's own keeps its column when its zone is deleted, but nothing is left to ask again.
+  const gone = useApp((s) => !!lane && zoneGone(s, zoneId));
   const hasContent = blocks.length > 0;
   const showCollapsed = collapsed && !isStreaming;
 
@@ -1057,12 +1059,12 @@ function ParticipantCard({
             style={{
               borderColor: color
                 ? `${color}55`
-                : "color-mix(in srgb, var(--color-accent) 33%, transparent)",
+                : gone ? "var(--color-border)" : "color-mix(in srgb, var(--color-accent) 33%, transparent)",
             }}
           >
             <div className="mb-1 flex items-center gap-2 text-xs">
-              <span className="font-medium" style={{ color: color ?? "var(--color-accent)" }}>
-                {zone?.name ?? fallbackName}
+              <span className="font-medium" style={{ color: color ?? (gone ? "var(--color-text-muted)" : "var(--color-accent)") }}>
+                {zone?.name ?? (gone ? goneZoneName() : fallbackName)}
               </span>
               {/* A model asked side by side is named after itself. */}
               {zoneModel(zone) && !zone?.chatId && (
@@ -1138,7 +1140,7 @@ function ParticipantCard({
                 chatId={chatId}
                 variant="perspective"
                 regenerateZoneId={regenerateZoneId}
-                canRegenerate={canRegenerate}
+                canRegenerate={canRegenerate && !gone}
                 branchFromMessageId={branchFromMessageId}
                 branchSolo={branchSolo}
                 branchSoloZoneId={branchSoloZoneId}

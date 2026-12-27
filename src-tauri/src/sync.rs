@@ -568,6 +568,10 @@ async fn apply_part(db: &SqlitePool, part: &[&Change], away: &HashSet<&str>, ori
         let mut skip = false;
         for (name, _, notnull) in cols {
             let Some(v) = row.get(name) else { continue };
+            // An app from before a side answer kept its zone's id sends none for a zone it lacks: ours stays.
+            if tbl == "messages" && name == "zone_id" && v.is_null() && existing {
+                continue;
+            }
             if let Some((_, rt)) = fks.iter().find(|f| &f.0 == name) {
                 let synced = TABLES.contains(&rt.as_str());
                 let present = match v {
@@ -1442,7 +1446,7 @@ fn by_id(chats: &HashMap<String, Vec<Change>>) -> HashMap<&str, &Change> {
     chats.values().flatten().filter(|c| c.tbl == "messages").map(|c| (c.id.as_str(), c)).collect()
 }
 
-/// The same row, by the columns both sides know. A zone only one of them has is left empty on the other ([`apply`]).
+/// The same row, by the columns both sides know. A zone only one of them has is left empty on the other by an older app ([`apply`]).
 fn same(a: &Change, b: &Change) -> bool {
     matches!((&a.row, &b.row), (Some(a), Some(b)) if a.iter().all(|(k, v)| b.get(k).is_none_or(|w| w == v || (k == "zone_id" && (w.is_null() || v.is_null())))))
 }
@@ -2851,6 +2855,13 @@ mod tests {
         run(&p, &c, &mut st).await;
         assert_eq!(ids(&p, "SELECT id FROM chats").await, ["k"], "no copy");
         assert_eq!(ids(&p, "SELECT zone_id FROM messages WHERE id = 'said'").await, ["z"]);
+        assert_eq!(ids(&c, "SELECT zone_id FROM messages WHERE id = 'said'").await, ["z"], "beside the chat's own there too");
+
+        // From an app that knows no such zone and says so.
+        let mut old = changes(&p, 0, None, i64::MAX).await.unwrap().changes.into_iter().find(|m| m.id == "said").unwrap();
+        old.row.as_mut().unwrap().insert("zone_id".into(), Value::Null);
+        apply_push(&c, vec![old], "phone0", None, 0).await.unwrap();
+        assert_eq!(ids(&c, "SELECT zone_id FROM messages WHERE id = 'said'").await, ["z"]);
     }
 
     /// Written on after a sync that stopped half way through making the copy: that goes into a copy as well.

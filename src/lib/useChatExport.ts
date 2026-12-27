@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
+import { goneZoneName } from "@/lib/zoneById";
 import {
   exportChatMarkdown,
   exportChatPdf,
@@ -78,6 +79,8 @@ export function useChatExport(chatId: string) {
     const primaryZone = chat.zoneId ? zones.find((z) => z.id === chat.zoneId) ?? null : null;
     const project = chat.projectId ? projects.find((p) => p.id === chat.projectId) ?? null : null;
     const zonesById: Record<string, ExportZoneInfo> = {};
+    // An answer beside the chat's own never goes under another zone's name.
+    for (const m of [messages, ...subchats.map((s) => s.messages)].flat()) if (m.zoneId) zonesById[m.zoneId] = { name: goneZoneName(), accentColor: "#8a8a8a" };
     for (const z of zones) zonesById[z.id] = { name: z.name, accentColor: z.accentColor };
     return {
       chat,

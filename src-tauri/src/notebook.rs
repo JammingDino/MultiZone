@@ -994,6 +994,14 @@ async fn page_items(db: &SqlitePool, nb: &Notebook) -> AppResult<Vec<Value>> {
     Ok(board_items(&nb.id, &nb.page_tag, &nb.title, nb.created_at, &nb.segments, summary.as_ref(), &nb.speakers, &nb.entries, &photos, &recs))
 }
 
+/// The board a notebook made carries its name until someone renames the board. True when it was renamed.
+async fn board_follows(db: &SqlitePool, board: &str, old: &str, new: &str) -> AppResult<bool> {
+    // The board may be gone while its notebook stays.
+    if !boards::get(db, board).await.is_ok_and(|b| b.title == old) { return Ok(false); }
+    boards::update(db, board, &json!({ "title": new })).await?;
+    Ok(true)
+}
+
 /// Any of `{title, speakers: {"0": "Ana"}}`. A name applies to every line, the write-up, the
 /// board and the reminders; an empty name gives "Speaker N" back.
 pub async fn update(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebook> {
@@ -1002,7 +1010,10 @@ pub async fn update(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebook>
     if let Some(t) = v.get("title").and_then(Value::as_str) {
         let t = t.trim();
         if t.is_empty() { return Err(AppError::Invalid("a notebook needs a title".into())); }
-        sqlx::query("UPDATE notebooks SET title = ? WHERE id = ?").bind(crate::util::names::cut(&t, 200)).bind(id).execute(db).await?;
+        let t = crate::util::names::cut(t, 200);
+        sqlx::query("UPDATE notebooks SET title = ? WHERE id = ?").bind(&t).bind(id).execute(db).await?;
+        // The notebook is renamed either way: a board that can't be (a share that ended) doesn't fail it.
+        if matches!(board_follows(db, &before.board_id, &before.title, &t).await, Ok(true)) { boards::announce(app, &before.board_id, false, None); }
     }
     if let Some(given) = v.get("speakers").filter(|s| !s.is_null()) {
         let given = given.as_object().ok_or_else(|| AppError::Invalid("speakers must be {\"0\": \"a name\"}, by speaker number from 0".into()))?;
@@ -1742,8 +1753,7 @@ async fn write_up(app: &AppHandle, id: &str) -> AppResult<()> {
             let current = get(db, id).await?.title;
             if let Some(t) = title_from_write_up(&s).filter(|_| is_default_title(&current)) {
                 sqlx::query("UPDATE notebooks SET title = ? WHERE id = ? AND title = ?").bind(&t).bind(id).bind(&current).execute(db).await?;
-                // The board it made carries the same name until someone renames it.
-                if boards::get(db, &nb.board_id).await?.title == current { boards::update(db, &nb.board_id, &json!({ "title": t })).await?; }
+                if board_follows(db, &nb.board_id, &current, &t).await? { boards::announce(app, &nb.board_id, false, None); }
             }
             // The speakers too: they may have been named while it was written.
             (nb.title, nb.speakers) = { let now = get(db, id).await?; (now.title, now.speakers) };
@@ -2340,6 +2350,17 @@ mod tests {
         assert!((RATE * 8..RATE * 8 + RATE / 5).contains(&c), "cut at {c}");
     }
 
+
+    #[tokio::test]
+    async fn a_renamed_notebook_takes_along_only_a_board_that_still_has_its_name() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO boards (id, title, created_at, updated_at) VALUES ('b', 'Old', 0, 0), ('mine', 'My own', 0, 0)").execute(&db).await.unwrap();
+        assert!(board_follows(&db, "b", "Old", "New").await.unwrap());
+        assert!(!board_follows(&db, "mine", "Old", "New").await.unwrap());
+        assert!(!board_follows(&db, "deleted", "Old", "New").await.unwrap());
+        assert_eq!((boards::get(&db, "b").await.unwrap().title, boards::get(&db, "mine").await.unwrap().title), ("New".into(), "My own".into()));
+    }
 
     #[tokio::test]
     async fn a_recording_ends_with_its_notebook() {

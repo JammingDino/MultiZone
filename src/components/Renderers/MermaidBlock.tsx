@@ -17,10 +17,10 @@ import * as api from "@/lib/tauri";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { edgeStroke, edgeSegments, itemBoxes, segmentPath, type Box, type Segments, type Side } from "@/lib/edgeSegments";
 import { whenAway } from "@/lib/appActivity";
+import { maxZoom } from "@/lib/diagramZoom";
 import { useChartTheme } from "./ChartBlock";
 
 const MIN_ZOOM = 0.4;
-const MAX_ZOOM = 6;
 const ZOOM_STEP = 1.2;
 /** The viewport's `px-3`, in px — the frame's inner box excludes it. */
 const VIEWPORT_PADDING = 12;
@@ -461,6 +461,12 @@ export function MermaidBlock({
   return <MermaidViewport svg={svg} source={cleanSource} />;
 }
 
+/** The zoom cap for the drawing as laid out now (the transform doesn't count). */
+function zoomCap(content: HTMLElement | null) {
+  const svg = content?.querySelector("svg");
+  return maxZoom(svg?.viewBox?.baseVal?.width ?? 0, svg?.clientWidth ?? 0);
+}
+
 /**
  * Holds the rendered Mermaid SVG and provides zoom (mouse wheel + buttons)
  * and pan (drag) inside the viewport. Resetting returns to fit-to-width.
@@ -559,7 +565,7 @@ function MermaidViewport({ svg, source }: { svg: string; source: string }) {
       const svgEl = c?.querySelector("svg");
       const natural = svgEl?.viewBox?.baseVal?.width ?? 0;
       const shown = svgEl?.clientWidth ?? 0;
-      const z = c && svgEl && shown > 0 && natural > shown * 1.05 ? Math.min(natural / shown, MAX_ZOOM) : 1;
+      const z = c && svgEl && shown > 0 && natural > shown * 1.05 ? Math.min(natural / shown, zoomCap(c)) : 1;
       if (z === 1 || !c || !svgEl) {
         set(1);
         setInlineHeight(null);
@@ -583,7 +589,7 @@ function MermaidViewport({ svg, source }: { svg: string; source: string }) {
       const boxW = v.clientWidth - VIEWPORT_PADDING * 2;
       const boxH = v.clientHeight - VIEWPORT_PADDING_Y;
       if (boxW <= 0 || boxH <= 0) return;
-      set(clamp(Math.min(boxW / cw, boxH / ch), MIN_ZOOM, MAX_ZOOM));
+      set(clamp(Math.min(boxW / cw, boxH / ch), MIN_ZOOM, zoomCap(c)));
       return;
     }
 
@@ -591,7 +597,7 @@ function MermaidViewport({ svg, source }: { svg: string; source: string }) {
     // height this sets can't feed back into the next measurement.
     const ceiling = window.innerHeight * TALL_VIEWPORT_FRACTION - VIEWPORT_PADDING_Y;
     if (ceiling <= 0) return;
-    const scale = clamp(Math.min(TALL_MAX_SCALE, ceiling / ch), MIN_ZOOM, MAX_ZOOM);
+    const scale = clamp(Math.min(TALL_MAX_SCALE, ceiling / ch), MIN_ZOOM, zoomCap(c));
     setTallHeight(Math.round(Math.min(ceiling, ch * scale) + VIEWPORT_PADDING_Y));
     set(scale);
   }, [fullscreen, expanded]);
@@ -703,7 +709,7 @@ function MermaidViewport({ svg, source }: { svg: string; source: string }) {
       const rect = v?.getBoundingClientRect();
       const targetX = clientX ?? (rect ? rect.left + rect.width / 2 : 0);
       const targetY = clientY ?? (rect ? rect.top + rect.height / 2 : 0);
-      const next = clamp(zoom * factor, MIN_ZOOM, MAX_ZOOM);
+      const next = clamp(zoom * factor, MIN_ZOOM, zoomCap(contentRef.current));
       applyZoomAround(next, targetX, targetY, zoom, pan);
     },
     [zoom, pan, applyZoomAround],
@@ -770,7 +776,7 @@ function MermaidViewport({ svg, source }: { svg: string; source: string }) {
         const next = clamp(
           (pinch.startZoom * dist) / pinch.startDist,
           MIN_ZOOM,
-          MAX_ZOOM,
+          zoomCap(contentRef.current),
         );
         applyZoomAround(
           next,
