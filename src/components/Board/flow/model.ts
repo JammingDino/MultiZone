@@ -99,6 +99,15 @@ export function order(f: Flow): Step[] {
 export const TOKEN = /\{\{\s*(@?[\w.-]+)\s*\}\}/g;
 const inner = (token: string) => token.replace(/^\{\{\s*|\s*\}\}$/g, "");
 export const PREVIOUS = "{{previous}}";
+/** Words typed beside an answer that stood alone would be glued to it where it is filled in ("second0001"): which sides
+ * of `token` in `now` need a line break. None when the prompt held more than that one answer before (`was`), so what
+ * someone wrote on purpose stays as written. */
+export function apart(was: string, now: string): { token: string; before: boolean; after: boolean } | null {
+  const token = /^\s*(\{\{[^{}]*\}\})\s*$/.exec(was)?.[1], at = token ? now.indexOf(token) : -1;
+  if (!token || at < 0) return null;
+  const head = now.slice(0, at), tail = now.slice(at + token.length);
+  return { token, before: /\S/.test(head) && !head.endsWith("\n"), after: /\S/.test(tail) && !tail.startsWith("\n") };
+}
 /** A token in words, as step `at`'s prompt means it. */
 export function tokenWords(f: Flow, token: string, at: string): string {
   const k = inner(token);
