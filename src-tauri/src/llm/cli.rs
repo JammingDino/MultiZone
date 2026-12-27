@@ -1772,6 +1772,7 @@ mod tests {
             id: "c1".into(),
             call_type: "function".into(),
             function: FunctionCall { name: "read_file".into(), arguments: "{\"path\":\"a\"}".into() },
+            replay: None,
         }]);
         let mut r = msg("tool", "hello");
         r.tool_call_id = Some("c1".into());
@@ -1814,6 +1815,7 @@ mod tests {
             id: "t1".into(),
             call_type: "function".into(),
             function: FunctionCall { name: "read_file".into(), arguments: "{}".into() },
+            replay: None,
         }]);
         let mut result = msg("tool", "A");
         result.tool_call_id = Some("t1".into());
@@ -1921,7 +1923,7 @@ mod tests {
         result.tool_call_id = Some("t1".into());
         let mut called = msg("assistant", "");
         called.tool_calls = Some(vec![ToolCall { id: "t1".into(), call_type: "function".into(),
-            function: FunctionCall { name: "read".into(), arguments: "{}".into() } }]);
+            function: FunctionCall { name: "read".into(), arguments: "{}".into() }, replay: None }]);
         let answered = vec![msg("system", "s"), msg("user", "read a"), called.clone(), result.clone(), msg("user", "sent while working: use b"), msg("assistant", "done")];
         let users = user_hashes(&answered);
         // History unhides the hidden part, as `build_message_history` does.
@@ -1959,6 +1961,7 @@ mod tests {
             id: "toolu_1".into(),
             call_type: "function".into(),
             function: FunctionCall { name: "bash".into(), arguments: "{}".into() },
+            replay: None,
         }]);
         let mut result = msg("tool", "Command timed out after 600s");
         result.tool_call_id = Some("toolu_1".into());

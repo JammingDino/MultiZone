@@ -331,6 +331,7 @@ mod tests {
                 id: id.into(),
                 call_type: "function".into(),
                 function: crate::llm::types::FunctionCall { name: name.into(), arguments: "{}".into() },
+                replay: None,
             }]),
             tool_call_id: None,
             name: None,

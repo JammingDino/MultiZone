@@ -1841,6 +1841,7 @@ mod tests {
                 .execute(&db)
                 .await
                 .unwrap();
+            sqlx::query("INSERT INTO call_replay (id, data) VALUES (?1, ?2)").bind(format!("m-{id}")).bind(format!(r#"{{"k":"{SECRET_WORD}"}}"#)).execute(&db).await.unwrap();
         }
         let text = dir.join("notes.txt");
         std::fs::write(&text, format!("{SECRET_WORD} notes")).unwrap();

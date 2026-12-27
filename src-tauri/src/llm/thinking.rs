@@ -951,7 +951,7 @@ mod tests {
             stream_options: None,
             stream: true,
         };
-        (serde_json::to_value(&req).unwrap(), crate::llm::responses::request(&req))
+        (serde_json::to_value(&req).unwrap(), crate::llm::responses::request(&req, |_| None))
     }
 
     #[test]

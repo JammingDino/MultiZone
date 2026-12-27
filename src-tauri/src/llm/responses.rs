@@ -12,11 +12,12 @@
 //! [`response`] does the same for a non-streaming reply. Nothing above the
 //! client knows which endpoint answered.
 //!
-//! What is deliberately not carried across: reasoning items. The Responses API
-//! can hand back encrypted reasoning to be replayed on the next turn; the
-//! engine stores reasoning as text and never replays it, so requests go out
-//! with `store: false` and a plain function-call history, which every provider
-//! that serves the endpoint accepts.
+//! Requests go out with `store: false` (the endpoint's own default is to keep
+//! every conversation), so the server has no memory of a turn. OpenAI wants the
+//! reasoning items that came with a tool call sent back with its result
+//! (https://developers.openai.com/api/docs/guides/function-calling); not stored,
+//! they come encrypted, and travel as the call's [`Replay`](crate::llm::types::Replay).
+//! Those of a step without a call are dropped.
 
 use crate::llm::types::{
     ChatChoice, ChatMessage, ChatRequest, ChatResponse, ContentPart, FunctionCall, MessageContent,
@@ -33,20 +34,42 @@ pub enum Dialect {
     Responses,
 }
 
-/// Models that are only served on `/responses`, by name and host.
+/// Models that are only served on `/responses`, by name and host. `tools`: for a request that offers some,
+/// and `effort` is its `reasoning_effort`.
 ///
 /// Kept narrow on purpose: for every other model chat/completions is the
 /// better-trodden path (usage reporting, thinking fields, the probes in the
-/// client all assume it). A model that turns out to need this one is a line
-/// here, and the translation does the rest.
-pub fn dialect_for(model: &str, base_url: &str) -> Dialect {
+/// client all assume it). One that isn't here is found out by the provider's
+/// own refusal (`LlmClient::send_with_fallbacks`).
+pub fn dialect_for(model: &str, base_url: &str, tools: bool, effort: Option<&str>) -> Dialect {
     let m = model.to_lowercase();
     let host = base_url.to_lowercase();
     let zen = host.contains("opencode.ai");
     if zen && (m.contains("muse") || m.ends_with("-contributor-free")) {
         return Dialect::Responses;
     }
+    let openai = crate::llm::context_window::host_of(base_url);
+    if (openai == "api.openai.com" || openai.ends_with(".api.openai.com")) && openai_needs_responses(&m, tools, effort) {
+        return Dialect::Responses;
+    }
     Dialect::ChatCompletions
+}
+
+/// OpenAI's own models. The pro, codex, deep-research and computer-use ones are on no other endpoint (each model's page
+/// under https://developers.openai.com/api/docs/models). "Starting with GPT-5.4, Chat Completions does not support tool
+/// calling with `reasoning_effort` values other than `none`", and GPT-6 not with that either
+/// (https://developers.openai.com/api/docs/guides/migrate-to-responses, .../guides/reasoning).
+fn openai_needs_responses(model: &str, tools: bool, effort: Option<&str>) -> bool {
+    if model.starts_with("ft:") {
+        return false;
+    }
+    if model.split('-').any(|w| w == "pro" || w == "codex") || model.contains("deep-research") || model.starts_with("computer-use") {
+        return true;
+    }
+    let version = model.strip_prefix("gpt-").map(|v| v.split(|c: char| !c.is_ascii_digit() && c != '.').next().unwrap_or(""));
+    let mut parts = version.unwrap_or("").split('.').map(|n| n.parse::<u32>().unwrap_or(0));
+    let version = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    tools && (version >= (6, 0) || version >= (5, 4) && effort.is_some_and(|e| e != "none"))
 }
 
 // ── Request ──────────────────────────────────────────────────────────────────
@@ -101,8 +124,8 @@ fn input_parts(content: &Option<MessageContent>) -> Vec<Value> {
     }
 }
 
-/// Build the `/responses` body for a chat request.
-pub fn request(req: &ChatRequest) -> Value {
+/// Build the `/responses` body for a chat request. `given`: what came with a call, if it may go back.
+pub fn request(req: &ChatRequest, given: impl Fn(&ToolCall) -> Option<&Value>) -> Value {
     let mut instructions: Vec<String> = Vec::new();
     let mut input: Vec<Value> = Vec::new();
     let mut leading = true;
@@ -126,6 +149,10 @@ pub fn request(req: &ChatRequest) -> Value {
             }
             "assistant" => {
                 leading = false;
+                let thought = |c: &ToolCall, when: &str| -> Vec<Value> {
+                    given(c).and_then(|d| d.get(when)?.as_array().cloned()).unwrap_or_default()
+                };
+                input.extend(m.tool_calls.iter().flatten().flat_map(|c| thought(c, "before_text")));
                 let text = text_of(&m.content);
                 if !text.is_empty() {
                     input.push(json!({
@@ -134,6 +161,7 @@ pub fn request(req: &ChatRequest) -> Value {
                     }));
                 }
                 for tc in m.tool_calls.iter().flatten() {
+                    input.extend(thought(tc, "before_call"));
                     input.push(json!({
                         "type": "function_call",
                         "call_id": tc.id,
@@ -217,6 +245,10 @@ pub struct Translator {
     index_of: HashMap<String, usize>,
     saw_delta: HashMap<String, bool>,
     any_tool: bool,
+    said: bool,
+    /// The encrypted reasoning items not yet given to a call: from before its text, and from after.
+    before_text: Vec<Value>,
+    before_call: Vec<Value>,
 }
 
 fn delta_chunk(delta: StreamDelta, finish: Option<String>) -> StreamChunk {
@@ -231,16 +263,15 @@ fn delta_chunk(delta: StreamDelta, finish: Option<String>) -> StreamChunk {
 
 fn usage_of(v: &Value) -> Option<Usage> {
     let u = v.get("usage")?;
-    let cached = u
-        .get("input_tokens_details")
-        .and_then(|d| d.get("cached_tokens"))
-        .and_then(|c| c.as_i64());
+    let details = u.get("input_tokens_details");
+    let count = |k: &str| details.and_then(|d| d.get(k)?.as_i64());
     Some(Usage {
         prompt_tokens: u.get("input_tokens").and_then(|n| n.as_i64()).unwrap_or(0),
         completion_tokens: u.get("output_tokens").and_then(|n| n.as_i64()).unwrap_or(0),
         prompt_cache_hit_tokens: None,
-        prompt_tokens_details: cached.map(|c| PromptTokensDetails {
-            cached_tokens: Some(c),
+        prompt_tokens_details: details.map(|_| PromptTokensDetails {
+            cached_tokens: count("cached_tokens"),
+            cache_write_tokens: count("cache_write_tokens"),
             ..Default::default()
         }),
         cost: None,
@@ -259,6 +290,9 @@ impl Translator {
             // A refusal is what it says to the user: left out, the answer was empty and was asked for again.
             "response.output_text.delta" | "response.refusal.delta" => {
                 if let Some(d) = s("delta") {
+                    if !std::mem::replace(&mut self.said, true) {
+                        self.before_text = std::mem::take(&mut self.before_call);
+                    }
                     out.push(delta_chunk(
                         StreamDelta {
                             content: Some(d),
@@ -279,6 +313,10 @@ impl Translator {
                     ));
                 }
             }
+            "response.output_item.done" => {
+                let item = data.get("item").filter(|i| i["type"] == "reasoning" && i["encrypted_content"].is_string());
+                self.before_call.extend(item.cloned());
+            }
             "response.output_item.added" => {
                 let item = data.get("item").cloned().unwrap_or(Value::Null);
                 if item.get("type").and_then(|t| t.as_str()) == Some("function_call") {
@@ -290,6 +328,8 @@ impl Translator {
                     let idx = self.index_of.len();
                     self.index_of.insert(item_id.clone(), idx);
                     self.any_tool = true;
+                    let (text, call) = (std::mem::take(&mut self.before_text), std::mem::take(&mut self.before_call));
+                    let replay = (text.len() + call.len() > 0).then(|| json!({ "before_text": text, "before_call": call }));
                     out.push(delta_chunk(
                         StreamDelta {
                             tool_calls: Some(vec![StreamToolCall {
@@ -306,6 +346,8 @@ impl Translator {
                                         .map(str::to_string),
                                     arguments: None,
                                 }),
+                                extra_content: None,
+                                replay,
                             }]),
                             ..Default::default()
                         },
@@ -327,6 +369,8 @@ impl Translator {
                                     name: None,
                                     arguments: Some(d),
                                 }),
+                                extra_content: None,
+                                replay: None,
                             }]),
                             ..Default::default()
                         },
@@ -352,6 +396,8 @@ impl Translator {
                                     name: None,
                                     arguments: Some(args),
                                 }),
+                                extra_content: None,
+                                replay: None,
                             }]),
                             ..Default::default()
                         },
@@ -439,6 +485,7 @@ pub fn response(v: &Value) -> ChatResponse {
                         .unwrap_or("")
                         .to_string(),
                 },
+                replay: None,
             }),
             Some("reasoning") => {
                 for c in item
@@ -477,7 +524,7 @@ pub fn response(v: &Value) -> ChatResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::llm::types::{Tool, ToolFunction};
+    use crate::llm::types::{Replay, Tool, ToolFunction};
 
     fn msg(role: &str, text: &str) -> ChatMessage {
         ChatMessage {
@@ -493,20 +540,73 @@ mod tests {
     #[test]
     fn muse_on_zen_is_responses_everything_else_is_chat() {
         assert_eq!(
-            dialect_for(
-                "muse-spark-1.3-contributor-free",
-                "https://opencode.ai/zen/v1"
-            ),
+            dialect_for("muse-spark-1.3-contributor-free", "https://opencode.ai/zen/v1", true, None),
             Dialect::Responses
         );
         assert_eq!(
-            dialect_for("gpt-5", "https://opencode.ai/zen/v1"),
+            dialect_for("gpt-5", "https://opencode.ai/zen/v1", true, None),
             Dialect::ChatCompletions
         );
         assert_eq!(
-            dialect_for("muse-spark", "https://api.openai.com/v1"),
+            dialect_for("muse-spark", "https://api.openai.com/v1", true, None),
             Dialect::ChatCompletions
         );
+    }
+
+    #[test]
+    fn openai_serves_some_models_only_on_responses() {
+        let with = |model: &str, tools: bool, effort: Option<&str>| dialect_for(model, "https://api.openai.com/v1", tools, effort) == Dialect::Responses;
+        let on = |model: &str, tools: bool| with(model, tools, Some("low"));
+        for m in ["gpt-5-pro", "gpt-5-pro-2025-10-06", "gpt-5.5-pro", "o1-pro", "o3-pro", "gpt-5-codex", "gpt-5.1-codex-max", "gpt-5.3-codex", "codex-mini-latest", "o3-deep-research", "computer-use-preview"] {
+            assert!(on(m, true) && with(m, false, None), "{m}");
+            assert_eq!(dialect_for(m, "https://openrouter.ai/api/v1", true, Some("low")), Dialect::ChatCompletions, "{m} elsewhere");
+        }
+        for m in ["gpt-5.4", "gpt-5.4-mini", "gpt-5.6-sol", "gpt-6-luna", "gpt-6.3-astra"] {
+            assert!(on(m, true) && !on(m, false), "{m}: only with tools");
+            assert_eq!(with(m, true, None), m.starts_with("gpt-6"), "{m}: a 5.x that isn't asked to think stays");
+            assert_eq!(with(m, true, Some("none")), m.starts_with("gpt-6"), "{m}");
+        }
+        for m in ["gpt-4o", "gpt-4.1", "gpt-4o-mini", "gpt-3.5-turbo", "o1", "o3-mini", "o4-mini", "gpt-5", "gpt-5-2025-08-07", "gpt-5.2", "gpt-5-chat-latest", "gpt-oss-120b", "ft:gpt-4o:acme-pro"] {
+            assert!(!on(m, true), "{m}");
+        }
+    }
+
+    /// OpenAI wants its reasoning back with the call it led to, in the order it came.
+    #[test]
+    fn encrypted_reasoning_goes_back_with_its_call() {
+        let mut t = Translator::default();
+        let thought = |id: &str| json!({ "type": "reasoning", "id": id, "summary": [], "encrypted_content": format!("enc-{id}") });
+        let mut replay = None;
+        for ev in [
+            json!({ "type": "response.output_item.done", "item": thought("r1") }),
+            json!({ "type": "response.output_text.delta", "delta": "Looking." }),
+            json!({ "type": "response.output_item.done", "item": thought("r2") }),
+            json!({ "type": "response.output_item.done", "item": { "type": "reasoning", "id": "bare", "summary": [] } }),
+            json!({ "type": "response.output_item.added", "item": { "type": "function_call", "id": "f1", "call_id": "c1", "name": "read" } }),
+            json!({ "type": "response.output_item.added", "item": { "type": "function_call", "id": "f2", "call_id": "c2", "name": "read" } }),
+        ] {
+            for c in t.translate(&ev).unwrap() {
+                for tc in c.choices[0].delta.tool_calls.iter().flatten() {
+                    assert_eq!(tc.replay.is_some(), tc.id.as_deref() == Some("c1"));
+                    replay = replay.or(tc.replay.clone());
+                }
+            }
+        }
+        let call = |id: &str, data: Option<Value>| ToolCall {
+            id: id.into(), call_type: "function".into(), function: FunctionCall { name: "read".into(), arguments: "{}".into() },
+            replay: data.map(|data| Replay { base_url: "".into(), model: "".into(), data }),
+        };
+        let mut step = msg("assistant", "Looking.");
+        step.tool_calls = Some(vec![call("c1", replay), call("c2", None)]);
+        let req = ChatRequest {
+            model: "gpt-5.4".into(), messages: vec![msg("user", "hi"), step], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
+            reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: true,
+        };
+        let order = |v: Value| -> Vec<String> {
+            v["input"].as_array().unwrap().iter().map(|i| i["id"].as_str().or(i["call_id"].as_str()).or(i["role"].as_str()).unwrap().to_string()).collect()
+        };
+        assert_eq!(order(request(&req, |c| c.replay.as_ref().map(|r| &r.data))), ["user", "r1", "assistant", "r2", "c1", "c2"]);
+        assert_eq!(order(request(&req, |_| None)), ["user", "assistant", "c1", "c2"]);
     }
 
     #[test]
@@ -526,6 +626,7 @@ mod tests {
                             name: "date_time".into(),
                             arguments: "{}".into(),
                         },
+                        replay: None,
                     }]),
                     tool_call_id: None,
                     name: None,
@@ -560,7 +661,7 @@ mod tests {
             stream_options: None,
             stream: true,
         };
-        let body = request(&req);
+        let body = request(&req, |_| None);
         assert_eq!(body["instructions"], "be brief");
         assert_eq!(body["max_output_tokens"], 100);
         assert_eq!(body["reasoning"]["effort"], "high");
@@ -584,7 +685,7 @@ mod tests {
         let mut result = msg("tool", "");
         result.content = Some(MessageContent::Parts(vec![ContentPart::Text { text: "the page".into() }, shot]));
         let req: ChatRequest = ChatRequest { model: "m".into(), messages: vec![result], thinking_ask: None, temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None, reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(), stream_options: None, stream: true };
-        assert_eq!(request(&req)["input"][0]["output"], json!([{"type":"input_text","text":"the page"},{"type":"input_image","image_url":"data:image/png;base64,AA"}]));
+        assert_eq!(request(&req, |_| None)["input"][0]["output"], json!([{"type":"input_text","text":"the page"},{"type":"input_image","image_url":"data:image/png;base64,AA"}]));
     }
 
     #[test]
