@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/store/app";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { useReported } from "@/lib/reportError";
-import { heard, turnEnd } from "@/lib/errorCards";
+import { heard, turnEnd, undoSaid } from "@/lib/errorCards";
 import { friendlyError } from "@/lib/errors";
 import { TURN_FAILED } from "@/components/Chat/TurnErrorNotice";
 
@@ -46,7 +46,7 @@ export function Announcer() {
   // A notice with Undo comes and goes: said here, for a box that arrives with its words in it is often not read out.
   useEffect(() => useReported.subscribe((s, was) => {
     const item = s.items.at(-1);
-    if (item?.undo && !was.items.includes(item)) say(`${item.context}. Undo: F6, then Enter.`);
+    if (item?.undo && !was.items.includes(item)) say(undoSaid(item.context));
   }), []);
   return <div role="status" className="sr-only" data-announcer>{text}</div>;
 }
