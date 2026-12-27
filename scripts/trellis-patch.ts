@@ -515,15 +515,19 @@ var RectSpring = class {`,
   ],
   [`    const show = !tween.active && !dragActive() && !gesture;\n`, `    const show = !tween.active && !dragActive() && !gesture && !mzZoom && !mzFull;\n`],
   // 10. Panes that glide.
+  // Read wherever a glide starts, not only for a new layout: a pane being dragged makes the others glide too (T397).
   [
-    `      tween.begin(from, performance.now());\n`,
-    `      const cols = new Map();
-      for (const { selected } of panelsOf(doc.root)) {
-        const { shell, content } = records.get(selected) ?? {}, el = mzOnce.test(selected) && content?.querySelector("[data-mz-column]");
-        if (el) cols.set(selected, { el, at: [el.getBoundingClientRect().left - shell.getBoundingClientRect().left, null] });
-      }
-      mzGlide = { cols, to: 1, get s() { return tween.progress; } };
-      tween.begin(from, performance.now());\n`,
+    `  const tween = new LayoutTween();\n`,
+    `  const tween = new LayoutTween(), mzBegin = tween.begin;
+  tween.begin = (from, now) => {
+    const cols = new Map();
+    for (const { selected } of panelsOf(doc.root)) {
+      const { shell, content } = records.get(selected) ?? {}, el = mzOnce.test(selected) && content?.querySelector("[data-mz-column]");
+      if (el) cols.set(selected, { el, at: [el.getBoundingClientRect().left - shell.getBoundingClientRect().left, null] });
+    }
+    mzGlide = { cols, to: 1, get s() { return tween.progress; } };
+    mzBegin.call(tween, from, now);
+  };\n`,
   ],
   [
     `    if (!camera.moving || gesture) return "live";\n`,
