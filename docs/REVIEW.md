@@ -4,9 +4,9 @@ Claude keeps this list. You don't need to work through it: say what you think in
 
 **The rule:** something is okayed only when you have said so. Released, tested or not mentioned doesn't count.
 
-## Welcome back (26 Dec)
+## Where things are (27 Dec)
 
-**0.23.13 is out, for Windows, Mac and Android** (0.23.12 was skipped; its work is in 0.23.13). Try it before you read any further.
+**0.23.14 is out, for Windows, Mac and Android.** Try it before you read any further.
 
 - **On the laptop first:** update, and see whether the window comes up straight away.
 - **Nothing is waiting on you.** Section 2 has older questions; "everything as suggested" is a fine answer.
