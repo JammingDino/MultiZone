@@ -918,24 +918,29 @@ fn render_html(
     }
 }
 
-/// Walk `el` in document order, emitting each leaf block once and flushing any
-/// direct inline text inside a container block (`<li>`, `<blockquote>`) before,
-/// between, and after its nested block children so nothing is duplicated or lost.
+/// Walk `root` iteratively in document order (no recursion, O(N) time), emitting
+/// each leaf block once and flushing any loose inline text inside a container
+/// block (`<li>`, `<blockquote>`)—including text wrapped in `<div>`/`<span>`/etc.—
+/// before, between, and after nested block children.
 fn collect_blocks(
-    el: &ElementRef,
+    root: &ElementRef,
     paragraphs: &mut Vec<Para>,
     seen: &mut std::collections::HashSet<String>,
     truncated: &mut bool,
     until: std::time::Instant,
 ) {
-    if std::time::Instant::now() > until {
-        *truncated = true;
-        return;
+    struct ContainerFrame {
+        tag: &'static str,
+        buf: String,
+        used_prefix: bool,
     }
-    if is_chrome_tag(el.value().name()) {
-        return;
+    enum Step<N> {
+        Enter(N),
+        ExitContainer,
+        SpaceAfter,
     }
-    let tag = el.value().name();
+
+    let cell_sel = Selector::parse("th, td").expect("valid selector");
     let push_para = |paragraphs: &mut Vec<Para>, seen: &mut std::collections::HashSet<String>, tag: &str, text: String| {
         if text.chars().count() < 2 {
             return;
@@ -946,136 +951,157 @@ fn collect_blocks(
         let rendered = render_block(tag, &text);
         paragraphs.push(Para { text, rendered });
     };
+    let flush_frame = |frame: &mut ContainerFrame, paragraphs: &mut Vec<Para>, seen: &mut std::collections::HashSet<String>| {
+        let text = collapse_ws(&frame.buf);
+        frame.buf.clear();
+        if text.chars().count() >= 2 {
+            let emit_tag = if !frame.used_prefix {
+                frame.used_prefix = true;
+                frame.tag
+            } else {
+                "p"
+            };
+            push_para(paragraphs, seen, emit_tag, text);
+        }
+    };
+    let is_space_wrapper = |name: &str| {
+        matches!(
+            name,
+            "div" | "section" | "article" | "aside" | "figure" | "figcaption" | "details" | "summary" | "address" | "br" | "hr"
+        )
+    };
 
-    match tag {
-        "tr" => {
-            let cell_sel = Selector::parse("th, td").expect("valid selector");
-            let text = el
-                .select(&cell_sel)
-                .map(|c| collapse_ws(&c.text().collect::<String>()))
-                .filter(|c| !c.is_empty())
-                .collect::<Vec<_>>()
-                .join(" | ");
-            push_para(paragraphs, seen, tag, text);
-            return;
+    let mut containers: Vec<ContainerFrame> = Vec::new();
+    let mut stack = vec![Step::Enter(**root)];
+    let mut visited: usize = 0;
+
+    while let Some(step) = stack.pop() {
+        visited += 1;
+        if visited & 255 == 0 && std::time::Instant::now() > until {
+            *truncated = true;
+            break;
         }
-        "dd" => {
-            let def = collapse_ws(&el.text().collect::<String>());
-            let term = el
-                .prev_siblings()
-                .filter_map(ElementRef::wrap)
-                .find(|s| s.value().name() == "dt")
-                .map(|t| collapse_ws(&t.text().collect::<String>()));
-            let text = match term {
-                Some(t) if !t.is_empty() => format!("{t} | {def}"),
-                _ => def,
-            };
-            push_para(paragraphs, seen, tag, text);
-            return;
-        }
-        "pre" => {
-            let text = el.text().collect::<String>().trim_matches(['\r', '\n']).trim_end().to_string();
-            push_para(paragraphs, seen, tag, text);
-            return;
-        }
-        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" => {
-            let text = collapse_ws(&el.text().collect::<String>());
-            push_para(paragraphs, seen, tag, text);
-            return;
-        }
-        "li" | "blockquote" => {
-            if !has_inner_block(el) {
-                let text = collapse_ws(&el.text().collect::<String>());
-                push_para(paragraphs, seen, tag, text);
-                return;
+        match step {
+            Step::ExitContainer => {
+                if let Some(mut frame) = containers.pop() {
+                    flush_frame(&mut frame, paragraphs, seen);
+                }
             }
-            // Mixed content (e.g. `<li>Intro<pre>code</pre>after</li>` or `<li>Fruit<ul><li>Apple</li></ul></li>`):
-            // emit inline runs in document order around nested block children.
-            let mut inline_buf = String::new();
-            let mut used_prefix = false;
-            let flush = |buf: &mut String, used_prefix: &mut bool, paragraphs: &mut Vec<Para>, seen: &mut std::collections::HashSet<String>| {
-                let text = collapse_ws(buf);
-                buf.clear();
-                if text.chars().count() >= 2 {
-                    let emit_tag = if !*used_prefix {
-                        *used_prefix = true;
-                        tag
-                    } else {
-                        "p"
-                    };
-                    push_para(paragraphs, seen, emit_tag, text);
-                }
-            };
-            for child in el.children() {
-                if std::time::Instant::now() > until {
-                    *truncated = true;
-                    break;
-                }
-                if let Some(t) = child.value().as_text() {
-                    inline_buf.push_str(t);
-                } else if let Some(child_el) = ElementRef::wrap(child) {
-                    let cname = child_el.value().name();
-                    if is_chrome_tag(cname) {
-                        continue;
+            Step::SpaceAfter => {
+                if let Some(frame) = containers.last_mut() {
+                    if !frame.buf.is_empty() && !frame.buf.ends_with(char::is_whitespace) {
+                        frame.buf.push(' ');
                     }
-                    if is_block_tag(cname) || has_inner_block(&child_el) {
-                        flush(&mut inline_buf, &mut used_prefix, paragraphs, seen);
-                        collect_blocks(&child_el, paragraphs, seen, truncated, until);
-                    } else {
-                        if !inline_buf.is_empty() && !inline_buf.ends_with(char::is_whitespace) {
-                            inline_buf.push(' ');
+                }
+            }
+            Step::Enter(node) => {
+                if let Some(t) = node.value().as_text() {
+                    if let Some(frame) = containers.last_mut() {
+                        frame.buf.push_str(t);
+                    }
+                    continue;
+                }
+                let Some(el) = ElementRef::wrap(node) else { continue };
+                let tag = el.value().name();
+                if is_chrome_tag(tag) {
+                    continue;
+                }
+                match tag {
+                    "tr" => {
+                        if let Some(frame) = containers.last_mut() {
+                            flush_frame(frame, paragraphs, seen);
                         }
-                        collect_inline_text(&child_el, &mut inline_buf);
+                        let text = el
+                            .select(&cell_sel)
+                            .map(|c| collapse_ws(&c.text().collect::<String>()))
+                            .filter(|c| !c.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" | ");
+                        push_para(paragraphs, seen, tag, text);
+                    }
+                    "dd" => {
+                        if let Some(frame) = containers.last_mut() {
+                            flush_frame(frame, paragraphs, seen);
+                        }
+                        let def = collapse_ws(&el.text().collect::<String>());
+                        let term = el
+                            .prev_siblings()
+                            .filter_map(ElementRef::wrap)
+                            .find(|s| s.value().name() == "dt")
+                            .map(|t| collapse_ws(&t.text().collect::<String>()));
+                        let text = match term {
+                            Some(t) if !t.is_empty() => format!("{t} | {def}"),
+                            _ => def,
+                        };
+                        push_para(paragraphs, seen, tag, text);
+                    }
+                    "pre" => {
+                        if let Some(frame) = containers.last_mut() {
+                            flush_frame(frame, paragraphs, seen);
+                        }
+                        let text = el.text().collect::<String>().trim_matches(['\r', '\n']).trim_end().to_string();
+                        push_para(paragraphs, seen, tag, text);
+                    }
+                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" => {
+                        if let Some(frame) = containers.last_mut() {
+                            flush_frame(frame, paragraphs, seen);
+                        }
+                        let text = collapse_ws(&el.text().collect::<String>());
+                        push_para(paragraphs, seen, tag, text);
+                    }
+                    "li" | "blockquote" => {
+                        if let Some(frame) = containers.last_mut() {
+                            flush_frame(frame, paragraphs, seen);
+                        }
+                        containers.push(ContainerFrame {
+                            tag: if tag == "li" { "li" } else { "blockquote" },
+                            buf: String::new(),
+                            used_prefix: false,
+                        });
+                        stack.push(Step::ExitContainer);
+                        let start = stack.len();
+                        for child in el.children() {
+                            stack.push(Step::Enter(child));
+                        }
+                        stack[start..].reverse();
+                    }
+                    "ul" | "ol" | "table" | "dl" => {
+                        if let Some(frame) = containers.last_mut() {
+                            flush_frame(frame, paragraphs, seen);
+                        }
+                        let start = stack.len();
+                        for child in el.children() {
+                            stack.push(Step::Enter(child));
+                        }
+                        stack[start..].reverse();
+                    }
+                    _ => {
+                        if is_space_wrapper(tag) {
+                            if let Some(frame) = containers.last_mut() {
+                                if !frame.buf.is_empty() && !frame.buf.ends_with(char::is_whitespace) {
+                                    frame.buf.push(' ');
+                                }
+                            }
+                            if matches!(tag, "br" | "hr") {
+                                continue;
+                            }
+                            if !containers.is_empty() {
+                                stack.push(Step::SpaceAfter);
+                            }
+                        }
+                        let start = stack.len();
+                        for child in el.children() {
+                            stack.push(Step::Enter(child));
+                        }
+                        stack[start..].reverse();
                     }
                 }
             }
-            flush(&mut inline_buf, &mut used_prefix, paragraphs, seen);
-            return;
-        }
-        _ => {}
-    }
-
-    for child in el.children() {
-        if let Some(child_el) = ElementRef::wrap(child) {
-            collect_blocks(&child_el, paragraphs, seen, truncated, until);
-            if *truncated {
-                break;
-            }
         }
     }
-}
-
-fn is_block_tag(name: &str) -> bool {
-    matches!(
-        name,
-        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "li" | "ul" | "ol" | "blockquote" | "pre" | "table" | "tr" | "dl" | "dd"
-    )
-}
-
-fn has_inner_block(el: &ElementRef) -> bool {
-    for child in el.children() {
-        if let Some(c) = ElementRef::wrap(child) {
-            if is_chrome_tag(c.value().name()) {
-                continue;
-            }
-            if is_block_tag(c.value().name()) || has_inner_block(&c) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn collect_inline_text(el: &ElementRef, out: &mut String) {
-    if is_chrome_tag(el.value().name()) {
-        return;
-    }
-    for child in el.children() {
-        if let Some(t) = child.value().as_text() {
-            out.push_str(t);
-        } else if let Some(c) = ElementRef::wrap(child) {
-            collect_inline_text(&c, out);
-        }
+    // If we stopped early due to the time budget, flush any open containers cleanly.
+    while let Some(mut frame) = containers.pop() {
+        flush_frame(&mut frame, paragraphs, seen);
     }
 }
 
@@ -1494,6 +1520,82 @@ mod tests {
         assert!(!p.content.contains("FruitApple"), "nested list must not glue: {}", p.content);
         assert!(p.content.contains("- Before\n\nMiddle\n\nBetween\n\n```\ncode\n```\n\nAfter"), "{}", p.content);
         assert!(p.content.contains("> We choose to go\n\nJohn F. Kennedy"), "{}", p.content);
+    }
+
+    #[test]
+    fn wrapped_loose_text_inside_lists_and_blockquotes_is_kept() {
+        let c1 = render_html(
+            "<ol><li><div>Open the lid first. <p>Then wait.</p></div></li></ol>",
+            "https://x.example/",
+            None,
+            4000,
+            false,
+            false,
+        );
+        assert!(c1.content.contains("Open the lid first.") && c1.content.contains("Then wait."), "{}", c1.content);
+        assert!(c1.content.find("Open the lid first.").unwrap() < c1.content.find("Then wait.").unwrap(), "{}", c1.content);
+
+        let c2 = render_html(
+            "<ol><li><div><b>Open the lid first.</b><pre>ls</pre></div> tail words</li></ol>",
+            "https://x.example/",
+            None,
+            4000,
+            false,
+            false,
+        );
+        assert!(c2.content.contains("Open the lid first.") && c2.content.contains("```\nls\n```") && c2.content.contains("tail words"), "{}", c2.content);
+        assert!(c2.content.find("Open the lid first.").unwrap() < c2.content.find("ls").unwrap() && c2.content.find("ls").unwrap() < c2.content.find("tail words").unwrap(), "{}", c2.content);
+
+        let c3 = render_html(
+            "<ul><li><span>Open the lid first.<ul><li>inner</li></ul></span></li></ul>",
+            "https://x.example/",
+            None,
+            4000,
+            false,
+            false,
+        );
+        assert!(c3.content.contains("- Open the lid first.") && c3.content.contains("- inner"), "{}", c3.content);
+        assert!(c3.content.find("Open the lid first.").unwrap() < c3.content.find("inner").unwrap(), "{}", c3.content);
+
+        let c4 = render_html(
+            "<blockquote><div>Open the lid first.<p>Then wait.</p></div></blockquote>",
+            "https://x.example/",
+            None,
+            4000,
+            false,
+            false,
+        );
+        assert!(c4.content.contains("> Open the lid first.") && c4.content.contains("Then wait."), "{}", c4.content);
+        assert!(c4.content.find("Open the lid first.").unwrap() < c4.content.find("Then wait.").unwrap(), "{}", c4.content);
+    }
+
+    #[test]
+    fn deeply_nested_pages_do_not_overflow_a_2mb_stack() {
+        let handle = std::thread::Builder::new()
+            .name("deep-dom-2mb".into())
+            .stack_size(2 * 1024 * 1024)
+            .spawn(|| {
+                for depth in [1_000usize, 8_000usize] {
+                    for (name, open_unit, close_unit) in [
+                        ("div", "<div>", "</div>"),
+                        ("li", "<ul><li>", "</li></ul>"),
+                        ("blockquote", "<blockquote>", "</blockquote>"),
+                        ("span", "<span>", "</span>"),
+                    ] {
+                        let open = open_unit.repeat(depth);
+                        let close = close_unit.repeat(depth);
+                        let html = format!("<html><body>{open}<p>Deep leaf text {name} {depth}.</p>{close}</body></html>");
+                        let p = render_html(&html, "https://x.example/", None, 4000, false, false);
+                        assert!(
+                            p.content.contains(&format!("Deep leaf text {name} {depth}.")) || p.truncated,
+                            "tag={name} depth={depth} content={}",
+                            p.content
+                        );
+                    }
+                }
+            })
+            .expect("spawn 2MB thread");
+        handle.join().expect("2MB thread must not overflow stack or panic");
     }
 
     #[test]
