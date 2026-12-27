@@ -58,7 +58,9 @@ pub fn dialect_for(model: &str, base_url: &str, tools: bool, effort: Option<&str
 /// OpenAI's own models. The pro, codex, deep-research and computer-use ones are on no other endpoint (each model's page
 /// under https://developers.openai.com/api/docs/models). "Starting with GPT-5.4, Chat Completions does not support tool
 /// calling with `reasoning_effort` values other than `none`", and GPT-6 not with that either
-/// (https://developers.openai.com/api/docs/guides/migrate-to-responses, .../guides/reasoning).
+/// (https://developers.openai.com/api/docs/guides/migrate-to-responses, .../guides/reasoning). "The same model can accept
+/// `max` on Responses and reject it on Chat Completions"
+/// (https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create).
 fn openai_needs_responses(model: &str, tools: bool, effort: Option<&str>) -> bool {
     if model.starts_with("ft:") {
         return false;
@@ -66,10 +68,9 @@ fn openai_needs_responses(model: &str, tools: bool, effort: Option<&str>) -> boo
     if model.split('-').any(|w| w == "pro" || w == "codex") || model.contains("deep-research") || model.starts_with("computer-use") {
         return true;
     }
-    let version = model.strip_prefix("gpt-").map(|v| v.split(|c: char| !c.is_ascii_digit() && c != '.').next().unwrap_or(""));
-    let mut parts = version.unwrap_or("").split('.').map(|n| n.parse::<u32>().unwrap_or(0));
-    let version = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
-    tools && (version >= (6, 0) || version >= (5, 4) && effort.is_some_and(|e| e != "none"))
+    let version = crate::llm::thinking::gpt_version(model);
+    let with_tools = tools && (version >= (6, 0) || effort.is_some_and(|e| e != "none"));
+    version >= (5, 4) && (with_tools || effort == Some("max"))
 }
 
 // ── Request ──────────────────────────────────────────────────────────────────
@@ -565,6 +566,7 @@ mod tests {
             assert!(on(m, true) && !on(m, false), "{m}: only with tools");
             assert_eq!(with(m, true, None), m.starts_with("gpt-6"), "{m}: a 5.x that isn't asked to think stays");
             assert_eq!(with(m, true, Some("none")), m.starts_with("gpt-6"), "{m}");
+            assert!(with(m, false, Some("max")) && !with(m, false, Some("xhigh")), "{m}: max is only there");
         }
         for m in ["gpt-4o", "gpt-4.1", "gpt-4o-mini", "gpt-3.5-turbo", "o1", "o3-mini", "o4-mini", "gpt-5", "gpt-5-2025-08-07", "gpt-5.2", "gpt-5-chat-latest", "gpt-oss-120b", "ft:gpt-4o:acme-pro"] {
             assert!(!on(m, true), "{m}");
