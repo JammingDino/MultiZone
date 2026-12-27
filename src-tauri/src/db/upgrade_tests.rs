@@ -339,3 +339,187 @@ async fn an_unknown_messages_table_is_left_alone() {
     assert!(sqlx::query("UPDATE sqlite_schema SET sql = sql").execute(&db).await.is_err());
     check(&db).await;
 }
+
+/// Chats as a version before 800 left them once `gone` and `gone2` were deleted. Each other chat has one kind of row that looks like a
+/// side answer of `gone` (no zone, and its time inside a turn of that zone's) and is not one, or can't be told.
+const BLANKED: &str = r#"
+INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('main', 'Main', 'm', 1, 1), ('keep', 'Keep', 'm', 1, 1), ('gone', 'Gone', 'm', 1, 1), ('gone2', 'Gone too', 'm', 1, 1);
+INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c', 'C', 'main', 1, 1), ('branch', 'B', 'main', 1, 1), ('imported', 'I', NULL, 1, 1), ('old', 'O', 'main', 1, 1),
+  ('synced', 'S', 'main', 1, 1), ('cut', 'U', 'main', 1, 1), ('after', 'A', 'main', 1, 1), ('kept', 'K', 'main', 1, 1), ('twice', 'T', 'main', 1, 1), ('sealed', 'L', 'main', 1, 1), ('bare', 'E', 'main', 1, 1);
+INSERT INTO imported_chats (source, external_id, chat_id, imported_at) VALUES ('chatgpt', 'x', 'imported', 1);
+
+-- Before 012 a main answer had neither id; its clock ran ahead. So had a chat read from a file without a zone.
+INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('old-q', 'old', 'user', '[]', 90), ('old-main', 'old', 'assistant', '[]', 105);
+
+INSERT INTO messages (id, chat_id, role, content, created_at) SELECT id || '-q1', id, 'user', '[]', 100 FROM chats WHERE id NOT IN ('branch', 'bare');
+INSERT INTO session_events (id, chat_id, turn_id, zone_id, kind, label, created_at) SELECT id || '-s', id, id || '-t', CASE id WHEN 'kept' THEN 'keep' ELSE 'gone' END, 'turn_start', '', 101 FROM chats WHERE id != 'branch';
+INSERT INTO session_events (id, chat_id, turn_id, zone_id, kind, label, created_at) SELECT id || '-e', id, id || '-t', CASE id WHEN 'kept' THEN 'keep' ELSE 'gone' END, CASE id WHEN 'after' THEN 'turn_error' ELSE 'turn_end' END, '', 120 FROM chats WHERE id NOT IN ('branch', 'cut');
+
+INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, zone_id, active_zone_id, consult_id, created_at) VALUES
+  -- Round 1: the main one with a call, `gone` with a call, `keep` too, and an ask_zone answer with its own.
+  ('main1', 'c', 'assistant', '[]', '[{"id":"k1","type":"function","function":{"name":"read","arguments":"{}"}}]', NULL, NULL, 'main', NULL, 102),
+  ('gone1', 'c', 'assistant', '[]', '[{"id":"k2","type":"function","function":{"name":"read","arguments":"{}"}},{"id":"k3","type":"function","function":{"name":"read","arguments":"{}"}}]', NULL, 'gone', NULL, NULL, 103),
+  ('keep1', 'c', 'assistant', '[]', '[{"id":"k4","type":"function","function":{"name":"read","arguments":"{}"}}]', NULL, 'keep', NULL, NULL, 103),
+  ('main1-r', 'c', 'tool', '[]', NULL, 'k1', NULL, NULL, NULL, 104),
+  ('gone1-r2', 'c', 'tool', '[]', NULL, 'k2', 'gone', NULL, NULL, 104),
+  ('gone1-r3', 'c', 'tool', '[]', NULL, 'k3', 'gone', NULL, NULL, 105),
+  ('keep1-r', 'c', 'tool', '[]', NULL, 'k4', 'keep', NULL, NULL, 105),
+  ('asked1', 'c', 'assistant', '[]', '[{"id":"k5","type":"function","function":{"name":"read","arguments":"{}"}}]', NULL, 'gone2', NULL, 'main.k', 106),
+  ('asked1-r', 'c', 'tool', '[]', NULL, 'k5', 'gone2', NULL, 'main.k', 107),
+  ('asked2', 'c', 'assistant', '[]', NULL, NULL, 'gone2', NULL, 'main.k', 108),
+  ('asked-unlogged', 'c', 'assistant', '[]', NULL, NULL, 'gone2', NULL, 'main.unlogged', 108),
+  ('added', 'c', 'user', '[]', NULL, NULL, NULL, NULL, NULL, 109),
+  ('main2', 'c', 'assistant', '[]', NULL, NULL, NULL, 'main', NULL, 110),
+  ('gone2', 'c', 'assistant', '[]', NULL, NULL, 'gone', NULL, NULL, 111),
+  ('keep2', 'c', 'assistant', '[]', NULL, NULL, 'keep', NULL, NULL, 112),
+  -- Round 2: both deleted zones at once.
+  ('c-q2', 'c', 'user', '[]', NULL, NULL, NULL, NULL, NULL, 200),
+  ('both-gone', 'c', 'assistant', '[]', NULL, NULL, 'gone', NULL, NULL, 210),
+  ('main3', 'c', 'assistant', '[]', NULL, NULL, NULL, 'main', NULL, 215),
+  ('both-gone2', 'c', 'assistant', '[]', NULL, NULL, 'gone2', NULL, NULL, 220),
+  -- A copy has no log of its own; the consult's id says enough.
+  ('branch-q1', 'branch', 'user', '[]', NULL, NULL, NULL, NULL, NULL, 100),
+  ('branch-gone', 'branch', 'assistant', '[]', NULL, NULL, 'gone', NULL, NULL, 111),
+  ('branch-asked', 'branch', 'assistant', '[]', NULL, NULL, 'gone2', NULL, 'main.k', 108),
+  -- Read from an export of a chat without a zone.
+  ('imported-main', 'imported', 'assistant', '[]', NULL, NULL, NULL, NULL, NULL, 105),
+  -- A turn a crash cut off, with no end in the log.
+  ('cut-gone', 'cut', 'assistant', '[]', NULL, NULL, 'gone', NULL, NULL, 105),
+  -- After the turn failed, and just inside it.
+  ('after-in', 'after', 'assistant', '[]', NULL, NULL, 'gone', NULL, NULL, 120),
+  ('after-out', 'after', 'assistant', '[]', NULL, NULL, 'gone', NULL, NULL, 121),
+  -- Only a zone that is still here was answering.
+  ('kept-one', 'kept', 'assistant', '[]', NULL, NULL, NULL, NULL, NULL, 105),
+  -- A provider that numbers its calls: whose result is whose can't be told.
+  ('twice-main', 'twice', 'assistant', '[]', '[{"id":"call_0","type":"function","function":{"name":"read","arguments":"{}"}}]', NULL, NULL, 'main', NULL, 102),
+  ('twice-gone', 'twice', 'assistant', '[]', '[{"id":"call_0","type":"function","function":{"name":"read","arguments":"{}"}}]', NULL, 'gone', NULL, NULL, 103),
+  ('twice-r1', 'twice', 'tool', '[]', NULL, 'call_0', NULL, NULL, NULL, 104),
+  ('twice-r2', 'twice', 'tool', '[]', NULL, 'call_0', 'gone', NULL, NULL, 105),
+  ('twice-end', 'twice', 'assistant', '[]', NULL, NULL, 'gone', NULL, NULL, 110),
+  -- A locked chat.
+  ('sealed-gone', 'sealed', 'assistant', 'mzenc:v1:AA', 'mzenc:v1:BB', NULL, 'gone', NULL, NULL, 103),
+  ('sealed-r', 'sealed', 'tool', 'mzenc:v1:AA', NULL, 'k9', 'gone', NULL, NULL, 104),
+  ('sealed-end', 'sealed', 'assistant', 'mzenc:v1:AA', NULL, NULL, 'gone', NULL, NULL, 110),
+  -- Its question was deleted.
+  ('bare-gone', 'bare', 'assistant', '[]', NULL, NULL, 'gone', NULL, NULL, 105);
+INSERT INTO session_events (id, chat_id, turn_id, zone_id, kind, label, created_at) VALUES
+  ('m-s', 'c', 'c-m', NULL, 'turn_start', '', 101), ('m-e', 'c', 'c-m', NULL, 'turn_end', '', 112),
+  ('k-s', 'c', 'c-k', 'keep', 'turn_start', '', 101), ('k-e', 'c', 'c-k', 'keep', 'turn_end', '', 113),
+  ('a-s', 'c', 'c-a', 'gone2~main.k', 'turn_start', '', 105), ('a-e', 'c', 'c-a', 'gone2~main.k', 'turn_end', '', 109),
+  ('b1-s', 'c', 'c-b1', 'gone', 'turn_start', '', 201), ('b2-s', 'c', 'c-b2', 'gone2', 'turn_start', '', 201),
+  ('b1-e', 'c', 'c-b1', 'gone', 'turn_end', '', 211), ('b2-e', 'c', 'c-b2', 'gone2', 'cancelled', '', 221);
+
+UPDATE sync_meta SET origin = 'phone1';
+INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('synced-main', 'synced', 'assistant', '[]', 105);
+UPDATE sync_meta SET origin = NULL;
+"#;
+
+/// The side answers of `BLANKED` that are certain, and whose.
+const CERTAIN: [(&str, &str); 11] = [
+    ("after-in", "gone"), ("asked1", "gone2"), ("asked1-r", "gone2"), ("asked2", "gone2"), ("both-gone", "gone"), ("both-gone2", "gone2"),
+    ("branch-asked", "gone2"), ("gone1", "gone"), ("gone1-r2", "gone"), ("gone1-r3", "gone"), ("gone2", "gone"),
+];
+
+async fn blanked(db: &SqlitePool) {
+    sqlx::raw_sql(BLANKED).execute(db).await.unwrap();
+    // What the key did before 800.
+    sqlx::raw_sql("UPDATE messages SET zone_id = NULL WHERE zone_id LIKE 'gone%'; DELETE FROM zones WHERE id LIKE 'gone%'").execute(db).await.unwrap();
+}
+
+/// Every message as it is, but for its zone, which is apart.
+async fn messages(db: &SqlitePool) -> BTreeMap<String, (Option<String>, String)> {
+    let rows: Vec<(String, Option<String>, String)> = sqlx::query_as(
+        "SELECT id, zone_id, json_array(rowid, chat_id, role, content, tool_calls, tool_call_id, reasoning, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon) FROM messages",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    rows.into_iter().map(|(id, zone, rest)| (id, (zone, rest))).collect()
+}
+
+/// Migration 801: what was certainly a side answer is one again, and nothing else is touched.
+#[tokio::test]
+async fn old_side_answers_of_a_deleted_zone_go_back_where_they_were() {
+    for start in [0, 300, LAST_RELEASE, 799, 800] {
+        let db = memory().await;
+        up_to(start).run(&db).await.unwrap();
+        if start == 0 {
+            up_to(799).run(&db).await.unwrap(); // a new library has nothing to blank: filled before the last step
+        }
+        blanked(&db).await;
+        up_to(800).run(&db).await.unwrap();
+        let (was, all, shape) = (messages(&db).await, dump(&db, None).await, schema(&db).await);
+        let head = count(&db, "SELECT MAX(seq) FROM sync_log").await;
+
+        up_to(801).run(&db).await.unwrap_or_else(|e| panic!("from {start}: {e}"));
+        let is = messages(&db).await;
+        assert_eq!(is.len(), was.len());
+        for (id, (zone, rest)) in &was {
+            let certain = CERTAIN.iter().find(|(c, _)| c == id).map(|(_, z)| z.to_string());
+            assert_eq!(is[id].0, certain.or(zone.clone()), "{id}, from {start}");
+            assert_eq!(&is[id].1, rest, "{id}, from {start}");
+        }
+        // Nothing else changed, and each goes to the other device as this one's own.
+        let now = dump(&db, None).await;
+        assert!(now.keys().eq(all.keys()) && now.iter().all(|(t, r)| t == "messages" || t == "sync_log" || *r == all[t]), "from {start}");
+        assert_eq!(schema(&db).await, shape, "from {start}");
+        let sent: Vec<String> = sqlx::query_scalar("SELECT row_id FROM sync_log WHERE seq > ?1 AND tbl = 'messages' AND origin IS NULL ORDER BY row_id").bind(head).fetch_all(&db).await.unwrap();
+        assert_eq!(sent, CERTAIN.map(|(id, _)| id));
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM sync_log").await, all["sync_log"].1.len() as i64);
+        check(&db).await;
+        MIGRATOR.run(&db).await.unwrap();
+        assert_eq!(messages(&db).await, is, "once");
+    }
+}
+
+/// With every zone still here, or no log at all, 801 writes nothing.
+#[tokio::test]
+async fn a_library_with_no_deleted_zone_is_as_it_was() {
+    let here = memory().await;
+    up_to(800).run(&here).await.unwrap();
+    sqlx::raw_sql(BLANKED).execute(&here).await.unwrap();
+    let unlogged = memory().await;
+    up_to(800).run(&unlogged).await.unwrap();
+    blanked(&unlogged).await;
+    sqlx::query("DELETE FROM session_events").execute(&unlogged).await.unwrap();
+    let full = at_last_release().await;
+    up_to(800).run(&full).await.unwrap();
+    for db in [here, unlogged, full] {
+        let was = (dump(&db, None).await, messages(&db).await, schema(&db).await);
+        up_to(801).run(&db).await.unwrap();
+        assert!((dump(&db, None).await, messages(&db).await, schema(&db).await) == was);
+    }
+}
+
+/// Killed after any of its statements: the next start finds the library as it was before, and does all of it.
+#[tokio::test]
+async fn a_repair_cut_off_part_way_leaves_nothing_behind() {
+    let sql = MIGRATOR.iter().find(|m| m.version == 801).unwrap().sql.to_string();
+    let statements: Vec<&str> = sql.split_inclusive(";\n").collect();
+    assert!(statements.len() > 18, "{}", statements.len());
+    let dir = tempfile::tempdir().unwrap();
+    let open = |f: &str| SqlitePoolOptions::new().max_connections(1).connect_with(SqliteConnectOptions::new().filename(dir.path().join(f)).create_if_missing(true).foreign_keys(true).journal_mode(sqlx::sqlite::SqliteJournalMode::Wal));
+    let db = open("a.db").await.unwrap();
+    up_to(800).run(&db).await.unwrap();
+    blanked(&db).await;
+    let was = (messages(&db).await, schema(&db).await);
+    // Every page goes to the file at once, as in a library too big for memory.
+    sqlx::raw_sql("PRAGMA cache_size = 1; PRAGMA cache_spill = 1").execute(&db).await.unwrap();
+    for n in 1..=statements.len() {
+        let mut tx = db.begin().await.unwrap();
+        for s in &statements[..n] {
+            sqlx::raw_sql(s).execute(&mut *tx).await.unwrap();
+        }
+        for end in ["", "-wal"] {
+            std::fs::copy(dir.path().join(format!("a.db{end}")), dir.path().join(format!("b.db{end}"))).unwrap();
+        }
+        let _ = std::fs::remove_file(dir.path().join("b.db-shm"));
+        tx.rollback().await.unwrap();
+        let b = open("b.db").await.unwrap();
+        assert!((messages(&b).await, schema(&b).await) == was, "after {n}");
+        up_to(801).run(&b).await.unwrap();
+        let is = messages(&b).await;
+        assert!(CERTAIN.iter().all(|(id, zone)| is[*id].0.as_deref() == Some(zone)), "after {n}");
+        b.close().await;
+    }
+}

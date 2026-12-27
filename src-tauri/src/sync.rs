@@ -1348,6 +1348,8 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
         whole.insert(chat.clone(), there);
         ours.insert(chat.clone(), chat_rows(db, chat).await?);
     }
+    // The same answer, but the computer knows which zone gave it beside the chat's own: taken, and no reason for a copy.
+    let side: Vec<Change>;
     {
         let (theirs, ours) = (by_id(&whole), by_id(&ours));
         let gone: HashSet<String> = remote.iter().filter(|c| c.deleted && c.tbl == "messages" && c.chat_id.as_ref().is_some_and(|k| opened.contains(k) && whole.contains_key(k))).map(|c| c.id.clone()).collect();
@@ -1355,6 +1357,8 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
             let has = side.get(m.id.as_str());
             m.tbl == "messages" && m.chat_id.as_ref().is_some_and(|k| whole.contains_key(k)) && if m.deleted { has.is_none() } else { has.is_some_and(|c| same(c, m)) }
         };
+        let zoned = |m: &Change| m.row.as_ref().is_some_and(|r| r.get("zone_id").is_some_and(Value::is_string));
+        side = remote.iter().filter(|m| zoned(m) && old(m, &ours) && !zoned(ours[m.id.as_str()])).cloned().collect();
         mine.retain(|m| !old(m, &theirs) && (m.deleted || !gone.contains(&m.id)));
         remote.retain(|m| !old(m, &ours));
     }
@@ -1380,6 +1384,7 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
         board_copy(db, id, me, &version.to_string()).await?;
     }
     take.extend(forced);
+    take.extend(side);
     st.boards = take.iter().filter(|c| c.tbl == "boards").map(|c| (c.id.clone(), c.deleted)).collect();
     st.goals = take.iter().filter_map(goal_of).collect();
     for chat in &both {
@@ -2862,6 +2867,36 @@ mod tests {
         old.row.as_mut().unwrap().insert("zone_id".into(), Value::Null);
         apply_push(&c, vec![old], "phone0", None, 0).await.unwrap();
         assert_eq!(ids(&c, "SELECT zone_id FROM messages WHERE id = 'said'").await, ["z"]);
+    }
+
+    /// Migration 801 on one device: the other learns whose the answer was, also when both wrote in the chat, and no copy is made.
+    #[tokio::test]
+    async fn an_answer_put_back_beside_the_chats_own_is_so_on_the_other_device() {
+        for (on_phone, written) in [(false, false), (false, true), (true, false), (true, true)] {
+            let (p, c) = (pool().await, pool().await);
+            let mut st = SyncState::default();
+            chat(&c, "k", 1).await;
+            msg(&c, "said", "k", 2).await;
+            run(&p, &c, &mut st).await;
+            let (here, there) = if on_phone { (&p, &c) } else { (&c, &p) };
+            sqlx::query("UPDATE messages SET zone_id = 'gone' WHERE id = 'said'").execute(here).await.unwrap();
+            if written {
+                msg(there, "next", "k", 3).await;
+            }
+            for _ in 0..2 {
+                run(&p, &c, &mut st).await;
+                for db in [&p, &c] {
+                    assert_eq!(ids(db, "SELECT zone_id FROM messages WHERE id = 'said'").await, ["gone"], "on the phone: {on_phone}, written in: {written}");
+                    assert_eq!(ids(db, "SELECT id FROM chats").await, ["k"], "no copy");
+                    assert_eq!(ids(db, "SELECT id FROM messages").await.len(), 1 + usize::from(written));
+                }
+            }
+            // An app from before says it is the chat's own: ours stays.
+            let mut old = changes(there, 0, None, i64::MAX).await.unwrap().changes.into_iter().find(|m| m.id == "said").unwrap();
+            old.row.as_mut().unwrap().insert("zone_id".into(), Value::Null);
+            apply(here, &[old], Some("old")).await.unwrap();
+            assert_eq!(ids(here, "SELECT zone_id FROM messages WHERE id = 'said'").await, ["gone"]);
+        }
     }
 
     /// Written on after a sync that stopped half way through making the copy: that goes into a copy as well.
