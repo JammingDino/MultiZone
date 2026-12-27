@@ -201,9 +201,13 @@ function resultWords(result: string): string {
   } catch { return ""; }
 }
 
-/** A line of the list as a person reads it: no Markdown marks, and the log's "turn" said as "answer". */
+/** Words without their Markdown marks. Pairs only: the ** of `2**3` or of a file pattern is part of what was said. */
+export const noMarks = (text: string): string =>
+  text.replace(/(`+)([^`]+)\1/g, "$2").replace(/(^|[^\w*])\*\*(?=[^\s*/])([^*]*[^\s*])\*\*(?![\w*])/g, "$1$2");
+
+/** A line of the log as a person reads it: no Markdown marks, and its "turn" said as "answer". */
 export const plainLabel = (label: string): string =>
-  label.replace(/\*\*|`/g, "")
+  noMarks(label)
     .replace(/^Turn finished$/, "Answer finished")
     .replace(/^You stopped the turn$/, "You stopped the answer")
     .replace(/ started a turn$/, " started an answer");

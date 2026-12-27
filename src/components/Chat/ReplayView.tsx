@@ -34,6 +34,7 @@ import {
   foldRemoved,
   REMOVED_KIND,
   matches,
+  noMarks,
   place,
   plainLabel,
   runStats,
@@ -500,7 +501,7 @@ function transcriptEntries(messages: Message[], who: string): ReplayEntry[] {
           id: id(),
           at: item.timestamp,
           kind: you ? "user_message" : "assistant_text",
-          label: `${you ? `${who}: ` : ""}${plainLabel(oneLine(item.text))}`,
+          label: `${you ? `${who}: ` : ""}${oneLine(noMarks(item.text))}`,
           body: item.text,
         });
       } else if (item.kind === "thinking") {

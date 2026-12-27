@@ -79,7 +79,7 @@ ul.nb-few { margin: 6px 12px 0 46px; color: var(--nb-mute); padding: 0; list-sty
 .nb-line time, .nb-row time { padding-top: 2px; font-size: 11px; color: var(--nb-mute); font-variant-numeric: tabular-nums; }
 .nb-line b { display: block; font-size: 12px; font-weight: 600; } .nb-line span { overflow-wrap: anywhere; }
 .nb-line mark { padding: 0 1px; border-radius: 3px; background: #f5b94a55; color: inherit; }
-.nb-entry { align-items: center; padding-right: 4px; } .nb-entry i { font-style: normal; color: var(--nb-mute); } .nb-entry > .nb-icon { opacity: 0; } .nb-entry:is(:hover, :focus-within) > .nb-icon { opacity: 1; }
+.nb-entry { align-items: center; padding-right: 4px; } .nb-entry i { font-style: normal; color: var(--nb-mute); } .nb-entry > .nb-icon { opacity: 0; } .nb-entry:is(:hover, [data-near], :focus-within) > .nb-icon { opacity: 1; }
 .nb-back { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 5px 12px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--color-accent-fill, var(--color-accent)); color: var(--color-on-accent, #fff); box-shadow: 0 4px 14px #0005; }
 .nb-tabs { display: flex; align-items: center; gap: 2px; flex-shrink: 0; height: 38px; padding: 0 16px 0 8px; /* clear of the corner it is sized by */ border-top: 1px solid var(--nb-line); }
 .nb-tabs > span { flex: 1; }
