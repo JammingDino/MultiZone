@@ -682,11 +682,16 @@ fn close_up(app: &tauri::AppHandle) {
     tauri::async_runtime::block_on(browser::close_all());
     // A chat left unlocked must not stay decrypted on disk after quitting.
     if let Some(st) = app.try_state::<AppState>() {
+        tauri::async_runtime::block_on(commands::messages::partial::save_now(&st.db));
         if let Err(e) = tauri::async_runtime::block_on(commands::messages::partial::recover(&st.db)) {
             tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
         }
         tauri::async_runtime::block_on(undelete::finish_quitting(app));
         tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
+        // Last, so that a copy of multizone.db alone holds everything. Cut short it is harmless: the next start goes on from the log.
+        tauri::async_runtime::block_on(async {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), db::empty_log(&st.db)).await;
+        });
     }
     local_stt::shutdown();
     util::children::stop_all();

@@ -63,6 +63,23 @@ pub struct Answer {
     pub active_zone_id: Option<String>,
 }
 
+/// The answers a [`Keeper`] saves, for the last save of all ([`save_now`]).
+static KEPT: Mutex<Vec<(Arc<Answer>, Weak<Mutex<(String, String)>>)>> = Mutex::new(Vec::new());
+
+/// What was said since each answer's last save. For quitting, when no more is coming.
+pub async fn save_now(db: &SqlitePool) {
+    let all = std::mem::take(&mut *KEPT.lock().unwrap());
+    for (answer, said) in all {
+        let Some((content, reasoning)) = said.upgrade().map(|s| s.lock().unwrap().clone()) else { continue };
+        if content.is_empty() && reasoning.is_empty() {
+            continue;
+        }
+        if let Err(e) = save(db, &answer, &content, &reasoning).await {
+            tracing::warn!("the last words of an answer were not saved: {e}");
+        }
+    }
+}
+
 /// Saves `said` every [`EVERY`] until dropped.
 pub struct Keeper(tokio::task::JoinHandle<()>);
 
@@ -73,7 +90,12 @@ impl Drop for Keeper {
 }
 
 pub fn keep(db: &SqlitePool, answer: Answer, said: Said) -> Keeper {
-    let db = db.clone();
+    let (db, answer) = (db.clone(), Arc::new(answer));
+    {
+        let mut kept = KEPT.lock().unwrap();
+        kept.retain(|(_, said)| said.strong_count() > 0);
+        kept.push((answer.clone(), Arc::downgrade(&said)));
+    }
     Keeper(tokio::spawn(async move {
         let mut saved = 0;
         loop {
@@ -240,6 +262,18 @@ mod tests {
         // Carried on: not offered again.
         crate::events::record(&db, "c", Some("t1"), None, "resumed", "x", None).await;
         assert!(super::super::resume::interrupted_turn(&db, "c").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn quitting_keeps_the_words_since_the_last_save() {
+        let db = db().await;
+        let said = Said::default();
+        let _keeper = keep(&db, half("a", "t1", None), said.clone());
+        said.lock().unwrap().0.push_str("The very last words");
+        save_now(&db).await;
+        recover(&db).await.unwrap();
+        let kept: String = sqlx::query_scalar("SELECT content FROM messages WHERE id = 'a'").fetch_one(&db).await.unwrap();
+        assert!(kept.contains("The very last words"));
     }
 
     async fn db() -> SqlitePool {
