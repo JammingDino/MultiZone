@@ -1337,17 +1337,19 @@ pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<()> {
     // The room chat of a shared board goes with it (its shares and guests cascade); the share rows cascade from the board, so read them first.
     let rooms: Vec<String> = sqlx::query_scalar("SELECT DISTINCT chat_id FROM chat_shares WHERE board_id = ?1").bind(id).fetch_all(db).await?;
     let joined = crate::remote::joined::get(db, id).await.is_some();
-    let done = sqlx::query("DELETE FROM boards WHERE id = ?").bind(id).execute(db).await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let done = sqlx::query("DELETE FROM boards WHERE id = ?").bind(id).execute(&mut *tx).await?;
     if done.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("board {id}")));
     }
+    // Its notebooks go with it (cascade); their to-dos would still fire and open a board that is gone.
+    sqlx::query("DELETE FROM reminders_fired WHERE reminder_id IN (SELECT id FROM reminders WHERE board_id = ?1)").bind(id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM reminders WHERE board_id = ?1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
     // Leaving a joined board: its token is forgotten here; the host is not told or touched (it lists the guest until it removes it).
     if joined {
         crate::remote::joined::forget(db, id).await;
     }
-    // Its notebooks go with it (cascade); their to-dos would still fire and open a board that is gone.
-    sqlx::query("DELETE FROM reminders_fired WHERE reminder_id IN (SELECT id FROM reminders WHERE board_id = ?1)").bind(id).execute(db).await?;
-    sqlx::query("DELETE FROM reminders WHERE board_id = ?1").bind(id).execute(db).await?;
     for chat in rooms {
         crate::commands::chats::delete_row(db, &chat).await?;
         crate::commands::chats::after_delete(db, &chat).await;
@@ -2056,18 +2058,21 @@ pub async fn get_chat_tail(state: State<'_, AppState>, chat_id: String, chars: O
 /// What arrows into this chat's cards hand it with its next message (src-tauri/src/handover.rs).
 #[tauri::command(root = "crate")]
 pub async fn get_chat_handover(state: State<'_, AppState>, chat_id: String) -> AppResult<Value> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::handover::list(&state.db, &chat_id).await
 }
 
 /// What went with a message the window sent: each `{key, hash}` as the list gave it, so it goes again only once it changed.
 #[tauri::command(root = "crate")]
 pub async fn mark_chat_handover_sent(state: State<'_, AppState>, chat_id: String, items: Vec<Value>) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::handover::mark(&state.db, &chat_id, &items, "sent").await
 }
 
 /// Takes one off the next message, as it is now (it comes back when it changes); answers the list.
 #[tauri::command(root = "crate")]
 pub async fn take_off_chat_handover(state: State<'_, AppState>, chat_id: String, key: String) -> AppResult<Value> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::handover::take_off(&state.db, &chat_id, &key).await
 }
 

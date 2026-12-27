@@ -339,7 +339,7 @@ pub(super) fn feed(mut stdin: tokio::process::ChildStdin, script: String) {
 const MAX_KEPT_BYTES: usize = 64 << 20;
 
 /// Collect a pipe into a buffer that outlives the command.
-fn drain<R: AsyncRead + Unpin + Send + 'static>(pipe: Option<R>) -> (Arc<Mutex<Vec<u8>>>, tokio::task::JoinHandle<()>) {
+pub(super) fn drain<R: AsyncRead + Unpin + Send + 'static>(pipe: Option<R>) -> (Arc<Mutex<Vec<u8>>>, tokio::task::JoinHandle<()>) {
     let buf = Arc::new(Mutex::new(Vec::new()));
     let sink = buf.clone();
     let task = tokio::spawn(async move {
@@ -373,7 +373,7 @@ pub(super) async fn output_of(mut child: tokio::process::Child) -> std::io::Resu
 
 /// stdout and stderr into the result, long ones cut to their tail with the
 /// whole text parked on disk.
-fn put_output(v: &mut Value, stdout: &str, stderr: &str, chat: Option<&str>) {
+pub(super) fn put_output(v: &mut Value, stdout: &str, stderr: &str, chat: Option<&str>) {
     let (stdout, out_file) = spill(stdout, "out", chat);
     let (stderr, err_file) = spill(stderr, "err", chat);
     v["stdout"] = json!(stdout);

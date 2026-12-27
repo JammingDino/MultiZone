@@ -2730,8 +2730,8 @@ pub async fn cancel_queued(
     Ok(Json(json!({ "removed": removed })).into_response())
 }
 
-pub async fn list_pending(Path(id): Path<String>) -> ApiResult<Response> {
-    Ok(Json(commands::pending::list_pending_messages(id).await?).into_response())
+pub async fn list_pending(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::pending::list_pending_messages(app_state(&st), id).await?).into_response())
 }
 
 pub async fn send_pending(State(st): State<ApiState>, Path((id, pid)): Path<(String, String)>) -> ApiResult<Response> {
@@ -2811,6 +2811,7 @@ pub async fn stop_terminal(
 // ── The agent's browser (docs/BROWSER.md) ────────────────────────────────────
 
 pub async fn browser_view(
+    State(st): State<ApiState>,
     agent: Option<axum::Extension<crate::api::FromAgent>>,
     Path(id): Path<String>,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
@@ -2819,7 +2820,7 @@ pub async fn browser_view(
     if agent.is_some() && crate::browser::is_taken(&id).await {
         return Err(ApiError(crate::error::AppError::Invalid("the user has the controls of this browser, so what it shows is theirs; a browser_* step waits until they hand back".into())));
     }
-    Ok(Json(commands::browser::browser_view(id, image).await?).into_response())
+    Ok(Json(commands::browser::browser_view(app_state(&st), id, image).await?).into_response())
 }
 
 pub async fn browser_steps(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
@@ -2831,25 +2832,25 @@ pub async fn browser_shot(State(st): State<ApiState>, Path(id): Path<String>) ->
     Ok(Json(json!({ "image": image })).into_response())
 }
 
-pub async fn browser_take_over(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+pub async fn browser_take_over(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
     let on = b(&body, "on").ok_or_else(|| ApiError(crate::error::AppError::Invalid("`on` (true or false) is required".into())))?;
-    commands::browser::browser_take_over(id, on).await?;
+    commands::browser::browser_take_over(app_state(&st), id, on).await?;
     Ok(NO_CONTENT)
 }
 
-pub async fn browser_window(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+pub async fn browser_window(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
     let on = b(&body, "on").ok_or_else(|| ApiError(crate::error::AppError::Invalid("`on` (true or false) is required".into())))?;
-    Ok(Json(commands::browser::browser_window(id, on).await?).into_response())
+    Ok(Json(commands::browser::browser_window(app_state(&st), id, on).await?).into_response())
 }
 
-pub async fn browser_input(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+pub async fn browser_input(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
     let input = body.get("input").cloned().ok_or_else(|| ApiError(crate::error::AppError::Invalid("`input` is required".into())))?;
-    commands::browser::browser_input(id, input).await?;
+    commands::browser::browser_input(app_state(&st), id, input).await?;
     Ok(NO_CONTENT)
 }
 
-pub async fn browser_close(Path(id): Path<String>) -> ApiResult<Response> {
-    Ok(Json(commands::browser::browser_close(id).await?).into_response())
+pub async fn browser_close(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::browser::browser_close(app_state(&st), id).await?).into_response())
 }
 
 pub async fn browser_profiles(State(st): State<ApiState>) -> ApiResult<Response> {

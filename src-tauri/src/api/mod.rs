@@ -433,23 +433,47 @@ fn made_once<S: Clone + Send + Sync + 'static>(route: axum::routing::MethodRoute
 /// Shorter in tests, so they can wait out how long an answer is kept.
 const SECOND: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 4 } else { 1000 });
 
+/// Who asked for what (hashed: a key can be as long as its sender likes), and what it was answered; None until it is.
+type Kept = Vec<([u8; 32], std::sync::Arc<tokio::sync::Mutex<Option<(StatusCode, axum::http::HeaderMap, axum::body::Bytes)>>>)>;
+
+/// Oldest first, `all` keeps at most `count` answers and `bytes` of their words. One whose words had to go still says it was
+/// made, so it isn't made again; one still being made is never let go of.
+fn keep_within(all: &mut Kept, count: usize, bytes: usize) {
+    let (mut room, mut over) = (bytes, all.len().saturating_sub(count));
+    for (_, answer) in all.iter().rev() {
+        let Ok(mut answer) = answer.try_lock() else { continue };
+        let Some((status, headers, body)) = answer.as_mut() else { continue };
+        if body.len() > room {
+            *status = StatusCode::CONFLICT;
+            *headers = [(axum::http::header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"))].into_iter().collect();
+            *body = axum::body::Bytes::from_static(br#"{"error":"this was done already, and its answer is no longer kept"}"#);
+        }
+        room = room.saturating_sub(body.len());
+    }
+    all.retain(|(_, answer)| {
+        let goes = over > 0 && answer.try_lock().is_ok_and(|a| a.is_some());
+        over -= goes as usize;
+        !goes
+    });
+}
+
 /// A change whose answer was lost is not made twice. A browser sends a request again by itself when a kept connection drops
 /// before the answer, and the page does once more: the second gets the first one's answer. An answer is kept two minutes, by who
 /// asked, and a small one longer: on a link gone silent a page hears of it only after minutes, and then the person presses again.
 async fn once(req: axum::extract::Request, next: Next) -> Response {
-    use axum::{body::{Body, Bytes, HttpBody}, http::{header::CONTENT_TYPE, HeaderMap}};
+    use axum::{body::{Body, Bytes, HttpBody}, http::header::CONTENT_TYPE};
+    use sha2::{Digest, Sha256};
     use std::sync::{Arc, Mutex};
-    type Answer = Arc<tokio::sync::Mutex<Option<(StatusCode, HeaderMap, Bytes)>>>;
-    static KEPT: Mutex<Vec<(String, Answer)>> = Mutex::new(Vec::new());
+    static KEPT: Mutex<Kept> = Mutex::new(Vec::new());
     let Some(key) = req.headers().get(ONCE_KEY) else { return next.run(req).await };
-    let key = format!("{key:?} {:?} {} {}", req.headers().get("authorization"), req.method(), req.uri());
+    let key: [u8; 32] = Sha256::digest(format!("{key:?} {:?} {} {}", req.headers().get("authorization"), req.method(), req.uri())).into();
     let kept = {
         let mut all = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         match all.iter().find(|(k, _)| *k == key) {
             Some((_, answer)) => answer.clone(),
             None => {
-                let answer = Answer::default();
-                all.push((key, answer.clone()));
+                let answer = Arc::default();
+                all.push((key, Arc::clone(&answer)));
                 answer
             }
         }
@@ -476,6 +500,8 @@ async fn once(req: axum::extract::Request, next: Next) -> Response {
         // A refusal is not kept: it may be about the half that arrived.
         let kept_for = answer.as_ref().map(|(_, _, body)| if (1..=16 * 1024).contains(&body.len()) { 15 * 60 } else { 120 });
         drop(answer);
+        // More than a day's use makes in the quarter of an hour the longest is kept.
+        keep_within(&mut KEPT.lock().unwrap_or_else(|e| e.into_inner()), 10_000, 64 * 1024 * 1024);
         tokio::spawn(async move {
             if let Some(secs) = kept_for {
                 tokio::time::sleep(SECOND * secs).await;
@@ -2459,6 +2485,21 @@ mod open_route_tests {
         let said = over_a_socket(server.port, "begun", body, body.len(), None).await;
         assert!(said.contains(r#""id":1"#), "{said}");
         assert_eq!(MADE.load(SeqCst), 2, "made once");
+    }
+
+    /// However many come and however large: the oldest answers go, never the word that it was done, nor what is being done now.
+    #[tokio::test]
+    async fn the_answers_kept_have_a_limit() {
+        use axum::{body::Bytes, http::HeaderMap};
+        let answered = |k: u8, n: usize| ([k; 32], std::sync::Arc::new(tokio::sync::Mutex::new(Some((StatusCode::OK, HeaderMap::new(), Bytes::from(vec![k; n]))))));
+        let mut all: super::Kept = vec![([0; 32], Default::default()), answered(1, 600), answered(2, 10), answered(3, 600)];
+        let working = all[0].1.clone().lock_owned().await;
+        super::keep_within(&mut all, 4, 1000);
+        let said: Vec<_> = all[1..].iter().map(|(_, a)| a.try_lock().unwrap().as_ref().map(|(s, _, b)| (*s, b.len() < 100)).unwrap()).collect();
+        assert_eq!(said, [(StatusCode::CONFLICT, true), (StatusCode::OK, true), (StatusCode::OK, false)]);
+        super::keep_within(&mut all, 2, 1000);
+        assert_eq!(all.iter().map(|(k, _)| k[0]).collect::<Vec<_>>(), [0, 3]);
+        drop(working);
     }
 
     #[tokio::test]

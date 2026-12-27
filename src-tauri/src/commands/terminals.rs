@@ -19,6 +19,7 @@ use crate::tools::terminal::{self, TerminalInfo, TerminalRead};
 
 #[tauri::command(root = "crate")]
 pub async fn list_terminals(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<TerminalInfo>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     terminal::ui_list(&state.db, &chat_id).await
 }
 
@@ -33,6 +34,7 @@ pub async fn read_terminal(
     cursor: Option<u64>,
     timeout_ms: Option<u64>,
 ) -> AppResult<TerminalRead> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     terminal::ui_read(&state.db, &chat_id, &terminal_id, cursor, timeout_ms).await
 }
 
@@ -44,6 +46,7 @@ pub async fn write_terminal(
     input: String,
     submit: Option<bool>,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     terminal::ui_write(&state.db, &chat_id, &terminal_id, &input, submit.unwrap_or(true)).await
 }
 
@@ -53,6 +56,7 @@ pub async fn stop_terminal(
     chat_id: String,
     terminal_id: String,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     terminal::ui_stop(&state.db, &chat_id, &terminal_id).await
 }
 
@@ -65,5 +69,6 @@ pub async fn start_terminal(
     cwd: Option<String>,
     name: Option<String>,
 ) -> AppResult<TerminalInfo> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     terminal::ui_start(&state.db, &chat_id, command, shell, cwd, name).await
 }

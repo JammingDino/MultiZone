@@ -159,6 +159,7 @@ pub async fn set_chat_zone(
     id: String,
     zone_id: Option<String>,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &id).await?;
     set_zone(&state.db, &id, zone_id.as_deref()).await
 }
 
@@ -166,17 +167,19 @@ pub async fn set_chat_zone(
 /// NULL) turns off smart routing, and a perspective promoted to primary stops
 /// being a perspective, or it would answer every message twice.
 pub async fn set_zone(db: &sqlx::SqlitePool, chat_id: &str, zone_id: Option<&str>) -> AppResult<()> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query("UPDATE chats SET zone_id = ?1, smart_routing = 0, edited_at = ?2 WHERE id = ?3")
         .bind(zone_id)
         .bind(now_ts())
         .bind(chat_id)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM chat_zones WHERE chat_id = ?1 AND zone_id = ?2")
         .bind(chat_id)
         .bind(zone_id)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -205,6 +208,7 @@ pub async fn set_chat_smart(
     id: String,
     smart: bool,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &id).await?;
     if smart {
         sqlx::query("UPDATE chats SET smart_routing = 1, zone_id = NULL, edited_at = ?1 WHERE id = ?2")
             .bind(now_ts())
@@ -255,6 +259,7 @@ pub async fn set_chat_project_context(
     chat_id: String,
     enabled: bool,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     sqlx::query(
         "UPDATE chats SET project_context_enabled = ?1, edited_at = ?2 WHERE id = ?3",
     )
@@ -271,6 +276,7 @@ pub async fn get_chat_tags(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Vec<ChatTagEntry>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let rows = sqlx::query_as::<_, ChatTagEntry>(
         "SELECT t.id AS tag_id, t.name, t.color, t.context_snippet, ct.context_enabled
          FROM chat_tags ct
@@ -304,6 +310,7 @@ pub async fn add_chat_tag(
     chat_id: String,
     tag_id: String,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     sqlx::query(
         "INSERT OR IGNORE INTO chat_tags (chat_id, tag_id, context_enabled) VALUES (?1, ?2, 0)",
     )
@@ -320,6 +327,7 @@ pub async fn remove_chat_tag(
     chat_id: String,
     tag_id: String,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let gone = sqlx::query("DELETE FROM chat_tags WHERE chat_id = ?1 AND tag_id = ?2")
         .bind(&chat_id)
         .bind(&tag_id)
@@ -338,6 +346,7 @@ pub async fn set_chat_tag_context(
     tag_id: String,
     enabled: bool,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     sqlx::query(
         "UPDATE chat_tags SET context_enabled = ?1 WHERE chat_id = ?2 AND tag_id = ?3",
     )
@@ -356,6 +365,7 @@ pub async fn get_chat_zones(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Vec<ChatZone>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let rows = sqlx::query_as::<_, ChatZone>(
         "SELECT chat_id, zone_id FROM chat_zones WHERE chat_id = ?1 ORDER BY rowid",
     )
@@ -371,6 +381,7 @@ pub async fn add_perspective_zone(
     chat_id: String,
     zone_id: String,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     add_perspective(&state.db, &chat_id, &zone_id).await
 }
 
@@ -382,6 +393,7 @@ pub async fn set_chat_perspective_mode(
     chat_id: String,
     mode: Option<String>,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     // Only persist recognised values; treat anything else as "inherit".
     let mode = mode.filter(|m| m == "sequential" || m == "parallel");
@@ -400,6 +412,7 @@ pub async fn remove_perspective_zone(
     chat_id: String,
     zone_id: String,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     sqlx::query("DELETE FROM chat_zones WHERE chat_id = ?1 AND zone_id = ?2")
         .bind(&chat_id)
@@ -419,6 +432,7 @@ pub struct ModelRef {
 
 #[tauri::command(root = "crate")]
 pub async fn set_chat_models(state: State<'_, AppState>, chat_id: String, models: Vec<ModelRef>) -> AppResult<Vec<crate::db::models::Zone>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     set_models(&state.db, &chat_id, models).await
 }
 
@@ -517,6 +531,7 @@ pub async fn get_chat_subagents(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Vec<ChatZone>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let rows = sqlx::query_as::<_, ChatZone>(
         "SELECT chat_id, zone_id FROM chat_subagents WHERE chat_id = ?1",
     )
@@ -535,6 +550,7 @@ pub async fn set_chat_subagents(
     chat_id: String,
     zone_ids: Vec<String>,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let mut tx = state.db.begin_with(crate::db::WRITE).await?;
     sqlx::query("DELETE FROM chat_subagents WHERE chat_id = ?1")
         .bind(&chat_id)
@@ -569,6 +585,7 @@ pub async fn get_subchat_tree(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Vec<crate::db::models::SubchatNode>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let rows = sqlx::query_as::<_, crate::db::models::SubchatNode>(
         "WITH RECURSIVE descendants(id) AS (
             SELECT id FROM chats
@@ -665,14 +682,19 @@ pub async fn branch_chat(
     scope: Option<String>,
     standalone: Option<bool>,
 ) -> AppResult<Chat> {
-    let solo = solo.unwrap_or(false);
-    let scope = ForkScope::parse(scope.as_deref());
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
+    branch(&state.db, chat_id, message_id, solo.unwrap_or(false), zone_id, ForkScope::parse(scope.as_deref()), standalone.unwrap_or(false)).await
+}
+
+/// All of the copy or none of it. The rows only: a copied attachment names the source's file, which stays while any row does
+/// (`attachments::remove_unused`).
+async fn branch(db: &SqlitePool, chat_id: String, message_id: String, solo: bool, zone_id: Option<String>, scope: ForkScope, standalone: bool) -> AppResult<Chat> {
     // A standalone fork is a root chat: same copied history, but it does not
     // hang under the conversation it came from. The distinction is real once a
     // chat has been forked a few times — a branch you are still comparing
     // against its parent belongs nested under it, and a branch that has become
     // its own piece of work does not.
-    let standalone = standalone.unwrap_or(false);
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
 
     // Resolve the pivot's timestamp and role — the role decides how far the copy
     // reaches past it.
@@ -680,7 +702,7 @@ pub async fn branch_chat(
         sqlx::query_as("SELECT created_at, role FROM messages WHERE id = ?1 AND chat_id = ?2")
             .bind(&message_id)
             .bind(&chat_id)
-            .fetch_optional(&state.db)
+            .fetch_optional(&mut *tx)
             .await?;
     let Some((pivot_ts, pivot_role)) = pivot else {
         return Err(AppError::NotFound(format!("message {message_id}")));
@@ -703,7 +725,7 @@ pub async fn branch_chat(
         )
         .bind(&chat_id)
         .bind(pivot_ts)
-        .fetch_optional(&state.db)
+        .fetch_optional(&mut *tx)
         .await?
         .flatten();
         match round_start {
@@ -714,7 +736,7 @@ pub async fn branch_chat(
                 )
                 .bind(&chat_id)
                 .bind(start)
-                .fetch_optional(&state.db)
+                .fetch_optional(&mut *tx)
                 .await?
                 .flatten();
                 // Timestamps are milliseconds; stopping one short of the next
@@ -734,7 +756,7 @@ pub async fn branch_chat(
         "SELECT {CHAT_COLS} FROM chats WHERE id = ?1"
     ))
     .bind(&chat_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("chat {chat_id}")))?;
 
@@ -773,15 +795,15 @@ pub async fn branch_chat(
     .bind(if standalone { None } else { Some(&message_id) })
     .bind(now)
     .bind(&source.zone_layout)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
 
     if standalone {
-        crate::chat_lock::copy_lock(&state.db, &chat_id, &new_id).await?;
+        crate::chat_lock::copy_lock(&mut tx, &chat_id, &new_id).await?;
     }
 
     // Messages and their attachments, up to the cut this scope decided on.
-    let id_map = copy_messages_and_attachments(&state.db, &chat_id, &new_id, copy_through_ts).await?;
+    let id_map = copy_messages_and_attachments(&mut tx, &chat_id, &new_id, copy_through_ts).await?;
 
     // Inherit tag links (and their per-chat context toggles).
     sqlx::query(
@@ -790,11 +812,11 @@ pub async fn branch_chat(
     )
     .bind(&new_id)
     .bind(&chat_id)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
 
     // The zones as the source ran them (zone snapshots, 0.23.3).
-    crate::zone_snapshot::copy(&state.db, &chat_id, &new_id).await?;
+    crate::zone_snapshot::copy(&mut *tx, &chat_id, &new_id).await?;
 
     // Inherit perspective zones — unless this branch is following one
     // participant, in which case an empty roster is the whole point: the copied
@@ -807,7 +829,7 @@ pub async fn branch_chat(
         )
         .bind(&new_id)
         .bind(&chat_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
     }
 
@@ -816,15 +838,16 @@ pub async fn branch_chat(
     // arrives after the chat it hangs from, which is what lets the re-link find
     // its new parent.
     if scope.carries_children() {
-        copy_child_chats(&state.db, &chat_id, &new_id, &id_map, copy_through_ts).await?;
+        copy_child_chats(&mut tx, &chat_id, &new_id, &id_map, copy_through_ts).await?;
     }
 
     let chat = sqlx::query_as::<_, Chat>(&format!(
         "SELECT {CHAT_COLS} FROM chats WHERE id = ?1"
     ))
     .bind(&new_id)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(chat)
 }
 
@@ -834,13 +857,13 @@ pub async fn branch_chat(
 /// Returns the old→new message id map, which is what lets a branch anchored at
 /// one of those messages be re-pointed at its copy.
 async fn copy_messages_and_attachments(
-    db: &SqlitePool,
+    db: &mut sqlx::SqliteConnection,
     src: &str,
     dst: &str,
     through_ts: i64,
 ) -> AppResult<std::collections::HashMap<String, String>> {
     // A chat that asks first (Run once) is copied with that: the copy's last turn can be made again as it stands.
-    sqlx::query("INSERT OR IGNORE INTO asks_first (chat_id, lasts) SELECT ?2, lasts FROM asks_first WHERE chat_id = ?1").bind(src).bind(dst).execute(db).await?;
+    sqlx::query("INSERT OR IGNORE INTO asks_first (chat_id, lasts) SELECT ?2, lasts FROM asks_first WHERE chat_id = ?1").bind(src).bind(dst).execute(&mut *db).await?;
     // And with what decides how it works: a one-off helper's own tools, plan mode, its context limit, the zones it may ask.
     // Not `work_dir`: a compete run's or a goal's copy of the project, which goes when that is over, and the branch's work with it.
     sqlx::query(
@@ -850,50 +873,25 @@ async fn copy_messages_and_attachments(
     )
     .bind(src)
     .bind(dst)
-    .execute(db)
+    .execute(&mut *db)
     .await?;
-    sqlx::query("INSERT OR IGNORE INTO chat_subagents (chat_id, zone_id) SELECT ?2, zone_id FROM chat_subagents WHERE chat_id = ?1").bind(src).bind(dst).execute(db).await?;
+    sqlx::query("INSERT OR IGNORE INTO chat_subagents (chat_id, zone_id) SELECT ?2, zone_id FROM chat_subagents WHERE chat_id = ?1").bind(src).bind(dst).execute(&mut *db).await?;
     // Copy messages up to and including the pivot. Each gets a fresh primary key;
     // tool_call_id is the model-supplied id (not a row PK) so copying it verbatim
     // keeps tool calls matched within the branch. Map old→new ids for attachments.
-    let msgs = sqlx::query_as::<_, Message>(
-        "SELECT id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories
-         FROM messages WHERE chat_id = ?1 AND created_at <= ?2 ORDER BY created_at ASC",
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM messages WHERE chat_id = ?1 AND created_at <= ?2").bind(src).bind(through_ts).fetch_all(&mut *db).await?;
+    let id_map: std::collections::HashMap<String, String> = ids.into_iter().map(|id| (id, new_id())).collect();
+    // In one statement: a long chat's words don't pass through here while everything else waits to write.
+    sqlx::query(
+        "INSERT INTO messages
+           (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories)
+         SELECT n.value, ?1, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories
+         FROM json_each(?2) n CROSS JOIN messages m ON m.id = n.key ORDER BY m.created_at, m.rowid",
     )
-    .bind(src)
-    .bind(through_ts)
-    .fetch_all(db)
+    .bind(dst)
+    .bind(serde_json::to_string(&id_map)?)
+    .execute(&mut *db)
     .await?;
-
-    let mut id_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    for m in &msgs {
-        let nid = crate::commands::new_id();
-        id_map.insert(m.id.clone(), nid.clone());
-        sqlx::query(
-            "INSERT INTO messages
-               (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
-        )
-        .bind(&nid)
-        .bind(dst)
-        .bind(&m.role)
-        .bind(&m.content)
-        .bind(&m.tool_calls)
-        .bind(&m.tool_call_id)
-        .bind(&m.reasoning)
-        .bind(&m.zone_id)
-        .bind(&m.active_zone_id)
-        .bind(m.edited)
-        .bind(m.created_at)
-        .bind(&m.consult_id)
-        .bind(m.agents_asked)
-        .bind(&m.author)
-        .bind(&m.author_id)
-        .bind(&m.author_icon)
-        .bind(&m.recalled_memories)
-        .execute(db)
-        .await?;
-    }
 
     // Copy attachments for the copied messages, remapping to the new message ids.
     let attachments = sqlx::query_as::<_, crate::db::models::Attachment>(
@@ -902,7 +900,7 @@ async fn copy_messages_and_attachments(
     )
     .bind(src)
     .bind(through_ts)
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
     for a in &attachments {
         // Drop attachments whose owning message wasn't copied (defensive).
@@ -927,11 +925,11 @@ async fn copy_messages_and_attachments(
         .bind(&a.content)
         .bind(a.page_count)
         .bind(a.created_at)
-        .execute(db)
+        .execute(&mut *db)
         .await?;
     }
 
-    crate::remote::share::copy_steers(db, src, dst, &id_map).await?;
+    crate::remote::share::copy_steers(&mut *db, src, dst, &id_map).await?;
     Ok(id_map)
 }
 
@@ -948,7 +946,7 @@ async fn copy_messages_and_attachments(
 /// rather than to one of its turns, so they come along whenever their parent
 /// does, subject to the same `through_ts` cut on the parent's own messages.
 async fn copy_child_chats(
-    db: &SqlitePool,
+    db: &mut sqlx::SqliteConnection,
     src_parent: &str,
     dst_parent: &str,
     anchor_map: &std::collections::HashMap<String, String>,
@@ -961,7 +959,7 @@ async fn copy_child_chats(
     ))
     .bind(src_parent)
     .bind(dst_parent)
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
 
     for child in children {
@@ -1001,24 +999,24 @@ async fn copy_child_chats(
         .bind(&child.initiated_by_zone_id)
         .bind(now)
         .bind(&child.zone_layout)
-        .execute(db)
+        .execute(&mut *db)
         .await?;
 
         // A child with a lock of its own (not the parent's) is copied as it stands under the same lock and key, its
         // encrypted title with it: without them the copy would be unreadable for good, or readable by anyone.
         if child.lock_kind.is_some() {
-            crate::chat_lock::copy_lock(db, &child.id, &child_new_id).await?;
+            crate::chat_lock::copy_lock(&mut *db, &child.id, &child_new_id).await?;
             sqlx::query("UPDATE chats SET (sealed_title, sealed_summary) = (SELECT sealed_title, sealed_summary FROM chats WHERE id = ?1) WHERE id = ?2")
                 .bind(&child.id)
                 .bind(&child_new_id)
-                .execute(db)
+                .execute(&mut *db)
                 .await?;
         }
 
         // A child is copied whole: its own history is all "before" its point,
         // so there is nothing in it the parent's cut should trim.
-        let child_map = copy_messages_and_attachments(db, &child.id, &child_new_id, i64::MAX).await?;
-        crate::zone_snapshot::copy(db, &child.id, &child_new_id).await?;
+        let child_map = copy_messages_and_attachments(&mut *db, &child.id, &child_new_id, i64::MAX).await?;
+        crate::zone_snapshot::copy(&mut *db, &child.id, &child_new_id).await?;
 
         sqlx::query(
             "INSERT INTO chat_zones (chat_id, zone_id)
@@ -1026,11 +1024,11 @@ async fn copy_child_chats(
         )
         .bind(&child_new_id)
         .bind(&child.id)
-        .execute(db)
+        .execute(&mut *db)
         .await?;
 
         // The child came whole, so everything hanging off it comes too.
-        Box::pin(copy_child_chats(db, &child.id, &child_new_id, &child_map, i64::MAX)).await?;
+        Box::pin(copy_child_chats(&mut *db, &child.id, &child_new_id, &child_map, i64::MAX)).await?;
     }
     Ok(())
 }
@@ -1076,11 +1074,14 @@ pub async fn delete_messages_from(
     chat_id: String,
     message_id: String,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     delete_from(&state.db, &chat_id, &message_id).await
 }
 
 pub(crate) async fn delete_from(db: &sqlx::SqlitePool, chat_id: &str, message_id: &str) -> AppResult<()> {
-    let (from, ids) = remove_from(&mut *db.acquire().await?, chat_id, message_id).await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let (from, ids) = remove_from(&mut tx, chat_id, message_id).await?;
+    tx.commit().await?;
     crate::remote::share::chat_rewritten(chat_id);
     note_removed(db, chat_id, from, ids.len()).await;
     sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2").bind(now_ts()).bind(chat_id).execute(db).await?;
@@ -1097,6 +1098,7 @@ pub async fn delete_participant_messages(
     chat_id: String,
     zone_id: Option<String>,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     remove_answer(&state.db, &chat_id, zone_id.as_deref()).await?;
     crate::remote::share::chat_rewritten(&chat_id);
@@ -2165,7 +2167,7 @@ mod fork_tests {
         sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO chat_subagents (chat_id, zone_id) VALUES ('src', 'z')").execute(&pool).await.unwrap();
         sqlx::query("UPDATE chats SET agent_spec = '{}', work_dir = '/copy', plan_mode = 1, plan_entry = 'manual', rolling_context_tokens = 9 WHERE id = 'src'").execute(&pool).await.unwrap();
-        copy_messages_and_attachments(&pool, "src", "dst", i64::MAX).await.unwrap();
+        copy_messages_and_attachments(&mut pool.acquire().await.unwrap(), "src", "dst", i64::MAX).await.unwrap();
         let got: (Option<String>, Option<String>, bool, Option<String>, Option<i64>) =
             sqlx::query_as("SELECT agent_spec, work_dir, plan_mode, plan_entry, rolling_context_tokens FROM chats WHERE id = 'dst'").fetch_one(&pool).await.unwrap();
         assert_eq!(got, (Some("{}".into()), None, true, Some("manual".into()), Some(9)));
@@ -2215,7 +2217,7 @@ mod fork_tests {
             msg(&pool, i, "src", ts).await;
         }
 
-        let map = copy_messages_and_attachments(&pool, "src", "dst", 20).await.unwrap();
+        let map = copy_messages_and_attachments(&mut *pool.acquire().await.unwrap(), "src", "dst", 20).await.unwrap();
         assert_eq!(count(&pool, "dst").await, 2);
         assert!(map.contains_key("m1") && map.contains_key("m2"));
         assert!(!map.contains_key("m3"), "the turn after the cut must not come along");
@@ -2234,11 +2236,38 @@ mod fork_tests {
         for added in ["m2", "m3"] {
             crate::events::record(&db, "src", None, None, "guest_steer", "", Some(json!({ "message": added }))).await;
         }
-        copy_messages_and_attachments(&db, "src", "dst", 2).await.unwrap();
+        copy_messages_and_attachments(&mut *db.acquire().await.unwrap(), "src", "dst", 2).await.unwrap();
         let notes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_events WHERE chat_id = 'dst' AND kind = 'guest_steer'").fetch_one(&db).await.unwrap();
         assert_eq!(notes, 1, "only for what was copied");
         crate::remote::share::start(&db, "dst", Some(1.0), None).await.unwrap();
         assert_eq!(crate::remote::share::asked_again(&db, "dst").await.unwrap().expect("Ana's question").name, "Ana");
+    }
+
+    /// It breaks off at the last thing it copies: nothing of the branch is left.
+    #[tokio::test]
+    async fn a_branch_is_made_whole_or_not_at_all() {
+        let pool = pool().await;
+        chat(&pool, "src", None, None).await;
+        for i in 0..200 {
+            msg(&pool, &format!("m{i}"), "src", i).await;
+        }
+        sqlx::query("INSERT INTO attachments (id, message_id, chat_id, file_name, file_type, storage_path, created_at) VALUES ('a', 'm3', 'src', 'n.txt', 'text', '/n.txt', 3)").execute(&pool).await.unwrap();
+        chat(&pool, "kid", Some("src"), Some("m3")).await;
+        msg(&pool, "k", "kid", 5).await;
+        let whole = |t: &'static str| { let pool = pool.clone(); async move { sqlx::query_scalar::<_, i64>(&format!("SELECT COUNT(*) FROM {t}")).fetch_one(&pool).await.unwrap() } };
+        let fork = || branch(&pool, "src".into(), "m199".into(), false, None, ForkScope::All, false);
+
+        sqlx::query("CREATE TRIGGER full BEFORE INSERT ON messages WHEN NEW.content LIKE '%\"k\"%' BEGIN SELECT RAISE(ABORT, 'full'); END").execute(&pool).await.unwrap();
+        assert!(fork().await.is_err());
+        assert_eq!((whole("chats").await, whole("messages").await, whole("attachments").await), (2, 201, 1));
+
+        sqlx::query("DROP TRIGGER full").execute(&pool).await.unwrap();
+        let made = fork().await.unwrap();
+        assert_eq!((whole("chats").await, whole("messages").await, whole("attachments").await), (4, 402, 2));
+        let same: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM attachments a JOIN messages m ON m.id = a.message_id WHERE a.chat_id = ?1 AND m.chat_id = ?1 AND m.created_at = 3 AND a.storage_path = '/n.txt'").bind(&made.id).fetch_one(&pool).await.unwrap();
+        assert_eq!(same, 1, "the copy's file hangs from the copy's message");
+        let turned: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages a JOIN messages b ON b.chat_id = a.chat_id AND b.rowid > a.rowid AND b.created_at < a.created_at WHERE a.chat_id = ?1").bind(&made.id).fetch_one(&pool).await.unwrap();
+        assert_eq!(turned, 0, "in the order they were said");
     }
 
     /// A branch points at a message; its copy has to point at *that message's
@@ -2252,8 +2281,8 @@ mod fork_tests {
         chat(&pool, "kid", Some("src"), Some("m1")).await;
         msg(&pool, "k1", "kid", 15).await;
 
-        let map = copy_messages_and_attachments(&pool, "src", "dst", i64::MAX).await.unwrap();
-        copy_child_chats(&pool, "src", "dst", &map, i64::MAX).await.unwrap();
+        let map = copy_messages_and_attachments(&mut *pool.acquire().await.unwrap(), "src", "dst", i64::MAX).await.unwrap();
+        copy_child_chats(&mut *pool.acquire().await.unwrap(), "src", "dst", &map, i64::MAX).await.unwrap();
 
         let (new_kid, anchor): (String, Option<String>) = sqlx::query_as(
             "SELECT id, branched_from_message_id FROM chats WHERE parent_chat_id = 'dst'",
@@ -2274,8 +2303,8 @@ mod fork_tests {
         msg(&pool, "m2", "src", 30).await;
         chat(&pool, "late", Some("src"), Some("m2")).await;
 
-        let map = copy_messages_and_attachments(&pool, "src", "dst", 20).await.unwrap();
-        copy_child_chats(&pool, "src", "dst", &map, 20).await.unwrap();
+        let map = copy_messages_and_attachments(&mut *pool.acquire().await.unwrap(), "src", "dst", 20).await.unwrap();
+        copy_child_chats(&mut *pool.acquire().await.unwrap(), "src", "dst", &map, 20).await.unwrap();
 
         let kids: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats WHERE parent_chat_id = 'dst'")
             .fetch_one(&pool).await.unwrap();
@@ -2292,8 +2321,8 @@ mod fork_tests {
         msg(&pool, "m1", "src", 10).await;
         chat(&pool, "agent", Some("src"), None).await;
 
-        let map = copy_messages_and_attachments(&pool, "src", "dst", i64::MAX).await.unwrap();
-        copy_child_chats(&pool, "src", "dst", &map, i64::MAX).await.unwrap();
+        let map = copy_messages_and_attachments(&mut *pool.acquire().await.unwrap(), "src", "dst", i64::MAX).await.unwrap();
+        copy_child_chats(&mut *pool.acquire().await.unwrap(), "src", "dst", &map, i64::MAX).await.unwrap();
 
         let kids: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats WHERE parent_chat_id = 'dst'")
             .fetch_one(&pool).await.unwrap();
@@ -2318,8 +2347,8 @@ mod fork_tests {
                 .bind(ts).bind(id).execute(&pool).await.unwrap();
         }
 
-        let map = copy_messages_and_attachments(&pool, "src", "dst", 20).await.unwrap();
-        copy_child_chats(&pool, "src", "dst", &map, 20).await.unwrap();
+        let map = copy_messages_and_attachments(&mut *pool.acquire().await.unwrap(), "src", "dst", 20).await.unwrap();
+        copy_child_chats(&mut *pool.acquire().await.unwrap(), "src", "dst", &map, 20).await.unwrap();
 
         let kids: Vec<String> = sqlx::query_scalar("SELECT title FROM chats WHERE parent_chat_id = 'dst'")
             .fetch_all(&pool).await.unwrap();
@@ -2340,7 +2369,7 @@ mod fork_tests {
         }
         sqlx::query("UPDATE chats SET lock_kind = 'chat', lock_hash = 'h', lock_public = 'p', lock_secret = 's', lock_secret_app = 'a', sealed_title = 'st', sealed_summary = 'ss' WHERE id = 'lk-kid'")
             .execute(&pool).await.unwrap();
-        copy_child_chats(&pool, "lk-src", "lk-dst", &Default::default(), i64::MAX).await.unwrap();
+        copy_child_chats(&mut *pool.acquire().await.unwrap(), "lk-src", "lk-dst", &Default::default(), i64::MAX).await.unwrap();
         let locks: Vec<Option<String>> = sqlx::query_scalar(
             "SELECT lock_kind || lock_hash || lock_public || lock_secret || lock_secret_app || sealed_title || sealed_summary FROM chats WHERE parent_chat_id = 'lk-dst' ORDER BY 1",
         )
@@ -2358,8 +2387,8 @@ mod fork_tests {
         chat(&pool, "kid", Some("src"), Some("m1")).await;
         chat(&pool, "dst", Some("src"), Some("m1")).await;
 
-        let map = copy_messages_and_attachments(&pool, "src", "dst", i64::MAX).await.unwrap();
-        copy_child_chats(&pool, "src", "dst", &map, i64::MAX).await.unwrap();
+        let map = copy_messages_and_attachments(&mut *pool.acquire().await.unwrap(), "src", "dst", i64::MAX).await.unwrap();
+        copy_child_chats(&mut *pool.acquire().await.unwrap(), "src", "dst", &map, i64::MAX).await.unwrap();
 
         let kids: Vec<String> = sqlx::query_scalar("SELECT title FROM chats WHERE parent_chat_id = 'dst'")
             .fetch_all(&pool).await.unwrap();
@@ -2379,8 +2408,8 @@ mod fork_tests {
         chat(&pool, "grandkid", Some("kid"), Some("k1")).await;
         msg(&pool, "g1", "grandkid", 18).await;
 
-        let map = copy_messages_and_attachments(&pool, "src", "dst", i64::MAX).await.unwrap();
-        copy_child_chats(&pool, "src", "dst", &map, i64::MAX).await.unwrap();
+        let map = copy_messages_and_attachments(&mut *pool.acquire().await.unwrap(), "src", "dst", i64::MAX).await.unwrap();
+        copy_child_chats(&mut *pool.acquire().await.unwrap(), "src", "dst", &map, i64::MAX).await.unwrap();
 
         let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats").fetch_one(&pool).await.unwrap();
         // src, kid, grandkid, dst, and the two copies underneath dst.
@@ -2416,6 +2445,7 @@ pub async fn compact_chat(
     chat_id: String,
     method: String,
 ) -> AppResult<CompactReport> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let mut note = None;
     let (n, text) = match method.as_str() {
         "smart" => {
@@ -2477,6 +2507,7 @@ pub async fn set_chat_rolling_context(
     chat_id: String,
     tokens: Option<i64>,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     sqlx::query("UPDATE chats SET rolling_context_tokens = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(tokens.map(|n| n.max(0)))
         .bind(now_ts())
@@ -2504,6 +2535,7 @@ pub async fn delete_context_pin(
     chat_id: String,
     pin_id: String,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     if crate::tools::rolling::delete(&state.db, &chat_id, &pin_id).await? == 0 {
         return Err(AppError::NotFound(format!("pin {pin_id} in chat {chat_id}")));
     }
@@ -2532,7 +2564,7 @@ mod snapshot_tests {
             .execute(&db)
             .await
             .unwrap();
-        super::copy_child_chats(&db, "p", "d", &Default::default(), i64::MAX).await.unwrap();
+        super::copy_child_chats(&mut *db.acquire().await.unwrap(), "p", "d", &Default::default(), i64::MAX).await.unwrap();
         let n: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM chat_zone_snapshots s JOIN chats c ON c.id = s.chat_id WHERE c.parent_chat_id = 'd'",
         )

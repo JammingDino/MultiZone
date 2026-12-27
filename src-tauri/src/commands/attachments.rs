@@ -125,6 +125,7 @@ pub async fn upload_attachment(
     chat_id: String,
     file_path: String,
 ) -> AppResult<Attachment> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let src = PathBuf::from(&file_path);
     if !src.exists() {
         return Err(AppError::Invalid(format!("file not found: {file_path}")));
@@ -216,6 +217,7 @@ pub async fn save_pdf_attachment(
     file_name: String,
     pages_b64: Vec<String>,
 ) -> AppResult<Attachment> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let id = new_id();
     let now = now_ts();
     let page_count = pages_b64.len() as i64;

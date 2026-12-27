@@ -37,6 +37,7 @@ pub async fn chat_working_dir(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Option<String>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     if crate::checkpoints::gone_copy(&state.db, &chat_id).await?.is_some() {
         return Ok(Some(String::new()));
     }
@@ -71,6 +72,7 @@ pub async fn revoke_chat_path(
     chat_id: String,
     path: String,
 ) -> AppResult<bool> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let out = crate::grants::revoke(&state.db, &chat_id, &path).await?;
     paths_changed(&app, &chat_id);
     Ok(out)
@@ -86,6 +88,7 @@ pub async fn recent_folders(state: State<'_, AppState>, limit: Option<usize>) ->
 /// grants included and marked.
 #[tauri::command(root = "crate")]
 pub async fn list_chat_paths(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<ChatPath>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::grants::list(&state.db, &chat_id).await
 }
 

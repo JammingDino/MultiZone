@@ -16,6 +16,7 @@ pub async fn list_checkpoints(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Vec<checkpoints::Checkpoint>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     checkpoints::list_for_chat(&state.db, &chat_id).await
 }
@@ -28,6 +29,7 @@ pub async fn list_turn_changes(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Vec<crate::turn_changes::TurnChanges>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::turn_changes::list(&state.db, &chat_id).await
 }
 
@@ -39,6 +41,7 @@ pub async fn turn_change_diff(
     turn_id: String,
     path: String,
 ) -> AppResult<crate::diffs::FileDiff> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::turn_changes::file_diff(&state.db, &chat_id, &turn_id, &path).await
 }
 
@@ -76,6 +79,7 @@ pub async fn checkpoints_since_message(
     chat_id: String,
     message_id: String,
 ) -> AppResult<Vec<checkpoints::Checkpoint>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     checkpoints::since_message(&state.db, &chat_id, &message_id).await
 }
 
@@ -92,6 +96,7 @@ pub async fn restore_to_message(
     message_id: String,
     force: Option<bool>,
 ) -> AppResult<Vec<checkpoints::RestoreReport>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     checkpoints::restore_to_message(&state.db, &chat_id, &message_id, force.unwrap_or(false)).await
 }
 
@@ -108,6 +113,7 @@ pub async fn rewind_to_message(
     message_id: String,
     force: Option<bool>,
 ) -> AppResult<checkpoints::RewindReport> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     checkpoints::rewind_to_message(&state.db, &chat_id, &message_id, force.unwrap_or(false)).await
 }
 
@@ -119,6 +125,7 @@ pub async fn rewind_forward(
     chat_id: String,
     force: Option<bool>,
 ) -> AppResult<Option<checkpoints::RestoreReport>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     // A chat that isn't there is a 404, not "nothing to walk forward".
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     checkpoints::rewind_forward(&state.db, &chat_id, force.unwrap_or(false)).await
@@ -130,6 +137,7 @@ pub async fn rewind_status(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<checkpoints::RewindStatus> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     checkpoints::rewind_status(&state.db, &chat_id).await
 }

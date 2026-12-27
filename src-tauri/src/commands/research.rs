@@ -24,6 +24,7 @@ pub async fn start_research(
     team: Option<bool>,
     #[allow(unused_variables)] send: Option<bool>,
 ) -> AppResult<ResearchRun> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let live = state.active_streams.read().await.contains_key(&chat_id);
     let run = research::start(&state.db, &chat_id, &question, searches, fetches, team, live).await?;
     announce(&app, &run);
@@ -33,6 +34,7 @@ pub async fn start_research(
 /// A chat's research runs, newest first.
 #[tauri::command(root = "crate")]
 pub async fn list_research(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<ResearchRun>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     research::list(&state.db, &chat_id).await
 }
 

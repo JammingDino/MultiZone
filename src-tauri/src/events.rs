@@ -43,7 +43,7 @@ pub const EVENT_COLS: &str = "id, chat_id, turn_id, zone_id, kind, label, detail
 
 /// Append one event. Best-effort: a failure is logged and swallowed.
 pub async fn record(
-    db: &SqlitePool,
+    db: impl sqlx::SqliteExecutor<'_>,
     chat_id: &str,
     turn_id: Option<&str>,
     zone_id: Option<&str>,

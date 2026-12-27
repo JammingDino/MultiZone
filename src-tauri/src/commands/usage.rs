@@ -458,6 +458,7 @@ pub async fn session_context_usage(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<SessionUsage> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let mut usage = session_usage(&state.db, &chat_id).await?;
     attach_context_windows(&state, &mut usage).await;
     Ok(usage)
