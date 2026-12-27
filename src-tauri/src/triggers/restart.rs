@@ -95,6 +95,13 @@ pub async fn left_at(db: &SqlitePool, chat_id: &str) -> AppResult<Left> {
     })
 }
 
+/// Delete the chat of a try whose turn never began. The run lets go of it, so that it links to the chat the step gets next.
+pub async fn drop_unused(db: &SqlitePool, run_id: &str, chat_id: &str) -> AppResult<()> {
+    sqlx::query("UPDATE trigger_runs SET chat_id = NULL WHERE id = ?1 AND chat_id = ?2").bind(run_id).bind(chat_id).execute(db).await?;
+    sqlx::query("DELETE FROM chats WHERE id = ?1").bind(chat_id).execute(db).await?;
+    Ok(())
+}
+
 /// Sub-agents of a step's chat that were cut off too: (chat, turn, title).
 async fn cut_off_helpers(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<(String, String, String)>> {
     let ids: Vec<String> = sqlx::query_scalar(
@@ -498,5 +505,17 @@ mod tests {
         assert!(matches!(left_at(&db, "c").await.unwrap(), Left::Over(_)));
         sqlx::query("DELETE FROM session_events").execute(&db).await.unwrap();
         assert_eq!(left_at(&db, "c").await.unwrap(), Left::NotBegun);
+    }
+
+    #[tokio::test]
+    async fn a_run_links_to_the_chat_that_did_the_work() {
+        let db = cut_mid_call().await;
+        let link = || async { sqlx::query_scalar::<_, Option<String>>("SELECT chat_id FROM trigger_runs WHERE id = 'r'").fetch_one(&db).await.unwrap() };
+        drop_unused(&db, "r", "other").await.unwrap();
+        assert_eq!(link().await.as_deref(), Some("one"), "a later step's chat isn't the run's link");
+        sqlx::query("UPDATE trigger_runs SET chat_id = 'c' WHERE id = 'r'").execute(&db).await.unwrap();
+        drop_unused(&db, "r", "c").await.unwrap();
+        assert!(crate::triggers::take_up(&db, "r", 1, "next").await.unwrap());
+        assert_eq!(link().await.as_deref(), Some("next"));
     }
 }
