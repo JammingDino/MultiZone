@@ -55,11 +55,8 @@ export function ApprovalQueue() {
   const [here, setHere] = useState("");
   const waiting = queueForBar(all, new Set(here.split("\n"))), keys = waiting.map((i) => i.key).join("\n");
   const [due, setDue] = useState("");
-  useEffect(() => {
-    if (!keys) return setDue("");
-    const t = setTimeout(() => setDue(keys), MOMENT_MS);
-    return () => clearTimeout(t);
-  }, [keys]);
+  // What was waiting a moment ago. Never cancelled: with agents asking in quick turns, a wait that began again at each change never ended.
+  useEffect(() => { setTimeout(() => setDue(keys), MOMENT_MS); }, [keys]);
   const queue = waiting.filter((i) => due.split("\n").includes(i.key));
   const [expanded, setExpanded] = useState(false);
   const [answering, setAnswering] = useState<string | null>(null);
