@@ -404,13 +404,23 @@ export function groupMessages(
   return units;
 }
 
-/** For a chat whose run a close cut off and that isn't running: a call it left unanswered reads as stopped, not as a
- * spinner that never ends. For drawing only; nothing is stored, so Resume still sees the call as unanswered. */
-export function closedCalls(messages: Message[]): Message[] {
+/** A call with no result that can't be running any more reads as stopped, not as a spinner that never ends: one before a
+ * later step of its own column, or, in a chat that isn't running (`idle`), the last one too unless its column is being
+ * written (`live`, by lane). For drawing only; nothing is stored, so Resume still sees the call as unanswered. */
+export function closedCalls(messages: Message[], idle = false, live: Record<string, unknown> = {}): Message[] {
   const answered = new Set(messages.filter((m) => m.role === "tool").map((m) => m.toolCallId));
+  const lane = (m: Message) => (m.consultId ? `${m.zoneId}~${m.consultId}` : m.zoneId ?? "");
+  const lastStep = new Map(messages.filter((m) => m.role === "assistant").map((m) => [lane(m), m.id]));
   const content = JSON.stringify([{ type: "text", text: JSON.stringify({ error: "MultiZone closed while this ran.", error_kind: "stopped" }) }]);
-  return messages.flatMap((m) => [m, ...(m.role !== "assistant" ? [] : callsOf(m).filter((c) => !answered.has(c.id))
-    .map((c): Message => ({ ...m, id: `cut-${m.id}-${c.id}`, role: "tool", content, toolCalls: null, toolCallId: c.id })))]);
+  let cut = false;
+  const out = messages.flatMap((m) => {
+    if (m.role !== "assistant" || (lastStep.get(lane(m)) === m.id && (!idle || lane(m) in live))) return [m];
+    const rows = callsOf(m).filter((c) => !answered.has(c.id))
+      .map((c): Message => ({ ...m, id: `cut-${m.id}-${c.id}`, role: "tool", content, toolCalls: null, toolCallId: c.id }));
+    cut ||= rows.length > 0;
+    return [m, ...rows];
+  });
+  return cut ? out : messages; // the same list when nothing is cut: `groupThread` keeps what it grouped by it
 }
 
 /**

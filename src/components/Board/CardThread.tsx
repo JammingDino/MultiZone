@@ -7,7 +7,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ActionsReady } from "@/components/Message/MessageActions";
 import { RemotePictures } from "@/components/Renderers/Markdown";
-import { Row } from "@/components/Chat/MessageThread";
+import { Row, useShownMessages } from "@/components/Chat/MessageThread";
 import { SpendLimitNotice } from "@/components/Chat/SpendLimitNotice";
 import { TurnErrorNotice } from "@/components/Chat/TurnErrorNotice";
 import { groupThread } from "@/lib/grouping";
@@ -55,7 +55,8 @@ export function CardThread({ chatId, rows, streaming, lanes = NONE, w, h, at }: 
   const zones = useApp((s) => s.chatZonesByChat[chatId]) ?? NO_ZONES;
   const order = useMemo(() => zones.map((z) => z.zoneId), [zones]);
   const columns = useApp((s) => byId(s.chats, chatId)?.zoneLayout ?? s.appSettings.zoneLayout) === "columns";
-  const units = useMemo(() => groupThread(rows, streaming, lanes, order), [rows, streaming, lanes, order]);
+  const shown = useShownMessages(chatId, rows);
+  const units = useMemo(() => groupThread(shown, streaming, lanes, order), [shown, streaming, lanes, order]);
   const chars = lettersFor(w, h), view = useMemo(() => ({ chars, rows }), [chars, rows]), top = useMemo(() => ({ ...view, start: true }), [view]);
   const from = units.length - firstTurns(h, units.map((u) => (u.type === "user" ? u.message.content.length : u.blocks.reduce((n, b) => n + (b.kind === "text" ? b.text.length : 200), 0))).reverse());
   const lastBot = units.map((u) => u.type).lastIndexOf("bot"), guests = rows.some((m) => m.author); // no picture is fetched for what a guest can steer (MessageThread)
