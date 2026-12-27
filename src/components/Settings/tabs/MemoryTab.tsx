@@ -375,8 +375,9 @@ export function MemoryTab() {
         {adding !== null && (
           <div data-memory-add className="mb-3 flex flex-col gap-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
             <textarea value={adding} onChange={(e) => setAdding(e.target.value)} rows={2} autoFocus aria-label="New memory" placeholder="e.g. I take my coffee black" className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]" />
-            <div className="flex items-center justify-end gap-1">
+            <div className="flex flex-wrap items-center justify-end gap-1">
               <span className="mr-auto text-2xs text-[var(--color-text-muted)]">Every chat sees it, until you move it.</span>
+              {!adding.trim() && <span role="status" className="text-2xs text-[var(--color-text-muted)]">Write the memory first.</span>}
               <button onClick={() => one(add).catch(reportError("Couldn't save the memory"))} disabled={!adding.trim()} className={`${textBtn} coarse:min-h-11 text-[var(--color-accent)] disabled:opacity-50`}>Save</button>
               <button onClick={() => { setAdding(null); keepMakes(null); }} className={`${textBtn} coarse:min-h-11 text-[var(--color-text-muted)]`}>Cancel</button>
             </div>

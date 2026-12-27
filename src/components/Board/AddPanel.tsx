@@ -123,7 +123,7 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
       <div className="flex items-center gap-1 px-2 pt-2">
         {open && <button type="button" aria-label="Back to everything" title="Back to everything" onClick={() => enter(null)} className={iconBtn}><ChevronLeft size={16} /></button>}
         <label className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-[var(--color-panel-hover)] px-2 py-1.5 coarse:h-11 coarse:py-0"><Search size={14} className="shrink-0 text-[var(--color-text-muted)]" />
-          <input ref={qRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder={open ? `${open.pick!.title}?` : "Find something to add"} aria-label="Find something to add" className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-[var(--color-text-muted)]" /></label>
+          <input ref={qRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find…" aria-label="Find something to add" className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-[var(--color-text-muted)]" /></label>
         {onDock && <button type="button" aria-label={dockSays} title={dockSays} onClick={onDock} className={iconBtn}>{pop ? <PanelRight size={15} /> : <PanelBottom size={15} />}</button>}
         <button type="button" aria-label="Close" title="Close (Esc)" onClick={onClose} className={iconBtn}><X size={15} /></button>
       </div>

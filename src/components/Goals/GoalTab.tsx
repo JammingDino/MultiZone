@@ -283,10 +283,10 @@ function NewGoal() {
       )}
       {error && <p ref={intoView} role="alert" className="text-xs text-[var(--color-danger-ink,#c33)]">{error}</p>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <button type="button" data-start className={`${BTN} border-transparent bg-[var(--color-accent-fill)] text-[var(--color-on-accent)] hover:text-[var(--color-on-accent)] hover:brightness-110 disabled:opacity-40`} disabled={busy || !description.trim() || !!needs} onClick={() => void start()}>
+        <button type="button" data-start className={`${BTN} border-transparent bg-[var(--color-accent-fill)] text-[var(--color-on-accent)] hover:text-[var(--color-on-accent)] hover:brightness-110 disabled:opacity-40`} disabled={busy || !!needs} onClick={() => void start()}>
           <Play size={13} /> {busy ? "Starting…" : "Start goal"}
         </button>
-        <span role="status" className="text-2xs text-[var(--color-text-muted)]">{needs ?? (code
+        <span role="status" className="text-2xs text-[var(--color-text-muted)]">{needs && `${needs} `}{(!needs || !description.trim()) && (code
           ? "Runs by itself, never pushes, and ends with a branch for you to merge."
           : "Runs by itself with the worker zone's tools; results go on a board.")}</span>
       </div>

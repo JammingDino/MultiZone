@@ -28,7 +28,7 @@ import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, rowsOf, type View } from "@/lib/board";
 import { isPlace } from "@/lib/boardPlaces";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardNotebook, BoardWidget, BoardWindow, Chat, Message, StagedEdit, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
-import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, namesBeside, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, plannedCount, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, sameWidgets, widgetTitle, windowChat, windowOf, winPicturesToDrop, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
+import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, namesBeside, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, plannedCount, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, waitingSize, whenWord, widgetRows, sameWidgets, widgetTitle, windowChat, windowOf, winPicturesToDrop, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
 import { askedOf, onePress, wantsTo } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
 import { reportError } from "@/lib/reportError";
@@ -397,12 +397,13 @@ function widthOf(text: string, font: string, el: Element): number {
 /** Which of the week's counts stay when a widget is small. */
 const WEEK_FIRST = ["needs", "done", "failed", "working"];
 
-/** A short line saying what an approval would do: the app's own reason for asking, else the tool and its command or path. */
+/** A short line saying what an approval would do: the chat card's own words, then the app's reason for asking, else the call, a part for each of its lines. */
 function approvalLine(name: string, args: string): string {
-  const a = askedOf(name, args), does = !a.said && a.does && !a.does.whole ? a.does : null;
-  const what = (does ? [wantsTo(name, args), does.line].filter(Boolean).join(". ") : a.said || a.call).replace(/\s+/g, " ").trim();
-  if (does) return `Wants to ${what.length > 140 ? cut(what, 139) + "…" : what}`;
-  return `Wants to ${name === "bash" ? "run" : toolWord(name)}${what ? `: ${what.length > 140 ? cut(what, 139) + "…" : what}` : ""}`;
+  const s = useApp.getState(), a = askedOf(name, args, s.zones), does = !a.said && a.does && !a.does.whole ? a.does : null;
+  const title = wantsTo(name, args, s.mcpServers);
+  const what = (does ? [title, does.line].filter(Boolean).join(". ") : a.said || a.call).trim().replace(/\s*\n\s*/g, " · ").replace(/\s+/g, " ");
+  const said = what.length > 140 ? cut(what, 139) + "…" : what;
+  return does ? `Wants to ${said}` : `Wants to ${title}${said ? ` · ${said}` : ""}`;
 }
 
 export class ChatCards {

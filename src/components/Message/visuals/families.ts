@@ -160,18 +160,28 @@ export function plainly(text: string): string {
 /** Fields where nothing is something: a write with none empties the file. Elsewhere null is how some models leave a field out. */
 const EMPTIES = ["content", "new_text"];
 
+type Named = ReadonlyArray<{ id: string; name: string }>;
+
 /** Every field but the ones already `shown`, whole, a line each, the short ones first so a long body doesn't push them out of sight. Text of several lines goes indented under its field's name, so that no line
- *  of it can pass for another field. */
-export function fieldLines(args: Record<string, unknown>, shown: readonly string[] = []): string {
+ *  of it can pass for another field; so do the fields of a field. A zone sent by its id is named, from `zones`. */
+export function fieldLines(args: Record<string, unknown>, shown: readonly string[] = [], zones: Named = []): string {
   return Object.entries(args)
     .filter(([k, v]) => !shown.includes(k) && v !== undefined && (v !== null || EMPTIES.includes(k)))
-    .map(([k, v]) => {
-      if (v === null || v === "") return `${k}: (empty)`;
+    .map(([key, v]): [string, boolean] => {
+      const k = /^[\w. -]+$/.test(key) ? key : JSON.stringify(plainly(key)); // a name can't start a line of its own
+      // [the field's line, whether it goes last: a long one, or text of several lines]
+      const line = (said: string, big = said.length > 200): [string, boolean] => [said, big];
+      if (v === null || v === "") return line(`${k}: (empty)`);
+      const zone = /^zone(_id)?$/.test(k) && zones.find((z) => z.id === v);
+      if (zone) return line(`zone: “${isolated(plainly(zone.name))}”`);
+      if (typeof v === "object" && !Array.isArray(v) && Object.keys(v).length)
+        return line(`${k}:\n${fieldLines(Object.fromEntries(Object.entries(v).map(([a, b]) => [a, b ?? ""])), [], zones).replace(/^/gm, "  ")}`);
       const said = plainly(typeof v === "string" ? v : JSON.stringify(v));
       const text = /^(command|code|input|path|from|to|cwd|dir|directory|folder|url)$/.test(k) ? inOrder(said) : said; // other fields are read as words
-      return /[\r\n]/.test(text) ? `${k}:\n${text.replace(/^/gm, "  ")}` : `${k}: ${text}`;
+      return /[\r\n]/.test(text) ? line(`${k}:\n${text.replace(/^/gm, "  ")}`, true) : line(`${k}: ${text}`);
     })
-    .sort((a, b) => Number(a.includes("\n")) - Number(b.includes("\n")))
+    .sort((a, b) => Number(a[1]) - Number(b[1]))
+    .map(([said]) => said)
     .join("\n");
 }
 
@@ -212,7 +222,7 @@ export function pathsOf(args: Record<string, unknown>): string[] {
 
 /** What a call waiting for a yes would do, whole: its command, the path it touches or the address it calls, then every other field it was
  *  sent. Read by the tool's family, so a field the tool doesn't take can't stand in for the one it does. */
-export function callText(tool: string, args: Record<string, unknown>): string {
+export function callText(tool: string, args: Record<string, unknown>, zones: Named = []): string {
   const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "");
   const family = familyOf(tool);
   let said = "";
@@ -235,9 +245,9 @@ export function callText(tool: string, args: Record<string, unknown>): string {
     said = `${str("method").toUpperCase()} ${str("path")} ${JSON.stringify(args.body ?? {})}`;
     shown.push("method", "path", "body");
   }
-  if (said) return [inOrder(plainly(said)), fieldLines(args, shown)].filter(Boolean).join("\n");
+  if (said) return [inOrder(plainly(said)), fieldLines(args, shown, zones)].filter(Boolean).join("\n");
   const { submits: _said, ...rest } = args;
-  return inOrder(plainly(JSON.stringify(rest)));
+  return fieldLines(rest, [], zones) || "No arguments.";
 }
 
 /** One thing a call sends: its name, its value whole, and whether the value is not text (a number, a list). */
@@ -289,7 +299,7 @@ function questionWords(args: Record<string, unknown>): AppWords | undefined {
 
 /** What to show for a call waiting for a yes: the app's own reason for asking, the call itself, and what the model wrote that its tool
  *  doesn't take (Rust `shown_arguments` sorts the three). The last is the model's words, never to be shown as the app's. */
-export function askedOf(tool: string, raw: string): { said: string; call: string; extra: string; does?: AppWords; sent?: { to: string; fields: SentField[] } } {
+export function askedOf(tool: string, raw: string, zones: Named = []): { said: string; call: string; extra: string; does?: AppWords; sent?: { to: string; fields: SentField[] } } {
   let args: Record<string, unknown>;
   try {
     args = Object(readJson(raw));
@@ -301,7 +311,7 @@ export function askedOf(tool: string, raw: string): { said: string; call: string
   const extra = [other, theirs, claimed].filter((x) => x !== undefined).map((x) => JSON.stringify(x)).join(" ");
   // The app's own reason: its names come set apart (Rust `names::isolated`), and stay so.
   const why = typeof args.submits === "string" ? plainly(args.submits).replace(/<U\+(206[68])>((?:(?!<U\+206)[^])*)<U\+2069>/g, (_, hex: string, name: string) => `${String.fromCharCode(parseInt(hex, 16))}${name}\u2069`) : "";
-  return { said: why, call: callText(tool, own), extra: plainly(extra), ...(does ? { does, sent: sentOf(tool, own) } : {}) };
+  return { said: why, call: callText(tool, own, zones), extra: plainly(extra), ...(does ? { does, sent: sentOf(tool, own) } : {}) };
 }
 
 /** A call the app has words for, taken apart: where it goes, and each field. */

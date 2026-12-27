@@ -36,7 +36,9 @@ export function firstView(items: BoardItem[], w: number, h: number, clear: Clear
   if (first && (phone || all.z < 0.25 * ui)) {
     const v = placeView(first, w, h, clear, ui);
     if (!phone) return { v, first: first.box, column: columnView(placesOf(items), v, w, h, clear, ui) };
-    if (items.length === 1 || all.z < v.z * 0.8) return { v, first: first.box };
+    // goals say their name and state at any size, so a column of them is all shown down to half size
+    const near = items.every((it) => it.t === "goal" || (it.t === "widget" && it.kind === "goal")) ? Math.min(v.z * 0.8, 0.5 * ui) : v.z * 0.8;
+    if (items.length === 1 || all.z < near) return { v, first: first.box };
   }
   const tall = b ? Math.min(READ_ZOOM * ui, (h - clear.t - clear.b - 48) / Math.max(1, b[3] - b[1])) : 0; // a wide drawing on a phone: as big as it is read at, from its left, not a strip across an empty screen
   if (b && phone && all.z < tall * 0.75) return { v: fromLeft(b, h, clear, tall) };

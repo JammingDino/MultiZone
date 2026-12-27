@@ -704,7 +704,10 @@ impl Manager {
         let conn = self.conns.lock().await.get(server_id).cloned();
         if let Some(conn) = conn {
             if conn.exited().await {
-                return ServerStatus::disconnected();
+                let Connection::Stdio(c) = conn.as_ref() else { return ServerStatus::disconnected() };
+                // Its last words, with saved secrets hidden as in the step that failed.
+                let said = crate::secrets::loaded(&self.db).await.redact(&c.quit().await.to_string());
+                return ServerStatus { error: Some(said), ..ServerStatus::disconnected() };
             }
         }
         self.status
@@ -1605,7 +1608,9 @@ mod tests {
         m.connect(&server).await.unwrap();
         let first = m.conns.lock().await.get(&server.id).cloned().unwrap();
         tokio::time::sleep(Duration::from_millis(300)).await;
-        assert_eq!(m.status(&server.id).await.state, "disconnected");
+        let gone = m.status(&server.id).await;
+        assert_eq!(gone.state, "disconnected");
+        assert!(gone.error.is_some_and(|e| e.starts_with("the MCP server quit")), "with its last words");
         let again = m.ensure_connected(&server).await.unwrap();
         assert!(!Arc::ptr_eq(&first, &again), "the dead connection was reused");
         let _ = std::fs::remove_file(&script);

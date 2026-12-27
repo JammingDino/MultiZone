@@ -1,7 +1,7 @@
 // pruneChatMaps: a deleted chat's cached state leaves every *ByChat map.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { keepUnchangedMaps, pruneChatMaps } from "../src/lib/chatMaps.ts";
+import { helperAsks, keepUnchangedMaps, pruneChatMaps } from "../src/lib/chatMaps.ts";
 
 const state = {
   chats: [{ id: "a" }],
@@ -78,4 +78,10 @@ test("keepUnchangedMaps: a token keeps the identity of every map it did not chan
   assert.notEqual(keepUnchangedMaps(state, { messagesByChat: { a: [...msgs] } }).messagesByChat, state.messagesByChat);
   const holes = { m: { a: undefined } };
   assert.notEqual(keepUnchangedMaps(holes, { m: { b: undefined } }).m, holes.m);
+});
+
+test("a lead waits for its sub-agent's yes, not for a branch's", () => {
+  const chats = [{ id: "lead" }, { id: "sub", parentChatId: "lead", initiatedByZoneId: "z" }, { id: "deeper", parentChatId: "sub", initiatedByZoneId: "z" }, { id: "branch", parentChatId: "lead" }];
+  assert.ok(helperAsks(chats, { sub: [1] }, "lead") && helperAsks(chats, { deeper: [1] }, "lead"));
+  assert.ok(!helperAsks(chats, { branch: [1], sub: [] }, "lead") && !helperAsks(chats, { lead: [1] }, "lead"));
 });

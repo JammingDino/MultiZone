@@ -124,7 +124,7 @@ export function ChatTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Clicking a chat</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          In the sidebar and command palette. Middle-click opens a new tab; Ctrl+click opens to the side.
+          In the sidebar and command palette. In the sidebar, middle-click opens a new tab and Ctrl+click (⌘+click on Mac) opens to the side.
         </p>
         <OptionCards
           value={appSettings.chatClickOpens === "replace" ? "replace" : "tab"}

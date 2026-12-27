@@ -2,6 +2,7 @@ import { Terminal, FileText, FolderTree, Search, Globe, Send, Users, Plug, Wrenc
 import { commandKey, familyOf, fieldLines, pathsOf, plainly, variablesOf } from "./families";
 import { Ordered, WholeText } from "./WholeText";
 import { humanizeTool, useToolName } from "@/lib/useToolName";
+import { useApp } from "@/store/app";
 
 /**
  * What a tool call is *about to do*, drawn from its arguments alone (0.14.3).
@@ -23,11 +24,12 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
   const str = (k: string): string => (typeof a[k] === "string" ? plainly(a[k] as string) : "");
   /** The fields not named here, whole. */
   const more = (...shown: string[]) => {
-    const text = fieldLines(a, shown);
+    const text = fieldLines(a, shown, zones);
     // On a phone the card itself is the box that scrolls.
     return text && <WholeText text={text} testid="approval-more" className="max-h-60 text-2xs text-[var(--color-text-muted)] not-first:mt-1 narrow:max-h-none" />;
   };
   const shown = useToolName(name);
+  const zones = useApp((s) => s.zones);
 
   // Acting in the user's name: every field in full, since Approve sends exactly this.
   if (name === "gmail_create_draft" || name === "github_comment" || name === "github_add_label") {
