@@ -6,7 +6,35 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-/// What each (base URL, model) pair was found to accept for thinking. The
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TokenLimitField {
+    MaxTokens,
+    MaxCompletionTokens,
+}
+
+/// OpenAI reasoning models (o1, o3, o4, gpt-5) require `max_completion_tokens`
+/// and reject custom `temperature` on Chat Completions
+/// (https://platform.openai.com/docs/guides/reasoning).
+fn is_openai_reasoning_model(model: &str) -> bool {
+    let m = model.to_lowercase();
+    let leaf = m.rsplit('/').next().unwrap_or(&m);
+    let matches_family = |p: &str| {
+        leaf == p
+            || leaf.starts_with(&format!("{p}-"))
+            || leaf.starts_with(&format!("{p}."))
+    };
+    matches_family("o1") || matches_family("o3") || matches_family("o4") || matches_family("gpt-5")
+}
+
+fn default_token_field(model: &str) -> TokenLimitField {
+    if is_openai_reasoning_model(model) {
+        TokenLimitField::MaxCompletionTokens
+    } else {
+        TokenLimitField::MaxTokens
+    }
+}
+
+/// What each (base URL, model, enabled) triple was found to accept for thinking. The
 /// profile in `llm::thinking` is a guess from the model's name; a refusal is
 /// believed, once. `Some(shape)` is the shape to try after the guess was
 /// refused (0.18.1); `None` means every shape was refused and nothing is sent
@@ -332,9 +360,23 @@ impl<'a> LlmClient<'a> {
 
     /// The request as it goes on the wire: the endpoint path and the body.
     fn wire(&self, req: &ChatRequest) -> (&'static str, serde_json::Value) {
+        self.wire_with(req, default_token_field(&req.model))
+    }
+
+    fn wire_with(&self, req: &ChatRequest, token_field: TokenLimitField) -> (&'static str, serde_json::Value) {
         match self.dialect(&req.model) {
             Dialect::ChatCompletions => {
                 let mut v = serde_json::to_value(req).unwrap_or(serde_json::Value::Null);
+                if let Some(obj) = v.as_object_mut() {
+                    if token_field == TokenLimitField::MaxCompletionTokens {
+                        if let Some(limit) = obj.remove("max_tokens") {
+                            obj.insert("max_completion_tokens".into(), limit);
+                        }
+                    }
+                    if is_openai_reasoning_model(&req.model) {
+                        obj.remove("temperature");
+                    }
+                }
                 let replay = crate::llm::thinking::needs_reasoning_replay(&req.model, &self.base_url);
                 let thinking_on = req.reasoning_effort.is_some()
                     || req
@@ -377,14 +419,7 @@ impl<'a> LlmClient<'a> {
             let answer = crate::llm::cli::complete(cli, req, &self.session, self.workdir.as_deref());
             return tokio::time::timeout(LONGEST, answer).await.unwrap_or_else(|_| Err(AppError::Provider("no answer within an hour".into())));
         }
-        let (path, body) = self.wire(req);
-        let http_req = self.http.post(self.url(path)).json(&body).timeout(LONGEST);
-        let res = self.auth(http_req).send().await?;
-        if !res.status().is_success() {
-            let status = res.status();
-            let body = res.text().await.unwrap_or_default();
-            return Err(AppError::Provider(format!("{} {status}: {body}", &path[1..])));
-        }
+        let res = self.send_with_fallbacks(req, Some(LONGEST)).await.map_err(|(_, _, e)| e)?;
         match self.dialect(&req.model) {
             Dialect::ChatCompletions => Ok(crate::llm::types::lenient(&res.text().await?)?),
             Dialect::Responses => {
@@ -474,11 +509,22 @@ impl<'a> LlmClient<'a> {
         &self,
         req: &ChatRequest,
     ) -> Result<reqwest::Response, (Option<reqwest::StatusCode>, Option<Duration>, AppError)> {
+        self.send_with_fallbacks(req, None).await
+    }
+
+    async fn send_with_fallbacks(
+        &self,
+        req: &ChatRequest,
+        timeout: Option<Duration>,
+    ) -> Result<reqwest::Response, (Option<reqwest::StatusCode>, Option<Duration>, AppError)> {
         let learned_key = req
             .thinking_ask
             .as_ref()
             .map(|a| (self.base_url.clone(), req.model.clone(), a.enabled));
         let mut req = self.prepared(req);
+        let mut token_field = default_token_field(&req.model);
+        let mut tried_alt_token_field = false;
+        let mut dropped_temp = false;
         // Kept once a request without them goes through: one refused for something else (too long for the model, a name
         // it doesn't know) went on being refused, and thinking and token counts stayed off for that model until a restart.
         let (mut no_usage, mut shape) = (false, None);
@@ -489,7 +535,7 @@ impl<'a> LlmClient<'a> {
             let has_thinking = req.reasoning_effort.is_some()
                 || req.chat_template_kwargs.is_some()
                 || !req.thinking_extra.is_empty();
-            match self.post_stream(&req).await {
+            match self.post_request(&req, token_field, timeout).await {
                 Ok(res) => {
                     if let (Some(key), Some(shape), Ok(mut map)) = (learned_key, shape, thinking_learned().lock()) {
                         map.insert(key, shape);
@@ -506,9 +552,31 @@ impl<'a> LlmClient<'a> {
                 Err(e) if !rejects_the_request(e.0) => return Err(e),
                 // Nor does "too long": without any of them it is as long, and each try sends all of it again.
                 Err(e) if crate::tools::compact::is_context_overflow(&e.2.to_string()) => return Err(e),
-                Err(e) if !has_usage && !has_thinking => return Err(e),
                 Err(e) => {
                     let body = e.2.to_string();
+                    let lower = body.to_lowercase();
+                    if req.temperature.is_some() && !dropped_temp && lower.contains("temperature") {
+                        tracing::debug!("{} refused temperature for {} ({body}); retrying without it", self.base_url, req.model);
+                        req.temperature = None;
+                        dropped_temp = true;
+                        continue;
+                    }
+                    if req.max_tokens.is_some() && (lower.contains("max_tokens") || lower.contains("max_completion_tokens")) {
+                        if !tried_alt_token_field {
+                            token_field = match token_field {
+                                TokenLimitField::MaxTokens => TokenLimitField::MaxCompletionTokens,
+                                TokenLimitField::MaxCompletionTokens => TokenLimitField::MaxTokens,
+                            };
+                            tried_alt_token_field = true;
+                        } else {
+                            req.max_tokens = None;
+                        }
+                        tracing::debug!("{} refused token limit field for {} ({body}); retrying", self.base_url, req.model);
+                        continue;
+                    }
+                    if !has_usage && !has_thinking {
+                        return Err(e);
+                    }
                     let blame_thinking = has_thinking
                         && (!has_usage || crate::llm::thinking::rejection_names_thinking(&body));
                     if blame_thinking {
@@ -584,12 +652,17 @@ impl<'a> LlmClient<'a> {
 
     /// The response status and any `Retry-After`, alongside the error, so the
     /// caller can tell an unusable request apart from a busy provider.
-    async fn post_stream(
+    async fn post_request(
         &self,
         req: &ChatRequest,
+        token_field: TokenLimitField,
+        timeout: Option<Duration>,
     ) -> Result<reqwest::Response, (Option<reqwest::StatusCode>, Option<Duration>, AppError)> {
-        let (path, body) = self.wire(req);
-        let http_req = self.http.post(self.url(path)).json(&body);
+        let (path, body) = self.wire_with(req, token_field);
+        let mut http_req = self.http.post(self.url(path)).json(&body);
+        if let Some(t) = timeout {
+            http_req = http_req.timeout(t);
+        }
         let res = self
             .auth(http_req)
             .send()
@@ -972,6 +1045,106 @@ mod tests {
         client.chat_stream(&mk_req(true), &|_, _, _| true).await.unwrap();
         let last = seen.lock().unwrap().last().unwrap().clone();
         assert_eq!(last["reasoning_effort"], "high");
+
+        server.abort();
+    }
+
+    #[test]
+    fn openai_reasoning_models_use_max_completion_tokens_and_omit_temperature() {
+        let http = Client::new();
+        let client = LlmClient::new(&http, "https://api.openai.com/v1", None);
+        let mk = |model: &str| ChatRequest {
+            model: model.into(),
+            messages: vec![],
+            temperature: Some(0.2),
+            max_tokens: Some(4000),
+            top_p: None,
+            tools: None,
+            tool_choice: None,
+            reasoning_effort: None,
+            chat_template_kwargs: None,
+            thinking_extra: Default::default(),
+            thinking_ask: None,
+            stream_options: None,
+            stream: false,
+        };
+
+        for model in ["o1", "o3", "o3-mini", "o4-mini-2025-04-16", "gpt-5", "openai/gpt-5-mini"] {
+            let (_, body) = client.wire(&mk(model));
+            assert_eq!(body["max_completion_tokens"], 4000, "{model}");
+            assert!(body.get("max_tokens").is_none(), "{model} must not send max_tokens");
+            assert!(body.get("temperature").is_none(), "{model} must omit temperature");
+        }
+        for model in ["gpt-4o", "claude-sonnet-4-6", "qwen3-32b", "deepseek-chat"] {
+            let (_, body) = client.wire(&mk(model));
+            assert_eq!(body["max_tokens"], 4000, "{model} must keep max_tokens");
+            assert!(body.get("max_completion_tokens").is_none(), "{model}");
+            assert_eq!(body["temperature"], 0.2, "{model} must keep temperature");
+        }
+    }
+
+    #[tokio::test]
+    async fn non_streaming_completion_retries_without_refused_temperature_or_limit_field() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let seen_srv = seen.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { break };
+                let mut buf = vec![0u8; 16_384];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
+                let raw = String::from_utf8_lossy(&buf[..n]);
+                let body_str = raw.split("\r\n\r\n").nth(1).unwrap_or("");
+                let body: serde_json::Value = serde_json::from_str(body_str).unwrap_or_default();
+                seen_srv.lock().unwrap().push(body.clone());
+
+                let (status, payload) = if body.get("temperature").is_some() {
+                    ("400 Bad Request", r#"{"error":{"message":"Unsupported parameter: 'temperature'"}}"#)
+                } else if body.get("max_tokens").is_some() {
+                    ("400 Bad Request", r#"{"error":{"message":"Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead."}}"#)
+                } else {
+                    ("200 OK", r#"{"choices":[{"message":{"role":"assistant","content":"ok"}}]}"#)
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let http = Client::new();
+        let client = LlmClient::new(&http, &format!("http://{addr}/v1"), None);
+        let req = ChatRequest {
+            model: "custom-reasoning-model".into(),
+            messages: vec![],
+            temperature: Some(0.2),
+            max_tokens: Some(1024),
+            top_p: None,
+            tools: None,
+            tool_choice: None,
+            reasoning_effort: None,
+            chat_template_kwargs: None,
+            thinking_extra: Default::default(),
+            thinking_ask: None,
+            stream_options: None,
+            stream: false,
+        };
+        let resp = client.chat_completion(&req).await.unwrap();
+        assert_eq!(resp.choices.len(), 1);
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.len(), 3, "should drop temperature, then swap to max_completion_tokens");
+        assert!(calls[2].get("temperature").is_none());
+        assert!(calls[2].get("max_tokens").is_none());
+        assert_eq!(calls[2]["max_completion_tokens"], 1024);
 
         server.abort();
     }
