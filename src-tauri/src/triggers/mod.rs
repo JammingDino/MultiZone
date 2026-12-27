@@ -1872,7 +1872,7 @@ async fn carry_on(app: &AppHandle, t: &Row, run: &RunRow, chat: String, zone: Op
     let since = match restart::left_at(&state.db, &chat).await? {
         // Nothing was asked of a model yet: this try begins anew.
         restart::Left::NotBegun => {
-            sqlx::query("DELETE FROM chats WHERE id = ?1").bind(&chat).execute(&state.db).await?;
+            restart::drop_unused(&state.db, &run.id, &chat).await?;
             crate::commands::chats::after_delete(&state.db, &chat).await;
             return run_step(app, t, run, zone, prompt, event, step, attempt).await;
         }
