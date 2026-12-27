@@ -14,6 +14,7 @@
 .fe .text-2xs { font-size: calc(12 * var(--mz-px)); }
 .fe [data-board-add] input:focus-visible { outline: none; }
 .fe-grow { flex: 1 1 0; min-width: 0; }
+textarea.fe-lines { field-sizing: content; resize: none; max-height: 30vh; padding-block: 5px; line-height: 1.45; }
 .fe-label { font-size: 12px; color: var(--color-text-muted); white-space: nowrap; }
 .fe-hint { font-size: 12px; color: var(--color-text-muted); margin: 0; }
 .fe :is(button, input, select, textarea, [tabindex], summary, .fe-prompt):focus-visible, .fe-pop :is(button, dl, p):focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
