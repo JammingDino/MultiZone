@@ -198,6 +198,21 @@ function appRefused(name: string, body: any): boolean {
   return (name === "app_read" || name === "app_control") && body?.ok === false;
 }
 
+const AGENT_TOOLS = new Set(["spawn_subagent", "send_subchat_message", "collect_subagents"]);
+
+/** How one sub-agent's reply ended. A result stored before 0.23.15 says "stopped" for a failed turn too. */
+export function agentEnd(r: any): "failed" | "stopped" | null {
+  if (r?.status === "failed" || (r?.status === "stopped" && /^The turn failed/.test(r.stopped ?? ""))) return "failed";
+  return r?.status === "stopped" ? "stopped" : null;
+}
+
+/** The worst of a spawn's, message's or collect's sub-agents: the call worked, the agent may not have. */
+function agentsEnd(name: string, body: any): "error" | "stopped" | null {
+  if (!AGENT_TOOLS.has(name)) return null;
+  const ends = (Array.isArray(body?.collected) ? body.collected : [body]).map(agentEnd);
+  return ends.includes("failed") ? "error" : ends.includes("stopped") ? "stopped" : null;
+}
+
 export function analyzeToolStep(step: ToolStep): ToolAnalysis {
   const { toolCall, toolResult, pending } = step;
   // A pending block can open before the provider has named the function (some
@@ -224,7 +239,7 @@ export function analyzeToolStep(step: ToolStep): ToolAnalysis {
   else if (isError) status = errorKind === "stopped" ? "stopped" : isSetupIssue ? "warning" : "error";
   // The app's own API said no (a limit an agent can't raise): the call ran, what it asked for didn't happen.
   else if (appRefused(name, parsed)) status = "error";
-  else status = "done";
+  else status = agentsEnd(name, parsed) ?? "done";
 
   const hasVisual =
     VISUAL_TOOLS.has(name) && !!parsed && typeof parsed === "object" && !isError;
@@ -435,7 +450,7 @@ export function summarizeRun(steps: Step[]): RunSummary {
 /** How a stored tool result reads in the trace export: a declined approval is declined, a Stop stopped, other errors failed. */
 export function resultStatus(body: Record<string, unknown> | null, name: string): "ok" | "error" | "declined" | "stopped" {
   if (appRefused(name, body)) return "error";
-  if (!body || !("error" in body)) return "ok";
+  if (!body || !("error" in body)) return agentsEnd(name, body) ?? "ok";
   if (body.error_kind === "denied" || body.error_kind === "unanswered") return "declined";
   return body.error_kind === "stopped" ? "stopped" : "error";
 }

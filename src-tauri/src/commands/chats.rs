@@ -19,7 +19,12 @@ pub const CHAT_COLS: &str =
 pub fn list_sql() -> String {
     format!(
         "SELECT {CHAT_COLS}, chats.id IN (SELECT p.chat_id FROM plans p WHERE p.status = 'draft' AND NOT EXISTS (
-             SELECT 1 FROM messages m WHERE m.chat_id = p.chat_id AND m.role = 'user' AND m.created_at > p.created_at)) AS plan_waiting
+             SELECT 1 FROM messages m WHERE m.chat_id = p.chat_id AND m.role = 'user' AND m.created_at > p.created_at)) AS plan_waiting,
+           CASE WHEN initiated_by_zone_id IS NOT NULL THEN
+             CASE (SELECT e.kind FROM session_events e WHERE e.chat_id = chats.id AND e.zone_id IS NULL AND e.kind IN ('turn_start', 'turn_end', 'turn_error', 'cancelled', 'resumed')
+                   ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1)
+             WHEN 'turn_error' THEN 'failed' WHEN 'cancelled' THEN 'stopped' END
+           END AS agent_ended
            FROM chats WHERE deleting_at IS NULL ORDER BY updated_at DESC"
     )
 }
@@ -2732,6 +2737,26 @@ mod home_tests {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_sub_agent_whose_turn_failed_says_so_in_the_list_and_to_its_leader() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = OFF").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, initiated_by_zone_id, created_at, updated_at) VALUES ('s', 't', 'z', 0, 0)").execute(&db).await.unwrap();
+        let ended = || async { sqlx::query_as::<_, crate::db::models::Chat>(&super::list_sql()).fetch_one(&db).await.unwrap().agent_ended };
+        for (turn, kind, want) in [("t1", "turn_error", Some("failed")), ("t2", "cancelled", Some("stopped")), ("t3", "turn_end", None)] {
+            crate::events::record(&db, "s", Some(turn), None, "turn_start", "x", None).await;
+            crate::events::record(&db, "s", Some(turn), None, kind, "The turn failed: 401", None).await;
+            assert_eq!(ended().await.as_deref(), want, "{kind}");
+            if kind == "turn_error" {
+                let out = crate::tools::subchat::with_outcome(&db, "s", serde_json::json!({ "status": "ok" })).await;
+                assert_eq!(out["status"], "failed");
+                assert!(out["failed"].as_str().unwrap().ends_with("The turn failed: 401"));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+        }
+    }
+
     #[tokio::test]
     async fn a_plan_waits_until_it_is_settled_or_talked_past() {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();

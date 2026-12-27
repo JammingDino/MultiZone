@@ -103,6 +103,8 @@ export interface Chat {
   planMode: boolean;
   /** A plan waits for approval, as the chat list read it; `pendingPlanByChat` is newer where it has the chat. */
   planWaiting?: boolean;
+  /** A sub-agent's latest turn ended badly (the chat list only). */
+  agentEnded?: "failed" | "stopped" | null;
   /** This chat's own `planEntry` (0.22.1), or null/absent to inherit the
    *  project's and then Settings → Runs → Plan mode. */
   planEntry?: PlanEntry | null;

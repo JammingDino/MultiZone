@@ -213,6 +213,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
     const lockedBy = lockRoot(allChats, chat.id);
     const lockOpen = lockedBy !== null && unlockedLocks.includes(lockedBy);
     const interrupted = interruptedByChat[chat.id];
+    const failed = (id: string) => byId(allChats, id)?.agentEnded === "failed";
     const project = byId(projects, chat.projectId);
     const row = (
       <ChatRow
@@ -220,7 +221,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
         editing={editing}
         regenerating={isRegenerating}
         awaitingApproval={awaitingApproval ? "Waiting for your approval" : folded(approves) ? "A chat folded under this one is waiting for your approval" : null}
-        interrupted={interrupted && interrupted.reason !== "stopped" && !awaitingApproval ? (interrupted.reason === "outage" || interrupted.reason === "gave_up" ? interrupted.reason : "closed") : null}
+        interrupted={awaitingApproval ? null : interrupted?.reason === "gave_up" ? "gave_up" : failed(chat.id) ? "failed" : interrupted && interrupted.reason !== "stopped" ? (interrupted.reason === "outage" ? "outage" : "closed") : folded(failed) ? "failed_below" : null}
         running={runningIds.has(chat.id)}
         asked={asked ? "Waiting for your answer" : planned(chat.id) ? "A plan is waiting for you" : folded(asks) ? "A chat folded under this one is waiting for your answer" : folded(planned) ? "A plan in a chat folded under this one is waiting for you" : null}
         limitWaits={limitResumeByChat[chat.id] ? "Waiting for the plan limit" : folded(limited) ? "A chat folded under this one is waiting for the plan limit" : null}
@@ -536,7 +537,7 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
   regenerating: boolean;
   /** What each of the three marks for something it waits for says; null for none. */
   awaitingApproval: string | null;
-  interrupted: "outage" | "gave_up" | "closed" | null;
+  interrupted: "outage" | "gave_up" | "failed" | "failed_below" | "closed" | null;
   /** It is answering now. */
   running: boolean;
   asked: string | null;
@@ -667,14 +668,14 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
       {interrupted && (
         <span
           role="img"
-          aria-label={interrupted === "closed" ? "Cut off when MultiZone closed" : interrupted === "outage" ? "Stopped on a model error" : "Stopped waiting for the usage limit"}
-          title={interrupted === "gave_up" ? "Stopped waiting for the usage limit. Open it to carry on" : interrupted === "outage"
+          aria-label={interrupted === "closed" ? "Cut off when MultiZone closed" : interrupted === "outage" ? "Stopped on a model error" : interrupted === "failed" ? "Sub-agent failed" : interrupted === "failed_below" ? "A sub-agent folded under this one failed" : "Stopped waiting for the usage limit"}
+          title={interrupted === "failed" ? "This sub-agent failed. Open it to see why" : interrupted === "failed_below" ? "A sub-agent folded under this one failed" : interrupted === "gave_up" ? "Stopped waiting for the usage limit. Open it to carry on" : interrupted === "outage"
             ? "Stopped on a model error. Open it to carry on"
             : "Cut off when MultiZone closed. Open it to carry on"}
           className="shrink-0"
         >
           {/* As the card inside: red for a model error, amber for a pause. */}
-          {interrupted === "outage" ? <AlertCircle size={13} className="text-[var(--color-danger-ink)]" /> : interrupted === "gave_up" ? <Hourglass size={13} className="text-[var(--color-danger-ink)]" /> : <PauseCircle size={13} className="text-amber-500" />}
+          {interrupted === "outage" || interrupted === "failed" || interrupted === "failed_below" ? <AlertCircle size={13} className="text-[var(--color-danger-ink)]" /> : interrupted === "gave_up" ? <Hourglass size={13} className="text-[var(--color-danger-ink)]" /> : <PauseCircle size={13} className="text-amber-500" />}
         </span>
       )}
       </div>
