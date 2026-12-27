@@ -552,8 +552,7 @@ pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String], other_
 
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     if readable {
-        crate::db::wipe_search_words(&mut tx, true).await?;
-        // Its next pass would do it too, half a minute from now and without wiping the words.
+        // Its next pass would do it too, half a minute from now.
         sqlx::query(&format!(
             "{MEMBERS} DELETE FROM kb_documents WHERE project_id = ?2 AND ((kind = 'chat' AND source_id IN t)
                OR (kind = 'memory' AND source_id IN (SELECT id FROM memories WHERE (scope = 'chat' AND scope_id IN t) OR origin_chat_id IN t)))"
@@ -640,7 +639,10 @@ pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String], other_
         .await?;
     }
     if readable {
-        crate::db::wipe_search_words(&mut tx, false).await?;
+        // Both search indexes rewritten whole, so nothing that left them earlier stays behind.
+        for index in ["messages_fts", "kb_chunks_fts"] {
+            sqlx::query(&format!("INSERT INTO {index}({index}) VALUES ('optimize')")).execute(&mut *tx).await?;
+        }
     }
     tx.commit().await?;
     if readable {
