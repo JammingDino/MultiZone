@@ -88,8 +88,41 @@ pub async fn run(db: &sqlx::SqlitePool, args: &Value) -> AppResult<String> {
         return stub_search(&stub, &query, n).await;
     }
     static ENGINES: LazyLock<Engines> = LazyLock::new(Engines::default);
+    static LOADED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+    LOADED
+        .get_or_init(|| async {
+            if let Some(v) = load_engine_state(db).await {
+                ENGINES.restore(&v, unix_now(), Instant::now());
+            }
+        })
+        .await;
     let server = searxng_url(db).await;
-    Ok(ENGINES.search(&query, n, server.as_deref()).await.to_string())
+    let out = ENGINES.search(&query, n, server.as_deref()).await;
+    save_engine_state(db, &ENGINES.snapshot(unix_now(), Instant::now())).await;
+    Ok(out.to_string())
+}
+
+const STATE_KEY: &str = "search_engine_state";
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+async fn load_engine_state(db: &sqlx::SqlitePool) -> Option<Value> {
+    let raw: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?1")
+        .bind(STATE_KEY)
+        .fetch_optional(db)
+        .await
+        .ok()??;
+    serde_json::from_str(&raw).ok()
+}
+
+async fn save_engine_state(db: &sqlx::SqlitePool, state: &Value) {
+    let _ = sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)")
+        .bind(STATE_KEY)
+        .bind(state.to_string())
+        .execute(db)
+        .await;
 }
 
 /// The user's own SearXNG server (app setting `searxngUrl`), if they set one.
@@ -153,6 +186,8 @@ struct Engine {
     rest_until: Option<Instant>,
     /// Its latest request, which may be one still waiting for its turn.
     last: Option<Instant>,
+    /// When it last returned results without refusing.
+    last_ok: Option<Instant>,
     why: String,
 }
 
@@ -169,7 +204,8 @@ struct State {
 }
 
 /// Every chat's searches go through one of these, so an engine that refused one
-/// agent is left alone by all of them. In memory: a restart starts afresh.
+/// agent is left alone by all of them. Rests and last successes are saved in
+/// `settings` (no queries) so a restart keeps them.
 struct Engines {
     /// Tests: a local server standing in for every engine, at `/<name>`.
     base: Option<String>,
@@ -198,6 +234,70 @@ impl Default for Engines {
 impl Engines {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Only engine names, timestamps, strike counts and refusal reasons — never a query.
+    fn snapshot(&self, now_wall: u64, now_mono: Instant) -> Value {
+        let st = self.state();
+        let mut map = serde_json::Map::new();
+        for (&name, e) in &st.engines {
+            let rest_left = e.rest_left(now_mono).map(|d| d.as_secs()).unwrap_or(0);
+            let rest_until_wall = if rest_left > 0 { now_wall.saturating_add(rest_left) } else { 0 };
+            let last_ok_at = e
+                .last_ok
+                .and_then(|t| now_mono.checked_duration_since(t))
+                .map(|d| now_wall.saturating_sub(d.as_secs()))
+                .unwrap_or(0);
+            if rest_until_wall == 0 && last_ok_at == 0 && e.strikes == 0 {
+                continue;
+            }
+            map.insert(
+                name.to_string(),
+                json!({
+                    "strikes": e.strikes,
+                    "rest_until": rest_until_wall,
+                    "last_ok_at": last_ok_at,
+                    "why": e.why,
+                }),
+            );
+        }
+        Value::Object(map)
+    }
+
+    /// Restore saved engine health while defending against a jumped wall clock.
+    fn restore(&self, data: &Value, now_wall: u64, now_mono: Instant) {
+        let Some(obj) = data.as_object() else { return };
+        let mut st = self.state();
+        for name in WEB.into_iter().chain(OPEN).chain([SEARXNG]) {
+            let Some(v) = obj.get(name) else { continue };
+            let strikes = v["strikes"].as_u64().unwrap_or(0).min(100) as u32;
+            let rest_wall = v["rest_until"].as_u64().unwrap_or(0);
+            let rest_until = if rest_wall > now_wall {
+                let left = Duration::from_secs(rest_wall - now_wall).min(MAX_REST);
+                Some(now_mono + left)
+            } else {
+                None
+            };
+            let ok_wall = v["last_ok_at"].as_u64().unwrap_or(0);
+            let last_ok = if ok_wall > 0 && ok_wall <= now_wall && now_wall - ok_wall <= 24 * 3600 {
+                now_mono.checked_sub(Duration::from_secs(now_wall - ok_wall)).or(Some(now_mono))
+            } else {
+                None
+            };
+            let why = v["why"].as_str().unwrap_or("").chars().take(200).collect();
+            if rest_until.is_some() || last_ok.is_some() || strikes > 0 {
+                st.engines.insert(
+                    name,
+                    Engine {
+                        strikes,
+                        rest_until,
+                        last: None,
+                        last_ok,
+                        why,
+                    },
+                );
+            }
+        }
     }
 
     /// `server`: the user's SearXNG address.
@@ -289,8 +389,8 @@ impl Engines {
                 match res {
                     Ok(hits) => lists.push((engine, hits)),
                     Err(Miss::Empty) => {
-                        // These two cover little, so their silence doesn't mean the web has nothing.
-                        empty |= !matches!(engine, HACKERNEWS | STACKOVERFLOW);
+                        // The open sources cover little, so their silence doesn't mean the web has nothing.
+                        empty |= !OPEN.contains(&engine);
                         failures.push(format!("{engine}: no results"));
                     }
                     Err(Miss::Refused(why, _) | Miss::Unreached(why)) => failures.push(format!("{engine}: {why}")),
@@ -300,8 +400,10 @@ impl Engines {
         (lists, failures, empty)
     }
 
-    /// The next engines to ask, each with the moment its turn comes: those not
-    /// resting, the longest unused first, so a run of searches spreads over all.
+    /// The next engines to ask, each with the moment its turn comes. Prefers an
+    /// engine that answered recently (longest unused first to spread load) beside
+    /// at most one untried or recovered engine, so one working engine stays in
+    /// the first round instead of cycling through every refusing engine first.
     fn pick(&self, asked: &[&'static str], server: bool) -> Vec<(&'static str, Instant)> {
         let now = Instant::now();
         let mut st = self.state();
@@ -309,10 +411,15 @@ impl Engines {
         let mut next: Vec<&'static str> = if server && ready(&st, SEARXNG) {
             vec![SEARXNG]
         } else {
-            WEB.into_iter().filter(|e| ready(&st, e)).collect()
+            let answered = |e: &&'static str| st.engines.get(e).is_some_and(|s| s.last_ok.is_some());
+            let mut web: Vec<&'static str> = WEB.into_iter().filter(|e| ready(&st, e)).collect();
+            web.sort_by_key(|e| (answered(e), st.engines.get(e).and_then(|s| s.last)));
+            if let Some(i) = web.iter().position(answered) {
+                web[..=i].rotate_right(1);
+            }
+            web.truncate(AT_ONCE);
+            web
         };
-        next.sort_by_key(|e| st.engines.get(e).and_then(|s| s.last));
-        next.truncate(AT_ONCE);
         if next.is_empty() {
             next.extend(OPEN.into_iter().filter(|e| ready(&st, e)));
         }
@@ -353,15 +460,21 @@ impl Engines {
                 let rest = (self.first_rest * 4u32.pow(s.strikes.min(6))).min(MAX_REST);
                 s.rest_until = Some(now + rest.max(retry_after.unwrap_or_default().min(MAX_RETRY_AFTER)));
                 s.strikes += 1;
+                s.last_ok = None;
                 s.why = why.clone();
             }
             Err(Miss::Unreached(_)) => {}
-            Ok(_) | Err(Miss::Empty) => s.strikes = 0,
+            Ok(_) => {
+                s.strikes = 0;
+                s.last_ok = Some(now);
+            }
+            Err(Miss::Empty) => s.strikes = 0,
         }
         res
     }
 
     async fn fetch(&self, engine: &str, query: &str, server: Option<&str>) -> Result<Vec<Hit>, Miss> {
+        let hn_query = if engine == HACKERNEWS && wants_latest(query) { strip_news_words(query) } else { query.to_string() };
         let (url, params): (&str, Vec<(&str, &str)>) = match engine {
             "duckduckgo" => ("https://html.duckduckgo.com/html/", vec![("q", query), ("kl", "en-us")]),
             "bing" => ("https://www.bing.com/search", vec![("q", query), ("setlang", "en-us")]),
@@ -371,8 +484,8 @@ impl Engines {
             "yandex" => ("https://yandex.com/search/", vec![("text", query)]),
             SEARXNG => (server.unwrap_or_default(), vec![("q", query), ("format", "json")]),
             HACKERNEWS => (
-                "https://hn.algolia.com/api/v1/search",
-                vec![("query", query), ("tags", "story"), ("hitsPerPage", "10")],
+                if wants_latest(query) { "https://hn.algolia.com/api/v1/search_by_date" } else { "https://hn.algolia.com/api/v1/search" },
+                vec![("query", hn_query.as_str()), ("tags", "story"), ("hitsPerPage", "10")],
             ),
             STACKOVERFLOW => (
                 "https://api.stackexchange.com/2.3/search/advanced",
@@ -562,8 +675,8 @@ fn plain_client() -> &'static reqwest::Client {
 /// challenge, hidden links, decoys or changed markup are an `Err` saying which.
 fn parse(engine: &str, query: &str, body: &str) -> Result<Vec<Hit>, String> {
     let hits = match engine {
-        WIKIPEDIA => return parse_wikipedia(body),
         SEARXNG => return parse_searxng(body),
+        WIKIPEDIA => parse_wikipedia(body),
         HACKERNEWS => parse_hackernews(body),
         STACKOVERFLOW => parse_stackexchange(body),
         "duckduckgo" => parse_duckduckgo(body),
@@ -574,9 +687,9 @@ fn parse(engine: &str, query: &str, body: &str) -> Result<Vec<Hit>, String> {
         "ecosia" => parse_direct_anchors(body, "a.result__link", "ecosia.org"),
         _ => parse_yandex(body),
     }?;
-    // An open API that has nothing on the subject has not refused.
-    if matches!(engine, HACKERNEWS | STACKOVERFLOW) {
-        return Ok(if related(query, &hits) { hits } else { Vec::new() });
+    // Open APIs: drop individual off-topic hits, and treat none left as "nothing found", not a refusal.
+    if OPEN.contains(&engine) {
+        return Ok(filter_on_topic(query, hits));
     }
     if !hits.is_empty() {
         return if related(query, &hits) { Ok(hits) } else { Err("sent results that have nothing to do with the query".into()) };
@@ -595,27 +708,67 @@ fn parse(engine: &str, query: &str, body: &str) -> Result<Vec<Hit>, String> {
     Err("sent a page with no results this app can read".into())
 }
 
+/// Generic words that say *how* the user wants results, not *what* the subject is.
+const NEWS_WORDS: &[&str] = &["latest", "recent", "news", "today", "tomorrow", "yesterday", "breaking", "headlines"];
+const GENERIC_QUALIFIERS: &[&str] = &["best", "top", "good", "great", "latest", "recent", "news", "today", "breaking", "headlines"];
+
+fn wants_latest(query: &str) -> bool {
+    let this_year = chrono::Local::now().format("%Y").to_string();
+    query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| NEWS_WORDS.contains(&w) || w == this_year)
+}
+
+/// Remove news/recency words when querying HN's `search_by_date` so stories without literal "news" still match.
+fn strip_news_words(query: &str) -> String {
+    let kept: Vec<&str> = query
+        .split_whitespace()
+        .filter(|w| {
+            let clean = w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+            !matches!(clean.as_str(), "latest" | "recent" | "news" | "today" | "breaking" | "headlines")
+        })
+        .collect();
+    if kept.is_empty() { query.to_string() } else { kept.join(" ") }
+}
+
+fn stem_matcher(query: &str, drop_qualifiers: bool) -> (Vec<String>, usize) {
+    let mut terms: Vec<String> = crate::tools::web_util::query_terms(query)
+        .into_iter()
+        .filter(|t| !drop_qualifiers || !GENERIC_QUALIFIERS.contains(&t.as_str()))
+        .collect();
+    terms.sort();
+    terms.dedup();
+    // The start of a word, so "bicycles" finds "bicycle".
+    let stems: Vec<String> = terms.iter().map(|t| t.chars().take(5).collect()).collect();
+    let need = (stems.len() * 2).div_ceil(5).max(2);
+    (stems, need)
+}
+
+fn hit_matches(stems: &[String], need: usize, hit: &Hit) -> bool {
+    let text = format!("{} {} {}", hit.title, hit.snippet, hit.url).to_lowercase();
+    stems.iter().filter(|s| text.contains(s.as_str())).count() >= need
+}
+
+/// Drop individual off-topic results from open APIs (Wikipedia, Hacker News, Stack Overflow).
+fn filter_on_topic(query: &str, hits: Vec<Hit>) -> Vec<Hit> {
+    let (stems, need) = stem_matcher(query, true);
+    if stems.len() < 2 {
+        return hits;
+    }
+    hits.into_iter().filter(|h| hit_matches(&stems, need, h)).collect()
+}
+
 /// Whether a page of results is about the query at all. Bing answers a client it
 /// takes for a program with ten pages matching one word of it ("history of the
 /// bicycle": Google's My Activity, Edge's browser history). Real results carry
 /// several of the words; one page in five is enough.
 fn related(query: &str, hits: &[Hit]) -> bool {
-    let mut terms: Vec<String> = crate::tools::web_util::query_terms(query);
-    terms.sort();
-    terms.dedup();
-    // The start of a word, so "bicycles" finds "bicycle".
-    let stems: Vec<String> = terms.iter().map(|t| t.chars().take(5).collect()).collect();
+    let (stems, need) = stem_matcher(query, false);
     if stems.len() < 2 {
         return true;
     }
-    let need = (stems.len() * 2).div_ceil(5).max(2);
-    let on_topic = hits
-        .iter()
-        .filter(|h| {
-            let text = format!("{} {} {}", h.title, h.snippet, h.url).to_lowercase();
-            stems.iter().filter(|s| text.contains(s.as_str())).count() >= need
-        })
-        .count();
+    let on_topic = hits.iter().filter(|h| hit_matches(&stems, need, h)).count();
     on_topic * 5 >= hits.len()
 }
 
@@ -1208,7 +1361,7 @@ mod tests {
         r#"<li class="b_algo"><h2><a href="https://cycling.org/h">The history of the bicycle</a></h2><p>Early bicycle history.</p></li>"#.into()
     }
     fn wiki_page() -> String {
-        json!({ "query": { "search": [{ "title": "Why a bicycle?", "snippet": "a <span class=\"searchmatch\">bicycle</span> &amp; more" }] } }).to_string()
+        json!({ "query": { "search": [{ "title": "Why a bicycle?", "snippet": "a <span class=\"searchmatch\">bicycle</span> history &amp; more" }] } }).to_string()
     }
     fn refused() -> Reply {
         (429, "", "no".into())
@@ -1254,7 +1407,101 @@ mod tests {
         json!({ "hits": [{ "objectID": "42", "title": "History of the bicycle", "url": "https://hn.example/bicycle", "created_at": "2026-12-01T00:00:00Z" }] }).to_string()
     }
     fn so_page() -> String {
-        json!({ "items": [{ "title": "How the bicycle gears work &amp; shift", "link": "https://stackoverflow.com/questions/1", "tags": ["bicycle", "gears"], "is_answered": true }] }).to_string()
+        json!({ "items": [{ "title": "History of how bicycle gears work &amp; shift", "link": "https://stackoverflow.com/questions/1", "tags": ["bicycle", "gears"], "is_answered": true }] }).to_string()
+    }
+
+    #[test]
+    fn open_source_filters_individual_off_topic_hits() {
+        assert!(wants_latest("latest space telescope news"));
+        assert!(!wants_latest("history of the bicycle") && !wants_latest("measure electric current"));
+        assert!(wants_latest(&format!("best keyboard {}", chrono::Local::now().format("%Y"))));
+        assert_eq!(strip_news_words("latest space telescope news"), "space telescope");
+
+        let so = parse(STACKOVERFLOW, "best mechanical keyboard", &json!({
+            "items": [
+                { "title": "What mechanical keyboard for coding?", "link": "https://stackoverflow.com/questions/1", "tags": ["keyboard"], "is_answered": true },
+                { "title": "Best keyboard discipline for TextInput?", "link": "https://stackoverflow.com/questions/2", "tags": ["react-native"], "is_answered": true }
+            ]
+        }).to_string()).unwrap();
+        assert_eq!(so.len(), 1);
+        assert!(so[0].title.contains("mechanical keyboard"));
+
+        let wiki = parse(WIKIPEDIA, "wellington weather tomorrow", &json!({
+            "query": { "search": [
+                { "title": "Ottawa", "snippet": "Wellington Street, Rideau Street" },
+                { "title": "List of folk songs by Roud number", "snippet": "The Down-Hill of Life, Tomorrow" },
+                { "title": "Newtown Park", "snippet": "Wellington weather track" }
+            ]}
+        }).to_string()).unwrap();
+        assert_eq!(wiki.len(), 1);
+        assert_eq!(wiki[0].title, "Newtown Park");
+    }
+
+    #[tokio::test]
+    async fn pick_prefers_proven_engine_beside_one_unproven() {
+        let (e, seen) = fake(|engine, _| if engine == "yandex" { (200, "", yandex_page()) } else { refused() }).await;
+        e.search("history of the bicycle one", 5, None).await;
+        assert_eq!(*seen.lock().unwrap(), ["yandex", "duckduckgo"]);
+        seen.lock().unwrap().clear();
+        // Second search keeps Yandex in round 1 beside only one untried engine (bing).
+        e.search("history of the bicycle two", 5, None).await;
+        let round2 = seen.lock().unwrap().clone();
+        assert_eq!(round2.len(), 2, "{round2:?}");
+        assert!(round2.contains(&"yandex".to_string()) && round2.contains(&"bing".to_string()), "{round2:?}");
+
+        // When two engines are proven and no unproven engine is ready, both proven are asked.
+        let e2 = Engines::default();
+        let now = Instant::now();
+        {
+            let mut st = e2.state();
+            st.engines.insert("yandex", Engine { last_ok: Some(now), last: Some(now), ..Default::default() });
+            st.engines.insert("bing", Engine { last_ok: Some(now), last: Some(now - Duration::from_secs(10)), ..Default::default() });
+            for name in ["duckduckgo", "brave", "yahoo", "ecosia"] {
+                st.engines.insert(name, Engine { rest_until: Some(now + Duration::from_secs(60)), ..Default::default() });
+            }
+        }
+        let picked: Vec<&str> = e2.pick(&[], false).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(picked, ["bing", "yandex"], "longest-unused proven engine goes first");
+    }
+
+    #[test]
+    fn snapshot_and_restore_survive_clock_jumps() {
+        let e = Engines::default();
+        let now_mono = Instant::now();
+        let now_wall = 2_000_000_000u64;
+        {
+            let mut st = e.state();
+            st.engines.insert("yandex", Engine { last_ok: Some(now_mono), ..Default::default() });
+            st.engines.insert("duckduckgo", Engine {
+                strikes: 2,
+                rest_until: Some(now_mono + Duration::from_secs(300)),
+                why: "asked for proof".into(),
+                ..Default::default()
+            });
+        }
+        let snap = e.snapshot(now_wall, now_mono);
+        assert!(snap["yandex"]["last_ok_at"].as_u64().unwrap() == now_wall);
+        assert!(snap["duckduckgo"]["rest_until"].as_u64().unwrap() >= now_wall + 299);
+        assert!(!snap.to_string().contains("bicycle"));
+
+        let e2 = Engines::default();
+        e2.restore(&snap, now_wall, now_mono);
+        let st2 = e2.state();
+        assert!(st2.engines["yandex"].last_ok.is_some());
+        assert!(st2.engines["duckduckgo"].rest_left(now_mono).is_some_and(|d| d >= Duration::from_secs(299)));
+        assert_eq!(st2.engines["duckduckgo"].strikes, 2);
+
+        // Clock jumped backward: future last_ok is ignored and huge rest_until is clamped to MAX_REST.
+        let e3 = Engines::default();
+        e3.restore(&snap, now_wall - 100_000, now_mono);
+        let st3 = e3.state();
+        assert!(st3.engines.get("yandex").is_none_or(|e| e.last_ok.is_none()));
+        assert!(st3.engines["duckduckgo"].rest_left(now_mono).unwrap() <= MAX_REST);
+
+        // Clock jumped far forward: rest has expired.
+        let e4 = Engines::default();
+        e4.restore(&snap, now_wall + 100_000, now_mono);
+        assert!(e4.state().engines["duckduckgo"].rest_left(now_mono).is_none());
     }
 
     #[test]
@@ -1319,6 +1566,7 @@ mod tests {
         let (e, seen) = fake(|engine, _| match engine {
             HACKERNEWS => (200, "", r#"{"hits":[]}"#.into()),
             STACKOVERFLOW => (200, "", r#"{"items":[],"backoff":60}"#.into()),
+            WIKIPEDIA => (200, "", json!({ "query": { "search": [{ "title": "Ottawa", "snippet": "a city" }] } }).to_string()),
             _ => refused(),
         })
         .await;
