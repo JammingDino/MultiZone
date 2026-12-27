@@ -79,7 +79,7 @@ export const CONTEXTUAL_GROUPS: ShortcutGroup[] = [
     title: "Messaging",
     items: [
       { keys: ["Enter"], description: "Send message" },
-      { keys: [MOD, "Enter"], description: "Send message (when \"send on Ctrl+Enter\" is set in Settings)" },
+      { keys: [MOD, "Enter"], description: `Send message (when Send key is ${MOD_KEY}Enter, in Settings → Chat → Send key)` },
       { keys: [MOD, "Enter"], description: "Save an in-progress message edit" },
       { keys: ["Esc"], description: "Cancel a message edit" },
     ],
@@ -131,7 +131,7 @@ export const CONTEXTUAL_GROUPS: ShortcutGroup[] = [
       { keys: ["Right click"], description: "A menu for what is under it: group, delete, colour, size, align, lock, pen setups. A long press on touch. Drag to draw a selection" },
       { keys: ["Alt", "1 to 8"], description: "Switch to a saved pen setup" },
       { keys: ["Ctrl or Alt", "drag"], description: "Move without lining up to other items or the grid" },
-      { keys: [MOD, "C"], description: "Copy the selection; Ctrl+X cuts, Ctrl+V pastes" },
+      { keys: [MOD, "C"], description: `Copy the selection; ${MOD_KEY}X cuts, ${MOD_KEY}V pastes` },
       { keys: ["Two fingers", "tap"], description: "Undo on touch; three fingers redo" },
     ],
   },

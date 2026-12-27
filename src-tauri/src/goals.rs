@@ -1156,7 +1156,7 @@ async fn way_on(app: &AppHandle, goal: &Goal, chat: &str, since: i64, error: Opt
     let db = app.state::<AppState>().db.clone();
     if let Some((_, d)) = event_since(&db, chat, "spend_limit", since).await {
         if d.get("spent").is_some() {
-            stop_for(app, goal, "The goal's chats reached the token limit", &format!("Together they used {} tokens; the limit is {}.", d["spent"], d["cap"]), "Raise it in the lead's chat or in Settings, Chat, then press Resume.").await?;
+            stop_for(app, goal, "The goal's chats reached the token limit", &format!("Together they used {} tokens; the limit is {}.", d["spent"], d["cap"]), "Raise it in the lead's chat or in Settings → Runs → Chat token limit, then press Resume.").await?;
         } else {
             stop_at_cap(app, goal).await?;
         }

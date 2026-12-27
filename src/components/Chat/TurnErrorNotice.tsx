@@ -385,7 +385,7 @@ function RunawayCard({
           </div>
           <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{message}.</div>
           <div className="mt-1 text-xs text-[var(--color-text-muted)]">
-            Tools were withdrawn for the rest of the turn.
+            Tools were withdrawn for the rest of the answer.
           </div>
         </div>
         <button

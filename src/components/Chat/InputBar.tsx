@@ -690,7 +690,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
                 data-held={q.held ? "true" : undefined}
                 title={
                   q.held
-                    ? `Not sent: the turn was stopped or failed.\n\n${q.text}`
+                    ? `Not sent: the answer was stopped or failed.\n\n${q.text}`
                     : q.mode === "steer"
                     ? `Waiting to reach the model at its next step:\n\n${q.text}`
                     : `Will be sent when this answer is finished:\n\n${q.text}`

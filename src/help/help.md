@@ -2,12 +2,12 @@
 A zone is a role for a model: a name, a model, instructions and the tools it may use. Make one in Settings > Zones > New zone, or install one from the Library. Pick the zone with the chip in the box of a new chat, or at the top of an open one. Add several zones to one chat and they answer side by side. A zone set to "Follow the chat" uses whatever model the chat uses.
 
 ## Side by side
-Ask two models the same thing and read both answers next to each other. On the home screen pick Side by side, over the message box (or the button beside New chat, or the command palette). Two models you have are picked for you: press one to change it, or add a third.
+Ask two models the same thing and read both answers next to each other. On the home screen pick Side by side, over the message box (or its button at the top of the sidebar, or the command palette). Two models you have are picked for you: press one to change it, or add a third.
 
 Every message in that chat then goes to all of them. The models stay in that chat and add nothing to your zones; to use one elsewhere, open This chat in the panel on the right (the speech bubble) and press Keep. You can also add zones to any chat there, or with Add zones before the first message. Settings > Runs > Side by side chooses whether they answer all at once or one at a time.
 
 ## Compete
-Compete runs the same task in several zones at once, each in its own copy of your files, and lets you compare the results. Use it when you want the best of a few tries, then keep the winner. For one message, press the sliders button in the message box and switch on Allow sub-agents, then Compete, or type /agents compete. It needs a project folder and a test command.
+Compete runs the same task in several zones at once, each in its own copy of your files, and lets you compare the results. Use it when you want the best of a few tries, then keep the winner. For one message in an open chat, press the sliders button in the message box and switch on Allow sub-agents, then Compete, or type /agents compete. It needs a project folder and a test command.
 
 ## Goals
 A goal is work that takes days, on a git folder or not. Open Goals in the sidebar, describe what should be true when it's done, and give a test command and a spending cap. A lead writes the plan, workers build each item on its own branch, and an item is merged into the goal branch only when your tests pass. Rate, tick or comment on the cards; the lead reads them at each check-in. It never pushes: when a code goal is done, **Merge into main** on its page brings the work into the branch it started from (or leaves your folder alone if it can't merge cleanly), or merge the goal branch yourself. A part that couldn't finish says why and has **Try again**, also after the goal ended. **Looks good to all** clears the results waiting for you, with Undo. Cancelling keeps the work.
@@ -30,9 +30,9 @@ Each run is a new chat, or with a time or a folder goes into a chat you pick und
 
 A step can stop and ask you before it carries on: answer under "Waiting for you". A step can also run a second zone, ask you, or run only if the last answer says so; a failed step retries by itself, and a daily spending limit pauses the automation. In the history, a failed run has **Try again** and a skipped one **Run it**. A model that says nothing for 10 minutes is asked once more and then the run fails; change the time in Settings > Runs > When a model goes quiet (your own chats are never cut off).
 
-A trigger can start from a new GitHub issue or pull request. Gmail and Calendar need one setup step, once: make a Google client of type Desktop app, paste its downloaded file into Settings > Connections, Gmail & Calendar ("First, make a Google client" lists the five steps) and press Connect Google. A run can also propose a Gmail draft, a GitHub comment or a GitHub label: it waits for you, shows exactly what goes where, and only Approve makes it. A draft stays in your Gmail Drafts; nothing is ever sent. Drafts are off until you tick "Let zones draft Gmail, each draft for your approval" under Google and connect again. GitHub uses the token of a GitHub automation watching that repository.
+An automation can start from a new GitHub issue or pull request. Gmail and Calendar need one setup step, once: make a Google client of type Desktop app, choose its downloaded file in Settings > Connections, Gmail & Calendar ("First, make a Google client" lists the five steps) and press Connect Google. A run can also propose a Gmail draft, a GitHub comment or a GitHub label: it waits for you, shows exactly what goes where, and only Approve makes it. A draft stays in your Gmail Drafts; nothing is ever sent. Drafts are off until you tick "Let zones draft Gmail, each draft for your approval" under Google and connect again. GitHub uses the token of a GitHub automation watching that repository.
 
-Runs from automations, schedules and goals take turns on a model: Settings > Providers > (a provider) > Requests at once sets how many it takes together (blank: one for a local model; 0: no limit), and a waiting run says Waiting for that provider.
+Runs from automations and goals take turns on a model: Settings > Providers > (a provider) > Requests at once sets how many it takes together (blank: one for a local model; 0: no limit), and a waiting run says Waiting for that provider.
 
 ## Boards
 A board is a free canvas for drawing, notes, shapes and PDFs. Make one from the sidebar (New board). Tools run along the bottom (tap one for its flyout) and colour and style are on the right; choose what shows in Settings > Boards > Panels, with pen and touch options on the same page. Send a board to a chat as a picture, and agents can look at a board themselves.
@@ -58,7 +58,7 @@ A goal the chat leads shows as Locked goal and waits; it goes on when you unlock
 Deleting a locked chat needs it open or its password, also removes what it saved to memory, and asks about study sets made from it. A copy already on your phone stays readable there.
 
 ## Meeting notebook
-Record a meeting, or bring in an audio file, and get the transcript with who said what, a summary, the decisions and the to-dos on a board. Start one from the sidebar (the notebook button next to New board), the command palette (New notebook), or on a board: Add, New notebook. It is a card you drag by its head and size by its corner.
+Record a meeting, or bring in an audio file, and get the transcript with who said what, a summary, the decisions and the to-dos on a board. Start one from the sidebar (the notebook button at the top of the sidebar), the command palette (New notebook), or on a board: Add, New notebook. It is a card you drag by its head and size by its corner.
 
 Ask everyone before you record; a red dot shows while it records, and with the card out of sight a small Recording, the time and Stop stays at the corner. When it is done, slide along its strip to see who said what at each moment, and press to play from there. Its arrow opens it: the transcript, notes, to-dos and readings, and a search. It transcribes on this computer's whisper (download a model in Settings > Dictation) unless you pick a provider under Notebook transcription.
 
@@ -69,13 +69,13 @@ Each to-do becomes a reminder (on its day at 9:00, or the next morning) that not
 At the bench, type a reading (pH 7.2, 14.3 V) or add a photo; each is stamped with its moment. A number read off a photo waits for you to press OK or type over it, then goes in the readings table and chart on the board and in the write-up; tap a reading to hear that moment. A board can hold several notebooks. The send icon on a to-do makes it a schedule or runs an automation with its text. A phone on its own sends its recording to your computer to be transcribed there.
 
 ## Plan limits
-When a plan's usage limit is reached, the chat says when it will carry on, and then asks the model to go on, also after a restart. **Run now** tries at once, **Cancel** ends the wait, and so does **Regenerate** or **Resume**. A helper that waits has an hourglass on its row, and its lead's chat says until when, with **Open** and **Cancel**. To have another model answer instead, set **If provider fails, use** in the zone editor under More options; the chat says who answered, and can switch back at once. Goals and schedules wait for the limit too.
+When a plan's usage limit is reached, the chat says when it will carry on, and then asks the model to go on, also after a restart. **Run now** tries at once, **Cancel** ends the wait, and so does **Regenerate** or **Resume**. A helper that waits has an hourglass on its row, and its lead's chat says until when, with **Open** and **Cancel**. To have another model answer instead, set **If provider fails, use** in the zone editor under More options; the chat says who answered, and can switch back at once. Goals and automations wait for the limit too.
 
 ## Sub-agents
 A zone can start helper agents for parts of a job. Under Settings > Runs > Sub-agents you choose Automatic (they start when useful, faster but uses more of your quota) or Only when I ask (type /agents to allow them for a message). Each helper shows as its own row under the chat.
 
 ## Phone and pairing
-The Android app works on its own with its own models, or as a remote for your computer: the switch is Settings > Phone & remote > Connect to my computer. On its own, the phone keeps its chats and boards and copies them with a paired computer whenever they can reach each other (Sync with my computer, same page: **Sync chats**, and **Sync now**; deleting something on one deletes it on the other, boards too big to sync are named there, and if the computer goes back to an earlier copy the phone asks before giving it the newer chats back); it has no files, shell or schedules.
+The Android app works on its own with its own models, or as a remote for your computer: the switch is Settings > Phone & remote > Connect to my computer. On its own, the phone keeps its chats and boards and copies them with a paired computer whenever they can reach each other (Sync with my computer, same page: **Sync chats**, and **Sync now**; deleting something on one deletes it on the other, boards too big to sync are named there, and if the computer goes back to an earlier copy the phone asks before giving it the newer chats back); it has no files, shell or automations.
 
 Hosted MCP servers (a web address) work there too: add one in Settings > MCP, paste its access token, then tick its tools in a zone. One that starts a program needs the computer, and says so.
 
@@ -136,7 +136,7 @@ Goals and automations ask before they open a window, unless the zone allows it. 
 Sending a form, signing in or paying asks you first unless you allow it in Settings > Approvals. It needs Chrome, Edge, Chromium or Brave installed; pick another program in Settings > Runs > Agent browser, where a zone's kept sign-in profile can also be wiped.
 
 ## Shell sandbox
-On a Mac, commands the agent runs can be fenced: they can use the network and read your files, but write only in the project folder, folders added to the chat, temp folders and tool caches. By default the fence is on for unattended runs (schedules, automations, goals); set it in Settings > Runs > Shell sandbox, or per zone.
+On a Mac, commands the agent runs can be fenced: they can use the network and read your files, but write only in the project folder, folders added to the chat, temp folders and tool caches. By default the fence is on for unattended runs (automations and other scheduled runs, goals, compete); set it in Settings > Runs > Shell sandbox, or per zone.
 
 They can't read places where keys and passwords are saved (~/.ssh, ~/.aws, other tools' sign-ins, keychains, browser profiles); ssh and git still work through the ssh agent. If a command needs one, add that place in Settings > Runs > Shell sandbox, "Places with keys that agents may open". A blocked write shows a line under the command; add the folder to the chat or turn the sandbox off for that zone.
 
@@ -159,7 +159,7 @@ A zone can use only the secrets ticked for it in the zone editor ("Secrets this 
 On a Mac, values are kept in the keychain, elsewhere in the app's database; once saved they can be replaced but never shown. A tool can still leak a value it changes first (for example by reversing or hashing it), so tick a secret only for zones you trust with it.
 
 ## MCP approval
-An MCP server of type stdio runs a program on your computer, so MultiZone starts it only for the exact command you approved. A new server (added by hand, imported, from a pack or from a project's .mcp.json) waits, and a banner at the top says "MCP server ... will not start until you approve the command." Press Review, read the command, its arguments and the names of its environment variables in Settings > MCP, and press Approve this command.
+An MCP server of type stdio runs a program on your computer, so MultiZone starts it only for the exact command you approved. A new server (added by hand, imported, from a pack or from a project's .mcp.json) waits, and a banner at the top says "MCP server ... will not start until you approve the command." Press Review, read the command, its arguments and the names of its environment variables on the page that opens, and press Approve this command.
 
 Change the command, an argument or an environment value later and it asks again, so nothing new can run behind your back. Servers you had before this existed are approved as they are.
 
@@ -170,13 +170,13 @@ If a server later changes what one of its tools says it does, that tool asks bef
 ## Live sharing
 Share a chat or a board with people on your network or Tailscale: they open a link in a browser, with nothing to install, and see it live. Guests can type and the agent answers in the room; on a board everyone sees each other's cursors, and you can make a guest view-only.
 
-A shared chat's turns only get web search, the time, charts and diagrams, never files, commands, the agent's browser or your memories. All guests of a share together have one daily spending limit, so one guest can use it up for everyone: raise it or remove them in the Share dialog.
+A shared chat only gets web search, the time, charts and diagrams, never files, commands, the agent's browser or your memories. All guests of a share together have one daily spending limit, so one guest can use it up for everyone: raise it or remove them in the Share dialog.
 
 Start from Share in a chat's header, a board's people icon, a pane menu or the command palette (Share this chat). In the Share dialog, Public link, for friends without Tailscale, is off until you tick it and uses Tailscale Funnel; stopping the share closes it. Only you can start a share or make it public or wider; an agent can stop or narrow one. The guest tools and the daily cap are in Settings > Phone & remote > Live sharing.
 
 Locking a chat shuts guests out. Which tools guests may use is set in Settings > Phone & remote > Live sharing, and per zone in the zone editor under "Tools for guests in a shared chat".
 
-Someone else running MultiZone can join your shared board from their app instead of a browser: Join a shared board in the command palette, on the home screen or in a board's right-click menu takes the link. The board opens as a tab, live with yours, and their own agent (Ask my agent beside it, on their own models) can draw on it. Ask the host's agent on the toolbar sends a question to your agent instead, in your board's chat, on your models and under your daily cap; the answer streams into their panel, and a cap, view-only or busy refusal is said plainly. Your guest limits still apply to them.
+Someone else running MultiZone can join your shared board from their app instead of a browser: they paste the link into Join a shared board in the command palette or a board's right-click menu (on the home screen: Board, then Join with a link). The board opens as a tab, live with yours, and their own agent (Ask my agent beside it, on their own models) can draw on it. Ask the host's agent on the toolbar sends a question to your agent instead, in your board's chat, on your models and under your daily cap; the answer streams into their panel, and a cap, view-only or busy refusal is said plainly. Your guest limits still apply to them.
 
 When you stop sharing, they keep a read-only copy. Pictures they add go through your picture limit (4 MB), the board stays live after they restart the app, and Leave on the board's toolbar removes their copy. If the host can't be reached while you draw, the board says Offline and keeps your changes, sending them (merged with the host's) when it is back, even after you restart the app. When a share you joined ends, its board turns read-only (changes you made while offline go into the copy); Make an editable copy (on its toolbar or right-click menu) makes a board of your own from it, with no link to the host.
 
@@ -199,7 +199,7 @@ Put a finished chat or project out of the way without deleting it: **Archive** i
 
 It leaves the sidebar, home and the lists you pick from, and keeps everything: messages, files, memories and boards. An archived project takes its chats with it, and its automations keep running.
 
-Search still finds it, marked Archived, and Everything > Filter > Show: Archived lists them all. Open one and press **Bring back**, or just send a message. An automation, schedule or goal that posts into an archived chat brings the chat back; if its project is archived, the project stays archived.
+Search still finds it, marked Archived, and Everything > Filter > Show: Archived lists them all. Open one and press **Bring back**, or just send a message. An automation or goal that posts into an archived chat brings the chat back; if its project is archived, the project stays archived.
 
 What each project cost is in Settings > Usage, under By project.
 
