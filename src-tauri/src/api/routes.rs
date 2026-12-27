@@ -1071,6 +1071,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("graphics::graphics_status", Route("GET /api/graphics")),
     ("speed::resolve_speed_report", Route("POST /api/speed-report/:id")),
     ("speed::app_usage", GuiOnly("the desktop window adding up what it uses while open; read it with GET /api/speed-report")),
+    ("unsaved::changes_waiting", GuiOnly("the window saying it is about to save an edit, so quitting waits a moment for it; a write over the API is saved when it answers")),
     ("speed::speed_launch", GuiOnly("the desktop window reporting how long its own launch took; read it with GET /api/speed-report")),
     ("reveal::window_drawn", GuiOnly("a window saying its page has drawn, so it can be seen; an agent shows the window with PATCH /api/window")),
     ("dropbridge::drop_paths", GuiOnly("reads the paths of a drop on this machine's window from its drag pasteboard; a remote client's drops never reach it")),
@@ -4268,6 +4269,7 @@ pub async fn app_restart(State(st): State<ApiState>) -> ApiResult<Response> {
     // After the answer has gone out.
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        crate::unsaved::settled().await;
         app.restart();
     });
     Ok(Json(json!({ "restarting": true })).into_response())

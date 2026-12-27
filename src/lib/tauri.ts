@@ -1255,6 +1255,10 @@ export const speedReport = (check: boolean) => invoke<string>("speed_report", { 
 /** Windows: which graphics switch this start used, why the last start fell back (or null), and the chips Windows lists. */
 export interface GraphicsStatus { supported: boolean; startedWith: string; failure: string | null; chips: string[] }
 export const graphicsStatus = () => invoke<GraphicsStatus>("graphics_status");
+/** This page has a change it is about to save, or no longer: quitting waits a moment for it. A phone's or another computer's page is not waited for. */
+export const changesWaiting = async (waiting: boolean) => {
+  if (!isRemote() || isLocalBrowser()) await invoke<void>("changes_waiting", { page: THIS_WINDOW, waiting });
+};
 export const speedLaunch = (at: Record<string, number>) => invoke<void>("speed_launch", { at });
 export const appUsage = () => invoke<ProcessUse[]>("app_usage");
 /** Windows only: another window came to lie over all of this one, or went. */

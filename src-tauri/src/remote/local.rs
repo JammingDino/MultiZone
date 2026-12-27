@@ -466,6 +466,7 @@ pub async fn invoke(
         "dialog_open" => dialog(&st.app, a.clone(), false).await?,
         "dialog_save" => dialog(&st.app, a.clone(), true).await?,
         "open_path" => files::open_path(arg(a, "path")?).await.map(|_| Value::Null)?,
+        "changes_waiting" => crate::unsaved::changes_waiting(arg(a, "page")?, arg(a, "waiting")?).await.map(|_| Value::Null)?,
         "reveal_path" => files::reveal_path(arg(a, "path")?).await.map(|_| Value::Null)?,
         "read_output_file" => json!(files::read_output_file(arg(a, "path")?).await?),
         "report_layout" => layout::report_layout(st.app.clone(), arg(a, "layout")?, arg(a, "folded")?, arg(a, "window")?).await.map(|_| Value::Null)?,

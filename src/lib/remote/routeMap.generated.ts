@@ -473,6 +473,7 @@ export const GUI_ONLY: Record<string, string> = {
   apply_api_settings: "rebinds the server the request arrived on — a caller could lock itself out of the app with no way back in",
   browser_login_url: "mints a sign-in link for a browser tab on this machine; a caller that could ask for one could sign itself in as the user",
   cancel_dictation: "ends a capture that only the window could have started",
+  changes_waiting: "the window saying it is about to save an edit, so quitting waits a moment for it; a write over the API is saved when it answers",
   clear_window_effects: "the window takes its own blur off when its theme turns it off; an agent sets windowBlur and windowTransparent with PATCH /api/theme",
   create_cloned_voice: "reads a sample from a path the native file dialog picked; POST /api/voice/cloned takes the clip itself",
   dictation_level: "live meter for the window's mic button",
