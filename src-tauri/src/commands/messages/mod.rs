@@ -4323,6 +4323,10 @@ async fn run_participant_turn_inner(
                 none => none.insert(call_ids(&ctx.db, chat_id).await),
             };
             own_ids(&mut agg.tool_calls, used);
+            for r in agg.tool_calls.iter_mut().filter_map(|c| c.replay.as_mut()) {
+                r.base_url = provider.base_url.clone();
+                r.model = zone.model.clone();
+            }
         }
         // A reply cut off by the reply guard may hold a call whose arguments
         // were still arriving; it is never run.
@@ -4360,6 +4364,7 @@ async fn run_participant_turn_inner(
                         id: format!("call_{}", new_id()),
                         call_type: "function".into(),
                         function: crate::llm::types::FunctionCall { name, arguments },
+                        replay: None,
                     });
                 }
             }
@@ -4555,6 +4560,9 @@ async fn run_participant_turn_inner(
             // filtered out of the primary conversation and grouped per-zone.
             let active_zone_col: Option<&str> =
                 if persp.is_some() { None } else { Some(zone.id.as_str()) };
+            let given: HashMap<&str, &crate::llm::types::Replay> =
+                agg.tool_calls.iter().filter_map(|c| Some((c.id.as_str(), c.replay.as_ref()?))).collect();
+            let mut tx = ctx.db.begin_with(crate::db::WRITE).await?;
             sqlx::query(
                 "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at, consult_id, recalled_memories)
                  VALUES (?1, ?2, 'assistant', ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -4569,13 +4577,21 @@ async fn run_participant_turn_inner(
             .bind(now)
             .bind(consult_id)
             .bind(&recalled)
-            .execute(&ctx.db)
+            .execute(&mut *tx)
             .await?;
+            if !given.is_empty() {
+                sqlx::query("INSERT INTO call_replay (id, data) VALUES (?1, ?2)")
+                    .bind(&assistant_msg_id)
+                    .bind(serde_json::to_string(&given)?)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
                 .bind(now)
                 .bind(chat_id)
-                .execute(&ctx.db)
+                .execute(&mut *tx)
                 .await?;
+            tx.commit().await?;
 
             let saved = sqlx::query_as::<_, Message>(&format!(
                 "SELECT {MSG_COLS} FROM messages WHERE id = ?1"
@@ -5734,6 +5750,7 @@ async fn run_participant_turn_inner(
                     id: format!("lead_{}", new_id()),
                     call_type: "function".into(),
                     function: crate::llm::types::FunctionCall { name: crate::tools::lead::NAME.into(), arguments: args },
+                    replay: None,
                 };
                 save_injected_call(ctx, sink, chat_id, persp, store_zone, consult_id, &zone.id, call, result, &mut api_messages).await?;
             }
@@ -6329,7 +6346,7 @@ mod cut_off_tests {
     fn a_call_cut_off_at_the_output_limit_says_so() {
         let why = || "not valid JSON".to_string();
         assert_eq!(super::cut_off_note(Some("tool_calls"), why()), "not valid JSON");
-        let call = |id: &str, args: &str| crate::llm::types::ToolCall { id: id.into(), call_type: "function".into(), function: crate::llm::types::FunctionCall { name: "read".into(), arguments: args.into() } };
+        let call = |id: &str, args: &str| crate::llm::types::ToolCall { id: id.into(), call_type: "function".into(), function: crate::llm::types::FunctionCall { name: "read".into(), arguments: args.into() }, replay: None };
         let (mut calls, mut invalid) = ([call("cut", r#"{"path": "a"#), call("none", " "), call("good", r#"{"path":"a"}"#)], std::collections::HashMap::new());
         super::empty_unreadable(&mut calls, &mut invalid, None);
         assert_eq!(calls.each_ref().map(|c| c.function.arguments.as_str()), ["{}", "{}", r#"{"path":"a"}"#]);
@@ -7164,6 +7181,7 @@ mod tests {
             id: id.into(),
             call_type: "function".into(),
             function: crate::llm::types::FunctionCall { name: "read".into(), arguments: "{}".into() },
+            replay: None,
         };
         let mut used = std::collections::HashSet::from(["call_0".to_string()]);
         let mut calls = vec![call("call_0"), call("new"), call(""), call(""), call("new")];

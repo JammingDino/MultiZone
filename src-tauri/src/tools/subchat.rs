@@ -1646,6 +1646,7 @@ mod tests {
             id: id.into(),
             call_type: "function".into(),
             function: FunctionCall { name: "spawn_subagent".into(), arguments: args.into() },
+            replay: None,
         };
         let mut one = vec![call("a", r#"{"zone_id":"z","initial_message":"x"}"#)];
         assert_eq!(fan_out(&mut one), 0);

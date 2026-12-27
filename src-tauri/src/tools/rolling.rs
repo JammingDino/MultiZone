@@ -436,7 +436,7 @@ mod tests {
     // T327: Ollama leaves out the oldest itself, the question with them, and keeps only the last message.
     #[test]
     fn a_small_window_keeps_the_question_and_the_newest_step() {
-        let call = |id: &str| crate::llm::types::ToolCall { id: id.into(), call_type: "function".into(), function: crate::llm::types::FunctionCall { name: "read".into(), arguments: "{}".into() } };
+        let call = |id: &str| crate::llm::types::ToolCall { id: id.into(), call_type: "function".into(), function: crate::llm::types::FunctionCall { name: "read".into(), arguments: "{}".into() }, replay: None };
         let m = |role: &str, name: &str, chars: usize, id: Option<&str>| ChatMessage {
             role: role.into(),
             content: Some(MessageContent::Text(format!("{name} {}", "x".repeat(chars)))),

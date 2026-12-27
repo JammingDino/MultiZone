@@ -367,7 +367,7 @@ impl<'a> LlmClient<'a> {
         self.wire_with(req, default_token_field(&req.model), false)
     }
 
-    fn wire_with(&self, req: &ChatRequest, token_field: TokenLimitField, strip_reasoning: bool) -> (&'static str, serde_json::Value) {
+    fn wire_with(&self, req: &ChatRequest, token_field: TokenLimitField, strip_replay: bool) -> (&'static str, serde_json::Value) {
         match self.dialect(&req.model) {
             Dialect::ChatCompletions => {
                 let mut v = serde_json::to_value(req).unwrap_or(serde_json::Value::Null);
@@ -399,11 +399,12 @@ impl<'a> LlmClient<'a> {
                         .and_then(|v| v.as_bool())
                         == Some(false)
                     || req.reasoning_effort.as_deref() == Some("none");
-                let replay = !strip_reasoning
+                let replay = !strip_replay
                     && has_tools
                     && !thinking_disabled
                     && crate::llm::thinking::needs_reasoning_replay(&req.model, &self.base_url);
                 if let Some(msgs) = v.get_mut("messages").and_then(|m| m.as_array_mut()) {
+                    self.sign_calls(req, msgs, strip_replay);
                     for m in msgs.iter_mut() {
                         let Some(obj) = m.as_object_mut() else { continue };
                         let is_assistant = obj.get("role").and_then(|r| r.as_str()) == Some("assistant");
@@ -420,6 +421,35 @@ impl<'a> LlmClient<'a> {
             }
             Dialect::Responses => ("/responses", responses::request(req)),
         }
+    }
+
+    /// Gemini from 3 on refuses a step whose first call comes back without the thought signature it was given with. One
+    /// from another model has none: Google's own stand-in for that goes with it. 2.5 doesn't need it and is sent none.
+    /// https://docs.cloud.google.com/vertex-ai/generative-ai/docs/thought-signatures (where it sits, the 400)
+    /// https://ai.google.dev/gemini-api/docs/thought-signatures (which calls, the stand-in)
+    fn sign_calls(&self, req: &ChatRequest, sent: &mut [serde_json::Value], stand_ins_only: bool) {
+        let model = req.model.to_lowercase();
+        if ["gemini-1", "gemini-2"].iter().any(|old| model.contains(old)) {
+            return;
+        }
+        let google = crate::llm::context_window::host_of(&self.base_url).ends_with(".googleapis.com");
+        let stand_in = model.contains("gemini") && (google || stand_ins_only);
+        for (m, sent) in req.messages.iter().zip(sent) {
+            let Some(sent) = sent.get_mut("tool_calls").and_then(|c| c.as_array_mut()) else { continue };
+            for (i, (call, sent)) in m.tool_calls.iter().flatten().zip(sent).enumerate() {
+                let given = self.given(call, &req.model).and_then(|d| d.get("extra_content")).filter(|_| !stand_ins_only);
+                if let Some(extra) = given {
+                    sent["extra_content"] = extra.clone();
+                } else if i == 0 && stand_in {
+                    sent["extra_content"] = serde_json::json!({ "google": { "thought_signature": "skip_thought_signature_validator" } });
+                }
+            }
+        }
+    }
+
+    /// What came with `call`, if this very provider and model gave it.
+    fn given<'c>(&self, call: &'c ToolCall, model: &str) -> Option<&'c serde_json::Value> {
+        call.replay.as_ref().filter(|r| r.model == model && r.base_url.trim_end_matches('/') == self.base_url).map(|r| &r.data)
     }
 
     pub async fn chat_completion(&self, req: &ChatRequest) -> AppResult<ChatResponse> {
@@ -533,7 +563,8 @@ impl<'a> LlmClient<'a> {
         let mut token_field = default_token_field(&req.model);
         let mut tried_alt_token_field = false;
         let mut dropped_temp = false;
-        let mut strip_reasoning = false;
+        let has_calls = req.messages.iter().any(|m| m.tool_calls.is_some());
+        let mut strip_replay = false;
         // Kept once a request without them goes through: one refused for something else (too long for the model, a name
         // it doesn't know) went on being refused, and thinking and token counts stayed off for that model until a restart.
         let (mut no_usage, mut shape) = (false, None);
@@ -544,7 +575,7 @@ impl<'a> LlmClient<'a> {
             let has_thinking = req.reasoning_effort.is_some()
                 || req.chat_template_kwargs.is_some()
                 || !req.thinking_extra.is_empty();
-            match self.post_request(&req, token_field, strip_reasoning, timeout).await {
+            match self.post_request(&req, token_field, strip_replay, timeout).await {
                 Ok(res) => {
                     if let (Some(key), Some(shape), Ok(mut map)) = (learned_key, shape, thinking_learned().lock()) {
                         map.insert(key, shape);
@@ -564,13 +595,19 @@ impl<'a> LlmClient<'a> {
                 Err(e) => {
                     let body = e.2.to_string();
                     let lower = body.to_lowercase();
-                    if !strip_reasoning
+                    if !strip_replay
                         && req.tools.as_ref().is_some_and(|t| !t.is_empty())
                         && crate::llm::thinking::needs_reasoning_replay(&req.model, &self.base_url)
                         && lower.contains("reasoning_content")
                     {
                         tracing::debug!("{} refused reasoning_content for {} ({body}); retrying without it", self.base_url, req.model);
-                        strip_reasoning = true;
+                        strip_replay = true;
+                        continue;
+                    }
+                    // Its key belongs to another project now, or the server only passes on what Google asks for.
+                    if !strip_replay && has_calls && (lower.contains("thought_signature") || lower.contains("thought signature")) {
+                        tracing::debug!("{} refused the thought signatures for {} ({body}); retrying with stand-ins", self.base_url, req.model);
+                        strip_replay = true;
                         continue;
                     }
                     if req.temperature.is_some() && !dropped_temp && lower.contains("temperature") {
@@ -674,10 +711,10 @@ impl<'a> LlmClient<'a> {
         &self,
         req: &ChatRequest,
         token_field: TokenLimitField,
-        strip_reasoning: bool,
+        strip_replay: bool,
         timeout: Option<Duration>,
     ) -> Result<reqwest::Response, (Option<reqwest::StatusCode>, Option<Duration>, AppError)> {
-        let (path, body) = self.wire_with(req, token_field, strip_reasoning);
+        let (path, body) = self.wire_with(req, token_field, strip_replay);
         let mut http_req = self.http.post(self.url(path)).json(&body);
         if let Some(t) = timeout {
             http_req = http_req.timeout(t);
@@ -937,6 +974,7 @@ mod tests {
             id: id.into(),
             call_type: "function".into(),
             function: FunctionCall { name: "read".into(), arguments: "{}".into() },
+            replay: None,
         };
         let sample_tool = vec![Tool {
             tool_type: "function".into(),
@@ -1002,6 +1040,45 @@ mod tests {
         disabled.thinking_extra.insert("thinking".into(), serde_json::json!({"type": "disabled"}));
         let (_, dis_body) = ds.wire(&disabled);
         assert!(dis_body["messages"][1].get("reasoning_content").is_none());
+    }
+
+    #[test]
+    fn a_thought_signature_goes_back_only_to_the_model_that_gave_it() {
+        const GOOGLE: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+        let call = |id: &str, sig: Option<&str>| ToolCall {
+            id: id.into(),
+            call_type: "function".into(),
+            function: FunctionCall { name: "read".into(), arguments: "{}".into() },
+            replay: sig.map(|s| Replay {
+                base_url: format!("{GOOGLE}/"),
+                model: "gemini-3-pro".into(),
+                data: serde_json::json!({ "extra_content": { "google": { "thought_signature": s } } }),
+            }),
+        };
+        let step = |calls| ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(calls), tool_call_id: None, name: None, reasoning_content: None };
+        let mut req = ChatRequest {
+            model: "gemini-3-pro".into(),
+            messages: vec![step(vec![call("a", Some("S1")), call("b", None)]), step(vec![call("c", Some("S2"))]), step(vec![call("d", None), call("e", None)])],
+            temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None, reasoning_effort: None, chat_template_kwargs: None,
+            thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: true,
+        };
+        let http = Client::new();
+        let sent = |base: &str, req: &ChatRequest, stand_ins: bool| -> Vec<Option<String>> {
+            let (_, v) = LlmClient::new(&http, base, None).wire_with(req, TokenLimitField::MaxTokens, stand_ins);
+            v["messages"].as_array().unwrap().iter().flat_map(|m| m["tool_calls"].as_array().unwrap().clone())
+                .map(|c| c.get("extra_content").map(|e| e["google"]["thought_signature"].as_str().unwrap().to_string())).collect()
+        };
+        let some = |s: &str| Some(s.to_string());
+        let skip = || some("skip_thought_signature_validator");
+        assert_eq!(sent(GOOGLE, &req, false), [some("S1"), None, some("S2"), skip(), None]);
+        assert_eq!(sent(GOOGLE, &req, true), [skip(), None, skip(), skip(), None], "after they were refused");
+        assert_eq!(sent("https://openrouter.ai/api/v1", &req, false), [None, None, None, None, None], "another provider");
+        req.model = "gemini-3-flash".into();
+        assert_eq!(sent(GOOGLE, &req, false), [skip(), None, skip(), skip(), None], "another model");
+        for (base, model) in [(GOOGLE, "gemini-2.5-pro"), ("https://api.openai.com/v1", "gpt-4o"), ("https://api.deepseek.com", "deepseek-chat")] {
+            req.model = model.into();
+            assert_eq!(sent(base, &req, false), [None, None, None, None, None], "{model}");
+        }
     }
 
     #[tokio::test]

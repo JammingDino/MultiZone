@@ -306,6 +306,7 @@ impl Translator {
                                         .map(str::to_string),
                                     arguments: None,
                                 }),
+                                extra_content: None,
                             }]),
                             ..Default::default()
                         },
@@ -327,6 +328,7 @@ impl Translator {
                                     name: None,
                                     arguments: Some(d),
                                 }),
+                                extra_content: None,
                             }]),
                             ..Default::default()
                         },
@@ -352,6 +354,7 @@ impl Translator {
                                     name: None,
                                     arguments: Some(args),
                                 }),
+                                extra_content: None,
                             }]),
                             ..Default::default()
                         },
@@ -439,6 +442,7 @@ pub fn response(v: &Value) -> ChatResponse {
                         .unwrap_or("")
                         .to_string(),
                 },
+                replay: None,
             }),
             Some("reasoning") => {
                 for c in item
@@ -526,6 +530,7 @@ mod tests {
                             name: "date_time".into(),
                             arguments: "{}".into(),
                         },
+                        replay: None,
                     }]),
                     tool_call_id: None,
                     name: None,

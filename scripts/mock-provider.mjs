@@ -58,6 +58,8 @@
 //                  itself. Logs how many copies went out before a hang-up.
 //                  "also": [{"tool","args"},...] adds more calls to the same round (parallel tool calls).
 //                  e.g. script=[{"tool":"read_file","args":{"path":"a.txt"}},{"text":"done"}]
+//   A model named gemini-3… or later answers as Google's endpoint does: the first tool call of a step carries a
+//                  thought signature, and a request whose current turn has a step without it gets Google's 400.
 //   judge=yes|no   in a trigger's model-judged condition (docs/TRIGGERS.md): the
 //                  one-word answer it gets back
 //   review={...}   what the app's reviewer (0.24) replies about this message,
@@ -200,6 +202,27 @@ export function visionReply(body) {
   return typeof r === "string" ? r : JSON.stringify(r);
 }
 
+/** Does this model sign its tool calls (Gemini from 3 on)? */
+const signs = (model) => /^gemini-(?![12])/.test(model ?? "");
+let signed = 0;
+/**
+ * Why Google would refuse `body`: a step of the current turn whose first call lacks the signature it was given with, or
+ * has another's. Its documented stand-in for calls from elsewhere passes. Null when it wouldn't.
+ */
+export function signatureRefusal(body) {
+  if (!signs(body?.model)) return null;
+  const messages = body.messages ?? [];
+  const turn = messages.slice(messages.findLastIndex((m) => m?.role === "user") + 1);
+  for (const [i, m] of turn.entries()) {
+    const call = m?.tool_calls?.[0];
+    if (!call) continue;
+    const sig = call.extra_content?.google?.thought_signature;
+    if (!sig) return `Function call \`${call.function?.name}\` in the \`${i + messages.length - turn.length}\` content block is missing a \`thought_signature\`.`;
+    if (sig !== "skip_thought_signature_validator" && !sig.startsWith(`sig:${body.model}:${call.function?.name}:`)) return "Thought signature is not valid.";
+  }
+  return null;
+}
+
 /** Requests already failed per scripted step, for `status` + `count`. */
 const failedSoFar = new Map();
 
@@ -212,7 +235,7 @@ export function stepFails(step, key) {
   return true;
 }
 
-async function streamStep(res, step, key = "") {
+async function streamStep(res, step, key = "", model = "") {
   if (step.delay) await sleep(step.delay);
   if (stepFails(step, key)) {
     res.writeHead(step.status, { "Content-Type": "application/json", "Retry-After": "0" });
@@ -235,7 +258,8 @@ async function streamStep(res, step, key = "") {
     const args = step.rawArgs ?? JSON.stringify(step.args ?? {});
     const cut = Math.floor(args.length / 2);
     const id = `call_mock_${step.round}`;
-    sse(res, chunk({ tool_calls: [{ index: 0, id, type: "function", function: { name: step.tool, arguments: args.slice(0, cut) } }] }));
+    const signature = signs(model) ? { extra_content: { google: { thought_signature: `sig:${model}:${step.tool}:${++signed}` } } } : {};
+    sse(res, chunk({ tool_calls: [{ index: 0, id, type: "function", function: { name: step.tool, arguments: args.slice(0, cut) }, ...signature }] }));
     sse(res, chunk({ tool_calls: [{ index: 0, function: { arguments: args.slice(cut) } }] }));
   }
   // "also": [{tool,args},...] — more calls in the same round, for a model that fans out in one step.
@@ -513,8 +537,10 @@ export function createMockProvider() {
       if (/\becho-auth=1\b/.test(textOf([...(body.messages ?? [])].reverse().find((m) => m?.role === "user")))) {
         return json(res, 401, { error: { message: `Incorrect API key provided: ${(req.headers.authorization ?? "").replace(/^Bearer /, "")}` } });
       }
+      const unsigned = signatureRefusal(body);
+      if (unsigned) return json(res, 400, { error: { code: 400, message: unsigned, status: "INVALID_ARGUMENT" } });
       const step = body.stream !== false && (reviewStep(body) || scriptStep(body));
-      if (step) return void streamStep(res, step, `${step.round}:${JSON.stringify(step)}`).catch(() => { try { res.destroy(); } catch { /* already gone */ } });
+      if (step) return void streamStep(res, step, `${step.round}:${JSON.stringify(step)}`, body.model).catch(() => { try { res.destroy(); } catch { /* already gone */ } });
 
       if (body.stream === false) {
         // A trigger's model-judged condition: answers what the text says, `judge=yes` or `judge=no`.

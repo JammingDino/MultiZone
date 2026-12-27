@@ -438,7 +438,7 @@ mod tests {
         let reply = |t: &str| crate::llm::streaming::StreamAggregate {
             content: t.into(),
             reasoning: t.into(),
-            tool_calls: vec![ToolCall { id: "1".into(), call_type: "function".into(), function: FunctionCall { name: "x".into(), arguments: t.into() } }],
+            tool_calls: vec![ToolCall { id: "1".into(), call_type: "function".into(), function: FunctionCall { name: "x".into(), arguments: t.into() }, replay: None }],
             ..Default::default()
         };
         assert_eq!(reply_tokens(&reply("abcdefgh"), 4.0), 6);
@@ -496,6 +496,7 @@ mod tests {
                 name: "read".into(),
                 arguments: json!({ "path": "src/main.rs" }).to_string(),
             },
+            replay: None,
         }]);
         let mut result = msg("tool", &"fn main() {}\n".repeat(20));
         result.tool_call_id = Some("call_1".into());

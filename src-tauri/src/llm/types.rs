@@ -86,6 +86,19 @@ pub struct ToolCall {
     #[serde(rename = "type", default = "default_tool_type")]
     pub call_type: String,
     pub function: FunctionCall,
+    /// Never part of a call as it is stored, shown or exported: see [`Replay`].
+    #[serde(skip)]
+    pub replay: Option<Replay>,
+}
+
+/// What a maker gives with a tool call and wants back with it, word for word. It means something only to the model that
+/// gave it, so the client sends it to no other. Kept in the table `call_replay`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Replay {
+    pub base_url: String,
+    pub model: String,
+    /// Google: `extra_content`, as it came on the call.
+    pub data: Value,
 }
 
 fn default_tool_type() -> String {
@@ -303,6 +316,9 @@ pub struct StreamToolCall {
     pub call_type: Option<String>,
     #[serde(default)]
     pub function: Option<StreamFunction>,
+    /// Google's own part of a call: its thought signature.
+    #[serde(default)]
+    pub extra_content: Option<Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

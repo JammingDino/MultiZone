@@ -861,7 +861,7 @@ async fn branch(db: &SqlitePool, chat_id: String, message_id: String, solo: bool
 ///
 /// Returns the old→new message id map, which is what lets a branch anchored at
 /// one of those messages be re-pointed at its copy.
-async fn copy_messages_and_attachments(
+pub(crate) async fn copy_messages_and_attachments(
     db: &mut sqlx::SqliteConnection,
     src: &str,
     dst: &str,
@@ -897,6 +897,11 @@ async fn copy_messages_and_attachments(
     .bind(serde_json::to_string(&id_map)?)
     .execute(&mut *db)
     .await?;
+
+    sqlx::query("INSERT INTO call_replay (id, data) SELECT n.value, r.data FROM json_each(?1) n JOIN call_replay r ON r.id = n.key")
+        .bind(serde_json::to_string(&id_map)?)
+        .execute(&mut *db)
+        .await?;
 
     // Copy attachments for the copied messages, remapping to the new message ids.
     let attachments = sqlx::query_as::<_, crate::db::models::Attachment>(

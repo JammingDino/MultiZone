@@ -1096,6 +1096,9 @@ fn say_who(rows: &mut [Message]) {
     }
 }
 
+/// What a step of the host's is called there.
+const HIDDEN_STEP: &str = "hidden_step";
+
 /// The chat as this guest's own page shows it (`share::guest_message`), for the turn they started: everyone's words, but
 /// no tool's input or result, attachment or hidden text, except those of the turns they started themselves.
 fn as_the_guest_sees(rows: &mut [Message], guest: &str) {
@@ -1130,7 +1133,7 @@ fn as_the_guest_sees(rows: &mut [Message], guest: &str) {
         // Kept as calls, so each result still answers one; the name could tell of the host's servers.
         if let Some(mut calls) = m.tool_calls.as_deref().and_then(|c| serde_json::from_str::<Vec<ToolCall>>(c).ok()) {
             for c in &mut calls {
-                c.function.name = "hidden_step".into();
+                c.function.name = HIDDEN_STEP.into();
                 c.function.arguments = "{}".into();
             }
             m.tool_calls = serde_json::to_string(&calls).ok();
@@ -1451,6 +1454,7 @@ pub(crate) async fn history_for(
     // heuristic in both directions, for models the heuristic can't classify
     // (e.g. fine-tunes whose names hide the base family).
     let takes = Takes::of(db, &zone.model).await;
+    let mut replays = call_replays(db, chat_id).await;
 
     for m in rows.into_iter() {
         let mut content_parts: Vec<ContentPart> =
@@ -1465,7 +1469,11 @@ pub(crate) async fn history_for(
                 }
             }
         }
-        let tool_calls = m.tool_calls.as_ref().and_then(|s| serde_json::from_str::<Vec<ToolCall>>(s).ok());
+        let mut tool_calls = m.tool_calls.as_ref().and_then(|s| serde_json::from_str::<Vec<ToolCall>>(s).ok());
+        // What came with a step of the host's isn't for a guest's turn.
+        for c in tool_calls.iter_mut().flatten().filter(|c| c.function.name != HIDDEN_STEP) {
+            c.replay = replays.remove(&c.id);
+        }
         // Stopped, or closed, before its first word: only its thinking was kept. An assistant message with nothing in it
         // is refused by some providers, and with it every later request of the chat.
         let silent = content_parts.iter().all(|p| matches!(p, ContentPart::Text { text } | ContentPart::HiddenText { text } if text.trim().is_empty()));
@@ -1506,6 +1514,16 @@ pub(crate) async fn history_for(
     }
 
     Ok(out)
+}
+
+/// What the makers gave with this chat's tool calls, by call id. An encrypted one doesn't parse and is left out.
+async fn call_replays(db: &SqlitePool, chat_id: &str) -> std::collections::HashMap<String, crate::llm::types::Replay> {
+    let rows: Vec<String> = sqlx::query_scalar("SELECT r.data FROM call_replay r JOIN messages m ON m.id = r.id WHERE m.chat_id = ?1")
+        .bind(chat_id)
+        .fetch_all(db)
+        .await
+        .unwrap_or_default();
+    rows.iter().filter_map(|r| serde_json::from_str::<std::collections::HashMap<_, _>>(r).ok()).flatten().collect()
 }
 
 /// Builds the orchestration preamble for a Response Leader zone: the delegation
@@ -2818,6 +2836,30 @@ mod section_tests {
         let g_assistants: Vec<_> = g_msgs.iter().filter(|m| m.role == "assistant").collect();
         assert_eq!(g_assistants[0].reasoning_content, None, "host reasoning must not leak to guest");
         assert_eq!(g_assistants[1].reasoning_content.as_deref(), Some("guest turn 2 thought"));
+    }
+
+    /// What came with a call is read back with the chat, also in a branch, and not for a guest.
+    #[tokio::test]
+    async fn what_came_with_a_call_is_kept_with_the_chat() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z-sig', 'G', 'gemini-3', 1, 1)").execute(&db).await.unwrap();
+        let zone: Zone = sqlx::query_as(&format!("SELECT {} FROM zones", crate::db::models::ZONE_COLS)).fetch_one(&db).await.unwrap();
+        let calls = r#"[{"id":"k","type":"function","function":{"name":"read","arguments":"{}"}}]"#;
+        for chat in ["c-sig", "c-fork"] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 'S', 1, 1)").bind(chat).execute(&db).await.unwrap();
+        }
+        for (id, role, calls, answers, at) in [("s1", "user", None, None, 10), ("s2", "assistant", Some(calls), None, 20), ("s3", "tool", None, Some("k"), 30)] {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, created_at) VALUES (?1, 'c-sig', ?2, '[{\"type\":\"text\",\"text\":\"x\"}]', ?3, ?4, ?5)")
+                .bind(id).bind(role).bind(calls).bind(answers).bind(at).execute(&db).await.unwrap();
+        }
+        let given = crate::llm::types::Replay { base_url: "https://g".into(), model: "gemini-3".into(), data: serde_json::json!({ "extra_content": "S1" }) };
+        sqlx::query("INSERT INTO call_replay (id, data) VALUES ('s2', ?1)").bind(serde_json::json!({ "k": given }).to_string()).execute(&db).await.unwrap();
+        crate::commands::chats::copy_messages_and_attachments(&mut *db.acquire().await.unwrap(), "c-sig", "c-fork", 30).await.unwrap();
+        for (chat, guest, found) in [("c-sig", None, Some(&given)), ("c-fork", None, Some(&given)), ("c-sig", Some("g1"), None)] {
+            let sent = history_for(&db, chat, &zone, None, guest, None).await.unwrap();
+            let call = sent.iter().find_map(|m| m.tool_calls.as_ref()).unwrap();
+            assert_eq!(call[0].replay.as_ref(), found, "{chat} {guest:?}");
+        }
     }
 
     /// Sent smaller after the next question, a picture could no longer be read when it was asked about again.

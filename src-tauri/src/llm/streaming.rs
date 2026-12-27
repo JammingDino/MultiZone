@@ -1,7 +1,7 @@
 use crate::error::AppResult;
 use crate::llm::client::LlmStream;
 use crate::llm::responses::{Dialect, Translator};
-use crate::llm::types::{FunctionCall, StreamChunk, StreamToolCall, ToolCall, Usage};
+use crate::llm::types::{FunctionCall, Replay, StreamChunk, StreamToolCall, ToolCall, Usage};
 use eventsource_stream::{Event, Eventsource};
 use futures_util::StreamExt;
 use serde::Serialize;
@@ -550,6 +550,7 @@ fn apply_tool_call_delta<F>(
             name: String::new(),
             arguments: String::new(),
         },
+        replay: None,
     });
     let had_name = !entry.function.name.is_empty();
 
@@ -560,6 +561,11 @@ fn apply_tool_call_delta<F>(
     }
     if let Some(t) = delta.call_type {
         entry.call_type = t;
+    }
+
+    if let Some(extra) = delta.extra_content.filter(|e| e.pointer("/google/thought_signature").is_some()) {
+        // Whose it is, the turn adds.
+        entry.replay = Some(Replay { data: serde_json::json!({ "extra_content": extra }), ..Default::default() });
     }
 
     let mut args_delta = None;
@@ -611,6 +617,7 @@ mod tests {
                 name: name.map(str::to_string),
                 arguments: args.map(str::to_string),
             }),
+            extra_content: None,
         }
     }
 
@@ -622,6 +629,20 @@ mod tests {
             apply_tool_call_delta(&mut acc, d, &mut |e| events.push(e));
         }
         (events, acc)
+    }
+
+    /// Google's endpoint signs the first of the calls it makes side by side.
+    #[test]
+    fn a_thought_signature_stays_with_its_call() {
+        let calls: Vec<StreamToolCall> = serde_json::from_value(serde_json::json!([
+            { "id": "a", "type": "function", "function": { "name": "read", "arguments": "{}" }, "extra_content": { "google": { "thought_signature": "S1" } } },
+            { "id": "b", "type": "function", "function": { "name": "read", "arguments": "{}" } },
+        ]))
+        .unwrap();
+        let (_, acc) = replay(calls);
+        assert_eq!(acc[&0].replay.as_ref().unwrap().data["extra_content"]["google"]["thought_signature"], "S1");
+        assert!(acc[&1].replay.is_none());
+        assert!(!serde_json::to_string(&acc[&0]).unwrap().contains("S1"), "not part of the call as it is stored and shown");
     }
 
     fn streamed_args(events: &[StreamEvent], index: usize) -> String {
