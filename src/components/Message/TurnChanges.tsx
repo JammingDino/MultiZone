@@ -141,7 +141,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
       className="mt-2 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] text-xs"
       data-testid="turn-changes"
     >
-      <div className="flex items-center gap-2 px-3 py-1.5">
+      <div className="@container flex items-center gap-2 px-3 py-1.5">
         <button
           onClick={() => setOpen((v) => !v)}
           disabled={shown.length === 0}
@@ -168,7 +168,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
             title="Put back every file this answer changed"
           >
             {busy === "all" ? <Loader2 size={12} className="animate-spin" /> : <Undo2 size={12} />}
-            <span>Undo<span className="max-sm:hidden"> these changes</span></span>
+            <span>Undo<span className="@max-[22rem]:hidden"> these changes</span></span>
           </button>
         )}
       </div>
