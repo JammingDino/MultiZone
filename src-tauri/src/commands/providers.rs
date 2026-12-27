@@ -4,7 +4,7 @@ use crate::error::{AppError, AppResult};
 use crate::llm::client::LlmClient;
 use crate::state::AppState;
 use serde::Deserialize;
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 use tauri::State;
 
 #[tauri::command(root = "crate")]
@@ -38,21 +38,33 @@ pub async fn upsert_provider(
     state: State<'_, AppState>,
     provider: ProviderInput,
 ) -> AppResult<Provider> {
-    // A CLI provider runs a program on a computer (docs/PHONE_STANDALONE.md).
+    works_here(&provider)?;
+    save_provider(&state.db, provider).await
+}
+
+/// A CLI provider runs a program on a computer (docs/PHONE_STANDALONE.md).
+pub(super) fn works_here(provider: &ProviderInput) -> AppResult<()> {
     if cfg!(mobile) && provider.base_url.trim().to_ascii_lowercase().starts_with("cli://") {
         return Err(crate::error::AppError::Invalid(
             "a CLI provider (Claude Code, Codex) runs on a computer: on the phone, add an API-key provider".into(),
         ));
     }
-    save_provider(&state.db, provider).await
+    Ok(())
 }
 
 async fn save_provider(db: &SqlitePool, provider: ProviderInput) -> AppResult<Provider> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let row = save_provider_on(&mut tx, provider).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+/// Inside the caller's transaction, as are the `_on`s beside every other save: an import is all of them, or none.
+pub(super) async fn save_provider_on(tx: &mut SqliteConnection, provider: ProviderInput) -> AppResult<Provider> {
     let id = crate::commands::id_or_new(provider.id);
     let now = now_ts();
 
-    let mut tx = db.begin_with(crate::db::WRITE).await?;
-    crate::commands::unchanged_since(&mut tx, "providers", "provider", &id, provider.updated_at).await?;
+    crate::commands::unchanged_since(tx, "providers", "provider", &id, provider.updated_at).await?;
     sqlx::query(
         "INSERT INTO providers (id, name, base_url, api_key, default_model, created_at, max_parallel, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6)
@@ -74,13 +86,12 @@ async fn save_provider(db: &SqlitePool, provider: ProviderInput) -> AppResult<Pr
     .bind(provider.max_parallel.is_some())
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
 
     let row = sqlx::query_as::<_, Provider>(
         "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel, updated_at FROM providers WHERE id = ?1",
     )
     .bind(&id)
-    .fetch_one(db)
+    .fetch_one(tx)
     .await?;
     Ok(row)
 }

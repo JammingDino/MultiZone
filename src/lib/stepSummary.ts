@@ -80,6 +80,7 @@ const TOOL_LABELS: Record<string, string> = {
   delete_file: "Deleting file",
   delete_memory: "Forgetting",
   draw_diagram: "Drawing a diagram",
+  board_write: "Drawing on the board",
   render_chart: "Drawing a chart",
   edit: "Editing file",
   execute_code: "Running code",

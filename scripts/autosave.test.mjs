@@ -125,3 +125,22 @@ test("a switch in Settings whose save fails says so: it only snapped back", asyn
     assert.match(src.slice(at, src.slice(at).search(/\n  \}\)?,/) + at), /catch \(e\) \{[^]*reportError\("Your change wasn't saved"\)\(e\)/, f);
   }
 });
+
+test("the app is told of a change from the key until it is saved or refused, so quitting can wait for it", async () => {
+  let on = 0;
+  const saver = autosaver(() => {}, undefined, (n) => { on += n; });
+  let landed;
+  const slow = () => new Promise((r) => { landed = r; });
+  saver.next("a", slow, 1000)?.();
+  assert.equal(on, 0, "each key ends the beat of the one before");
+  saver.next("a", slow, 1);
+  assert.equal(on, 1);
+  await tick();
+  assert.equal(on, 1, "asked for, not answered yet");
+  landed();
+  await tick();
+  assert.equal(on, 0);
+  saver.next("a", async () => { throw new Error("disk full"); }, 1);
+  await tick();
+  assert.equal(on, 0, "a refused one waits for the next change: quitting does not wait for it");
+});

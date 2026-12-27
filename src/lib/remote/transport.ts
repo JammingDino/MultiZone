@@ -108,6 +108,7 @@ const LOCAL_OK = new Set([
   "write_export_bytes",
   "add_project_sources",
   "scan_claude_code",
+  "changes_waiting",
 ]);
 
 function loginParams(): URLSearchParams | null {
@@ -592,6 +593,10 @@ const QUIET = /^(patch|set)_|cursor|presence|activity/;
 /** The last of each kind no answer came to, with its key: pressed again it is the same one, which the computer may have made. */
 const unheard = new Map<string, { what: string; key: string }>();
 
+let leaving = false;
+globalThis.addEventListener?.("pagehide", () => { leaving = true; });
+globalThis.addEventListener?.("pageshow", () => { leaving = false; });
+
 async function send<T>(command: string, args: Record<string, any>): Promise<T> {
   if (localReady) await localReady;
   if (!session) {
@@ -660,6 +665,8 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
     body,
     cache: "no-store", // a browser holds a second read of an address back, up to 20 s, behind a first that hangs on a dead link
     signal: controller.signal,
+    // A page that is going drops what it asked, unless told to keep it; browsers keep up to 64 KB.
+    keepalive: leaving && typeof body === "string" && body.length < 20_000,
   });
   // The computer does a change once for each key, so one whose answer was lost can be asked again. A page from the computer
   // itself knows it keeps them; the phone app may be newer than the computer. A turn is held and sent again by the outbox.

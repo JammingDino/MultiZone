@@ -152,11 +152,17 @@ pub async fn upsert_mcp_server(
 
 /// Write a server, with the catalog entry the caller checked it still is. What it starts is approved for the exact command (`mcp::trust`), so another one waits.
 pub(super) async fn store(db: &SqlitePool, server: McpServerInput) -> AppResult<McpServer> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let row = store_on(&mut tx, server).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub(super) async fn store_on(tx: &mut sqlx::SqliteConnection, server: McpServerInput) -> AppResult<McpServer> {
     let id = crate::commands::id_or_new(server.id);
     let now = now_ts();
     let enabled = server.enabled.unwrap_or(true);
-    let mut tx = db.begin_with(crate::db::WRITE).await?;
-    crate::commands::unchanged_since(&mut tx, "mcp_servers", "MCP server", &id, server.updated_at).await?;
+    crate::commands::unchanged_since(tx, "mcp_servers", "MCP server", &id, server.updated_at).await?;
     sqlx::query(
         "INSERT INTO mcp_servers (id, name, transport, command, url, env, headers, catalog_id, enabled, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)
@@ -185,12 +191,11 @@ pub(super) async fn store(db: &SqlitePool, server: McpServerInput) -> AppResult<
     .bind(now)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
     Ok(sqlx::query_as::<_, McpServer>(&format!(
         "SELECT {SERVER_COLS} FROM mcp_servers WHERE id = ?1"
     ))
     .bind(&id)
-    .fetch_one(db)
+    .fetch_one(tx)
     .await?)
 }
 
@@ -208,7 +213,7 @@ pub(super) async fn reconnect(app: AppHandle, db: &SqlitePool, row: &McpServer) 
 
 /// The catalog entry a saved server is: the one it names, or was installed from, while it still
 /// starts or reaches what that entry does. Every way of saving a server comes through here, but for a pack's update (`library_source::put_server`), which can only clear it.
-async fn catalog_id(db: &SqlitePool, app_data_dir: &std::path::Path, id: &str, s: &McpServerInput) -> AppResult<Option<String>> {
+pub(super) async fn catalog_id(db: impl sqlx::SqliteExecutor<'_>, app_data_dir: &std::path::Path, id: &str, s: &McpServerInput) -> AppResult<Option<String>> {
     let claimed = match s.catalog_id.clone() {
         Some(c) => Some(c),
         None => sqlx::query_scalar::<_, Option<String>>("SELECT catalog_id FROM mcp_servers WHERE id = ?1").bind(id).fetch_optional(db).await?.flatten(),

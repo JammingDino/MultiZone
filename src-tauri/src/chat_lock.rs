@@ -410,7 +410,9 @@ pub fn start_sealer(app: AppHandle) {
             if not_encrypted(|n| std::mem::replace(n, readable.clone())) != readable {
                 let _ = app.emit("chats-changed", serde_json::json!({})); // the window reads the lock status again
             }
-            if let Err(e) = crate::tools::outputs::sweep(&state.db, crate::tools::outputs::root()).await {
+            if crate::db::damaged::kept(&state.app_data_dir) {
+                // They may belong to its chats.
+            } else if let Err(e) = crate::tools::outputs::sweep(&state.db, crate::tools::outputs::root()).await {
                 tracing::warn!("could not look for deleted chats' saved outputs: {e}");
             }
             let _ = tokio::time::timeout(SWEEP_EVERY, KICK.notified()).await;

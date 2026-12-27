@@ -823,6 +823,10 @@ pub async fn status(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
         link = public_link.clone();
     }
     let mut tools: Vec<String> = chat_guest_tools(db, chat_id).await?.into_iter().collect();
+    // As `apply_guest_tools` lets it, outside what the settings narrow.
+    if share.board_id.is_some() {
+        tools.push("board_write".into());
+    }
     tools.sort();
     Ok(json!({
         "active": true,
@@ -2531,6 +2535,7 @@ mod tests {
         let share = start_board(&db, "b", Some(0.5), None).await.unwrap();
         assert_eq!(share.board_id.as_deref(), Some("b"));
         assert_ne!(share.chat_id, "c");
+        assert!(status(&db, &share.chat_id).await.unwrap()["guestTools"].as_array().unwrap().contains(&json!("board_write")), "a guest can set it off, so the host is told");
         let board = crate::commands::boards::get(&db, "b").await.unwrap();
         let items = board.items.unwrap();
         assert!(items.as_array().unwrap().iter().all(|i| i["u"].as_str().is_some_and(|u| u.len() == 12)), "{items}");

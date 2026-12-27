@@ -343,7 +343,7 @@ function LayoutMenu({ open, setOpen }: { open: boolean; setOpen: (v: boolean) =>
             >
               <Check size={12} className={i.on ? "" : "invisible"} />
               <span className="flex-1">{i.label}</span>
-              {i.hint && <span className="text-[var(--color-text-muted)]">{i.hint}</span>}
+              {i.hint && <span className="text-[var(--color-text-muted)] coarse:hidden">{i.hint}</span>}
             </button>
           ))}
         </div>

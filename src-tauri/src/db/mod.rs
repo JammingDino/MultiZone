@@ -1,3 +1,4 @@
+pub mod damaged;
 pub mod models;
 pub mod upgrade_copy;
 #[cfg(test)]

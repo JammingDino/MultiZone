@@ -16,3 +16,7 @@ test("no screen names a Mac's key without asking which computer it is", () => {
       .filter((l) => /[⌘⌥⇧]/.test(l) && !/IS_MAC|on Mac|Ctrl\/⌘|^\s*(\/\/|\*|\/\*)/.test(l)).map((l) => `${f}: ${l.trim().slice(0, 80)}`));
   assert.deepEqual(bare, []);
 });
+
+test("the Layout menu names no key where there is no keyboard", () => {
+  assert.match(readFileSync(new URL("../src/components/TitleBar.tsx", import.meta.url), "utf8"), /\{i\.hint && <span className="[^"]*coarse:hidden/);
+});

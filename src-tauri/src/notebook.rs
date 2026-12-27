@@ -1166,6 +1166,7 @@ pub fn sweep(app: &AppHandle) {
                 let _ = set_status(&app, &id, "failed", "", Some(&plain_reason(&e))).await;
             }
         }
+        if crate::db::damaged::kept(&st.app_data_dir) { return; }
         let Ok(dir) = std::fs::read_dir(st.app_data_dir.join("notebooks")) else { return };
         // Not known is not gone: a read that fails removes nothing.
         let Ok(all) = sqlx::query_as::<_, (String, bool)>("SELECT id, has_audio FROM notebooks").fetch_all(&st.db).await else { return };

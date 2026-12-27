@@ -143,17 +143,18 @@ async fn delete(file: &Path) {
     }
 }
 
-/// How to go back, for the message that says the app can't start.
-pub fn how_to_go_back(folder: &Path) -> Option<String> {
+/// How to go back, for the message that says the app can't start. `damaged`: to the copy alone, with this version.
+pub fn how_to_go_back(folder: &Path, damaged: bool) -> Option<String> {
     let copy = folder.join(COPY);
     let there = std::fs::metadata(&copy).ok().filter(|m| m.len() > 0)?; // emptied where it could not be deleted
     let made: chrono::DateTime<chrono::Local> = there.modified().ok()?.into();
     let which = if folder.join(NOT_COPIED).exists() { "an earlier update, not the last one," } else { "the last update" };
     Some(format!(
         "Your data as it was before {which} ({}) is kept in:\n{}\n\nTo go back to it, move multizone.db, multizone.db-wal and multizone.db-shm out of that folder, \
-         rename the copy to multizone.db, and open the version of MultiZone you had before. What you did since then is not in the copy.",
+         rename the copy to multizone.db, and open {}. What you did since then is not in the copy.",
         made.format("%-d %b %Y %H:%M"),
-        copy.display()
+        copy.display(),
+        if damaged { "MultiZone again" } else { "the version of MultiZone you had before" }
     ))
 }
 
@@ -182,12 +183,12 @@ mod tests {
         let (file, copy) = (dir.path().join("multizone.db"), dir.path().join(COPY));
         let db = crate::db::init(dir.path()).await.unwrap();
         make(&db, &file).await;
-        assert!(!copy.exists() && how_to_go_back(dir.path()).is_none(), "a new database, and an ordinary start: no copy");
+        assert!(!copy.exists() && how_to_go_back(dir.path(), false).is_none(), "a new database, and an ordinary start: no copy");
         db.close().await;
 
         let db = older(dir.path()).await;
         make(&db, &file).await;
-        assert!(copy.exists() && how_to_go_back(dir.path()).unwrap().contains(COPY));
+        assert!(copy.exists() && how_to_go_back(dir.path(), false).unwrap().contains(COPY));
         let read = SqliteConnectOptions::new().filename(&copy).read_only(true).immutable(true);
         let title: String = sqlx::query_scalar("SELECT title FROM chats").fetch_one(&mut read.connect().await.unwrap()).await.unwrap();
         assert_eq!(title, "Secret plans", "what was still in the log is in it");
@@ -244,10 +245,10 @@ mod tests {
         make(&db, &file).await;
         finished(&file);
         assert_eq!(std::fs::read(&copy).unwrap(), b"from an earlier upgrade");
-        assert!(how_to_go_back(dir.path()).unwrap().contains("before an earlier update, not the last one"));
+        assert!(how_to_go_back(dir.path(), false).unwrap().contains("before an earlier update, not the last one"));
         std::fs::remove_dir(dir.path().join(format!("{COPY}.part"))).unwrap();
         make(&db, &file).await;
-        assert!(how_to_go_back(dir.path()).unwrap().contains("before the last update"));
+        assert!(how_to_go_back(dir.path(), false).unwrap().contains("before the last update"));
     }
 
     #[tokio::test]
@@ -264,7 +265,7 @@ mod tests {
         let brief = SqliteConnectOptions::new().filename(&file).busy_timeout(std::time::Duration::from_millis(100));
         let brief = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(brief).await.unwrap();
         make(&brief, &file).await;
-        assert!(!dir.path().join(COPY).exists() && how_to_go_back(dir.path()).is_none());
+        assert!(!dir.path().join(COPY).exists() && how_to_go_back(dir.path(), false).is_none());
     }
 
     #[cfg(unix)]
@@ -286,7 +287,7 @@ mod tests {
         delete(&file).await;
         may(0o700);
         assert_eq!(std::fs::read(&file).unwrap(), b"", "never left readable");
-        assert!(how_to_go_back(dir.path()).is_none(), "an empty one is no way back");
+        assert!(how_to_go_back(dir.path(), false).is_none(), "an empty one is no way back");
     }
 
     #[tokio::test]

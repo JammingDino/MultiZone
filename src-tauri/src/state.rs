@@ -84,7 +84,7 @@ impl AppState {
         let db = db::init(&app_data_dir).await?;
 
         // The documents of plans migration 079 swept (their chat was deleted).
-        {
+        if !db::damaged::kept(&app_data_dir) {
             let (db, root) = (db.clone(), app_data_dir.join("plans"));
             tauri::async_runtime::spawn(async move { crate::plans::sweep_orphan_docs(&db, &root).await });
         }

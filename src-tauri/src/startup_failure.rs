@@ -6,10 +6,14 @@
 //! "Check for updates" too: it is the same few lines, and a fixed release is a
 //! plausible way out of a startup bug.
 //!
+//! A damaged database is the exception: no release repairs one, so that dialog says where the file and its copy are, and can move it
+//! aside for a fresh start.
+//!
 //! Runs on its own thread after `setup()` returns, so the event loop is alive:
 //! the dialogs and the updater's network calls then behave as they do anywhere
 //! else, instead of nesting inside a blocked `setup()`.
 
+use crate::db::damaged;
 use crate::error::AppError;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -25,8 +29,13 @@ pub fn handle(app: &AppHandle, err: AppError) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
     }
+    if let (true, Ok(folder)) = (damaged::is_damage(&err), crate::util::data_dir(app)) {
+        let app = app.clone();
+        std::thread::spawn(move || run_damaged(&app, &folder));
+        return;
+    }
     let newer_data = matches!(err, AppError::DatabaseFromNewerBuild { .. });
-    let back = crate::util::data_dir(app).ok().and_then(|d| crate::db::upgrade_copy::how_to_go_back(&d));
+    let back = crate::util::data_dir(app).ok().and_then(|d| crate::db::upgrade_copy::how_to_go_back(&d, false));
     let err = no_room(&err.to_string()).unwrap_or(err.to_string());
     let text = format!(
         "MultiZone couldn't start.\n\n{err}\n\n{}Details were written to:\n{}",
@@ -35,6 +44,44 @@ pub fn handle(app: &AppHandle, err: AppError) {
     );
     let app = app.clone();
     std::thread::spawn(move || run(&app, newer_data, text));
+}
+
+fn damaged_text(folder: &std::path::Path) -> String {
+    let copy = crate::db::upgrade_copy::how_to_go_back(folder, true).map(|c| c + "\n\n").unwrap_or_default();
+    format!(
+        "MultiZone can't open the file that holds your chats and settings: the file is damaged.\n\nNothing was deleted. The file is here:\n{}\n\n{copy}Details were written to:\n{}",
+        folder.join("multizone.db").display(),
+        std::env::temp_dir().join("multizone.log").display()
+    )
+}
+
+fn fresh_text(to: &std::path::Path) -> String {
+    format!(
+        "Move the damaged file aside and start fresh?\n\nMultiZone then opens empty, without your chats, projects, zones and providers. Nothing is deleted: the damaged file stays in the same folder, in case it can be repaired. Its new name is:\n{}",
+        to.file_name().unwrap_or_default().to_string_lossy()
+    )
+}
+
+fn run_damaged(app: &AppHandle, folder: &std::path::Path) -> ! {
+    let ask = |text: String, yes: &str| {
+        app.dialog()
+            .message(text)
+            .kind(MessageDialogKind::Error)
+            .title("MultiZone couldn't start")
+            .buttons(MessageDialogButtons::OkCancelCustom(yes.into(), "Quit".into()))
+            .blocking_show()
+    };
+    let to = damaged::free_name(folder);
+    if !ask(damaged_text(folder), "Start fresh…") || !ask(fresh_text(&to), "Move it and start fresh") {
+        std::process::exit(1);
+    }
+    if let Err(e) = damaged::move_aside(folder, &to) {
+        tracing::error!("the damaged database could not be moved: {e}");
+        say(app, MessageDialogKind::Error, &format!("The damaged file couldn't be moved, so nothing was changed.\n\n{e}"));
+        std::process::exit(1);
+    }
+    tracing::warn!("the damaged database was moved to {}", to.display());
+    app.restart()
 }
 
 fn run(app: &AppHandle, newer_data: bool, text: String) -> ! {
@@ -214,6 +261,18 @@ mod tests {
     fn only_installed_builds_can_update() {
         assert!(cannot_update(true).unwrap().contains("installed builds"));
         assert_eq!(cannot_update(false), None);
+    }
+
+    #[test]
+    fn a_damaged_database_is_told_in_plain_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = damaged_text(dir.path());
+        assert!(text.contains("is damaged") && text.contains("Nothing was deleted") && text.contains(&dir.path().join("multizone.db").display().to_string()), "{text}");
+        assert!(!text.contains("malformed") && !text.contains("copy"), "{text}");
+        std::fs::write(dir.path().join("multizone.db-before-upgrade"), "a copy").unwrap();
+        let text = damaged_text(dir.path());
+        assert!(text.contains("multizone.db-before-upgrade") && text.contains("open MultiZone again"), "{text}");
+        assert!(fresh_text(&damaged::free_name(dir.path())).contains("multizone.db-damaged-20"));
     }
 
     #[test]

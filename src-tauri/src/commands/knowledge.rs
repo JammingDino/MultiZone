@@ -105,14 +105,20 @@ async fn apply_kb_config(
     provider_id: Option<String>,
     embedding_model: Option<String>,
 ) -> AppResult<()> {
-    let current = fetch_project(state, project_id).await?;
+    // One transaction: a run on the old model checks the model in its own
+    // write (`still_current`), so none can land between the clear and the switch.
+    let mut tx = state.db.begin_with(crate::db::WRITE).await?;
+    kb_config_on(&mut tx, project_id, provider_id, embedding_model).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(super) async fn kb_config_on(tx: &mut sqlx::SqliteConnection, project_id: &str, provider_id: Option<String>, embedding_model: Option<String>) -> AppResult<()> {
+    let current: Project = sqlx::query_as(&format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1")).bind(project_id).fetch_one(&mut *tx).await?;
     let model = embedding_model.filter(|s| !s.trim().is_empty());
     let provider = provider_id.filter(|s| !s.trim().is_empty());
 
     let changed = current.kb_provider_id != provider || current.kb_embedding_model != model;
-    // One transaction: a run on the old model checks the model in its own
-    // write (`still_current`), so none can land between the clear and the switch.
-    let mut tx = state.db.begin_with(crate::db::WRITE).await?;
     if changed {
         // Different vector space — discard the old index (chunks cascade).
         sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1 AND status <> 'removed'")
@@ -135,7 +141,6 @@ async fn apply_kb_config(
     .bind(project_id)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
     Ok(())
 }
 
@@ -309,10 +314,15 @@ pub async fn set_global_kb_config(
 ) -> AppResult<GlobalKbView> {
     knowledge::ensure_global_project(&state.db).await?;
     apply_kb_config(&state, GLOBAL_KB_ID, provider_id, embedding_model).await?;
-    if sync_global_directory(&state).await.is_ok() {
-        rebuild(&state, &fetch_project(&state, GLOBAL_KB_ID).await?);
-    }
+    rebuild_global(&state).await?;
     get_global_kb(state).await
+}
+
+pub(super) async fn rebuild_global(state: &AppState) -> AppResult<()> {
+    if sync_global_directory(state).await.is_ok() {
+        rebuild(state, &fetch_project(state, GLOBAL_KB_ID).await?);
+    }
+    Ok(())
 }
 
 /// The global KB indexes the default directory; copy it onto the hidden project first.

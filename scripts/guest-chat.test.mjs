@@ -122,3 +122,9 @@ test("a board's guest sees the question and the answer's words as they come, not
   assert.match(src, /ask = onStream\(ask, event\)/);
   assert.match(src, /askTimer \|\|= window\.setTimeout/, "a timer put off by every word never fires while words come");
 });
+
+test("the host is not promised charts that a guest's page doesn't draw", () => {
+  const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+  assert.doesNotMatch(src("guest/GuestMarkdown.tsx") + src("guest/units.tsx"), /ChartBlock/);
+  assert.match(src("components/Chat/ShareChat.tsx"), /Guests see that it made one, not the chart itself/);
+});

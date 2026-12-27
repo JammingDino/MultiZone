@@ -56,7 +56,7 @@ export function archiveProject(project: Project) {
 }
 
 /** A computer before 0.23.14 deletes at once, whatever Undo it is asked for. */
-export const canUndoDelete = async () => !(await computerOlderThan("0.23.14"));
+export const canUndoDelete = async (since = "0.23.14") => !(await computerOlderThan(since));
 
 /** How long a deleted chat can be brought back, in seconds; the notice is gone a little before. */
 const UNDO_SECONDS = 60;
@@ -72,8 +72,9 @@ async function deleted(gone: (typeof deletions)[number]) {
   // One about to run out is no longer offered.
   deletions = [...(items.some((i) => i.id === notice) ? deletions.filter((d) => gone.at - d.at < (UNDO_SECONDS * 1000) / 2) : []), gone];
   dismiss(notice);
-  const all = deletions, count = all.reduce((n, d) => n + d.chats.length, 0);
-  notice = undoNotice(all.length === 1 ? `Deleted ${gone.name}` : `Deleted ${count} chats`, () => void bringAllBack(all), all[0].at + (UNDO_SECONDS - 5) * 1000);
+  const all = deletions, some = (n: number, what: string) => (n ? [`${n} ${what}${n === 1 ? "" : "s"}`] : []);
+  const said = [...some(all.reduce((n, d) => n + d.chats.length, 0), "chat"), ...some(all.filter((d) => !d.chats.length).length, "project")].join(" and ");
+  notice = undoNotice(all.length === 1 ? `Deleted ${gone.name}` : `Deleted ${said}`, () => void bringAllBack(all), all[0].at + (UNDO_SECONDS - 5) * 1000);
 }
 
 async function bringAllBack(all: typeof deletions) {
@@ -98,12 +99,12 @@ export async function deleteChat(chatId: string, password?: string, studySets?: 
   await deleted({ chats: [chatId], name, at, back: () => api.restoreChat(chatId) });
 }
 
-/** Delete a project with its chats, with Undo; or without them (they stay), at once. */
+/** Delete a project, with its chats or without them (they stay), with Undo. A computer before 0.23.15 has none for the second. */
 export async function deleteProject(project: Project, withChats: boolean) {
   const at = Date.now(), chats = withChats ? useApp.getState().chats.filter((c) => c.projectId === project.id).map((c) => c.id) : [];
-  const undo = chats.length > 0 && (await canUndoDelete());
+  const undo = await canUndoDelete(withChats ? undefined : "0.23.15");
   if (undo) holdDeleted(chats, UNDO_SECONDS);
   try { await api.deleteProject(project.id, withChats, undo ? UNDO_SECONDS : undefined); } catch (e) { letGo(chats); throw e; }
-  if (undo) await deleted({ chats, name: `“${project.name}” and its chats`, at, back: () => api.restoreProject(project.id) });
+  if (undo) await deleted({ chats, name: chats.length ? `“${project.name}” and its chats` : `“${project.name}”`, at, back: () => api.restoreProject(project.id) });
   else await useApp.getState().refreshChats();
 }

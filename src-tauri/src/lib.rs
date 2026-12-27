@@ -130,6 +130,7 @@ mod tts_api;
 #[cfg(desktop)]
 mod startup_failure;
 mod undelete;
+mod unsaved;
 #[cfg(desktop)]
 mod updater_access;
 mod updater_token;
@@ -438,7 +439,9 @@ pub fn run() {
                     }
                     compete::run::end_cut_off(&st.db).await;
                     let (db, copies) = (st.db.clone(), st.app_data_dir.join("compete"));
-                    tauri::async_runtime::spawn(async move { compete::run::sweep_orphans(&db, &copies).await });
+                    if !db::damaged::kept(&st.app_data_dir) {
+                        tauri::async_runtime::spawn(async move { compete::run::sweep_orphans(&db, &copies).await });
+                    }
                 }
                 let browser = remote::local::read_mode(&handle.state::<AppState>().db).await;
                 let tray_ok = match tray::init(&handle) {
@@ -579,6 +582,10 @@ pub fn run() {
                     api.prevent_close();
                     tray::hide_main(window.app_handle());
                 } else {
+                    // The page goes with its window: what it is about to save goes first (`ExitRequested`).
+                    if unsaved::quit_waits() {
+                        api.prevent_close();
+                    }
                     // The quick window, hidden rather than closed, would otherwise
                     // keep a windowless app running once the main one is gone.
                     window.app_handle().exit(0);
@@ -618,8 +625,17 @@ pub fn run() {
             // parent either, which would leave a dev server holding its port with
             // no window left to stop it from.
             // Quitting keeps the extra windows for the next launch, rather than closing them one by one.
-            if let tauri::RunEvent::ExitRequested { .. } = event {
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
                 commands::layout::windows::quitting();
+                // Here, as past this point only a Mac still serves the page. A restart can't be put off here: `app_restart` waits.
+                if *code != Some(tauri::RESTART_EXIT_CODE) && unsaved::quit_waits() {
+                    api.prevent_exit();
+                    let (app, code) = (_app.clone(), code.unwrap_or(0));
+                    tauri::async_runtime::spawn(async move {
+                        unsaved::settled().await;
+                        app.exit(code);
+                    });
+                }
             }
             if let tauri::RunEvent::Exit = event {
                 serving_the_page(|| close_up(_app));
@@ -660,17 +676,24 @@ fn close_up(app: &tauri::AppHandle) {
     if CLOSED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
+    // ⌘Q and the Dock's Quit come straight here.
+    tauri::async_runtime::block_on(unsaved::settled());
     util::children::quitting();
     tauri::async_runtime::block_on(tools::terminal::shutdown_all());
     // The agent's browsers go too, and their throwaway profiles with them.
     tauri::async_runtime::block_on(browser::close_all());
     // A chat left unlocked must not stay decrypted on disk after quitting.
     if let Some(st) = app.try_state::<AppState>() {
+        tauri::async_runtime::block_on(commands::messages::partial::save_now(&st.db));
         if let Err(e) = tauri::async_runtime::block_on(commands::messages::partial::recover(&st.db)) {
             tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
         }
         tauri::async_runtime::block_on(undelete::finish_quitting(app));
         tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
+        // Last, so that a copy of multizone.db alone holds everything. Cut short it is harmless: the next start goes on from the log.
+        tauri::async_runtime::block_on(async {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), db::empty_log(&st.db)).await;
+        });
     }
     local_stt::shutdown();
     util::children::stop_all();
@@ -1115,6 +1138,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::messages::respond_tool_approval,
         pdf_bridge::resolve_pdf_read,
         board_snapshot::resolve_board_snapshot,
+        unsaved::changes_waiting,
         speed::speed_launch,
         speed::app_usage,
         speed::speed_report,

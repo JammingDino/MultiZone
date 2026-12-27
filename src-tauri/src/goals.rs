@@ -1633,7 +1633,7 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
                 return Err(bad(&format!("not started: {why}, and a copy of the folder needs room (free some space, or lower the floor in Settings, Chat)")));
             }
             let copy = crate::compete::isolate(&folder, &dir).await?;
-            std::fs::write(goal_root(app, &id)?.join("copy.json"), serde_json::to_string(&copy)?)?;
+            crate::util::atomic::write(&goal_root(app, &id)?.join("copy.json"), &serde_json::to_vec(&copy)?)?;
         }
         let finish = input.finish_line.as_deref().map(str::trim).filter(|f| !f.is_empty()).unwrap_or(&description);
         let head = json!({ "t": "text", "id": new_id(), "c": "ink", "x": 40, "y": 40, "size": 22, "s": format!("Goal: {title}\nDone when: {}", clip(finish, 300)) });
@@ -2638,7 +2638,7 @@ pub async fn apply_changes(app: &AppHandle, id: &str, seen: Option<&str>) -> App
     }
     let files = apply_copy(&db, &goal, &mut copy, seen).await?;
     if !files.is_empty() {
-        std::fs::write(goal_root(app, id)?.join("copy.json"), serde_json::to_string(&copy)?)?;
+        crate::util::atomic::write(&goal_root(app, id)?.join("copy.json"), &serde_json::to_vec(&copy)?)?;
         add_card(&db, id, None, "note", "Changes applied", &format!("{} written to {}: {}", count(files.len() as i64, "file"), goal.folder, files.join(", ")), None).await?;
         changed(app, id);
     }
