@@ -617,7 +617,9 @@ export function CardView({ card, ended, onSaved, dated, onRetry }: { card: GoalC
   const setComment = (v: string | undefined) => { setTyped(v); if (v === undefined) unsent.delete(card.id); else unsent.set(card.id, v); };
   useEffect(() => { if (typed?.trim() === (card.comment ?? "")) setComment(undefined); }, [card.comment]); // sent: it is kept without the space or line typed after it
   const answer = (a: { rating?: number; ticked?: boolean; comment?: string }) => void api.answerGoalCard(card.id, a).then(onSaved, reportError("Couldn't save your answer"));
-  const answerable = card.kind !== "note";
+  // A question nobody answered that is closed (retried, or the goal over) is no longer asked.
+  const closed = card.kind === "question" && !card.comment && (card.answeredAt != null || !!ended);
+  const answerable = card.kind !== "note" && !closed;
   return (
     <article className={`rounded-lg border p-3 ${cardOpen(card) ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`}>
       <div className="flex items-baseline gap-2">
@@ -625,7 +627,7 @@ export function CardView({ card, ended, onSaved, dated, onRetry }: { card: GoalC
         <time className="shrink-0 text-2xs text-[var(--color-text-muted)]">{new Date(card.createdAt).toLocaleString([], { ...(dated && { weekday: "short" }), hour: "2-digit", minute: "2-digit" })}</time>
       </div>
       {card.body && <Markdown source={card.body} className="mt-1 text-sm" />}
-      {card.question && <p className="mt-2 text-sm font-medium">Your call: {card.question}</p>}
+      {card.question && !closed && <p className="mt-2 text-sm font-medium">Your call: {card.question}</p>}
       {answerable && (
         <div className="mt-2 space-y-2">
           {/* A question wants words; there is nothing in it to rate. */}

@@ -754,7 +754,7 @@ async fn status_in(tx: &mut sqlx::SqliteConnection, id: &str, status: &str, note
         .bind(now_ts())
         .execute(&mut *tx)
         .await?;
-    if status == "cancelled" {
+    if matches!(status, "done" | "cancelled") {
         // Nobody would read an answer any more.
         sqlx::query("UPDATE goal_cards SET answered_at = ?2, fed_back_at = ?2 WHERE goal_id = ?1 AND kind = 'question' AND answered_at IS NULL").bind(id).bind(now_ts()).execute(&mut *tx).await?;
     }
@@ -3424,6 +3424,22 @@ mod tests {
         fed_back(&db, &read).await.unwrap();
         let next = new_feedback(&db, "g").await.unwrap();
         assert_eq!(next.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["a"]);
+    }
+
+    /// T419: a goal that is over asks nothing and expects nothing more.
+    #[tokio::test]
+    async fn a_finished_goal_has_no_open_question_and_no_estimate() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for status in ["done", "cancelled"] {
+            sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, created_at, updated_at) VALUES (?1, 't', 'd', '/f', 'main', 'goal/g', 'running', 0, 0)").bind(status).execute(&db).await.unwrap();
+            let its = apply_plan(&db, status, &[json!("A")]).await.unwrap();
+            add_card(&db, status, Some(&its[0].id), "question", "Couldn't finish: A", "", Some("?")).await.unwrap();
+            set_status(&db, status, status, None).await.unwrap();
+            assert!(cards(&db, status).await.unwrap().iter().all(|c| c.answered_at.is_some()), "{status}");
+            let (per, total) = crate::goal_estimate::for_goal(&db, &get(&db, status).await.unwrap(), &its, 0.0).await;
+            assert!(per.iter().all(Option::is_none) && total.is_null(), "{status}");
+        }
     }
 
     /// Send pressed twice, the second after the lead has read the first.
