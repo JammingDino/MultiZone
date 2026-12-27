@@ -22,7 +22,8 @@ export function commandName(name: string): string {
 }
 
 /** The `/word` the caret is in, or null. It must start a word. */
-export function slashAt(text: string, caret: number): { start: number; end: number; query: string } | null {
+export function slashAt(text: string, caret: number | null): { start: number; end: number; query: string } | null {
+  if (caret === null) return null; // nobody has placed it yet
   let start = caret;
   while (start > 0 && !/\s/.test(text[start - 1])) start--;
   let end = caret;

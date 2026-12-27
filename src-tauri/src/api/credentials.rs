@@ -751,8 +751,12 @@ pub async fn zone_deleted(db: &SqlitePool, id: &str) -> AppResult<()> {
 
 /// An agent moves a chat to a project, or out of one: the rules and the limit of the place it goes to count there.
 pub async fn chat_moved(db: &SqlitePool, chat_id: &str, project: Option<&str>) -> AppResult<()> {
-    for here in Place::of_chat(db, chat_id).await? {
-        rules_kept(db, &here, &Place { project: project.map(String::from), ..here.clone() }).await?;
+    // Its sub-agents' chats go with it, each on a zone of its own.
+    let moved: Vec<String> = sqlx::query_scalar(&format!("{} SELECT id FROM moved", crate::commands::chats::WITH_ITS_AGENTS)).bind(chat_id).fetch_all(db).await?;
+    for id in &moved {
+        for here in Place::of_chat(db, id).await? {
+            rules_kept(db, &here, &Place { project: project.map(String::from), ..here.clone() }).await?;
+        }
     }
     // A sub-agent's chat runs under the chat it works for, wherever it is itself.
     if crate::tools::teamwork::session_root(db, chat_id).await? != chat_id {
@@ -1202,6 +1206,10 @@ mod tests {
         // Where the zone's own rules decide, a looser project changes nothing.
         assert!(chat_moved(&db, "a", Some("web")).await.is_ok() && chat_moved(&db, "f", Some("web")).await.is_ok());
         assert!(chat_moved(&db, "pa", Some("web")).await.is_err());
+        // And its sub-agent's zone, which goes with it.
+        sqlx::query("INSERT INTO chats (id, title, zone_id, project_id, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('a-sub', 's', 'plain', 'ask', 'a', 'asks', 0, 0)").execute(&db).await.unwrap();
+        assert!(chat_moved(&db, "a", Some("web")).await.is_err());
+        sqlx::query("DELETE FROM chats WHERE id = 'a-sub'").execute(&db).await.unwrap();
         // The zone it answers as counts, not only the chat's own.
         let beside = FromAgent { chat: "f".into(), zone: Some("asks".into()) };
         assert!(helper_named(&db, &beside, "free").await.unwrap().is_some() && helper_named(&db, &by("f"), "free").await.unwrap().is_none());

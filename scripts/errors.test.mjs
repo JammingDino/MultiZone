@@ -102,6 +102,7 @@ test("a schedule stopped at a spending limit is not said to have failed", () => 
   const why = 'Paused: reached the daily spending limit of $1.00 of "Night check", which it counts towards.';
   assert.equal(lastRunProblem(why), why);
   assert.match(lastRunProblem("boom"), /^failed: /);
+  assert.equal(lastRunProblem("Failed: the model gave no answer in 5 minutes"), "failed: the model gave no answer in 5 minutes");
 });
 
 test("a refused clipboard is not a folder, and a name keeps its capital after a colon", () => {

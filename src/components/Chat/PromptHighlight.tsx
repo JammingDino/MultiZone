@@ -21,7 +21,8 @@ export function usePromptTokens(
   /** The home screen's chosen project (null for none); see `useSkillCommands`. */
   home?: string | null,
 ) {
-  const [caret, setCaret] = useState(0);
+  // Null until the person has put it somewhere (a click, a key, typing): a draft "/" come back to must not open the menu.
+  const [caret, setCaret] = useState<number | null>(null);
   const [dismissed, setDismissed] = useState(false);
   // A send empties the box without an onChange; the next `/` should open the menu.
   useEffect(() => { if (!text) setDismissed(false); }, [text]);
@@ -29,7 +30,7 @@ export function usePromptTokens(
   const skills = useSkillCommands(home);
   const names = builtins.length ? new Set([...skills.names, ...builtins]) : skills.names;
   // The `/word` being typed, while the menu is open for it, draws as becoming a command.
-  const typingAt = word ? caret : undefined;
+  const typingAt = word ? caret! : undefined;
   const highlighted = hasTokens(text, names, paths, typingAt);
   const overlayRef = useRef<HTMLDivElement>(null);
   // A box that opens with a draft in it has its caret at the start: typing on would go in front of the draft.
@@ -74,7 +75,10 @@ export function usePromptTokens(
       // Off for the whole box while it holds a command or a path: the
       // attribute is per element, and red underlines on those read as typos.
       spellCheck: !holdsCommandOrPath(text),
-      onSelect: (e: React.SyntheticEvent<HTMLTextAreaElement>) => setCaret(e.currentTarget.selectionStart ?? 0),
+      // The app moves the caret and the focus by itself too: only once it is placed does a move of those count.
+      onSelect: (e: React.SyntheticEvent<HTMLTextAreaElement>) => { const at = e.currentTarget.selectionStart ?? 0; setCaret((c) => (c === null ? c : at)); },
+      onPointerUp: (e: React.PointerEvent<HTMLTextAreaElement>) => setCaret(e.currentTarget.selectionStart ?? 0),
+      onKeyUp: (e: React.KeyboardEvent<HTMLTextAreaElement>) => { if (!e.altKey && !e.ctrlKey && !e.metaKey && /^(Tab|Arrow|Home|End)/.test(e.key)) setCaret(e.currentTarget.selectionStart ?? 0); },
       onScroll: (e: React.UIEvent<HTMLTextAreaElement>) => {
         if (overlayRef.current) overlayRef.current.scrollTop = e.currentTarget.scrollTop;
       },

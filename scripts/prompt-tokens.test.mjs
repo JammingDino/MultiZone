@@ -2,6 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { slashAt, segments, commandState, commandsIn, replaceRange, replaceTyped, withoutCommand, commandName, holdsCommandOrPath, sentPaths } from "../src/lib/promptTokens.ts";
 
 const known = new Set(["review", "commit", "impeccable"]);
@@ -112,4 +113,10 @@ test("a pick whose text comes later keeps what was typed meanwhile", () => {
   assert.equal(pick("see /no and sum it up"), "see THE NOTES and sum it up");
   assert.equal(pick("please see /notes"), "please see THE NOTES");
   assert.equal(pick("see that instead"), undefined);
+});
+
+test("a draft come back to opens no menu: nothing has placed the caret yet", () => {
+  assert.equal(slashAt("/", null), null);
+  const box = readFileSync(new URL("../src/components/Chat/PromptHighlight.tsx", import.meta.url), "utf8");
+  assert.match(box, /const \[caret, setCaret\] = useState<number \| null>\(null\);/);
 });

@@ -27,6 +27,22 @@ export function chatTree(chats: Chat[], pinsApart = false): { roots: Chat[]; kid
   return { roots, kids };
 }
 
+/**
+ * The chats of the Projects list, each project's as a tree: a branch hangs under its chat only when both are in it. A
+ * sub-agent's chat goes under the chat it works for wherever it was left (a move once took that chat alone).
+ */
+export function projectTree(chats: Chat[]): { roots: Chat[]; kids: Record<string, Chat[]> } {
+  const all = new Map(chats.map((c) => [c.id, c]));
+  const where = (c: Chat): string => {
+    const lead = c.initiatedByZoneId && c.parentChatId ? all.get(c.parentChatId) : undefined;
+    return lead ? where(lead) : c.projectId ?? "";
+  };
+  const parts = new Map<string, Chat[]>(), roots: Chat[] = [], kids: Record<string, Chat[]> = {};
+  for (const c of chats) { const at = where(c); (parts.get(at) ?? parts.set(at, []).get(at)!).push(c); }
+  for (const part of parts.values()) { const t = chatTree(part); roots.push(...t.roots); Object.assign(kids, t.kids); }
+  return { roots, kids };
+}
+
 /** Does `has` say yes to any chat under this one, at any depth? For a row whose branches and sub-agents are folded away. */
 export const under = (kids: Record<string, Chat[]>, id: string, has: (id: string) => boolean): boolean =>
   (kids[id] ?? []).some((k) => has(k.id) || under(kids, k.id, has));

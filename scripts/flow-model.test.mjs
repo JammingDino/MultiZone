@@ -2,6 +2,7 @@
 // is still missing, and where the steps lie. The engine's half is in src-tauri/src/triggers/path_tests.rs.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { didOf } from "../src/components/Board/flow/run.ts";
 import { connect, fromTrigger, full, givable, landing, missing, move, nameOf, needs, newId, NODE, order, outY, places, put, runId, take, toInput } from "../src/components/Board/flow/model.ts";
 
 const base = { id: "t", name: "Mail", kind: "imap", config: { host: "h", username: "u" }, prompt: "Sum up {{body}}", zoneId: "z1", projectId: null, retries: 1, steps: [], enabled: true, carryOn: false, catchUp: false, maxPerHour: null, backoffSeconds: null, dailyCapUsd: null };
@@ -85,4 +86,10 @@ test("a split's Yes and No stay under its header, and apart, at every zoom that 
     assert.ok(outY("no") - outY("yes") >= 2 * half, `No at ${z}`);
   }
   assert.ok(outY("no") < NODE.h - 14 && outY("") === NODE.py);
+});
+
+test("a failed step with no words of its own says why the run failed", () => {
+  const run = { error: "The app closed during this run.", event: {}, steps: [{ id: "a", status: "done" }, { id: "b", status: "failed" }, { id: "c", status: "failed", error: "no model" }] };
+  const did = didOf(run);
+  assert.deepEqual([did.a.error, did.b.error, did.c.error], [undefined, "The app closed during this run.", "no model"]);
 });

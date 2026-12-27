@@ -228,16 +228,24 @@ pub async fn set_chat_project(
     chat_id: String,
     project_id: Option<String>,
 ) -> AppResult<()> {
-    let moved = sqlx::query("UPDATE chats SET project_id = ?1, edited_at = ?2 WHERE id = ?3")
-        .bind(&project_id)
+    move_to_project(&state.db, &chat_id, project_id.as_deref()).await?;
+    crate::grid::poke(&app); // its project's frames follow it
+    Ok(())
+}
+
+/// Chat `?1` and what goes where it goes: the chats its agents made, at every depth. A person's own branches stay.
+pub const WITH_ITS_AGENTS: &str = "WITH RECURSIVE moved(id) AS (SELECT ?1 UNION SELECT c.id FROM chats c JOIN moved ON c.parent_chat_id = moved.id WHERE c.initiated_by_zone_id IS NOT NULL)";
+
+async fn move_to_project(db: &SqlitePool, chat_id: &str, project_id: Option<&str>) -> AppResult<()> {
+    let moved = sqlx::query(&format!("{WITH_ITS_AGENTS} UPDATE chats SET project_id = ?2, edited_at = ?3 WHERE id IN (SELECT id FROM moved)"))
+        .bind(chat_id)
+        .bind(project_id)
         .bind(now_ts())
-        .bind(&chat_id)
-        .execute(&state.db)
+        .execute(db)
         .await?;
     if moved.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("chat {chat_id}")));
     }
-    crate::grid::poke(&app); // its project's frames follow it
     Ok(())
 }
 
@@ -2647,6 +2655,22 @@ mod home_tests {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn moving_a_chat_takes_its_sub_agents_and_leaves_your_branches() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::raw_sql(
+            "PRAGMA foreign_keys = OFF;
+             INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES
+               ('lead', 't', NULL, NULL, 0, 0), ('worker', 't', 'lead', 'z', 0, 0), ('helper', 't', 'worker', 'z', 0, 0),
+               ('branch', 't', 'lead', NULL, 0, 0), ('branch-worker', 't', 'branch', 'z', 0, 0);",
+        ).execute(&db).await.unwrap();
+        super::move_to_project(&db, "lead", Some("p")).await.unwrap();
+        let moved: Vec<String> = sqlx::query_scalar("SELECT id FROM chats WHERE project_id = 'p' AND edited_at > 0 ORDER BY id").fetch_all(&db).await.unwrap();
+        assert_eq!(moved, ["helper", "lead", "worker"]);
+        assert!(super::move_to_project(&db, "gone", None).await.is_err());
+    }
+
     #[tokio::test]
     async fn a_deleted_chat_takes_what_it_remembered_for_itself() {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();

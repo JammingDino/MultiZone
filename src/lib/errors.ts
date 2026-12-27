@@ -204,4 +204,4 @@ export function failedAnswer(message: string, fallback: Fallback, lane?: string,
 
 /** What a schedule's row says after "Last ran …". One stopped at a spending limit ran fine: its words start "Paused:". */
 export const lastRunProblem = (error: string): string =>
-  `${error.startsWith("Paused:") ? "" : "failed: "}${friendlyError(error).headline}`;
+  `${error.startsWith("Paused:") ? "" : "failed: "}${friendlyError(error).headline.replace(/^failed:\s*/i, "")}`;

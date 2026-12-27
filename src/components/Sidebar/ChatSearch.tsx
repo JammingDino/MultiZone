@@ -264,9 +264,7 @@ export function ChatSearch({
                       {gone.has(hit.chatId) && <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">Archived</span>}{when(hit.createdAt)}
                     </div>
                     <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-[var(--color-text-muted)]">
-                      <span className="mr-1">
-                        {hit.role === "user" ? "You" : "Reply"}<span className="sr-only">: </span>
-                      </span>
+                      {hit.role === "user" ? "You" : "Reply"}:{" "}
                       {splitSnippet(hit.snippet).map((run, i) =>
                         run.hit ? (
                           <mark

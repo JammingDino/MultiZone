@@ -21,7 +21,7 @@ import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
 import { onPress } from "@/lib/onPress";
 import { setUi, usePersistentChoice, usePersistentSet } from "@/lib/uiState";
-import { HEADINGS, boardRow, byProject, chatTree, holdStill, mix, pinsFirst, projectOpen, projectSections, recentSections, type SideRow, type SideSection } from "@/lib/sideList";
+import { HEADINGS, boardRow, byProject, chatTree, projectTree, holdStill, mix, pinsFirst, projectOpen, projectSections, recentSections, type SideRow, type SideSection } from "@/lib/sideList";
 import { EVERYTHING_TAB, SETTINGS_TAB, boardOf, chatOf, focusedGroup, goalOf } from "@/lib/tabLayout";
 import { byId } from "@/lib/byId";
 import { usePoll } from "@/lib/usePoll";
@@ -129,10 +129,7 @@ export function Sidebar() {
       const { roots, kids } = chatTree(listed, true);
       return { live: recentSections(mix(roots, boards), now), kids };
     }
-    // In its project, a branch hangs under its chat only when both are in it.
-    const parts = new Map<string, Chat[]>(), roots: Chat[] = [], kids: Record<string, Chat[]> = {};
-    for (const c of listed) (parts.get(c.projectId ?? "") ?? parts.set(c.projectId ?? "", []).get(c.projectId ?? "")!).push(c);
-    for (const part of parts.values()) { const t = chatTree(part); roots.push(...t.roots); Object.assign(kids, t.kids); }
+    const { roots, kids } = projectTree(listed);
     const all = mix(roots, boards), rows = byProject(all), there = new Set(projects.map((p) => p.id));
     // An archived project has no row here, so what shows of it (a chat still writing, a board) stands with the rest.
     const loose = all.filter((r) => !r.projectId || !there.has(r.projectId));

@@ -161,6 +161,11 @@ export function acceleratorOf(e: { key: string; code: string; altKey: boolean; c
   return [...mods, key].join("+");
 }
 
+const MAC_MODS: Record<string, string> = { CmdOrCtrl: "⌘", Cmd: "⌘", Ctrl: "⌃", Alt: "⌥", Shift: "⇧" };
+/** An accelerator as shortcuts are written here: ⌘⇧Space on a Mac, Ctrl+Shift+Space elsewhere. */
+export const acceleratorText = (acc: string, mac: boolean): string =>
+  mac ? acc.replace(/\b(CmdOrCtrl|Cmd|Ctrl|Alt|Shift)\+/g, (_, mod: string) => MAC_MODS[mod]!) : acc.replace("CmdOrCtrl", "Ctrl");
+
 /** A key the input method is using for its own word (Enter takes it, Escape drops it, arrows and Tab pick another): not the app's. */
 export const imeKey = (e: { key: string; isComposing?: boolean; keyCode?: number }): boolean =>
   (e.isComposing === true || e.keyCode === 229) && /^(Enter|Escape|Tab|Arrow|Page)/.test(e.key);
