@@ -60,6 +60,9 @@
 //                  e.g. script=[{"tool":"read_file","args":{"path":"a.txt"}},{"text":"done"}]
 //   A model named gemini-3… or later answers as Google's endpoint does: the first tool call of a step carries a
 //                  thought signature, and a request whose current turn has a step without it gets Google's 400.
+//   A model named gpt-…-codex or gpt-…-pro is only on /responses, as at OpenAI: chat/completions answers 404 and says so.
+//                  There a tool call comes with an encrypted reasoning item, and a request whose current turn has a
+//                  call without it, that would be stored, or that sets a temperature gets OpenAI's 400.
 //   judge=yes|no   in a trigger's model-judged condition (docs/TRIGGERS.md): the
 //                  one-word answer it gets back
 //   review={...}   what the app's reviewer (0.24) replies about this message,
@@ -221,6 +224,63 @@ export function signatureRefusal(body) {
     if (sig !== "skip_thought_signature_validator" && !sig.startsWith(`sig:${body.model}:${call.function?.name}:`)) return "Thought signature is not valid.";
   }
   return null;
+}
+
+/** Is this model only on /responses? */
+const responsesOnly = (model) => /^gpt-.*-(codex|pro)\b/.test(model ?? "");
+
+/** A /responses body as the chat/completions one the scripts read; each step keeps its reasoning items in `thought`. */
+export function chatShape(body) {
+  const messages = body.instructions ? [{ role: "system", content: body.instructions }] : [];
+  let step = null;
+  for (const item of body.input ?? []) {
+    if (item.type === "function_call_output") {
+      messages.push({ role: "tool", tool_call_id: item.call_id, content: typeof item.output === "string" ? item.output : item.output.map((p) => ({ ...p, type: "text" })) });
+      step = null;
+    } else if (item.type === "reasoning" || item.type === "function_call" || item.role === "assistant") {
+      if (!step) messages.push((step = { role: "assistant", thought: [] }));
+      if (item.type === "reasoning") step.thought.push(item);
+      else if (item.type === "function_call") (step.tool_calls ??= []).push({ id: item.call_id, function: { name: item.name, arguments: item.arguments } });
+      else step.content = item.content;
+    } else {
+      messages.push({ role: item.role, content: item.content });
+      step = null;
+    }
+  }
+  return { model: body.model, messages, tools: body.tools?.map((t) => ({ type: "function", function: t })), stream: body.stream };
+}
+
+/** Why OpenAI would refuse this /responses body, or null. `chat`: its [`chatShape`]. */
+export function responsesRefusal(body, chat) {
+  if (body.store !== false) return "mock: this conversation would be stored";
+  if ("temperature" in body) return "Unsupported parameter: 'temperature' is not supported with this model.";
+  const turn = chat.messages.slice(chat.messages.findLastIndex((m) => m.role === "user") + 1);
+  for (const m of turn) {
+    if (!m.tool_calls) continue;
+    const name = m.tool_calls[0].function.name;
+    if (!m.thought.some((t) => t.encrypted_content === `enc:${body.model}:${name}`)) return `Item '${m.tool_calls[0].id}' of type 'function_call' was provided without its required 'reasoning' item.`;
+  }
+  return null;
+}
+
+/** One scripted step as /responses streams it. */
+async function streamResponse(res, step, model) {
+  if (step.delay) await sleep(step.delay);
+  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+  const send = (type, more) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...more })}\n\n`);
+  send("response.created", { response: { status: "in_progress" } });
+  const calls = step.tool ? [step, ...(step.also ?? [])] : [];
+  if (calls.length) send("response.output_item.done", { item: { id: `rs_${step.round}`, type: "reasoning", summary: [], encrypted_content: `enc:${model}:${step.tool}` } });
+  if (step.text) send("response.output_text.delta", { delta: step.text });
+  calls.forEach((c, i) => {
+    const args = JSON.stringify(c.args ?? {});
+    const id = `fc_${step.round}_${i}`;
+    send("response.output_item.added", { item: { id, type: "function_call", call_id: `call_mock_${step.round}_${i}`, name: c.tool, arguments: "" } });
+    send("response.function_call_arguments.delta", { item_id: id, delta: args });
+    send("response.function_call_arguments.done", { item_id: id, arguments: args });
+  });
+  send("response.completed", { response: { status: "completed", usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 40, cache_write_tokens: 10 }, output_tokens: 20, output_tokens_details: { reasoning_tokens: 5 }, total_tokens: 120 } } });
+  res.end();
 }
 
 /** Requests already failed per scripted step, for `status` + `count`. */
@@ -520,6 +580,21 @@ export function createMockProvider() {
       return;
     }
 
+    if (url.pathname.endsWith("/responses")) {
+      let raw = "";
+      req.on("data", (d) => { raw += d; });
+      req.on("end", () => {
+        const body = JSON.parse(raw || "{}");
+        if (process.env.MOCK_DUMP) appendFileSync(process.env.MOCK_DUMP, JSON.stringify(body) + "\n");
+        const chat = chatShape(body);
+        const refusal = responsesRefusal(body, chat);
+        if (refusal) return json(res, 400, { error: { message: refusal, type: "invalid_request_error" } });
+        const step = scriptStep(chat) ?? { text: "mock answer", round: 0 };
+        if (body.stream === false) return json(res, 200, { status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: step.text ?? "" }] }] });
+        streamResponse(res, step, body.model).catch(() => res.destroy());
+      });
+      return;
+    }
     if (!url.pathname.endsWith("/chat/completions")) return json(res, 404, { error: "not found" });
 
     let raw = "";
@@ -537,6 +612,7 @@ export function createMockProvider() {
       if (/\becho-auth=1\b/.test(textOf([...(body.messages ?? [])].reverse().find((m) => m?.role === "user")))) {
         return json(res, 401, { error: { message: `Incorrect API key provided: ${(req.headers.authorization ?? "").replace(/^Bearer /, "")}` } });
       }
+      if (responsesOnly(body.model)) return json(res, 404, { error: { message: "This model is only supported in v1/responses and not in v1/chat/completions.", type: "invalid_request_error" } });
       const unsigned = signatureRefusal(body);
       if (unsigned) return json(res, 400, { error: { code: 400, message: unsigned, status: "INVALID_ARGUMENT" } });
       const step = body.stream !== false && (reviewStep(body) || scriptStep(body));

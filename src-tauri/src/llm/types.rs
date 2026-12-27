@@ -97,7 +97,8 @@ pub struct ToolCall {
 pub struct Replay {
     pub base_url: String,
     pub model: String,
-    /// Google: `extra_content`, as it came on the call.
+    /// Google: `extra_content`, as it came on the call. OpenAI's Responses API: the encrypted reasoning items that came
+    /// before the step's text (`before_text`) and before this call (`before_call`).
     pub data: Value,
 }
 
@@ -319,6 +320,9 @@ pub struct StreamToolCall {
     /// Google's own part of a call: its thought signature.
     #[serde(default)]
     pub extra_content: Option<Value>,
+    /// From `llm::responses`: this call's [`Replay::data`].
+    #[serde(skip)]
+    pub replay: Option<Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -563,9 +563,9 @@ fn apply_tool_call_delta<F>(
         entry.call_type = t;
     }
 
-    if let Some(extra) = delta.extra_content.filter(|e| e.pointer("/google/thought_signature").is_some()) {
-        // Whose it is, the turn adds.
-        entry.replay = Some(Replay { data: serde_json::json!({ "extra_content": extra }), ..Default::default() });
+    let signature = delta.extra_content.filter(|e| e.pointer("/google/thought_signature").is_some());
+    if let Some(data) = delta.replay.or_else(|| Some(serde_json::json!({ "extra_content": signature? }))) {
+        entry.replay = Some(Replay { data, ..Default::default() }); // whose it is, the turn adds
     }
 
     let mut args_delta = None;
@@ -618,6 +618,7 @@ mod tests {
                 arguments: args.map(str::to_string),
             }),
             extra_content: None,
+            replay: None,
         }
     }
 

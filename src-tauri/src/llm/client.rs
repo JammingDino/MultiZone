@@ -38,6 +38,16 @@ fn default_token_field(model: &str) -> TokenLimitField {
     }
 }
 
+/// The (base URL, model, tools offered) whose provider said chat/completions doesn't serve that, and `/responses` then did.
+fn only_responses() -> &'static Mutex<HashSet<(String, String, bool)>> {
+    static SET: OnceLock<Mutex<HashSet<(String, String, bool)>>> = OnceLock::new();
+    SET.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn offers_tools(req: &ChatRequest) -> bool {
+    req.tools.as_ref().is_some_and(|t| !t.is_empty())
+}
+
 /// What each (base URL, model, enabled) triple was found to accept for thinking. The
 /// profile in `llm::thinking` is a guess from the model's name; a refusal is
 /// believed, once. `Some(shape)` is the shape to try after the guess was
@@ -356,19 +366,23 @@ impl<'a> LlmClient<'a> {
         Ok(resp.data.into_iter().map(|d| d.embedding).collect())
     }
 
-    /// Which endpoint this model is served on here. Almost always chat
+    /// Which endpoint serves this request here. Almost always chat
     /// completions; see `llm::responses` for the exceptions and why.
-    pub fn dialect(&self, model: &str) -> Dialect {
-        responses::dialect_for(model, &self.base_url)
+    fn dialect(&self, req: &ChatRequest) -> Dialect {
+        let tools = offers_tools(req);
+        if only_responses().lock().is_ok_and(|s| s.contains(&(self.base_url.clone(), req.model.clone(), tools))) {
+            return Dialect::Responses;
+        }
+        responses::dialect_for(&req.model, &self.base_url, tools, req.reasoning_effort.as_deref())
     }
 
     /// The request as it goes on the wire: the endpoint path and the body.
     fn wire(&self, req: &ChatRequest) -> (&'static str, serde_json::Value) {
-        self.wire_with(req, default_token_field(&req.model), false)
+        self.wire_with(req, self.dialect(req), default_token_field(&req.model), false)
     }
 
-    fn wire_with(&self, req: &ChatRequest, token_field: TokenLimitField, strip_replay: bool) -> (&'static str, serde_json::Value) {
-        match self.dialect(&req.model) {
+    fn wire_with(&self, req: &ChatRequest, dialect: Dialect, token_field: TokenLimitField, strip_replay: bool) -> (&'static str, serde_json::Value) {
+        match dialect {
             Dialect::ChatCompletions => {
                 let mut v = serde_json::to_value(req).unwrap_or(serde_json::Value::Null);
                 if let Some(obj) = v.as_object_mut() {
@@ -384,7 +398,7 @@ impl<'a> LlmClient<'a> {
                 // DeepSeek requires `reasoning_content` on every previous assistant message
                 // whenever `tools` is present and thinking is not disabled
                 // (https://api-docs.deepseek.com/guides/thinking_mode).
-                let has_tools = req.tools.as_ref().is_some_and(|t| !t.is_empty());
+                let has_tools = offers_tools(req);
                 let thinking_disabled = req
                     .thinking_extra
                     .get("thinking")
@@ -419,7 +433,21 @@ impl<'a> LlmClient<'a> {
                 }
                 ("/chat/completions", v)
             }
-            Dialect::Responses => ("/responses", responses::request(req)),
+            Dialect::Responses => {
+                let mut v = responses::request(req, |c| self.given(c, &req.model).filter(|_| !strip_replay));
+                if !crate::llm::context_window::host_of(&self.base_url).ends_with("opencode.ai") {
+                    // Left out, this endpoint tries to make a tool strict, where every parameter is required
+                    // (https://developers.openai.com/api/docs/guides/function-calling).
+                    for t in v.get_mut("tools").and_then(|t| t.as_array_mut()).into_iter().flatten() {
+                        t["strict"] = false.into();
+                    }
+                    // Refused while a model reasons (https://developers.openai.com/api/docs/guides/reasoning).
+                    if req.reasoning_effort.as_deref() != Some("none") {
+                        v.as_object_mut().map(|o| (o.remove("temperature"), o.remove("top_p")));
+                    }
+                }
+                ("/responses", v)
+            }
         }
     }
 
@@ -457,8 +485,8 @@ impl<'a> LlmClient<'a> {
             let answer = crate::llm::cli::complete(cli, req, &self.session, self.workdir.as_deref());
             return tokio::time::timeout(LONGEST, answer).await.unwrap_or_else(|_| Err(AppError::Provider("no answer within an hour".into())));
         }
-        let res = self.send_with_fallbacks(req, Some(LONGEST)).await.map_err(|(_, _, e)| e)?;
-        match self.dialect(&req.model) {
+        let (res, dialect) = self.send_with_fallbacks(req, Some(LONGEST)).await.map_err(|(_, _, e)| e)?;
+        match dialect {
             Dialect::ChatCompletions => Ok(crate::llm::types::lenient(&res.text().await?)?),
             Dialect::Responses => {
                 let v: serde_json::Value = res.json().await?;
@@ -492,8 +520,8 @@ impl<'a> LlmClient<'a> {
         let mut attempt = 0;
         loop {
             match self.chat_stream_once(req).await {
-                Ok(res) => {
-                    return Ok(LlmStream { response: res, dialect: self.dialect(&req.model), quiet: crate::llm::streaming::Quiet::new(None) });
+                Ok((response, dialect)) => {
+                    return Ok(LlmStream { response, dialect, quiet: crate::llm::streaming::Quiet::new(None) });
                 }
                 Err((status, wait, e)) => {
                     // Not the provider's health — a bad key, an unknown model, a
@@ -546,7 +574,7 @@ impl<'a> LlmClient<'a> {
     async fn chat_stream_once(
         &self,
         req: &ChatRequest,
-    ) -> Result<reqwest::Response, (Option<reqwest::StatusCode>, Option<Duration>, AppError)> {
+    ) -> Result<(reqwest::Response, Dialect), (Option<reqwest::StatusCode>, Option<Duration>, AppError)> {
         self.send_with_fallbacks(req, None).await
     }
 
@@ -554,7 +582,9 @@ impl<'a> LlmClient<'a> {
         &self,
         req: &ChatRequest,
         timeout: Option<Duration>,
-    ) -> Result<reqwest::Response, (Option<reqwest::StatusCode>, Option<Duration>, AppError)> {
+    ) -> Result<(reqwest::Response, Dialect), (Option<reqwest::StatusCode>, Option<Duration>, AppError)> {
+        let expected = self.dialect(req);
+        let mut dialect = expected;
         let learned_key = req
             .thinking_ask
             .as_ref()
@@ -575,7 +605,7 @@ impl<'a> LlmClient<'a> {
             let has_thinking = req.reasoning_effort.is_some()
                 || req.chat_template_kwargs.is_some()
                 || !req.thinking_extra.is_empty();
-            match self.post_request(&req, token_field, strip_replay, timeout).await {
+            match self.post_request(&req, dialect, token_field, strip_replay, timeout).await {
                 Ok(res) => {
                     if let (Some(key), Some(shape), Ok(mut map)) = (learned_key, shape, thinking_learned().lock()) {
                         map.insert(key, shape);
@@ -583,7 +613,12 @@ impl<'a> LlmClient<'a> {
                     if let (true, Ok(mut set)) = (no_usage, no_stream_options().lock()) {
                         set.insert(self.base_url.clone());
                     }
-                    return Ok(res);
+                    if dialect != expected {
+                        if let Ok(mut set) = only_responses().lock() {
+                            set.insert((self.base_url.clone(), req.model.clone(), offers_tools(&req)));
+                        }
+                    }
+                    return Ok((res, dialect));
                 }
                 // Only an "I don't understand this request" answer is evidence
                 // about a field. A bad key, a rate limit or a provider outage
@@ -595,8 +630,15 @@ impl<'a> LlmClient<'a> {
                 Err(e) => {
                     let body = e.2.to_string();
                     let lower = body.to_lowercase();
+                    // "This model is only supported in v1/responses and not in v1/chat/completions."
+                    if dialect == Dialect::ChatCompletions && lower.contains("v1/responses") {
+                        tracing::debug!("{} serves {} on /responses only ({body}); asking there", self.base_url, req.model);
+                        dialect = Dialect::Responses;
+                        req.stream_options = None;
+                        continue;
+                    }
                     if !strip_replay
-                        && req.tools.as_ref().is_some_and(|t| !t.is_empty())
+                        && offers_tools(&req)
                         && crate::llm::thinking::needs_reasoning_replay(&req.model, &self.base_url)
                         && lower.contains("reasoning_content")
                     {
@@ -605,8 +647,8 @@ impl<'a> LlmClient<'a> {
                         continue;
                     }
                     // Its key belongs to another project now, or the server only passes on what Google asks for.
-                    if !strip_replay && has_calls && (lower.contains("thought_signature") || lower.contains("thought signature")) {
-                        tracing::debug!("{} refused the thought signatures for {} ({body}); retrying with stand-ins", self.base_url, req.model);
+                    if !strip_replay && has_calls && ["thought_signature", "thought signature", "encrypted_content", "encrypted content"].iter().any(|w| lower.contains(w)) {
+                        tracing::debug!("{} refused what came with its calls for {} ({body}); retrying without", self.base_url, req.model);
                         strip_replay = true;
                         continue;
                     }
@@ -677,7 +719,7 @@ impl<'a> LlmClient<'a> {
         // final event unasked. Dropping the field keeps the probe in
         // `chat_stream_once` from blaming it for a rejection it could not
         // have caused.
-        if self.dialect(&req.model) == Dialect::Responses
+        if self.dialect(&req) == Dialect::Responses
             || no_stream_options().lock().map(|s| s.contains(&self.base_url)).unwrap_or(false)
         {
             req.stream_options = None;
@@ -710,11 +752,12 @@ impl<'a> LlmClient<'a> {
     async fn post_request(
         &self,
         req: &ChatRequest,
+        dialect: Dialect,
         token_field: TokenLimitField,
         strip_replay: bool,
         timeout: Option<Duration>,
     ) -> Result<reqwest::Response, (Option<reqwest::StatusCode>, Option<Duration>, AppError)> {
-        let (path, body) = self.wire_with(req, token_field, strip_replay);
+        let (path, body) = self.wire_with(req, dialect, token_field, strip_replay);
         let mut http_req = self.http.post(self.url(path)).json(&body);
         if let Some(t) = timeout {
             http_req = http_req.timeout(t);
@@ -1064,7 +1107,7 @@ mod tests {
         };
         let http = Client::new();
         let sent = |base: &str, req: &ChatRequest, stand_ins: bool| -> Vec<Option<String>> {
-            let (_, v) = LlmClient::new(&http, base, None).wire_with(req, TokenLimitField::MaxTokens, stand_ins);
+            let (_, v) = LlmClient::new(&http, base, None).wire_with(req, Dialect::ChatCompletions, TokenLimitField::MaxTokens, stand_ins);
             v["messages"].as_array().unwrap().iter().flat_map(|m| m["tool_calls"].as_array().unwrap().clone())
                 .map(|c| c.get("extra_content").map(|e| e["google"]["thought_signature"].as_str().unwrap().to_string())).collect()
         };
@@ -1079,6 +1122,48 @@ mod tests {
             req.model = model.into();
             assert_eq!(sent(base, &req, false), [None, None, None, None, None], "{model}");
         }
+    }
+
+    /// OpenAI's own answer for a model that is not on chat/completions; the next request goes straight to the other.
+    #[tokio::test]
+    async fn a_model_only_on_responses_is_asked_there_and_remembered() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(Mutex::new(Vec::<(String, serde_json::Value)>::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 16_384];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let raw = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = raw.split(' ').nth(1).unwrap_or("").to_string();
+                log.lock().unwrap().push((path.clone(), serde_json::from_str(raw.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap_or_default()));
+                let (status, body) = if path.ends_with("/responses") {
+                    ("200 OK", r#"{"output":[{"type":"message","content":[{"type":"output_text","text":"hi"}]}]}"#)
+                } else {
+                    ("404 Not Found", r#"{"error":{"message":"This model is only supported in v1/responses and not in v1/chat/completions."}}"#)
+                };
+                let _ = sock.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await;
+            }
+        });
+        let http = Client::new();
+        let client = LlmClient::new(&http, &base, None);
+        let req = ChatRequest {
+            model: "new-model".into(), messages: vec![], temperature: Some(0.4), max_tokens: None, top_p: None,
+            tools: Some(vec![Tool { tool_type: "function".into(), function: ToolFunction { name: "read".into(), description: "".into(), parameters: serde_json::json!({}) } }]),
+            tool_choice: None, reasoning_effort: Some("low".into()), chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: false,
+        };
+        for _ in 0..2 {
+            let said = client.chat_completion(&req).await.unwrap();
+            assert!(matches!(&said.choices[0].message.content, Some(MessageContent::Text(t)) if t == "hi"));
+        }
+        let seen = seen.lock().unwrap();
+        let paths: Vec<&str> = seen.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(paths, ["/v1/chat/completions", "/v1/responses", "/v1/responses"]);
+        let body = &seen[1].1;
+        assert_eq!((&body["store"], &body["tools"][0]["strict"], &body["reasoning"]["effort"]), (&false.into(), &false.into(), &"low".into()));
+        assert!(body.get("temperature").is_none());
     }
 
     #[tokio::test]
