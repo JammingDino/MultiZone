@@ -26,6 +26,8 @@
 set -e
 
 cd "$(git rev-parse --show-toplevel)"
+# Git hands its hooks this repository's address, and in a worktree the tests' own `git init` then lands in it.
+unset $(git rev-parse --local-env-vars)
 
 printf 'pre-push: typecheck + script tests + cargo test --lib\n'
 npm run --silent check:push
