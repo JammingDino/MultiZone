@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { heard, cannotResume, keptSteps, turnCards, stoppedAnswers, goOnWords, turnEnd, withoutStale } from "../src/lib/errorCards.ts";
+import { heard, cannotResume, keptSteps, turnCards, stoppedAnswers, goOnWords, turnEnd, withoutStale, undoSaid } from "../src/lib/errorCards.ts";
 
 const msg = (role, zoneId = null, toolCalls = null) => ({ role, zoneId, toolCalls });
 const err = (message, zoneId) => ({ message, at: 1, zoneId });
@@ -78,4 +78,9 @@ test("two things said close together are both heard, and the same words again ar
   assert.equal(heard("Reply finished in One.", "Two needs you", true), "Reply finished in One. Two needs you");
   assert.equal(heard("old", "new", false), "new");
   assert.notEqual(heard("same", "same", false), "same");
+});
+
+test("a notice that ends its own sentence is not given a second full stop", () => {
+  assert.equal(undoSaid("Archived “Shed” and its chats."), "Archived “Shed” and its chats. Undo: F6, then Enter.");
+  assert.equal(undoSaid("Deleted a chat"), "Deleted a chat. Undo: F6, then Enter.");
 });

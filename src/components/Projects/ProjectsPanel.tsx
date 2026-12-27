@@ -910,7 +910,7 @@ function KnowledgeSection({ project }: { project: Project }) {
       {summary && (
         <div className="mb-2 text-2xs text-[var(--color-text-muted)]">
           Read {summary.indexed}, unchanged {summary.unchanged}, removed {summary.removed}
-          {summary.failed > 0 ? `, failed ${summary.failed}` : ""} · {summary.totalChunks} new passages.
+          {summary.failed > 0 ? `, failed ${summary.failed}` : ""} · {summary.totalChunks} new passage{summary.totalChunks === 1 ? "" : "s"}.
           {summary.errors.length > 0 && (
             <ul className="mt-1 list-disc pl-4 text-[var(--color-danger-ink)]">
               {summary.errors.slice(0, 5).map((e, i) => <li key={i}>{e}</li>)}

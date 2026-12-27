@@ -78,6 +78,9 @@ export function turnEnd(chat: string, errors: Problem[], interrupted: Interrupte
   return interrupted ? `Stopped in ${chat}` : `Reply finished in ${chat}`;
 }
 
+/** A notice with Undo, as it is read out: many notices end their own sentence. */
+export const undoSaid = (context: string) => `${context.replace(/\.$/, "")}. Undo: F6, then Enter.`;
+
 /** What the app's one live line says next. What it said a moment ago would be written over before it is read out, so it
  * stays in front; the same words on their own again are marked so that they are read again. */
 export function heard(before: string, line: string, recent: boolean): string {
