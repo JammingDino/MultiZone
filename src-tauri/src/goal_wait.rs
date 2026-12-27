@@ -169,7 +169,9 @@ mod tests {
         assert!(matches!(e("provider error: chat/completions 503 Service Unavailable: {}"), Trouble::Outage(w) if w.contains("isn't answering")));
         assert!(matches!(e("http error: error sending request for url"), Trouble::Outage(_)));
         assert!(matches!(e("provider error: chat/completions 429 Too Many Requests: slow down"), Trouble::Outage(w) if w.contains("turning requests away")));
-        assert_eq!(e("provider error: chat/completions 429 Too Many Requests: You've reached your usage limit. It resets at 5pm."), Trouble::Limit(31 * MINUTE));
+        assert_eq!(e("provider error: chat/completions 429 Too Many Requests: You've reached your usage limit. It resets soon."), Trouble::Limit(31 * MINUTE));
+        // A stated wait is used; a clock time is read in this computer's zone, so only a length is checked here.
+        assert_eq!(e("provider error: chat/completions 429 Too Many Requests: usage limit, try again in 2h"), Trouble::Limit(121 * MINUTE));
         let plan = serde_json::json!({ "status": "rejected", "seenAt": 0, "resetsAt": 7200 });
         assert_eq!(read("the CLI stopped", Some(&plan), 0), Trouble::Limit(7_260_000));
         assert_eq!(e("provider error: chat/completions 401 Unauthorized: bad key"), Trouble::Blocked);
