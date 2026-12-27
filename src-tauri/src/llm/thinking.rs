@@ -245,7 +245,7 @@ fn guess(model: &str, base_url: &str) -> Profile {
             "Sent to Claude Code as --effort. Off sends nothing, and Claude Code uses its own default.".into());
     }
     if cli == "cli://codex" {
-        return p("Codex", Control::Effort, levels3, true,
+        return p("Codex", Control::Effort, vec!["minimal", "low", "medium", "high", "xhigh"], true,
             "Sent to Codex as model_reasoning_effort. Off sends nothing, and Codex uses its own default.".into());
     }
     if has("claude") && crate::llm::context_window::host_of(base_url) == "api.anthropic.com" {
@@ -846,6 +846,15 @@ mod tests {
         assert_eq!(p.levels, vec!["low", "medium", "high", "xhigh", "max"]);
         assert_eq!(controls("opus", "cli://claude", true, "max").reasoning_effort.as_deref(), Some("max"));
         assert_eq!(controls("opus", "cli://claude", false, "max").reasoning_effort, None);
+
+        // Codex exposes minimal through xhigh (https://developers.openai.com/codex/config-reference).
+        let cp = profile_with("default", "cli://codex", &Hint::default());
+        assert_eq!(cp.levels, vec!["minimal", "low", "medium", "high", "xhigh"]);
+        for lvl in ["minimal", "low", "medium", "high", "xhigh"] {
+            assert_eq!(controls("default", "cli://codex", true, lvl).reasoning_effort.as_deref(), Some(lvl));
+        }
+        assert_eq!(controls("default", "cli://codex", true, "max").reasoning_effort.as_deref(), Some("xhigh"));
+        assert_eq!(controls("default", "cli://codex", false, "high").reasoning_effort, None);
     }
 
     #[test]

@@ -163,7 +163,8 @@ fn effort(cli: Cli, e: Option<&str>) -> Option<&str> {
     let accepted: &[&str] = match cli {
         // `none` only arrives when claude --help lists it; the level is snapped to the detected ones.
         Cli::Claude => &["none", "low", "medium", "high", "xhigh", "max"],
-        Cli::Codex => &["low", "medium", "high"],
+        // Codex's model_reasoning_effort levels (https://developers.openai.com/codex/config-reference).
+        Cli::Codex => &["minimal", "low", "medium", "high", "xhigh"],
     };
     e.filter(|e| accepted.contains(e))
 }
@@ -461,8 +462,8 @@ impl Translator {
                 _ => Ok(vec![]),
             },
             Cli::Codex => match kind {
-                // Codex reports a tool call as it starts, then waits on the
-                // bridge for the app's result.
+                // Codex emits one `item.started` per tool call in a step (including parallel
+                // calls), then waits on the bridge for the app's results.
                 "item.started"
                     if v["item"]["type"] == "mcp_tool_call" && v["item"]["server"] == "multizone" =>
                 {
@@ -473,10 +474,10 @@ impl Translator {
                         a => a.to_string(),
                     };
                     let (id, name) = (item["id"].as_str().unwrap_or(""), item["tool"].as_str().unwrap_or(""));
+                    let index = self.calls.len();
                     self.calls.push((id.to_string(), name.to_string(), args.clone()));
-                    self.done = true;
                     self.cut = true;
-                    Ok(vec![call(0, Some(id), Some(name), &args), tool_finish()])
+                    Ok(vec![call(index, Some(id), Some(name), &args)])
                 }
                 "item.completed" => {
                     let item = &v["item"];
@@ -1299,6 +1300,14 @@ pub async fn stream(cli: Cli, req: &ChatRequest, session: &str, workdir: Option<
                         Ok(chunks) if chunks.is_empty() => continue,
                         Ok(chunks) => {
                             let mut sse: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
+                            // Codex emits parallel `item.started` calls back-to-back with no step-end event;
+                            // collect any siblings that arrive together before finishing the step.
+                            if run.cli == Cli::Codex && st.t.cut && !st.t.done {
+                                if let Err(msg) = drain_codex_parallel(&mut run.lines, &mut st.t, &mut sse).await {
+                                    st.run = None;
+                                    return Some((Ok(error(&msg)), st));
+                                }
+                            }
                             if st.t.cut || st.t.done {
                                 sse.push_str("data: [DONE]\n\n");
                                 let mut run = st.run.take()?;
@@ -1359,6 +1368,35 @@ pub async fn stream(cli: Cli, req: &ChatRequest, session: &str, workdir: Option<
         .body(reqwest::Body::wrap_stream(body))
         .map_err(|e| AppError::Other(e.to_string()))?;
     Ok(reqwest::Response::from(res))
+}
+
+/// Brief quiet window for Codex to emit sibling parallel `item.started` lines
+/// before blocking on the MCP bridge.
+const CODEX_PARALLEL_GRACE: std::time::Duration = std::time::Duration::from_millis(50);
+
+async fn drain_codex_parallel<R: tokio::io::AsyncBufRead + Unpin>(
+    lines: &mut tokio::io::Lines<R>,
+    t: &mut Translator,
+    sse: &mut String,
+) -> Result<(), String> {
+    while !t.done {
+        match tokio::time::timeout(CODEX_PARALLEL_GRACE, lines.next_line()).await {
+            Ok(Ok(Some(line))) => {
+                let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { continue };
+                let more = t.line(Cli::Codex, &v)?;
+                for c in more {
+                    sse.push_str(&format!("data: {c}\n\n"));
+                }
+            }
+            Ok(Ok(None)) | Err(_) => {
+                t.done = true;
+                let end = json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": "tool_calls" }] });
+                sse.push_str(&format!("data: {end}\n\n"));
+            }
+            Ok(Err(e)) => return Err(e.to_string()),
+        }
+    }
+    Ok(())
 }
 
 /// The whole reply at once, for the callers that do not stream.
@@ -1430,6 +1468,8 @@ mod tests {
         assert_eq!(side_model("https://api.example.com/v1", "opus"), "opus");
         assert_eq!(effort(Cli::Claude, Some("high")), Some("high"));
         assert_eq!(effort(Cli::Claude, Some("minimal")), None, "not a level Claude Code takes");
+        assert_eq!(effort(Cli::Codex, Some("minimal")), Some("minimal"));
+        assert_eq!(effort(Cli::Codex, Some("xhigh")), Some("xhigh"));
         assert_eq!(effort(Cli::Codex, Some("max")), None);
         let r = |e: Option<&str>| {
             let mut r = ChatRequest { model: "opus".into(), messages: vec![], temperature: None, max_tokens: None, top_p: None,
@@ -1697,6 +1737,31 @@ mod tests {
         let f = c.choices[0].delta.tool_calls.as_ref().unwrap()[0].function.clone().unwrap();
         assert_eq!((f.name.as_deref(), f.arguments.as_deref()), (Some("list_dir"), Some("{\"path\":\".\"}")));
         assert!(t.cut);
+    }
+
+    #[tokio::test]
+    async fn codex_parallel_tool_calls_are_all_collected_in_one_step() {
+        let (mut tx, rx) = tokio::io::duplex(4096);
+        let first = json!({"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"multizone","tool":"read","arguments":{"path":"a.rs"}}});
+        let second = json!({"type":"item.started","item":{"id":"item_2","type":"mcp_tool_call","server":"multizone","tool":"read","arguments":{"path":"b.rs"}}});
+        tokio::spawn(async move {
+            let _ = tx.write_all(format!("{second}\n").as_bytes()).await;
+            // Stay open (like Codex waiting on the MCP bridge) until dropped.
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+
+        let mut t = Translator::default();
+        let chunks = t.line(Cli::Codex, &first).unwrap();
+        let mut sse: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
+        let mut lines = BufReader::new(rx).lines();
+        drain_codex_parallel(&mut lines, &mut t, &mut sse).await.unwrap();
+
+        assert!(t.cut && t.done);
+        assert_eq!(t.calls.len(), 2);
+        assert_eq!(t.calls[0].0, "item_1");
+        assert_eq!(t.calls[1].0, "item_2");
+        assert!(sse.contains(r#""index":0"#) && sse.contains(r#""index":1"#), "{sse}");
+        assert!(sse.contains(r#""finish_reason":"tool_calls""#), "{sse}");
     }
 
     #[test]
