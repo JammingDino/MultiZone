@@ -1,4 +1,4 @@
-//! Undo for a deleted chat, or for a project deleted with its chats. It is hidden at once (`deleting_at`), as a chat under
+//! Undo for a deleted chat, or for a deleted project, with its chats or without. It is hidden at once (`deleting_at`), as a chat under
 //! a lock nobody can open, and really deleted when the time is over, at quitting, or at the next start after a crash.
 
 use crate::error::{AppError, AppResult};
@@ -17,12 +17,16 @@ pub fn asked(seconds: Option<u32>) -> Option<u32> {
     seconds.filter(|s| *s > 0).map(|s| s.min(MOST))
 }
 
+/// The mark of a new deletion: its own even for two in one millisecond, since the rows of one deletion are found by it.
+async fn new_mark(tx: &mut sqlx::SqliteConnection) -> AppResult<i64> {
+    Ok(sqlx::query_scalar("SELECT MAX(?1, COALESCE((SELECT MAX(deleting_at) FROM chats), 0) + 1, COALESCE((SELECT MAX(deleting_at) FROM projects), 0) + 1)")
+        .bind(crate::commands::now_ts()).fetch_one(tx).await?)
+}
+
 /// Marks `table`'s row and what is deleted with it (`sets`: also the study sets chat `id` made). The mark, and the chats now hidden.
 async fn mark(db: &SqlitePool, table: &str, id: &str, sets: bool) -> AppResult<(i64, Vec<String>)> {
     let mut tx = db.begin_with(crate::db::WRITE).await?;
-    // Its own even for two in one millisecond, since the rows of one deletion are found by it.
-    let at: i64 = sqlx::query_scalar("SELECT MAX(?1, COALESCE((SELECT MAX(deleting_at) FROM chats), 0) + 1, COALESCE((SELECT MAX(deleting_at) FROM projects), 0) + 1)")
-        .bind(crate::commands::now_ts()).fetch_one(&mut *tx).await?;
+    let at = new_mark(&mut tx).await?;
     let top = if table == "projects" { "project_id" } else { "id" };
     if table == "projects" {
         let done = sqlx::query("UPDATE projects SET deleting_at = ?2 WHERE id = ?1 AND deleting_at IS NULL").bind(id).bind(at).execute(&mut *tx).await?;
@@ -44,6 +48,50 @@ async fn mark(db: &SqlitePool, table: &str, id: &str, sets: bool) -> AppResult<(
     Ok((at, gone))
 }
 
+/// Marks a project alone. What is in it and stays leaves it at once, as if it were gone, and is noted for Undo.
+async fn mark_alone(db: &SqlitePool, id: &str) -> AppResult<i64> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let at = new_mark(&mut tx).await?;
+    let done = sqlx::query(
+        "UPDATE projects SET deleting_at = ?2, deleting_links = json_object(
+            'chats', (SELECT json_group_array(id) FROM chats WHERE project_id = ?1),
+            'shown', (SELECT json_group_array(id) FROM chats WHERE project_id = ?1 AND archived_at IS NULL),
+            'boards', (SELECT json_group_array(id) FROM boards WHERE project_id = ?1),
+            'triggers', (SELECT json_group_array(id) FROM triggers WHERE project_id = ?1)) WHERE id = ?1 AND deleting_at IS NULL",
+    )
+    .bind(id).bind(at).execute(&mut *tx).await?;
+    if done.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("project {id}")));
+    }
+    crate::commands::projects::let_go(&mut tx, id).await?;
+    for table in ["chats", "boards"] {
+        sqlx::query(&format!("UPDATE {table} SET project_id = NULL WHERE project_id = ?1")).bind(id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(at)
+}
+
+/// Undo of [`mark_alone`], for what was not put in another project meanwhile.
+async fn link_again(tx: &mut sqlx::SqliteConnection, at: i64) -> AppResult<()> {
+    let noted = |what: &str| format!("SELECT j.value FROM projects p, json_each(p.deleting_links, '$.{what}') j WHERE p.deleting_at = ?1");
+    let project = "(SELECT id FROM projects WHERE deleting_at = ?1)";
+    // The chats of an archived project were put away as it went (`let_go`).
+    sqlx::query(&format!("UPDATE chats SET archived_at = NULL, edited_at = ?2 WHERE project_id IS NULL AND archived_at = (SELECT archived_at FROM projects WHERE deleting_at = ?1) AND id IN ({})", noted("shown")))
+        .bind(at).bind(crate::commands::now_ts()).execute(&mut *tx).await?;
+    for table in ["chats", "boards", "triggers"] {
+        sqlx::query(&format!("UPDATE {table} SET project_id = {project} WHERE project_id IS NULL AND id IN ({})", noted(table))).bind(at).execute(&mut *tx).await?;
+    }
+    Ok(())
+}
+
+/// Hides a project whose chats stay, and deletes it in `seconds` unless brought back.
+pub async fn hide_project_alone(app: &AppHandle, state: &AppState, id: &str, seconds: u32) -> AppResult<()> {
+    let at = mark_alone(&state.db, id).await?;
+    let _ = app.emit("chats-changed", serde_json::json!({}));
+    finish_later(app, at, seconds);
+    Ok(())
+}
+
 /// Hides a chat, or (`table` "projects") a project and its chats, and deletes them in `seconds` unless brought back.
 /// Whether the caller may delete it was asked before.
 pub async fn hide(app: &AppHandle, state: &AppState, table: &str, id: &str, sets: bool, seconds: u32) -> AppResult<()> {
@@ -56,12 +104,16 @@ pub async fn hide(app: &AppHandle, state: &AppState, table: &str, id: &str, sets
     crate::remote::share::chat_deleted(); // a guest reading it is out now
     // Every window keeps what was typed there and not sent until the time is over.
     let _ = app.emit("chats-changed", serde_json::json!({ "deleted": chats, "undoSeconds": seconds }));
+    finish_later(app, at, seconds);
+    Ok(())
+}
+
+fn finish_later(app: &AppHandle, at: i64, seconds: u32) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(seconds.into())).await;
         finish(&app, Some(at)).await;
     });
-    Ok(())
 }
 
 /// [`finish`] at quitting, which can't take long: what is left after a few seconds stays hidden, and the next start deletes it.
@@ -111,7 +163,8 @@ async fn unmark(db: &SqlitePool, table: &str, id: &str) -> AppResult<Vec<String>
     }
     let Some(at) = at.flatten() else { return Err(AppError::NotFound(format!("a deleted {} {id}: the time for Undo is over", table.trim_end_matches('s')))) };
     let chats: Vec<String> = sqlx::query_scalar("UPDATE chats SET deleting_at = NULL, deleting_sets = 0 WHERE deleting_at = ?1 RETURNING id").bind(at).fetch_all(&mut *tx).await?;
-    sqlx::query("UPDATE projects SET deleting_at = NULL WHERE deleting_at = ?1").bind(at).execute(&mut *tx).await?;
+    link_again(&mut tx, at).await?;
+    sqlx::query("UPDATE projects SET deleting_at = NULL, deleting_links = NULL WHERE deleting_at = ?1").bind(at).execute(&mut *tx).await?;
     for chat in &chats {
         crate::sync::unlocked(&mut tx, chat).await?; // what a sync passed over meanwhile
     }
@@ -154,7 +207,7 @@ pub async fn restore_chat(app: AppHandle, state: State<'_, AppState>, id: String
     bring_back(&app, &state.db, "chats", &id).await
 }
 
-/// Undo of `delete_project` with its chats and `undo_seconds`.
+/// Undo of `delete_project` with `undo_seconds`.
 #[tauri::command(root = "crate")]
 pub async fn restore_project(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
     bring_back(&app, &state.db, "projects", &id).await
@@ -237,6 +290,46 @@ mod tests {
         assert_eq!(unmark(&db, "projects", "p").await.unwrap(), ["c"]);
         assert_eq!(found(&db).await, ["a", "c"]);
         assert_eq!(unmark(&db, "chats", "b").await.unwrap(), ["b"]);
+    }
+
+    /// Without its chats: they are out of it at once, and Undo puts all of it back but what was filed elsewhere meanwhile.
+    #[tokio::test]
+    async fn a_project_deleted_alone_comes_back_with_its_words_and_its_chats_in_it() {
+        let db = db().await;
+        for q in [
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('q', 'Q', 0, 0)",
+            "INSERT INTO chats (id, title, project_id, archived_at, created_at, updated_at) VALUES ('put-away', 't', 'p', 7, 0, 0)",
+            "UPDATE projects SET context_snippet = 'Be brief', approvals = '{}', kb_embedding_model = 'e', archived_at = 5 WHERE id = 'p'",
+            "INSERT INTO kb_documents (id, project_id, path, title, hash, status, indexed_at) VALUES ('d', 'p', 'a.md', 'a', 'h', 'indexed', 0)",
+            "INSERT INTO boards (id, project_id, title, created_at, updated_at) VALUES ('bo', 'p', 'B', 0, 0)",
+            "INSERT INTO triggers (id, name, kind, project_id, prompt, config, created_at, updated_at) VALUES ('tr', 'T', 'schedule', 'p', '', '{}', 0, 0)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let links = || async {
+            let q = "SELECT id || ':' || COALESCE(project_id, '-') || ':' || COALESCE(archived_at, '-') FROM chats WHERE id IN ('b', 'c', 'put-away')
+                UNION ALL SELECT id || ':' || COALESCE(project_id, '-') FROM boards UNION ALL SELECT id || ':' || COALESCE(project_id, '-') FROM triggers ORDER BY 1";
+            sqlx::query_scalar::<_, String>(q).fetch_all(&db).await.unwrap()
+        };
+        let before = links().await;
+        let row = || async { sqlx::query_as::<_, (String, String, String, Option<i64>)>("SELECT context_snippet, approvals, kb_embedding_model, archived_at FROM projects WHERE id = 'p'").fetch_one(&db).await.unwrap() };
+        let words = row().await;
+
+        mark_alone(&db, "p").await.unwrap();
+        assert_eq!(links().await, ["b:-:5", "bo:-", "c:-:5", "put-away:-:7", "tr:-"], "as if it were gone: an archived one's chats stay out of the lists");
+        assert!(matches!(mark_alone(&db, "p").await, Err(AppError::NotFound(_))), "deleted twice");
+        assert!(unmark(&db, "projects", "p").await.unwrap().is_empty(), "no chat was hidden");
+        assert_eq!((links().await, row().await), (before, words.clone()));
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM kb_documents").fetch_one(&db).await.unwrap(), 1);
+
+        mark_alone(&db, "p").await.unwrap();
+        sqlx::query("UPDATE chats SET project_id = 'q' WHERE id = 'b'").execute(&db).await.unwrap();
+        unmark(&db, "projects", "p").await.unwrap();
+        assert!(links().await.contains(&"b:q:5".to_string()), "{:?}", links().await);
+
+        mark_alone(&db, "p").await.unwrap();
+        crate::commands::projects::remove_row(&db, "p").await.unwrap();
+        assert!(links().await.contains(&"c:-:5".to_string()), "really deleted, the chats stay");
     }
 
     #[tokio::test]

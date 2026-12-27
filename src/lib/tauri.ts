@@ -382,7 +382,7 @@ export const upsertProject = (project: Partial<Project> & ({ id: string } | { na
   project = { ...project, updatedAt: readAt };
   return invoke<Project>("upsert_project", { project });
 };
-/** Delete a project. `deleteChats` false (default) moves its chats out of it; true deletes them too, with Undo (`restoreProject`) for `undoSeconds`. */
+/** Delete a project. `deleteChats` false (default) moves its chats out of it; true deletes them too. With `undoSeconds` it can be brought back (`restoreProject`), its chats in it. */
 export const deleteProject = (id: string, deleteChats = false, undoSeconds?: number) =>
   gone("delete_project", { id, deleteChats, undoSeconds });
 export const restoreProject = (id: string) => invoke<void>("restore_project", { id });

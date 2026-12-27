@@ -554,6 +554,8 @@ pub async fn delete_project(
             crate::commands::chats::after_delete(&state.db, &chat).await;
         }
         crate::db::empty_log(&state.db).await;
+    } else if let Some(seconds) = crate::undelete::asked(undo_seconds) {
+        return crate::undelete::hide_project_alone(&app, &state, &id, seconds).await;
     }
     if remove_row(&state.db, &id).await? == 0 {
         return Err(AppError::NotFound(format!("project {id}")));
@@ -585,14 +587,20 @@ async fn goals_ended(db: &SqlitePool, id: &str) -> AppResult<()> {
 /// automation filed in a project that is gone can't open a chat, so every run would fail.
 pub(crate) async fn remove_row(db: &SqlitePool, id: &str) -> AppResult<u64> {
     let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let_go(&mut tx, id).await?;
+    let gone = sqlx::query("DELETE FROM projects WHERE id = ?1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(gone.rows_affected())
+}
+
+/// What a project's going means for what stays, beyond its foreign keys.
+pub(crate) async fn let_go(tx: &mut sqlx::SqliteConnection, id: &str) -> AppResult<()> {
     // An archived project's chats were out of the lists through it alone: they stay out.
     sqlx::query("UPDATE chats SET archived_at = (SELECT archived_at FROM projects WHERE id = ?1), edited_at = ?2
                   WHERE project_id = ?1 AND archived_at IS NULL AND ?1 IN (SELECT id FROM projects WHERE archived_at IS NOT NULL)")
         .bind(id).bind(crate::commands::now_ts()).execute(&mut *tx).await?;
     sqlx::query("UPDATE triggers SET project_id = NULL WHERE project_id = ?1").bind(id).execute(&mut *tx).await?;
-    let gone = sqlx::query("DELETE FROM projects WHERE id = ?1").bind(id).execute(&mut *tx).await?;
-    tx.commit().await?;
-    Ok(gone.rows_affected())
+    Ok(())
 }
 
 // ─── Projects the model sets up (see `project_setup`) ─────────────────────────
