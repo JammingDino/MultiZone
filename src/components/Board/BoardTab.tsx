@@ -105,6 +105,7 @@ import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentPart
 import { HOME_TAB, allGroups, boardTab, chatTab, goalOf, openTab, sectionOf, showBeside, type Section } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardAuto, BoardGoal, BoardChat, BoardGraph, BoardNotebook, BoardPen, BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit, BoardWidget, Trigger, TriggerKind, WidgetFilter, WidgetKind, Notebook } from "@/lib/types";
 import { zoneById } from "@/lib/zoneById";
+import { smoothScroll } from "@/lib/smoothScroll";
 const ReviewBody = part(() => import("./ReviewCards").then((m) => m.ReviewBody)); // what waits for your yes, beside its card (The Grid, step 5)
 
 setPictureSource((hash) => api.getBoardPicture(hash).then((p) => p.src)); // a board is read with its pictures beside it (getBoard)
@@ -4231,7 +4232,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const r = railRef.current, b = r?.querySelector<HTMLElement>('[aria-pressed="true"]');
     if (!r || !b || r.scrollWidth <= r.clientWidth) return;
     const R = r.getBoundingClientRect(), B = b.getBoundingClientRect(), by = B.left < R.left + 20 ? B.left - R.left - 24 : B.right > R.right - 20 ? B.right - R.right + 24 : 0;
-    if (by) r.scrollBy({ left: by / uiK, behavior: "smooth" });
+    if (by) r.scrollBy({ left: by / uiK, behavior: smoothScroll() });
   }, [tool, uiK]);
   useEffect(() => { // whether the tool strip, the zoom bar and the pages fit on one line, measured as they change size
     const w = wrapRef.current;
@@ -4821,7 +4822,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         <div className={`grid items-end ${compact ? "grid-cols-1 gap-1.5" : "grid-cols-[auto_minmax(0,1fr)] gap-3"}`}>
         <div role="toolbar" aria-label="Zoom" className="mz-board-bar mz-ink-bare pointer-events-auto flex w-max max-w-full items-center gap-0.5 text-xs">
           <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+-)" onClick={() => zoomMid(0.8)} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Minus /></button>
-          <button type="button" aria-label="Zoom to 100%" title="Back to 100% (Ctrl+0)" ref={zoomText} onClick={() => zoomMid(1 / view.end.z)} className="min-w-[48px] rounded px-1 tabular-nums text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]">{Math.round(view.current.z * 100)}%</button>
+          <button type="button" aria-label="Zoom to 100%" title="Back to 100% (Ctrl+0)" ref={zoomText} onClick={() => zoomMid(1 / view.end.z)} style={{ minWidth: "3.25rem" }} className="rounded px-1 tabular-nums text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]">{Math.round(view.current.z * 100)}%</button>
           <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+=)" onClick={() => zoomMid(1.25)} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Plus /></button>
           {!fewActions && <>
           {canTouch && (

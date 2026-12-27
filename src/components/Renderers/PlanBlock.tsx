@@ -35,8 +35,8 @@ export function PlanBlock({ steps, done, total }: { steps: PlanStep[]; done: num
         </span>
         <div className="ml-auto h-1 w-24 overflow-hidden rounded-full bg-[var(--color-border)]">
           <div
-            className="h-full rounded-full bg-[var(--color-accent)] transition-[width] duration-300"
-            style={{ width: `${pct}%` }}
+            className="h-full rounded-full bg-[var(--color-accent)] transition-transform"
+            style={{ translate: `${pct - 100}%` }}
           />
         </div>
       </div>

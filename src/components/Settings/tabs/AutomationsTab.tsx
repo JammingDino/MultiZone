@@ -546,7 +546,7 @@ function Part({ label, note, start = false, children }: { label: string; note: s
   return (
     <details open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }} className="mb-2 rounded border border-[var(--color-border)] narrow:mb-0 narrow:rounded-none narrow:border-x-0 narrow:border-b-0">
       <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-2.5 narrow:px-0 py-2 text-sm hover:bg-[var(--color-panel-hover)] coarse:py-3 [&::-webkit-details-marker]:hidden">
-        <ChevronRight size={13} aria-hidden className={`shrink-0 text-[var(--color-text-muted)] transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
+        <ChevronRight size={13} aria-hidden className={`shrink-0 text-[var(--color-text-muted)] transition-transform ${open ? "rotate-90" : ""}`} />
         <span className="shrink-0">{label}</span>
         {!open && <span className="ml-auto truncate pl-2 text-xs text-[var(--color-text-muted)]">{note}</span>}
       </summary>

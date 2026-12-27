@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Plus, Square, TerminalSquare, X } from "lucide-react";
+import { Plus, Square, TerminalSquare, X } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import * as api from "@/lib/tauri";
 import { usePoll } from "@/lib/usePoll";
 import { useInFront } from "@/lib/paneChat";
@@ -117,7 +118,7 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
               className="rounded p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               aria-label={collapsed ? "Show terminals" : "Hide terminals"}
             >
-              {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+              <Disclosure open={!collapsed} size={12} />
             </button>
             <TerminalSquare size={12} className="text-[var(--color-text-muted)]" />
             <span className="font-medium text-[var(--color-text)]">Terminals</span>

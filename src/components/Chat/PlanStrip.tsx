@@ -220,8 +220,8 @@ export function PlanStrip({ chatId }: { chatId: string }) {
           {!draft && (
             <span className="h-1 w-12 shrink-0 overflow-hidden rounded-full bg-[var(--color-border)]">
               <span
-                className="block h-full rounded-full bg-[var(--color-accent)] transition-[width]"
-                style={{ width: `${steps.length ? (done / steps.length) * 100 : 0}%` }}
+                className="block h-full rounded-full bg-[var(--color-accent)] transition-transform"
+                style={{ translate: `${steps.length ? (done / steps.length) * 100 - 100 : -100}%` }}
               />
             </span>
           )}

@@ -47,7 +47,7 @@ import { CardView, usePaneChatId, useRows } from "@/lib/paneChat";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useDialogFocus } from "@/lib/useDialogFocus";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { useSkillCommands } from "@/components/Chat/PromptHighlight";
@@ -1041,7 +1041,7 @@ function ParticipantCard({
               title={collapsed ? "Show the whole answer" : "Fold the answer"}
               className="flex h-5 w-5 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
             >
-              {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+              <Disclosure open={!collapsed} />
             </button>
           )}
         </div>

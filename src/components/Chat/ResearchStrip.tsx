@@ -57,7 +57,7 @@ function Bar({ label, used, max, text }: { label: string; used: number; max: num
     <div className="flex items-center gap-2">
       <span className="w-14 shrink-0 text-[var(--color-text-muted)]">{label}</span>
       <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--color-panel-hover)]">
-        <div className="h-full rounded-full bg-[var(--color-accent)] transition-[width]" style={{ width: `${max ? Math.min(100, (used / max) * 100) : 0}%` }} />
+        <div className="h-full rounded-full bg-[var(--color-accent)] transition-transform" style={{ translate: `${max ? Math.min(100, (used / max) * 100) - 100 : -100}%` }} />
       </div>
       <span className="shrink-0 text-right tabular-nums text-[var(--color-text-muted)]" style={{ minWidth: "2.5rem" }}>{text ?? `${used}/${max}`}</span>
     </div>

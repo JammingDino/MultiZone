@@ -190,8 +190,8 @@ export function LocalDictation() {
               </div>
               <div className="h-1.5 overflow-hidden rounded bg-[var(--color-panel-hover)]">
                 <div
-                  className="h-full bg-[var(--color-accent)] transition-[width]"
-                  style={{ width: `${progress && progress.total > 0 ? Math.round((progress.received / progress.total) * 100) : 0}%` }}
+                  className="h-full bg-[var(--color-accent)] transition-transform"
+                  style={{ translate: `${progress && progress.total > 0 ? Math.round((progress.received / progress.total) * 100) - 100 : -100}%` }}
                 />
               </div>
             </div>

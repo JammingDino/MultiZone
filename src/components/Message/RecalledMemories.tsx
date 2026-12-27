@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import { useRows } from "@/lib/paneChat";
 import { listMemories } from "@/lib/tauri";
 import type { Memory } from "@/lib/types";
@@ -22,7 +22,7 @@ export function RecalledMemories({ chatId, messageIds }: { chatId: string; messa
   return (
     <div className="mt-1 text-xs" data-testid="recalled-memories">
       <button onClick={toggle} aria-expanded={open} className="flex items-center gap-1.5 px-1.5 coarse:min-h-11 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <Disclosure open={open} size={12} />
         Used {ids.length} {ids.length === 1 ? "memory" : "memories"}
       </button>
       {open && all && (

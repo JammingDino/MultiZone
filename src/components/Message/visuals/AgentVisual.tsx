@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useKept } from "@/lib/kept";
-import { Bot, ChevronRight, ChevronDown, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
+import { Bot, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import { SubchatTranscript } from "../StackTrace";
 import { Shaped } from "./Shaped";
 import { useApp } from "@/store/app";
@@ -180,7 +181,7 @@ function AgentCard({
           aria-expanded={openTranscript}
           className="flex items-center gap-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
         >
-          {openTranscript ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
+          <Disclosure open={openTranscript} size={10} />
           Transcript
         </button>
         {shown.length > 0 && (

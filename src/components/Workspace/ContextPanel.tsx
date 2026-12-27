@@ -207,14 +207,14 @@ export function ContextPanel({ chatId }: { chatId: string }) {
           />
           <div className="h-2 w-full overflow-hidden rounded-[0.25rem] bg-[var(--color-border)]">
             <div
-              className={`h-full rounded-[0.25rem] transition-all ${
+              className={`h-full rounded-[0.25rem] transition-[translate,background-color] ${
                 u.limitState === "over"
                   ? "bg-[var(--color-danger)]"
                   : u.limitState === "near"
                     ? "bg-amber-400"
                     : "bg-[var(--color-accent)]"
               }`}
-              style={{ width: `${Math.max(2, u.limitPct * 100)}%` }}
+              style={{ translate: `${Math.max(2, u.limitPct * 100) - 100}%` }}
             />
           </div>
           <div className="mt-1 flex items-baseline justify-between font-mono text-2xs text-[var(--color-text-muted)]">

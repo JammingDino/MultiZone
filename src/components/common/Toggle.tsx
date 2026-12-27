@@ -38,7 +38,7 @@ export function Toggle({ checked, onChange, label, labelledBy }: {
       className={`relative h-5 w-9 flex-shrink-0 rounded-full transition-colors coarse:h-7 coarse:w-12 ${checked ? "bg-[var(--color-accent)]" : "bg-[var(--color-border-strong)]"}`}
     >
       <span
-        className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-200 coarse:h-6 coarse:w-6 ${checked ? "translate-x-4 coarse:translate-x-5" : ""}`}
+        className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform coarse:h-6 coarse:w-6 ${checked ? "translate-x-4 coarse:translate-x-5" : ""}`}
       />
     </button>
   );

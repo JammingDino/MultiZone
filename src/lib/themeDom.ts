@@ -2,6 +2,7 @@
 // Apart from the store, so the guest page does not load the app to be painted like it.
 
 import type { ThemeColorKey, ThemePrefs } from "@/store/app";
+import { afterPaint } from "@/lib/afterPaint";
 import { accentButton, accentInkOn, shade } from "@/lib/color";
 import { lookOf } from "@/lib/gridTheme";
 import { BASE_PALETTE, isTranslucent, surfaceVars, windowAlpha } from "@/lib/themes";
@@ -15,8 +16,17 @@ export const THEME_COLOR_KEYS = {
   textMuted: "--color-text-muted",
 } as const;
 
+let colours = "";
+
 export function paintTheme(theme: ThemePrefs) {
   const html = document.documentElement;
+  // Other colours on a page that is up: all of them in one frame (styles.css, data-repaint).
+  const was = colours;
+  colours = JSON.stringify([theme.mode, theme.mode === "light" ? theme.colorsLight : theme.colorsDark]);
+  if (was && was !== colours) {
+    html.dataset.repaint = "";
+    afterPaint(() => { delete html.dataset.repaint; });
+  }
   html.classList.toggle("light", theme.mode === "light");
   html.classList.toggle("dark", theme.mode === "dark");
   html.style.colorScheme = theme.mode; // makes native form controls (select, input) match the theme

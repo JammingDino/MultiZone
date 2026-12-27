@@ -38,6 +38,9 @@
    screen refreshes (240 times a second on a fast one) for as long as it is up.
    A step no one can see apart is enough: a spinner 60 a second, a pulse 30. */
 @theme {
+  /* The one time and easing for anything that changes under the hand: Tailwind's `transition-*` and the rules here (T395). */
+  --default-transition-duration: 130ms;
+  --default-transition-timing-function: ease;
   --animate-spin: spin 1s steps(60) infinite;
   --animate-pulse: mz-pulse 2s steps(5) infinite;
 }
@@ -350,14 +353,18 @@ textarea,
 select,
 .cursor-pointer,
 .markdown a {
-  transition:
-    background-color 130ms ease,
-    border-color 130ms ease,
-    color 130ms ease,
-    opacity 130ms ease,
-    transform 130ms ease,
-    filter 130ms ease,
-    box-shadow 130ms ease;
+  transition: var(--default-transition-duration) var(--default-transition-timing-function);
+  /* Tailwind moves things with `translate`, `scale` and `rotate`, not `transform`. */
+  transition-property: background-color, border-color, color, opacity, transform, translate, scale, rotate, filter, box-shadow;
+}
+/* A row's button fills its row, which answers the pointer for both. Fading and shrinking as well, its words shrank twice as
+   far when pressed, and changed colour late: a fade inside a fade starts again at every frame of the outer one. */
+[data-row-box] > [data-row] { transition: none !important; filter: none !important; transform: none !important; }
+/* A new theme goes on all at once (lib/themeDom.ts): the buttons and tabs would keep the old one's colours a moment longer. */
+html[data-repaint] :is(*, ::before, ::after) { transition: none !important; }
+/* Less motion: colours still fade, nothing slides, turns or grows. */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition-property: background-color, border-color, color, opacity, box-shadow, filter, fill, stroke !important; }
 }
 
 /* Universal hover feedback for interactive elements.
@@ -552,7 +559,8 @@ input[type="range"]::-webkit-slider-thumb {
   margin-top: -0.375rem;
   cursor: pointer;
   box-shadow: 0 0 0 1px var(--color-border-strong);
-  transition: transform 120ms ease, box-shadow 120ms ease;
+  transition: var(--default-transition-duration) var(--default-transition-timing-function);
+  transition-property: transform, box-shadow;
 }
 input[type="range"]:hover::-webkit-slider-thumb {
   transform: scale(1.15);
@@ -596,7 +604,7 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 }
 .msg-row .msg-actions {
   opacity: 0;
-  transition: opacity 150ms ease;
+  transition: opacity var(--default-transition-duration) var(--default-transition-timing-function);
   pointer-events: none;
 }
 .msg-row:is(:hover, [data-near]) .msg-actions,
@@ -1321,7 +1329,8 @@ html .mz-composer {
   background: var(--color-panel);
   border-color: var(--color-border);
   border-radius: 0.625rem;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  transition: var(--default-transition-duration) var(--default-transition-timing-function);
+  transition-property: border-color, box-shadow;
 }
 html .mz-composer textarea::placeholder {
   color: var(--color-text-muted);
@@ -1381,9 +1390,6 @@ html .mz-composer:focus-within {
   transform: none;
   opacity: 1;
   transition-delay: 0ms;
-}
-@media (prefers-reduced-motion: reduce) {
-  .mz-chrome-reveal { transition-property: opacity; }
 }
 
 .mz-titlebar {
@@ -2135,15 +2141,6 @@ html.light .mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]):
 }
 @media (max-width: 420px) { .mz-board-bar button { min-width: min(var(--cell), 40px); } } /* a phone's row of nine does not fit at 44 wide: 44 tall, 40 wide */
 
-/* Nothing on a touchscreen has a hover state a finger can produce, and leaving
-   them in means a tapped control stays "hovered" until something else is
-   tapped. */
-@media (hover: none) {
-  *:hover {
-    transition: none;
-  }
-}
-
 /* Under the notch and the home indicator, but not under their content. Zero on
    every desktop, so this is unconditional.
  *
@@ -2591,7 +2588,7 @@ html.mz-editorial .mz-queue-chip {
 .mz-who-avatar[data-kind="guest"] { background: color-mix(in oklab, var(--who) 80%, #000); }
 .mz-who-avatar[data-kind="host"] { color: var(--color-bg); background: var(--color-text); }
 .mz-who-avatar[data-kind="agent"] { color: var(--color-accent-ink); background: color-mix(in oklab, var(--color-accent) 18%, var(--color-panel)); }
-.mz-icon-pick { color: var(--color-text-muted); transition: color 120ms ease, background-color 120ms ease; }
+.mz-icon-pick { color: var(--color-text-muted); }
 .mz-icon-pick:hover { color: var(--color-text); background: var(--color-panel-hover); }
 .mz-icon-pick[aria-pressed="true"] { color: #fff; background: var(--mz-deep); }
 /* The guest's page reads on the same pane the app's chat does, so a bright backdrop stays behind the words. */
@@ -2826,7 +2823,7 @@ html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--
 .mz-pj-fold { border-top: 1px solid var(--color-border); }
 .mz-pj-fold > summary { display: flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; margin-inline: -0.5rem; padding: 0.25rem 0.5rem; border-radius: 0.375rem; font-size: 0.875rem; list-style: none; cursor: pointer; }
 .mz-pj-fold > summary::-webkit-details-marker { display: none; }
-.mz-pj-fold > summary > svg { flex: none; color: var(--color-text-muted); transition: rotate 0.15s; }
+.mz-pj-fold > summary > svg { flex: none; color: var(--color-text-muted); transition: rotate var(--default-transition-duration) var(--default-transition-timing-function); }
 .mz-pj-fold[open] > summary > svg { rotate: 90deg; }
 .mz-pj-fold > summary > .t { flex: none; }
 .mz-pj-fold > summary > .now { min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.75rem; color: var(--color-text-muted); }
@@ -2853,7 +2850,6 @@ html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--
   .mz-pj-row, .mz-pj-fold > summary, .mz-pj-arch, .mz-pj-del, .mz-pj-btn, .mz-pj-acts > button, .mz-pj-all, .mz-pj-is .folder { min-height: 2.75rem; }
   .mz-pj-btn.quiet { min-width: 2.75rem; }
 }
-@media (prefers-reduced-motion: reduce) { .mz-pj-fold > summary > svg { transition: none; } }
 /* ── end: a project's page ── */
 
 /* ── A row in a settings list: its words, then its actions (T176) ──
@@ -3133,7 +3129,7 @@ html.light [data-board-tab] {
 .mz-strip { scroll-snap-type: x mandatory; }
 .mz-phone-tabs.mz-strip > div, .mz-strip [data-nav-item] { scroll-snap-align: start; }
 nav.mz-strip { scroll-padding-left: 0.5rem; }
-.mz-strip :is([data-nav-item], [data-cut]) { transition: opacity 0.12s; } .mz-strip [data-cut] { opacity: 0; }
+.mz-strip :is([data-nav-item], [data-cut]) { transition: opacity var(--default-transition-duration) var(--default-transition-timing-function); } .mz-strip [data-cut] { opacity: 0; }
 [data-trellis-part="tab"][data-sliver] { opacity: 0; }
 .mz-strip[data-more] { /* a small arrow at its right end, which stays there as the tabs go by */
   background:

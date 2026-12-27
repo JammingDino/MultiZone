@@ -8,6 +8,7 @@ import {
   MessageSquare,
   RefreshCw,
 } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import type { ContentPart, Message, SubchatNode } from "@/lib/types";
 import type { TurnBlock } from "@/lib/grouping";
 import { useApp } from "@/store/app";
@@ -129,7 +130,7 @@ export function StackTrace({
         aria-expanded={open}
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--color-panel-hover)]"
       >
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <Disclosure open={open} size={12} />
         <Network size={12} className="text-amber-500" />
         <span className="text-[var(--color-text-muted)]">
           Every agent's steps ·{" "}

@@ -4,6 +4,7 @@ import { useApp } from "@/store/app";
 import { landOn } from "@/lib/landOn";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { groupByTab, markRuns, searchSettings, type SettingsEntry } from "@/lib/settingsSearch";
+import { smoothScroll } from "@/lib/smoothScroll";
 
 const norm = (s: string | null) => (s ?? "").replace(/\s+/g, " ").trim();
 
@@ -47,8 +48,7 @@ let stopJump = () => {};
 /** One jump at a time: a new one drops the last. */
 function jump(tab: string, find: (root: HTMLElement) => HTMLElement | null, block: ScrollLogicalPosition = "start") {
   stopJump();
-  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const scroll = (el: HTMLElement) => el.scrollIntoView({ block, behavior: still ? "auto" : "smooth" });
+  const scroll = (el: HTMLElement) => el.scrollIntoView({ block, behavior: smoothScroll() });
   stopJump = landOn(`[data-settings-content="${tab}"]`, find, (el) => reveal(el, scroll), scroll);
 }
 

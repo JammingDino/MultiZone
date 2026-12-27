@@ -3,8 +3,6 @@ import { backToComposer, isTyping } from "@/lib/keyboard";
 import { draftOf } from "@/lib/drafts";
 import { KeptScope, useKept } from "@/lib/kept";
 import {
-  ChevronRight,
-  ChevronDown,
   Brain,
   CheckCircle2,
   AlertCircle,
@@ -16,6 +14,7 @@ import {
   Square,
   ShieldQuestion,
 } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import type { Step, ToolStep, ThinkingStep } from "@/lib/grouping";
 import { analyzeToolStep, setupIssueWords, runningWords } from "@/lib/stepSummary";
 import { useToolName } from "@/lib/useToolName";
@@ -114,7 +113,7 @@ function ThinkingStepView({ step, index }: { step: ThinkingStep; index: number }
         aria-expanded={open}
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--color-panel-hover)]"
       >
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <Disclosure open={open} size={12} />
         <Brain size={12} className="text-violet-400" />
         <span className="text-[var(--color-text-muted)]">
           Step {index} · <span className="text-[var(--color-text)]">{step.label ?? "Thinking"}</span>
@@ -261,7 +260,7 @@ function ToolStepView({
             </span>
           )}
           {statusIcon}
-          <span className="text-[var(--color-text-muted)]">{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
+          <span className="text-[var(--color-text-muted)]"><Disclosure open={open} size={14} /></span>
         </span>
       </button>
 

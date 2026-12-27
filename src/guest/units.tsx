@@ -1,7 +1,8 @@
 // One message of a shared chat as its guests see it: what a person said, or an answer with its steps. The shared-chat page
 // and the chats on a shared board (cardThread.tsx) both draw with it, so neither can show more than the other.
 import { memo, useState } from "react";
-import { Activity, BarChart3, ChevronDown, ChevronRight, Clock, Globe, LineChart, Loader2, PenLine, Workflow, Wrench, type LucideIcon } from "lucide-react";
+import { Activity, BarChart3, Clock, Globe, LineChart, Loader2, PenLine, Workflow, Wrench, type LucideIcon } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import { PersonAvatar, whoStyle } from "@/components/Message/PersonAvatar";
 import type { HostMsg } from "@/lib/hostAsk";
 import { GuestMarkdown } from "./GuestMarkdown";
@@ -36,7 +37,7 @@ function Steps({ names, running }: { names: string[]; running: boolean }) {
         {running ? <Loader2 size={14} className="shrink-0 animate-spin text-[var(--color-accent)]" /> : <Activity size={14} className="shrink-0" />}
         <span className="truncate">{label}</span>
         {RULE}
-        {open ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" />}
+        <Disclosure open={open} size={14} />
       </button>
       {open && (
         <div className="pb-1 pl-[1.375rem] pt-1">

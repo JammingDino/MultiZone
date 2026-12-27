@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { onComputer } from "@/lib/remote/transport";
-import { X, Trash2, Database, AlertTriangle, Loader2, Folder, FolderOpen, FileUp, FileDown, ChevronDown, ChevronRight } from "lucide-react";
+import { X, Trash2, Database, AlertTriangle, Loader2, Folder, FolderOpen, FileUp, FileDown } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -688,7 +689,7 @@ function SettingsTransferSection() {
         onClick={() => setCustomising((v) => !v)}
         className="mt-3 flex items-center gap-1 text-xs text-[var(--color-accent)] hover:underline"
       >
-        {customising ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <Disclosure open={customising} />
         Choose what to include
       </button>
 

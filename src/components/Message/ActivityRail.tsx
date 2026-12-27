@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useKept } from "@/lib/kept";
-import { Activity, AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Loader2, ShieldQuestion } from "lucide-react";
+import { Activity, AlertCircle, AlertTriangle, Loader2, ShieldQuestion } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import type { Step } from "@/lib/grouping";
 import { analyzeToolStep, askLabel, stepLabel, pastTense, summarizeRun, redoneKeys, type heldSteps } from "@/lib/stepSummary";
 import { StepBlock, ToolStepVisual } from "./StepBlock";
@@ -141,7 +142,7 @@ export function ActivityRail({
           <span className="flex-shrink-0 rounded-full bg-[var(--color-panel-hover)] px-2 py-0.5 text-xs tabular-nums text-[var(--color-text-muted)]">{steps.length} steps</span>
         )}
         <span className="flex-shrink-0 text-[var(--color-text-muted)]">
-          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          <Disclosure open={open} size={14} />
         </span>
       </button>
 

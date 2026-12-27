@@ -513,7 +513,7 @@ function ProjectRow({ project, count, isOpen, onToggle, onNewChat, onContextMenu
               <Plus size={15} />
             </button>
           : count > 0 && <span className="order-first px-1 text-[0.71875rem] font-normal tabular-nums text-[var(--color-text-muted)]">{count}</span>}
-        <ChevronRight size={14} aria-hidden className={`mx-[0.5625rem] shrink-0 text-[var(--color-text-muted)] transition-transform duration-150 ${isOpen ? "rotate-90" : ""}`} />
+        <ChevronRight size={14} aria-hidden className={`mx-[0.5625rem] shrink-0 text-[var(--color-text-muted)] transition-transform ${isOpen ? "rotate-90" : ""}`} />
       </span>
     </div>
   );

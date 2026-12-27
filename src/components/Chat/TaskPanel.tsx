@@ -2,8 +2,6 @@ import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   Check,
-  ChevronDown,
-  ChevronRight,
   Circle,
   CircleDot,
   Minus,
@@ -13,6 +11,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import { useApp } from "@/store/app";
 import { useZoneById } from "@/lib/zoneById";
 import type { Plan, PlanStep, Zone } from "@/lib/types";
@@ -220,7 +219,7 @@ function PlanRows({
             className="rounded p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
             aria-label={collapsed ? "Show the task list" : "Hide the task list"}
           >
-            {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+            <Disclosure open={!collapsed} size={12} />
           </button>
         )}
         {ZoneIcon && zone && (
@@ -247,8 +246,8 @@ function PlanRows({
         <div className="ml-auto flex items-center gap-2">
           <div className="h-1 w-20 overflow-hidden rounded-full bg-[var(--color-border)]">
             <div
-              className="h-full rounded-full bg-[var(--color-accent)] transition-[width] duration-300"
-              style={{ width: `${pct}%` }}
+              className="h-full rounded-full bg-[var(--color-accent)] transition-transform"
+              style={{ translate: `${pct - 100}%` }}
             />
           </div>
           {onContinue && planHalted(plan) && !streaming && (
@@ -374,7 +373,7 @@ function StepRow({ step, onStrike }: { step: PlanStep; onStrike: () => void }) {
             aria-expanded={open}
             className="mz-hit shrink-0 rounded p-0.5 text-[var(--color-text-muted)] transition hover:text-[var(--color-text)] coarse:px-2"
           >
-            {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+            <Disclosure open={open} size={11} />
           </button>
         )}
       </div>

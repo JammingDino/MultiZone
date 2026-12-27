@@ -159,8 +159,8 @@ export function UpdatePrompt() {
             >
               {u.progress != null ? (
                 <div
-                  className="h-full rounded-full bg-[var(--color-accent)] transition-[width] duration-200"
-                  style={{ width: `${u.progress}%` }}
+                  className="h-full rounded-full bg-[var(--color-accent)] transition-transform"
+                  style={{ translate: `${u.progress - 100}%` }}
                 />
               ) : (
                 // No content-length from the server — there is no percentage to

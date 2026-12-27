@@ -144,7 +144,7 @@ const TRIES: Record<TryKind, { title: string; detail: string; Icon: typeof Flag 
   goal: { title: "Hand over something big", detail: "A goal that takes days: it plans, works, and asks you when it must", Icon: Flag },
 };
 
-const ROW = "flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left outline-none transition-[background-color,opacity] duration-150 group-hover/row:bg-[var(--color-panel-hover)] focus-visible:bg-[var(--color-panel-hover)] focus-visible:ring-1 focus-visible:ring-[var(--color-accent)] coarse:min-h-[3.75rem]";
+const ROW = "flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left outline-none transition-[background-color,opacity] group-hover/row:bg-[var(--color-panel-hover)] focus-visible:bg-[var(--color-panel-hover)] focus-visible:ring-1 focus-visible:ring-[var(--color-accent)] coarse:min-h-[3.75rem]";
 const NEED_BTN = "shrink-0 rounded-full border border-amber-500/60 px-3 py-1 text-xs font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 coarse:py-2";
 
 /**
@@ -200,7 +200,7 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
           </li>
         )}
         {rows.map((r) => (
-          <li key={r.key} className={typing && !r.need ? "opacity-35 transition-opacity duration-150" : "transition-opacity duration-150"}>
+          <li key={r.key} className={typing && !r.need ? "opacity-35 transition-opacity" : "transition-opacity"}>
             <div className="group/row relative">
               <button type="button" data-home-row="" onClick={() => openRow(r)} onContextMenu={(e) => onMenu(e, r)} className={ROW}
                 aria-label={r.need ? `${r.title}: ${r.need.text}. ${r.need.action}` : undefined}>
@@ -238,7 +238,7 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
         {tries.map((k) => {
           const t = TRIES[k];
           return (
-            <li key={k} className={`group/row transition-opacity duration-150 ${typing ? "opacity-35" : ""}`}>
+            <li key={k} className={`group/row transition-opacity ${typing ? "opacity-35" : ""}`}>
               <button type="button" data-home-row="" onClick={() => onTry(k)} className={ROW}>
                 <Tile><t.Icon size={18} className="text-[var(--color-accent)]" /></Tile>
                 <Text title={t.title} detail={t.detail} />

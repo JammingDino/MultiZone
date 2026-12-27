@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useKept } from "@/lib/kept";
-import { ChevronDown, ChevronRight, Link2, FileType, Database } from "lucide-react";
+import { Link2, FileType, Database } from "lucide-react";
+import { Disclosure } from "@/components/common/Disclosure";
 import { citationKey, type Citation } from "@/lib/citations";
 import { openSource } from "@/lib/openSource";
 
@@ -43,7 +44,7 @@ export function CitationSources({ used, all }: { used: Citation[]; all: Citation
         aria-expanded={open}
         className="mz-hit flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
       >
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <Disclosure open={open} size={12} />
         {headerLabel}
       </button>
       {open && (
@@ -72,7 +73,7 @@ export function CitationSources({ used, all }: { used: Citation[]; all: Citation
                   aria-expanded={showAll}
                   className="mz-hit flex items-center gap-1 text-xs text-[var(--color-text-muted)]/80 hover:text-[var(--color-text)]"
                 >
-                  {showAll ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                  <Disclosure open={showAll} size={11} />
                   {showAll ? "Hide" : "Show"} {extras.length} more retrieved
                 </button>
                 {showAll && (
