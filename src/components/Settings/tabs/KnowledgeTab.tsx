@@ -180,7 +180,7 @@ Forget these files
         {summary && (
           <div className="mt-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-2xs text-[var(--color-text-muted)]">
             Read {summary.indexed}, unchanged {summary.unchanged}, removed {summary.removed}, failed {summary.failed}
-            {summary.totalChunks ? ` · ${summary.totalChunks} new passages` : ""}.
+            {summary.totalChunks ? ` · ${summary.totalChunks} new passage${summary.totalChunks === 1 ? "" : "s"}` : ""}.
             {summary.errors.length > 0 && (
               <ul className="mt-1 list-inside list-disc text-[var(--color-danger-ink)]">
                 {summary.errors.slice(0, 8).map((e, i) => <li key={i} className="truncate" title={e}>{e}</li>)}
