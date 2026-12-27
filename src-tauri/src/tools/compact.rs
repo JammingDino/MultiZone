@@ -179,8 +179,18 @@ pub async fn compacted_prefix(db: &SqlitePool, chat_id: &str) -> Option<(String,
 }
 
 /// Tokens kept free below the window for the next turn's output and tool
-/// results. pi's figure.
+/// results on large windows. pi's figure.
 pub const RESERVE_TOKENS: i64 = 16_384;
+
+/// Smallest window worth compacting: below this, the system prompt and the
+/// summary itself leave too little room to gain anything.
+pub const MIN_COMPACT_WINDOW: i64 = 8_192;
+
+/// Reserve that fits `window`: `RESERVE_TOKENS` on large windows, scaled to a
+/// quarter of the window on 8k–32k models so they still compact in time.
+pub fn reserve_for(window: i64) -> i64 {
+    RESERVE_TOKENS.min(window / 4)
+}
 
 /// The model's context window, found the way the meter finds it (0.17.9):
 /// the provider's model entry, a local server's native API, the models.dev
@@ -196,18 +206,17 @@ pub async fn context_window_tokens(
         .map(|w| w.tokens)
 }
 
-/// A context this small can never need compacting (`should_compact` wants it within RESERVE of a window over 2 × RESERVE),
-/// so the window lookup, a network call the first time per model, is skipped: it ran inside the turn's busy window, and a
-/// slow catalogue left the chat "still answering" for seconds after its answer, refusing a shared chat's next question.
+/// Skip the window lookup (a network call the first time per model) when the
+/// prompt is smaller than the lowest threshold any compactable window can hit.
 pub fn worth_checking(context_tokens: i64) -> bool {
-    context_tokens >= RESERVE_TOKENS
+    context_tokens >= MIN_COMPACT_WINDOW - reserve_for(MIN_COMPACT_WINDOW)
 }
 
 /// Whether `context_tokens` — the last request's measured or estimated prompt
 /// size — is past the point where the next turn risks overflowing.
 pub fn should_compact(context_tokens: i64, window: Option<i64>) -> bool {
     let Some(window) = window else { return false };
-    window > RESERVE_TOKENS * 2 && context_tokens >= window - RESERVE_TOKENS
+    window >= MIN_COMPACT_WINDOW && context_tokens >= window - reserve_for(window)
 }
 
 /// Whether a provider error is the request being too long for the model.
@@ -269,7 +278,22 @@ pub async fn condense(
     if only_trim {
         return Ok(None);
     }
-    Ok(auto_compact(db, http, chat_id, zone, provider).await?.map(Condensed::Summarized))
+    // Avoid re-summarising in a loop when no new messages have landed since the last summary.
+    if let Some((_, through)) = compacted_prefix(db, chat_id).await {
+        let newest: Option<i64> = sqlx::query_scalar(
+            "SELECT MAX(created_at) FROM messages
+             WHERE chat_id = ?1 AND zone_id IS NULL
+               AND NOT (role = 'assistant' AND tool_calls IS NOT NULL)",
+        )
+        .bind(chat_id)
+        .fetch_one(db)
+        .await
+        .unwrap_or(None);
+        if newest.is_none_or(|n| n <= through) {
+            return Ok(None);
+        }
+    }
+    Ok(auto_compact_for_window(db, http, chat_id, zone, provider, window).await?.map(Condensed::Summarized))
 }
 
 /// The summarisation instruction. pi's template: structured, and explicit that
@@ -304,10 +328,21 @@ pub async fn auto_compact(
     zone: &crate::db::models::Zone,
     provider: &crate::db::models::Provider,
 ) -> AppResult<Option<i64>> {
+    auto_compact_for_window(db, http, chat_id, zone, provider, None).await
+}
+
+async fn auto_compact_for_window(
+    db: &SqlitePool,
+    http: &reqwest::Client,
+    chat_id: &str,
+    zone: &crate::db::models::Zone,
+    provider: &crate::db::models::Provider,
+    window: Option<i64>,
+) -> AppResult<Option<i64>> {
     let (mut upto, mut stored) = (None, None);
     loop {
         let covered = compacted_prefix(db, chat_id).await.map(|(_, t)| t);
-        let e = match summarise(db, http, chat_id, zone, provider, upto).await {
+        let e = match summarise(db, http, chat_id, zone, provider, upto, window).await {
             Ok(Some(n)) => {
                 stored = Some(n);
                 // A part that ends on a stopped call covers nothing new: asking on would pay for the same one for ever.
@@ -352,6 +387,7 @@ async fn summarise(
     zone: &crate::db::models::Zone,
     provider: &crate::db::models::Provider,
     upto: Option<i64>,
+    window: Option<i64>,
 ) -> AppResult<Option<i64>> {
     use crate::llm::types::{ChatMessage, ChatRequest, MessageContent};
 
@@ -365,11 +401,12 @@ async fn summarise(
         name: None,
         reasoning_content: None,
     });
+    let summary_cap = window.map(|w| reserve_for(w).clamp(1_000, 4_000)).unwrap_or(4_000);
     let req = ChatRequest {
         model: zone.model.clone(),
         messages,
         temperature: Some(0.2),
-        max_tokens: Some(4000),
+        max_tokens: Some(summary_cap),
         top_p: None,
         tools: None,
         tool_choice: None,
@@ -594,18 +631,43 @@ mod tests {
     #[test]
     fn compaction_triggers_inside_the_reserve_and_never_with_the_window_off() {
         // The cheap pre-check never hides a context that should compact.
-        for w in [20_000, 33_000, 128_000, 1_000_000] {
+        for w in [4_096, 8_192, 16_384, 20_000, 32_768, 128_000, 1_000_000] {
             for c in (0..=w + 5_000).step_by(1_000) {
                 assert!(!should_compact(c, Some(w)) || worth_checking(c), "{c} of {w}");
             }
         }
         assert!(!worth_checking(2_000));
+        assert!(!worth_checking(6_000));
+        assert!(worth_checking(6_144));
         assert!(!should_compact(200_000, None));
         assert!(!should_compact(100_000, Some(128_000)));
         assert!(should_compact(128_000 - RESERVE_TOKENS, Some(128_000)));
         assert!(should_compact(140_000, Some(128_000)));
-        // A window smaller than two reserves cannot be compacted into.
-        assert!(!should_compact(30_000, Some(20_000)));
+        // 32k, 16k, and 8k windows compact with a scaled quarter-window reserve.
+        assert!(!should_compact(24_000, Some(32_768)));
+        assert!(should_compact(24_576, Some(32_768)));
+        assert!(!should_compact(12_000, Some(16_384)));
+        assert!(should_compact(12_288, Some(16_384)));
+        assert!(should_compact(6_144, Some(8_192)));
+        // A window below MIN_COMPACT_WINDOW cannot fit a useful summary.
+        assert!(!should_compact(4_000, Some(4_096)));
+        assert!(!should_compact(7_000, Some(6_000)));
+    }
+
+    #[tokio::test]
+    async fn condense_does_not_loop_when_nothing_new_landed_since_last_summary() {
+        let pool = pool_with_chat().await;
+        say(&pool, 1, "user", "fact1").await;
+        say(&pool, 2, "assistant", "fact2").await;
+        let provider = small_model(100_000).await;
+        let zone = crate::commands::messages::quick_zone(&provider, "m".into());
+        let http = reqwest::Client::new();
+        let first = condense(&pool, &http, "c1", &zone, &provider, 25_000, Some(32_768)).await.unwrap();
+        assert!(matches!(first, Some(Condensed::Summarized(_))));
+        // Calling condense again with no new messages must not call the model again.
+        let dead = crate::db::models::Provider { base_url: "http://127.0.0.1:1/v1".into(), ..provider };
+        let second = condense(&pool, &http, "c1", &zone, &dead, 25_000, Some(32_768)).await.unwrap();
+        assert!(second.is_none());
     }
 
     #[test]
