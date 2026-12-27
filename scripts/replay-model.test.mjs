@@ -39,9 +39,19 @@ test("search looks through label, body and detail, ignoring case", () => {
 });
 
 test("a failed call counts once although the log and the transcript both record it", () => {
-  const twice = [e("user_message", 0, "You: go"), e("tool_error", 5), e("tool_failed", 6, "x → failed"), e("tool_invalid", 7), e("denial", 8)];
-  assert.equal(runStats(place(twice)).problems, 2);
-  assert.equal(turnSummaries(place(twice)).get(1).problems, 2);
+  const twice = [e("user_message", 0, "You: go"), e("tool_error", 5), e("tool_failed", 6, "x → failed"), e("tool_invalid", 7), e("tool_failed", 7, "y → failed"), e("denial", 8)];
+  assert.equal(runStats(place(twice)).problems, 3);
+  assert.equal(turnSummaries(place(twice)).get(1).problems, 3);
+});
+
+test("a logged error with no failed result of its own is a problem", () => {
+  const shell = { detail: '{"tool":"shell_exec"}' };
+  const lone = [e("user_message", 0, "You: go"), e("tool_error", 5, "failed", shell), e("tool_failed", 6, "x → failed", { tool: { name: "read_file" } })];
+  assert.equal(runStats(place(lone)).problems, 2);
+  assert.equal(turnSummaries(place(lone)).get(1).problems, 2);
+  // One result answers one logged error, not two.
+  const two = [e("user_message", 0, "You: go"), e("tool_error", 5, "a", shell), e("tool_error", 7, "b", shell), e("tool_failed", 8, "x → failed", { tool: { name: "shell_exec" } })];
+  assert.equal(runStats(place(two)).problems, 2);
 });
 
 test("categories group the many kinds into a few colours", () => {

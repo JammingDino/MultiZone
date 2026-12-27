@@ -126,13 +126,28 @@ export function place(entries: ReplayEntry[]): Placed[] {
   });
 }
 
+/** The tool a line is about: the transcript's result says, and the log's line carries it in its detail. */
+function toolOf(e: ReplayEntry): string {
+  if (e.tool) return e.tool.name;
+  try { return JSON.parse(e.detail ?? "{}").tool ?? ""; } catch { return ""; }
+}
+
 /**
- * Problems as counted in the numbers: a failed call appears twice in the run —
- * the log's `tool_error` (or `tool_invalid`) and the transcript's failed
- * result — so only the result counts. Both still show in the list.
+ * Problems as counted in the numbers. A failed call is in the run twice — the log's `tool_error` (or `tool_invalid`)
+ * and the transcript's failed result — so the log's line counts only when its turn has no failed result of that tool
+ * left for it. Both still show in the list.
  */
-function countsAsProblem(kind: string): boolean {
-  return categoryOf(kind) === "problem" && kind !== "tool_error" && kind !== "tool_invalid";
+function problems(placed: Placed[]): Placed[] {
+  const results = new Map<string, number>();
+  const call = (p: Placed) => `${p.turn} ${toolOf(p.entry)}`;
+  for (const p of placed) if (p.entry.kind === "tool_failed") results.set(call(p), (results.get(call(p)) ?? 0) + 1);
+  return placed.filter(({ entry, ...at }) => {
+    if (categoryOf(entry.kind) !== "problem") return false;
+    if (entry.kind !== "tool_error" && entry.kind !== "tool_invalid") return true;
+    const k = call({ entry, ...at }), left = results.get(k) ?? 0;
+    if (left) results.set(k, left - 1);
+    return !left;
+  });
 }
 
 export interface RunStats {
@@ -149,7 +164,7 @@ export function runStats(placed: Placed[]): RunStats {
     durationMs: at.length ? Math.max(...at) - Math.min(...at) : 0,
     turns: placed.reduce((n, p) => Math.max(n, p.turn), 0),
     calls: placed.filter((p) => p.step !== null).length,
-    problems: placed.filter((p) => countsAsProblem(p.entry.kind)).length,
+    problems: problems(placed).length,
     files: placed.filter((p) => p.entry.kind === "file_change").length,
   };
 }
@@ -178,9 +193,9 @@ export function turnSummaries(placed: Placed[]): Map<number, TurnSummary> {
     t.startAt = Math.min(t.startAt, p.entry.at);
     t.endAt = Math.max(t.endAt, p.entry.at);
     if (p.step !== null) t.calls++;
-    if (countsAsProblem(p.entry.kind)) t.problems++;
     out.set(p.turn, t);
   }
+  for (const p of problems(placed)) out.get(p.turn)!.problems++;
   return out;
 }
 
