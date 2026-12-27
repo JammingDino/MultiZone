@@ -1158,6 +1158,83 @@ fn add_system(out: &mut Vec<ChatMessage>, text: String) {
     out.insert(0, ChatMessage { role: "system".into(), content: Some(MessageContent::Text(text)), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None });
 }
 
+/// Rebuild the leading system message after a mid-turn fallback or zone switch,
+/// preserving any compacted summary / rolling-context suffix on host turns and
+/// leaving `api_messages[0]` untouched when the text did not change.
+pub(super) async fn refresh_system_prompt(
+    db: &SqlitePool,
+    chat_id: &str,
+    zone: &Zone,
+    is_perspective: bool,
+    api_messages: &mut Vec<ChatMessage>,
+) -> AppResult<()> {
+    let chat = sqlx::query_as::<_, crate::db::models::Chat>(&format!(
+        "SELECT {CHAT_COLS} FROM chats WHERE id = ?1"
+    ))
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await?;
+
+    let snippets = build_system_snippets(db, chat_id, zone, chat.as_ref(), is_perspective).await?;
+    let mut joined = snippets
+        .iter()
+        .map(|(_, s)| s.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+
+    let existing = api_messages
+        .first()
+        .filter(|m| m.role == "system")
+        .and_then(|m| match &m.content {
+            Some(MessageContent::Text(t)) => Some(t.as_str()),
+            _ => None,
+        });
+
+    // Carry over history-derived system blocks only on host turns; guests never see them.
+    if !crate::remote::share::is_guest_turn(chat_id) {
+        if let Some(prev) = existing {
+            let suffix_start = [
+                "\n\n# Conversation so far\n",
+                "\n\n# Rolling context\nThis conversation is kept under about ",
+            ]
+            .iter()
+            .filter_map(|m| prev.find(m))
+            .min();
+            if let Some(idx) = suffix_start {
+                let tail = prev[idx..].trim_start_matches("\n\n");
+                if !joined.is_empty() {
+                    joined.push_str("\n\n");
+                }
+                joined.push_str(tail);
+            }
+        }
+    }
+
+    if existing == Some(joined.as_str()) {
+        return Ok(());
+    }
+    if joined.is_empty() {
+        if existing.is_some() {
+            api_messages.remove(0);
+        }
+    } else if existing.is_some() {
+        api_messages[0].content = Some(MessageContent::Text(joined));
+    } else {
+        api_messages.insert(
+            0,
+            ChatMessage {
+                role: "system".into(),
+                content: Some(MessageContent::Text(joined)),
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+                reasoning_content: None,
+            },
+        );
+    }
+    Ok(())
+}
+
 /// What a model can be shown.
 pub(super) struct Takes {
     vision: bool,
@@ -2745,5 +2822,49 @@ mod section_tests {
         assert_eq!(assistants.len(), 2);
         assert_eq!(assistants[0].reasoning_content, None, "prior turn reasoning is dropped");
         assert_eq!(assistants[1].reasoning_content.as_deref(), Some("resumed reasoning"));
+    }
+
+    #[tokio::test]
+    async fn refresh_system_prompt_updates_zone_instructions_preserves_summary_and_hides_host_from_guests() {
+        use crate::remote::share::{GuestRef, GuestTurn};
+        let db = pool().await;
+        sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('p1', 'P', 'http://127.0.0.1:9/v1', 1)")
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, provider_id, model, system_prompt, created_at, updated_at) VALUES ('za', 'Alpha', 'p1', 'm1', 'You are Alpha.', 1, 1)")
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, provider_id, model, system_prompt, created_at, updated_at) VALUES ('zb', 'Beta', 'p1', 'm2', 'You are Beta.', 1, 1)")
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, context_snippet, default_context_enabled, created_at, updated_at) VALUES ('pr1', 'Proj', 'SECRET_HOST_NOTE', 1, 1, 1)")
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, zone_id, project_id, project_context_enabled, context_summary, context_summary_through, created_at, updated_at) VALUES ('c_sw', 'Sw', 'za', 'pr1', 1, 'HOST_SUMMARY_TEXT', 10, 1, 1)")
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m1', 'c_sw', 'user', '[{\"type\":\"text\",\"text\":\"old\"}]', 10)")
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m2', 'c_sw', 'user', '[{\"type\":\"text\",\"text\":\"new\"}]', 20)")
+            .execute(&db).await.unwrap();
+
+        let za: Zone = sqlx::query_as(&format!("SELECT {} FROM zones WHERE id = 'za'", crate::db::models::ZONE_COLS))
+            .fetch_one(&db).await.unwrap();
+        let zb: Zone = sqlx::query_as(&format!("SELECT {} FROM zones WHERE id = 'zb'", crate::db::models::ZONE_COLS))
+            .fetch_one(&db).await.unwrap();
+
+        // Host turn: switching from Alpha to Beta swaps the zone prompt while keeping the compacted summary.
+        let mut msgs = history_for(&db, "c_sw", &za, None, None, None).await.unwrap();
+        let before = match &msgs[0].content { Some(MessageContent::Text(t)) => t.clone(), _ => panic!() };
+        assert!(before.contains("You are Alpha.") && before.contains("HOST_SUMMARY_TEXT"));
+
+        refresh_system_prompt(&db, "c_sw", &zb, false, &mut msgs).await.unwrap();
+        let after = match &msgs[0].content { Some(MessageContent::Text(t)) => t.clone(), _ => panic!() };
+        assert!(after.contains("You are Beta.") && !after.contains("You are Alpha."), "{after}");
+        assert!(after.contains("HOST_SUMMARY_TEXT"), "compacted summary must survive zone switch");
+        assert!(after.contains("SECRET_HOST_NOTE"), "host keeps project context");
+
+        // Guest turn: switching to Beta gives Beta's prompt but never leaks host notes or compacted summary.
+        let _turn = GuestTurn::enter("c_sw", Some(&GuestRef { id: "g1".into(), name: "G".into(), icon: None, own_key: None }));
+        refresh_system_prompt(&db, "c_sw", &zb, false, &mut msgs).await.unwrap();
+        let guest_prompt = match &msgs[0].content { Some(MessageContent::Text(t)) => t.clone(), _ => panic!() };
+        assert!(guest_prompt.contains("You are Beta."), "{guest_prompt}");
+        assert!(!guest_prompt.contains("SECRET_HOST_NOTE"), "guest must not see host project notes");
+        assert!(!guest_prompt.contains("HOST_SUMMARY_TEXT"), "guest must not see host summary");
     }
 }

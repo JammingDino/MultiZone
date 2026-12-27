@@ -4212,6 +4212,7 @@ async fn run_participant_turn_inner(
                         .for_chat(chat_id)
                         .in_dir(project_dir.as_deref());
                 context::Takes::of(&ctx.db, &zone.model).await.fit(&mut api_messages).await;
+                context::refresh_system_prompt(&ctx.db, chat_id, &zone, persp.is_some(), &mut api_messages).await?;
                 sink.emit_event(
                     "chat-zone-updated",
                     serde_json::json!({ "chatId": chat_id, "zoneId": zone.id }),
@@ -5859,6 +5860,7 @@ async fn run_participant_turn_inner(
                         .for_chat(chat_id)
                         .in_dir(project_dir.as_deref());
                         context::Takes::of(&ctx.db, &zone.model).await.fit(&mut api_messages).await;
+                        context::refresh_system_prompt(&ctx.db, chat_id, &zone, persp.is_some(), &mut api_messages).await?;
                         sink.emit_event(
                             "chat-zone-updated",
                             serde_json::json!({ "chatId": chat_id, "zoneId": new_zone_id }),
