@@ -370,6 +370,7 @@ INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, zone
   ('asked-unlogged', 'c', 'assistant', '[]', NULL, NULL, 'gone2', NULL, 'main.unlogged', 108),
   ('added', 'c', 'user', '[]', NULL, NULL, NULL, NULL, NULL, 109),
   ('main2', 'c', 'assistant', '[]', NULL, NULL, NULL, 'main', NULL, 110),
+  ('note', 'c', 'system', '[]', NULL, NULL, NULL, NULL, NULL, 110),
   ('gone2', 'c', 'assistant', '[]', NULL, NULL, 'gone', NULL, NULL, 111),
   ('keep2', 'c', 'assistant', '[]', NULL, NULL, 'keep', NULL, NULL, 112),
   -- Round 2: both deleted zones at once.
