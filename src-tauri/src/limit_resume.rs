@@ -519,9 +519,20 @@ pub async fn plan_pause(
     chat_id: Option<&str>,
     project_id: Option<&str>,
 ) -> Option<String> {
+    plan_pause_with(db, zone_id, chat_id, project_id, &crate::llm::cli::plan_usage(), now_ts()).await
+}
+
+async fn plan_pause_with(
+    db: &SqlitePool,
+    zone_id: Option<&str>,
+    chat_id: Option<&str>,
+    project_id: Option<&str>,
+    usage: &Value,
+    now: i64,
+) -> Option<String> {
     let at = app_setting(db, "planUsagePauseAt").await.as_f64()?;
     let program = plan_program(db, zone_id, chat_id, project_id).await?;
-    pause_reason(at, &crate::llm::cli::plan_usage(), program, now_ts())
+    pause_reason(at, usage, program, now)
 }
 
 async fn plan_program(
@@ -739,13 +750,15 @@ mod tests {
             sqlx::query("INSERT INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES (?1, ?1, ?2, 'm', 0, 0)")
                 .bind(zid).bind(pid).execute(&db).await.unwrap();
         }
-        let future = chrono::Utc::now().timestamp() + 86_400;
-        crate::llm::cli::restore_plan_usage("claude", json!({"unifiedWindows":{"seven_day":{"utilization":0.95,"resetsAt":future}}}));
-        crate::llm::cli::restore_plan_usage("codex", json!({"unifiedWindows":{"seven_day":{"utilization":0.10,"resetsAt":future}}}));
+        let future = NOW / 1000 + 86_400;
+        let usage = json!({
+            "claude": {"unifiedWindows":{"seven_day":{"utilization":0.95,"resetsAt":future}}},
+            "codex": {"unifiedWindows":{"seven_day":{"utilization":0.10,"resetsAt":future}}}
+        });
 
-        assert!(plan_pause(&db, Some("z_claude"), None, None).await.is_some());
-        assert!(plan_pause(&db, Some("z_codex"), None, None).await.is_none());
-        assert!(plan_pause(&db, Some("z_local"), None, None).await.is_none());
+        assert!(plan_pause_with(&db, Some("z_claude"), None, None, &usage, NOW).await.is_some());
+        assert!(plan_pause_with(&db, Some("z_codex"), None, None, &usage, NOW).await.is_none());
+        assert!(plan_pause_with(&db, Some("z_local"), None, None, &usage, NOW).await.is_none());
     }
 
     async fn db() -> SqlitePool {
