@@ -149,38 +149,7 @@ pub struct Detected {
 /// Is this base URL a server on this machine or LAN, rather than a hosted API?
 /// Local servers are the ones that read `chat_template_kwargs`.
 pub fn is_local_server(base_url: &str) -> bool {
-    let host = base_url
-        .trim()
-        .trim_start_matches("http://")
-        .trim_start_matches("https://")
-        .split('/')
-        .next()
-        .unwrap_or("")
-        .rsplit('@')
-        .next()
-        .unwrap_or("")
-        .to_lowercase();
-    // `[::1]:8000` keeps its colons; anything else loses the port.
-    let name = match host.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or(""),
-        None => host.split(':').next().unwrap_or(""),
-    };
-    name == "localhost"
-        || name == "0.0.0.0"
-        || name == "::1"
-        || name.starts_with("127.")
-        || name.starts_with("10.")
-        || name.starts_with("192.168.")
-        || name.ends_with(".local")
-        || name.ends_with(".lan")
-        || name.ends_with(".internal")
-        || (name.starts_with("172.")
-            && name
-                .split('.')
-                .nth(1)
-                .and_then(|s| s.parse::<u8>().ok())
-                .is_some_and(|n| (16..=31).contains(&n)))
-        || host.starts_with("host.docker.internal")
+    crate::llm::context_window::is_private_host(base_url)
 }
 
 /// Work out the family and its knob from a model name and where it is served,
@@ -257,7 +226,7 @@ fn guess(model: &str, base_url: &str) -> Profile {
     // Gateways prefix a vendor ("openai/gpt-5", "anthropic/claude-…"); the
     // last path segment is the model that decides.
     let leaf = m.rsplit('/').next().unwrap_or(&m).to_string();
-    let local = is_local_server(base_url) || crate::brain::is_local(base_url); // your own machine over Tailscale too
+    let local = is_local_server(base_url);
     let has = |needle: &str| m.contains(needle);
     let levels3 = vec!["low", "medium", "high"];
 

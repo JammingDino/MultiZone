@@ -19,21 +19,9 @@ pub fn some_or_null<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<i64
     Option::<i64>::deserialize(d).map(Some)
 }
 
-/// A local or private address: localhost, loopback, RFC 1918, link-local, tailnet (100.64-127.x), `.local`.
+/// A local or private address (shared check in `llm::context_window`).
 pub fn is_private(base_url: &str) -> bool {
-    let rest = base_url.split("://").nth(1).unwrap_or(base_url);
-    let auth = rest.split(['/', '?']).next().unwrap_or("");
-    let auth = auth.rsplit('@').next().unwrap_or(auth);
-    let host = if let Some(v6) = auth.strip_prefix('[') { v6.split(']').next().unwrap_or("") } else { auth.split(':').next().unwrap_or("") };
-    let host = host.to_ascii_lowercase();
-    if host == "localhost" || host == "::1" || host.ends_with(".local") || host.ends_with(".localhost") {
-        return true;
-    }
-    let o: Vec<u8> = host.split('.').filter_map(|p| p.parse().ok()).collect();
-    if o.len() != 4 || host.split('.').count() != 4 {
-        return false;
-    }
-    matches!(o[0], 10 | 127) || (o[0] == 192 && o[1] == 168) || (o[0] == 172 && (16..=31).contains(&o[1])) || (o[0] == 169 && o[1] == 254) || (o[0] == 100 && (64..=127).contains(&o[1]))
+    crate::llm::context_window::is_private_host(base_url)
 }
 
 /// How many requests at once, `None` for no limit: the setting, else 1 for a private address.
@@ -91,7 +79,7 @@ mod tests {
 
     #[test]
     fn private_addresses_default_to_one() {
-        for u in ["http://127.0.0.1:8000/v1", "http://localhost:1234/v1", "http://192.168.1.3/v1", "http://10.0.0.5:80", "http://100.67.198.76:8000/v1", "http://172.20.0.1/v1", "http://[::1]:8080/v1"] {
+        for u in ["http://127.0.0.1:8000/v1", "http://localhost:1234/v1", "http://192.168.1.3/v1", "http://10.0.0.5:80", "http://100.67.198.76:8000/v1", "http://172.20.0.1/v1", "http://[::1]:8080/v1", "http://box.lan:11434/v1", "http://mac.tail123.ts.net:11434/v1", "http://studio:1234/v1"] {
             assert_eq!(limit(&prov(u, None)), Some(1), "{u}");
         }
         for u in ["https://api.openai.com/v1", "https://100.200.1.1/v1", "https://172.32.0.1/v1", "cli://claude"] {

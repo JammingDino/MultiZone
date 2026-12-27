@@ -350,20 +350,43 @@ pub(crate) async fn models_entry(
 
 // ── 2. Local servers ────────────────────────────────────────────────────────
 
-/// True for an address on this computer or its own network (a bare name, a home
-/// domain or a tailnet counts): the only kind probed with a non-OpenAI request,
-/// and one models.dev is never fetched for.
+/// True for an HTTP(S) address on this computer or its own network (loopback,
+/// RFC 1918, link-local, Tailscale 100.64/10, IPv6 ULA/link-local, a bare
+/// hostname, or a local/home/tailnet domain). Single source of truth used by
+/// context-window lookup, thinking detection, provider queueing, and brain.
 pub fn is_private_host(base: &str) -> bool {
     use std::net::IpAddr;
-    let host = host_of(base);
+    let trimmed = base.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return false;
+    }
+    let host = host_of(trimmed);
     let host = host.trim_end_matches('.');
+    if host.is_empty() || host.contains(char::is_whitespace) {
+        return false;
+    }
     match host.parse::<IpAddr>() {
         Ok(IpAddr::V4(a)) => {
             let [x, y, ..] = a.octets();
-            a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || (x == 100 && (64..128).contains(&y))
+            a.is_loopback()
+                || a.is_private()
+                || a.is_link_local()
+                || a.is_unspecified()
+                || (x == 100 && (64..128).contains(&y))
         }
-        Ok(IpAddr::V6(a)) => a.is_loopback() || a.is_unspecified() || (a.segments()[0] & 0xfe00) == 0xfc00 || (a.segments()[0] & 0xffc0) == 0xfe80,
-        Err(_) => !host.contains('.') || [".local", ".lan", ".internal", ".home.arpa", ".ts.net"].iter().any(|end| host.ends_with(end)),
+        Ok(IpAddr::V6(a)) => {
+            a.is_loopback()
+                || a.is_unspecified()
+                || (a.segments()[0] & 0xfe00) == 0xfc00
+                || (a.segments()[0] & 0xffc0) == 0xfe80
+        }
+        Err(_) => {
+            !host.contains('.')
+                || [".local", ".localhost", ".lan", ".internal", ".home.arpa", ".ts.net"]
+                    .iter()
+                    .any(|end| host.ends_with(end))
+        }
     }
 }
 

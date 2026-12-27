@@ -84,21 +84,9 @@ fn blank(o: &Option<String>) -> Option<String> {
     o.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
 }
 
-/// Whether an embedding server's address is on this computer or its own
-/// network: loopback, private and link-local ranges, Tailscale's 100.64/10,
-/// IPv6 unique-local, or a `.local` / `localhost` name.
+/// Whether an embedding server's address is on this computer or its own network.
 pub fn is_local(base_url: &str) -> bool {
-    let Some(host) = reqwest::Url::parse(base_url).ok().and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())) else {
-        return false;
-    };
-    match host.parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V4(ip)) => {
-            let o = ip.octets();
-            ip.is_loopback() || ip.is_private() || ip.is_link_local() || (o[0] == 100 && (64..128).contains(&o[1]))
-        }
-        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00,
-        Err(_) => host == "localhost" || host.ends_with(".local") || host.ends_with(".localhost") || host.ends_with(".ts.net"),
-    }
+    crate::llm::context_window::is_private_host(base_url)
 }
 
 /// The local embedding provider and model the setting names, or why there is none.
