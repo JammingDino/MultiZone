@@ -123,6 +123,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
             cmd.current_dir(dir);
         }
         crate::util::program::utf8_python(cmd.as_std_mut());
+        cmd.env("PYTHONUNBUFFERED", "1"); // into a pipe it holds what it prints until it ends, and that went with it when it was stopped
         cmd.args(&prog_args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -176,54 +177,39 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
         super::shell::feed(stdin, if language == "powershell" { crate::util::program::powershell_script(code) } else { code.into() });
     }
 
-    let mut exec = Box::pin(super::shell::output_of(child));
     let mut group = crate::util::children::Tree::of(pid); // after the child, so it goes first
+    let (out, out_reader) = super::shell::drain(child.stdout.take());
+    let (err, err_reader) = super::shell::drain(child.stderr.take());
+    let mut readers = Box::pin(async { tokio::join!(out_reader, err_reader) });
 
-    let result = timeout(Duration::from_secs(timeout_secs), &mut exec).await;
+    let result = timeout(Duration::from_secs(timeout_secs), async {
+        let status = child.wait().await?;
+        let _ = (&mut readers).await;
+        std::io::Result::Ok(status)
+    })
+    .await;
 
-    let keep = super::outputs::own(zone_config);
-    match result {
-        Ok(Ok(output)) => {
+    let mut v = match result {
+        Ok(Ok(status)) => {
             group.finished(); // finished: what it left running is its to keep
-            let (stdout, out_file) = super::shell::spill(&String::from_utf8_lossy(&output.stdout), "out", keep);
-            let (stderr, err_file) = super::shell::spill(&String::from_utf8_lossy(&output.stderr), "err", keep);
-            let mut v = json!({
-                "exit_code": output.status.code(),
-                "stdout": stdout,
-                "stderr": stderr,
-                "executable": used_program,
-            });
-            if out_file.is_some() || err_file.is_some() {
-                v["truncated"] = json!(true);
-                let mut lost = None;
-                for (key, file) in [("stdout_file", out_file), ("stderr_file", err_file)] {
-                    match file {
-                        Some(Ok(f)) => v[key] = json!(f),
-                        Some(Err(e)) => lost = Some(e),
-                        None => {}
-                    }
-                }
-                let rest = match lost {
-                    None => "The full text is saved to a file — `read` it (with offset/limit) if the part you need is earlier.".to_string(),
-                    Some(e) => format!("The rest could not be saved to a file ({e})."),
-                };
-                v["note"] = json!(format!("Output longer than {} characters: only the tail is shown. {rest}", super::shell::MAX_RETURN_CHARS));
-            }
-            crate::sandbox::annotate(&mut v, sandboxed, project);
-            Ok(v.to_string())
+            json!({ "exit_code": status.code(), "executable": used_program })
         }
-        Ok(Err(e)) => Ok(json!({
-            "error": e.to_string(),
-            "error_kind": "runtime",
-        })
-        .to_string()),
-        Err(_) => Ok(json!({
-            "error": format!("execution timed out after {timeout_secs}s"),
-            "error_kind": "timeout",
-            "hint": "The code ran too long. Either the snippet is genuinely slow or it deadlocked. Do not retry blindly; consider simplifying or asking the user before re-running."
-        })
-        .to_string()),
-    }
+        Ok(Err(e)) => return Ok(json!({ "error": e.to_string(), "error_kind": "runtime" }).to_string()),
+        Err(_) => {
+            drop(group); // before the child: with that gone, what it started can't be found on Windows
+            let _ = child.kill().await;
+            let _ = timeout(Duration::from_millis(500), readers).await;
+            json!({
+                "error": format!("execution timed out after {timeout_secs}s"),
+                "error_kind": "timeout",
+                "hint": "It was stopped; what it printed so far is below. Either the snippet is genuinely slow or it deadlocked. Do not retry blindly; consider simplifying or asking the user before re-running."
+            })
+        }
+    };
+    let taken = |b: &std::sync::Mutex<Vec<u8>>| String::from_utf8_lossy(&b.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
+    super::shell::put_output(&mut v, &taken(&out), &taken(&err), super::outputs::own(zone_config));
+    crate::sandbox::annotate(&mut v, sandboxed, project);
+    Ok(v.to_string())
 }
 
 /// Is `prog` an executable on PATH.
@@ -276,6 +262,16 @@ mod tests {
         let left = (0..20).all(|_| up() && { std::thread::sleep(Duration::from_millis(50)); true });
         let _ = std::process::Command::new("pkill").args(["-f", &format!("sleep 47\\.{pid}( |$)")]).status();
         assert!(!left);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_snippet_that_ran_out_of_time_still_says_what_it_printed() {
+        let cfg = json!({ "code_exec": { "timeout_secs": 3 } });
+        for (language, code) in [("bash", "echo before; echo oops >&2; sleep 9; echo after"), ("python", "import sys, time\nprint('before')\nprint('oops', file=sys.stderr)\ntime.sleep(9)\nprint('after')")] {
+            let v: Value = serde_json::from_str(&run(&json!({ "language": language, "code": code }), &cfg, None).await.unwrap()).unwrap();
+            assert_eq!((&v["error_kind"], &v["stdout"], &v["stderr"]), (&json!("timeout"), &json!("before\n"), &json!("oops\n")), "{v}");
+        }
     }
 
     /// A shell reads its script as it runs it: a long one behind a slow command, or one that prints while the rest
