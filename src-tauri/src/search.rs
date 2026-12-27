@@ -80,7 +80,7 @@ pub fn to_match_query(input: &str) -> Option<String> {
 
 /// `tok` as it is, all in е, and with one е as ё: a Russian word has one ё, seldom two.
 // shortcut: with over 20 of them (a pasted run without spaces) only as it is typed.
-fn spellings(tok: &str) -> Vec<String> {
+pub(crate) fn spellings(tok: &str) -> Vec<String> {
     if !tok.contains(['е', 'ё', 'Е', 'Ё']) {
         return vec![tok.to_string()];
     }

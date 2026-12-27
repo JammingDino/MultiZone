@@ -171,7 +171,7 @@ fn plain(text: &str, kind: &str, title: &str, enough: bool) -> (Vec<Unit>, Vec<S
 
 /// The query's stems as single words, as the index splits them.
 fn parts(stems: &[String]) -> Vec<String> {
-    stems.iter().flat_map(|s| s.split(|c: char| !c.is_alphanumeric())).filter(|s| s.chars().count() > 1).map(String::from).collect()
+    stems.iter().flat_map(|s| s.split(|c: char| !c.is_alphanumeric())).filter(|s| s.chars().count() > 1).flat_map(crate::search::spellings).collect()
 }
 
 /// Whether `word` begins with `stem` (which is in lower case), whatever its own case.
