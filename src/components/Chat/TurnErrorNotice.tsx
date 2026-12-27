@@ -26,6 +26,17 @@ function Tile({ tone, children }: { tone: "danger" | "amber"; children: React.Re
   return <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tone === "danger" ? "bg-[var(--color-danger)]/15 text-[var(--color-danger-ink)]" : "bg-amber-400/15 text-amber-400"}`}>{children}</span>;
 }
 
+/** The row of every card here: icon, words and ✕. In a narrow pane (the list's own width) the words go under the other two. */
+function CardRow({ tone, icon, onDismiss, children }: { tone: "danger" | "amber"; icon: React.ReactNode; onDismiss?: () => void; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-start gap-3 @[17rem]:flex-nowrap">
+      <Tile tone={tone}>{icon}</Tile>
+      <div className="order-last min-w-0 basis-full [overflow-wrap:anywhere] @[17rem]:order-none @[17rem]:flex-1">{children}</div>
+      {onDismiss && <button onClick={onDismiss} aria-label="Dismiss" className={`ml-auto shrink-0 rounded p-1 coarse:p-3 @[17rem]:ml-0 ${CHROME_QUIET}`}><X size={13} /></button>}
+    </div>
+  );
+}
+
 /** Run `fn` when the network comes back or the app returns to the front. */
 function useWhenBackOnline(fn: () => void) {
   const ref = useRef(fn);
@@ -59,17 +70,13 @@ function ModelDownCard({ chatId, message, lane, kept, onDismiss }: { chatId: str
   useWhenBackOnline(retry);
   return (
     <div className="rounded-xl border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/5 p-3.5" data-testid="model-unreachable">
-      <div className="flex items-start gap-3">
-        <Tile tone="danger"><AlertCircle size={18} /></Tile>
-        <div className="min-w-0 flex-1">
-          <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">{headline}</div>
-          <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{kept ? hint.replace(/\bRetry\b/, "Resume") : hint}</div>
-          <div className="mt-3">
-            <button disabled={busy} onClick={retry} className={CARD_PRIMARY}><RotateCw size={12} />{busy ? (u.cutOff ? "Continuing…" : kept ? "Resuming…" : "Retrying…") : u.cutOff ? "Continue" : kept ? "Resume" : "Retry"}</button>
-          </div>
+      <CardRow tone="danger" icon={<AlertCircle size={18} />} onDismiss={onDismiss}>
+        <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">{headline}</div>
+        <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{kept ? hint.replace(/\bRetry\b/, "Resume") : hint}</div>
+        <div className="mt-3">
+          <button disabled={busy} onClick={retry} className={CARD_PRIMARY}><RotateCw size={12} />{busy ? (u.cutOff ? "Continuing…" : kept ? "Resuming…" : "Retrying…") : u.cutOff ? "Continue" : kept ? "Resume" : "Retry"}</button>
         </div>
-        <button onClick={onDismiss} aria-label="Dismiss" className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}><X size={13} /></button>
-      </div>
+      </CardRow>
     </div>
   );
 }
@@ -90,34 +97,31 @@ function UnsentCard({ chatId }: { chatId: string }) {
   const { hint } = unreachableText({ kind: "computer", host: null, tailscale: false });
   return (
     <div className="rounded-xl border border-amber-400/40 bg-amber-400/5 p-3.5" data-testid="unsent-message">
-      <div className="flex items-start gap-3">
-        <Tile tone="amber"><Hourglass size={18} /></Tile>
-        <div className="min-w-0 flex-1">
-          <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">{sending ? "Sending…" : old ? "Not sent" : "Will send when connected"}</div>
-          <div className="mt-2 line-clamp-3 whitespace-pre-wrap break-words rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-[0.8125rem] leading-snug">{text || "(attachment)"}</div>
-          {!sending && <div className="mt-2 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{why || (old ? `Written ${new Date(unsent[0].at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. It waits for you to send it.` : hint)}</div>}
-          {unsent.some((m) => m.filesGone) && <div className="mt-1 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">It is sent with its files. They couldn't be kept for editing, so Edit instead brings back only the words: attach them again.</div>}
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button onClick={send} disabled={sending} className={CARD_PRIMARY}><RotateCw size={12} className={sending ? "animate-spin" : ""} />{sending ? "Sending…" : "Send now"}</button>
-            {mac && (
-              <button
-                onClick={() => wakeComputer(mac).then(() => setWoke("sent"), () => setWoke("failed"))}
-                className={CARD_BUTTON}
-                title="Same network only; needs Wake-on-LAN"
-              >
-                {woke === "sent" ? "Wake sent" : woke === "failed" ? "Wake failed" : "Wake computer"}
-              </button>
-            )}
+      <CardRow tone="amber" icon={<Hourglass size={18} />}>
+        <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">{sending ? "Sending…" : old ? "Not sent" : "Will send when connected"}</div>
+        <div className="mt-2 line-clamp-3 whitespace-pre-wrap break-words rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-[0.8125rem] leading-snug">{text || "(attachment)"}</div>
+        {!sending && <div className="mt-2 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{why || (old ? `Written ${new Date(unsent[0].at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. It waits for you to send it.` : hint)}</div>}
+        {unsent.some((m) => m.filesGone) && <div className="mt-1 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">It is sent with its files. They couldn't be kept for editing, so Edit instead brings back only the words: attach them again.</div>}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button onClick={send} disabled={sending} className={CARD_PRIMARY}><RotateCw size={12} className={sending ? "animate-spin" : ""} />{sending ? "Sending…" : "Send now"}</button>
+          {mac && (
             <button
-              onClick={() => { drop(chatId); setDraft(text, "append", chatId, unsent.flatMap((m) => m.attachments ?? [])); }}
-              disabled={sending}
+              onClick={() => wakeComputer(mac).then(() => setWoke("sent"), () => setWoke("failed"))}
               className={CARD_BUTTON}
+              title="Same network only; needs Wake-on-LAN"
             >
-              <X size={12} />Edit instead
+              {woke === "sent" ? "Wake sent" : woke === "failed" ? "Wake failed" : "Wake computer"}
             </button>
-          </div>
+          )}
+          <button
+            onClick={() => { drop(chatId); setDraft(text, "append", chatId, unsent.flatMap((m) => m.attachments ?? [])); }}
+            disabled={sending}
+            className={CARD_BUTTON}
+          >
+            <X size={12} />Edit instead
+          </button>
         </div>
-      </div>
+      </CardRow>
     </div>
   );
 }
@@ -161,7 +165,7 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
 
   return (
     // Its buttons take the card away: someone moving by keyboard goes on in the message box.
-    <div className="flex flex-col gap-2" onClick={() => backToComposer(chatId)}>
+    <div className="@container flex flex-col gap-2" onClick={() => backToComposer(chatId)}>
       {unsent && <UnsentCard chatId={chatId} />}
       {cards.errors.map((e, i) =>
         e.kind === "notice" ? (
@@ -294,28 +298,25 @@ function LimitResumeCard({ chatId, at, attempts, error }: { chatId: string; at: 
   const button = CARD_BUTTON;
   return (
     <div className="rounded-xl border border-amber-400/40 bg-amber-400/5 p-3.5" data-testid="limit-resume">
-      <div className="flex items-start gap-3">
-        <Tile tone="amber"><Hourglass size={18} /></Tile>
-        <div className="min-w-0 flex-1">
-          <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">Usage limit reached. Carries on at {whenLocal(at)}</div>
-          <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">
-            MultiZone then asks the model to carry on
-            {attempts > 0 ? ` (still limited after ${attempts} ${attempts === 1 ? "try" : "tries"}; ${3 - attempts} left)` : ""}.
-          </div>
-          <div className="mt-3 flex gap-2">
-            <button disabled={busy} onClick={act(runNow)} className={CARD_PRIMARY}>
-              <Play size={12} />
-              Run now
-            </button>
-            <button disabled={busy} onClick={act(cancel)} className={button}>
-              <X size={12} />
-              Cancel
-            </button>
-            {details.toggle}
-          </div>
-          {details.text}
+      <CardRow tone="amber" icon={<Hourglass size={18} />}>
+        <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">Usage limit reached. Carries on at {whenLocal(at)}</div>
+        <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">
+          MultiZone then asks the model to carry on
+          {attempts > 0 ? ` (still limited after ${attempts} ${attempts === 1 ? "try" : "tries"}; ${3 - attempts} left)` : ""}.
         </div>
-      </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button disabled={busy} onClick={act(runNow)} className={CARD_PRIMARY}>
+            <Play size={12} />
+            Run now
+          </button>
+          <button disabled={busy} onClick={act(cancel)} className={button}>
+            <X size={12} />
+            Cancel
+          </button>
+          {details.toggle}
+        </div>
+        {details.text}
+      </CardRow>
     </div>
   );
 }
@@ -332,34 +333,28 @@ function InterruptedCard({ chatId, reason, why, kept }: { chatId: string; reason
   const words = goOnWords(reason, kept);
   return (
     <div className="rounded-xl border border-amber-400/40 bg-amber-400/5 p-3.5" data-testid="interrupted-run">
-      <div className="flex items-start gap-3">
-        <Tile tone="amber"><PauseCircle size={18} /></Tile>
-        <div className="min-w-0 flex-1">
-          <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">
-            {reason === "stopped" ? "You stopped this run" : reason === "gave_up" ? "Stopped waiting for the usage limit" : "This run was interrupted when MultiZone closed"}
-          </div>
-          <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">
-            {reason === "gave_up" ? why : words.text}
-          </div>
-          <div className="mt-3">
-            <button
-              disabled={busy}
-              onClick={() => {
-                setBusy(true);
-                void resume(chatId).finally(() => setBusy(false));
-              }}
-              className={CARD_PRIMARY}
-            >
-              <Play size={12} />
-              {words.button}
-            </button>
-          </div>
+      {/* The provider's error is hidden behind this card: it goes with it. */}
+      <CardRow tone="amber" icon={<PauseCircle size={18} />} onDismiss={() => { if (reason === "gave_up") useApp.getState().dismissChatErrors(chatId); dismiss(chatId); }}>
+        <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">
+          {reason === "stopped" ? "You stopped this run" : reason === "gave_up" ? "Stopped waiting for the usage limit" : "This run was interrupted when MultiZone closed"}
         </div>
-        {/* The provider's error is hidden behind this card: it goes with it. */}
-        <button onClick={() => { if (reason === "gave_up") useApp.getState().dismissChatErrors(chatId); dismiss(chatId); }} aria-label="Dismiss" className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}>
-          <X size={13} />
-        </button>
-      </div>
+        <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">
+          {reason === "gave_up" ? why : words.text}
+        </div>
+        <div className="mt-3">
+          <button
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void resume(chatId).finally(() => setBusy(false));
+            }}
+            className={CARD_PRIMARY}
+          >
+            <Play size={12} />
+            {words.button}
+          </button>
+        </div>
+      </CardRow>
     </div>
   );
 }
@@ -382,25 +377,15 @@ function RunawayCard({
 }) {
   return (
     <div className="rounded-xl border border-amber-400/40 bg-amber-400/5 p-3.5">
-      <div className="flex items-start gap-3">
-        <Tile tone="amber"><AlertTriangle size={18} /></Tile>
-        <div className="min-w-0 flex-1">
-          <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">
-            {zoneName ? `${zoneName} was going in circles` : "This run was going in circles"}
-          </div>
-          <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{message}.</div>
-          <div className="mt-1 text-xs text-[var(--color-text-muted)]">
-            Tools were withdrawn for the rest of the answer.
-          </div>
+      <CardRow tone="amber" icon={<AlertTriangle size={18} />} onDismiss={onDismiss}>
+        <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">
+          {zoneName ? `${zoneName} was going in circles` : "This run was going in circles"}
         </div>
-        <button
-          onClick={onDismiss}
-          aria-label="Dismiss"
-          className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}
-        >
-          <X size={13} />
-        </button>
-      </div>
+        <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{message}.</div>
+        <div className="mt-1 text-xs text-[var(--color-text-muted)]">
+          Tools were withdrawn for the rest of the answer.
+        </div>
+      </CardRow>
     </div>
   );
 }
@@ -445,36 +430,26 @@ function ErrorCard({
 
   return (
     <div className="rounded-xl border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/5 p-3.5">
-      <div className="flex items-start gap-3">
-        <Tile tone="danger"><AlertCircle size={18} /></Tile>
-        <div className="min-w-0 flex-1">
-          <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">
-            {zoneName ? `${zoneName}: ${midLine(headline)}` : headline}
-          </div>
-          <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{hint}</div>
-
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            {fixFirst && settings}
-            {go && (
-              <button disabled={busy} onClick={retry} className={fixFirst ? CARD_BUTTON : CARD_PRIMARY}>
-                <RotateCw size={12} />
-                {busy ? (kept ? "Resuming…" : "Retrying…") : kept ? "Resume" : "Retry"}
-              </button>
-            )}
-            {action === "settings" && !fixFirst && settings}
-            {details.toggle}
-          </div>
-
-          {details.text}
+      <CardRow tone="danger" icon={<AlertCircle size={18} />} onDismiss={onDismiss}>
+        <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">
+          {zoneName ? `${zoneName}: ${midLine(headline)}` : headline}
         </div>
-        <button
-          onClick={onDismiss}
-          aria-label="Dismiss"
-          className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}
-        >
-          <X size={13} />
-        </button>
-      </div>
+        <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{hint}</div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          {fixFirst && settings}
+          {go && (
+            <button disabled={busy} onClick={retry} className={fixFirst ? CARD_BUTTON : CARD_PRIMARY}>
+              <RotateCw size={12} />
+              {busy ? (kept ? "Resuming…" : "Retrying…") : kept ? "Resume" : "Retry"}
+            </button>
+          )}
+          {action === "settings" && !fixFirst && settings}
+          {details.toggle}
+        </div>
+
+        {details.text}
+      </CardRow>
     </div>
   );
 }
