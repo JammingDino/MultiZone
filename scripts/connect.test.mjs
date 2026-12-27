@@ -106,6 +106,8 @@ test("a failed tool points at Connections only when the connection is why", () =
   assert.equal(missingConnection("mcp__0123abcd__add", { error: "no such note" }, at("connected")), null);
   assert.equal(missingConnection("mcp__0123abcd__add", { ok: true }, at("error")), null);
   assert.equal(missingConnection("smart_search", { error: "x", for_the_user: "adding a SearXNG address" }, []).target, "search");
+  assert.equal(missingConnection("smart_search", { results: [], for_the_user: "adding a SearXNG address" }, []).target, "search");
+  assert.equal(missingConnection("smart_search", { results: [{ url: "https://en.wikipedia.org/wiki/X" }], web_search: "unavailable", for_the_user: "adding a SearXNG address" }, []), null);
 });
 
 test("giving a server's tools to a zone adds and takes only those", () => {

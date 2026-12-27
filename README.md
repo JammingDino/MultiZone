@@ -61,7 +61,7 @@ Web research works out of the box with **no API key and no third-party search se
 
 | Tool | What it does |
 |------|--------------|
-| `smart_search` | Searches **seven keyless engines in parallel** — DuckDuckGo, Bing, Brave, Yandex, Ecosia, Yahoo, Wikipedia — and merges them with Reciprocal Rank Fusion, so a page several engines agree on ranks highest. If one engine is blocked or rate-limited the others still answer, and the result reports which engines contributed and which failed. |
+| `smart_search` | Searches **six keyless engines, two at a time** (Yandex, DuckDuckGo, Bing, Brave, Yahoo, Ecosia), starting with the one that last answered, and merges what they find with Reciprocal Rank Fusion. If they all refuse, it asks Wikipedia, Hacker News and Stack Overflow. The result reports which engines contributed and which failed. |
 | `smart_fetch` | Reads one or more pages **or PDFs** in full as clean markdown, boilerplate stripped, with an optional relevance query to trim a long page to what matters. |
 | `smart_crawl` | Follows links within one site and reads several pages in a single call, visiting the most relevant first. |
 

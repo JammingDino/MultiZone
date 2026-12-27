@@ -15,13 +15,20 @@ function ConnectNotice({ steps }: { steps: Step[] }) {
   const servers = useApp((s) => s.mcpServers);
   const missing = useMemo(() => {
     const now = servers.map((s) => ({ id: s.id, name: s.name, state: s.status.state, pending: s.trust?.state === "pending" }));
+    let missing: ReturnType<typeof missingConnection> = null;
+    let searchGotResults = false;
     for (const step of steps) {
       if (step.kind !== "tool") continue;
       const { name, parsed } = analyzeToolStep(step);
+      if (name === "smart_search" && Array.isArray(parsed?.results) && parsed.results.length > 0) {
+        searchGotResults = true;
+      }
       const m = missingConnection(name, parsed, now);
-      if (m) return m;
+      if (!m) continue;
+      if (m.target !== "search") return m;
+      missing = m;
     }
-    return null;
+    return missing?.target === "search" && searchGotResults ? null : missing;
   }, [steps, servers]);
   if (!missing) return null;
   return (
