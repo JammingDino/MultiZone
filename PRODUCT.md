@@ -8,7 +8,7 @@ web
 
 ## Users
 
-Three layered audiences, all technical, all on Windows desktops, all reached by the same page:
+Three layered audiences, all technical, on Windows and Mac desktops, all reached by the same page:
 
 1. **Developers who already juggle several models.** They pay for two or three frontier
    subscriptions, keep a local model on their own GPU, and lose time tab-switching between
@@ -25,7 +25,7 @@ and code teams escalate it, privacy anchors the close.
 
 ## Product Purpose
 
-MultiZone is a desktop LLM client (Tauri + React + Rust, Windows) where a **zone** is one named
+MultiZone is a desktop LLM client (Tauri + React + Rust; Windows and macOS, with an Android app) where a **zone** is one named
 configuration: provider, model, system prompt, temperature, toolset, permissions. Send one
 message to many zones at once and read their answers side by side (**Side by side**), or let
 a **Response Leader** zone brief a panel of sub-agents on deliberately opposing angles,
@@ -53,7 +53,8 @@ independent participants in one conversation, and can be pointed at each other.*
 
 ## Operating Context
 
-Windows 10/11 desktop, installed via MSI/NSIS. Users configure providers as OpenAI-compatible
+Windows 10/11 (NSIS installer), macOS on Apple silicon (`.dmg`) and Android (`.apk`: on its own, or as
+a remote for the computer; a browser can be one too). Users configure providers as OpenAI-compatible
 endpoints (frontier APIs, self-hosted servers, LM Studio / local GPU). Work happens against a
 project directory on disk; chats carry projects, tags, attachments, checkpoints. Long agent runs
 need approvals pre-decided (per-kind policies, allow lists, path boundaries) because a sub-agent
@@ -61,7 +62,7 @@ cannot show a prompt.
 
 ## Capabilities and Constraints
 
-Confirmed, from the repository README at v0.15.7:
+First confirmed at v0.15.7; facts corrected at v0.23.15:
 
 - **Zones** — named provider + model + system prompt + toolset. Curated zone library; **Teams**
   section installs a leader plus its specialists in one action.
@@ -81,17 +82,19 @@ Confirmed, from the repository README at v0.15.7:
   answers, merged with Reciprocal Rank Fusion; `smart_fetch` reads pages
   and PDFs as clean markdown; `smart_crawl` follows links within a site. Real Chrome TLS/HTTP-2
   fingerprint, no headless browser — JS-only pages are reported as such, not returned blank.
-  Legacy key-based `web_search` providers still available (SearXNG, Brave, Tavily, Serper).
+  Your own SearXNG server can be asked first; paid search services come in as MCP servers.
 - **Terminals** — `terminal_start/write/read/list/stop` keep a process alive between calls, with
   `delay_ms`, `wait_for` + `timeout_ms`, `wait_ms`, and `until` (`exit` / `idle` / `output`) so
   waiting on a long job is one call that returns when it finishes rather than a read loop. Pipes, not a PTY: servers, build tools and
   REPLs work; full-screen TUIs and interactive `ssh` do not.
 - **Replay** — the run as it happened, including declined approvals, failed tools, mid-turn zone
   switches, rewritten plans, plus every tool call's arguments, output and duration.
-- **Voice** — dictation via any OpenAI-compatible `/audio/transcriptions` endpoint; dictation
+- **Voice** — dictation via any OpenAI-compatible `/audio/transcriptions` endpoint, or whisper.cpp
+  on this computer; dictation
   replaces a selection like typing does. Audio file uploads (MP3, WAV, M4A, MP4, FLAC, OGG, WebM)
   are transcribed to text, so *any* zone can take a meeting recording, including text-only models.
-  No speaker diarization — the endpoint does not do it and a guess presented as data is worse.
+  Speakers are told apart only in a notebook recording: worked out on this computer, best with two
+  to four clearly different voices. A plain transcript has no speaker labels.
 - **Appearance** — palette, fonts, bloom, shadows, custom CSS, and 13 cursor-reactive animated
   backgrounds: Particles, Orbs, Aurora, Grid, Stars/Shooting stars, Waves, Fireflies, Boids,
   Matrix, Topography, Puzzle, Mountains, Fish. Four sliders: Speed, Density, Opacity, Hue
@@ -99,15 +102,16 @@ Confirmed, from the repository README at v0.15.7:
 - **Connectors (MCP)** — catalog with Gmail, GitHub, Context7, Tavily, filesystem, Playwright;
   import more from a URL; enabled servers self-start at launch; **Diagnose** reports the first
   failing check in order rather than "failed to connect".
-- **HTTP API** — `127.0.0.1` only, bearer token, self-describing via `/api/routes` and
+- **HTTP API** — `127.0.0.1` unless remote access is switched on, bearer token, self-describing via `/api/routes` and
   `/api/health`. Covers chats, messages, zones, providers, projects, tags, perspectives,
   sub-agents, skills, memory, MCP, knowledge indexes, checkpoints, usage, settings. SSE streaming
   or `?wait=true`. `app_read` / `app_control` give the assistant the same surface, with every
   write behind an approval prompt.
 - **Privacy** — no account, telemetry, analytics, crash reporting or cloud sync. One local SQLite
-  file. Two things stated rather than buried: an update check ~2.5s after launch (a plain GET,
+  file. The phone app can sync with its owner's own computer, directly. Two things stated rather than buried: an update check ~2.5s after launch (a plain GET,
   no identifier, disable-able) and **provider API keys stored in plain text** in that database.
-- **Platform constraint:** Windows only today (MSI/NSIS installers; WebView2 ships with Win 10/11).
+- **Platforms:** Windows 10/11 (WebView2 ships with it), macOS (Apple silicon, not notarised), Android.
+  No Linux build is released.
 - **License:** Apache 2.0. Free. There is no paid tier and no pricing to state.
 
 ## Brand Commitments
@@ -136,7 +140,7 @@ Real, in `promo/`:
 
 Absences future work must not fabricate: **no user counts, no testimonials, no press, no
 benchmark results, no pricing, no company.** The SWE-Bench comparison the panel is aimed at is a
-goal, not a measured result — it must not appear as a number. Current version is 0.15.7, pre-1.0.
+goal, not a measured result — it must not appear as a number. Current version is 0.23.15, pre-1.0.
 
 ## Product Principles
 
