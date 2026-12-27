@@ -335,15 +335,6 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         // Auto-update from GitHub Releases (1.0). `process` is what lets the app
         // relaunch itself once an update is installed.
-        //
-        // The repository is private, so neither the manifest nor the installer
-        // is publicly readable — both requests carry a compiled-in read-only
-        // token. Only `Authorization` is set here on purpose: the plugin picks
-        // the right `Accept` per request (`application/json` for the manifest,
-        // `application/octet-stream` for the download, which is what makes
-        // GitHub's asset API return bytes rather than metadata) and only fills
-        // it in when we have not already, so setting it ourselves would break
-        // one of the two requests.
         .plugin(build_updater_plugin())
         .plugin(tauri_plugin_process::init())
         // OS notifications (0.14.3), for the two moments a run stops and waits

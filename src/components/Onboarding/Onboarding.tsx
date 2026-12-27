@@ -5,7 +5,6 @@ import * as api from "@/lib/tauri";
 import { openPath } from "@/lib/tauri";
 import { ModelCombobox } from "@/components/common/ModelCombobox";
 import { PrivacyStatementModal } from "@/components/common/PrivacyStatement";
-import { seedDefaultZones } from "@/lib/defaultZones";
 import { claimSettingsDrop, pickBundleFile } from "@/lib/importSettings";
 import {
   FREE_TIER_CAVEAT,
@@ -43,8 +42,6 @@ const ALONE = phoneStandalone();
 
 export function Onboarding() {
   const refreshProviders = useApp((s) => s.refreshProviders);
-  const existingZones = useApp((s) => s.zones);
-  const refreshZones = useApp((s) => s.refreshZones);
   const setAppSettings = useApp((s) => s.setAppSettings);
   const stageImport = useApp((s) => s.stageImport);
 
