@@ -159,6 +159,9 @@ pub fn total(ests: &[Est], workers: i64, lead_micros: i64, cap_left: Option<f64>
 
 /// A goal's unfinished items with their estimates, and the total: `{items: [Est], total}`.
 pub async fn for_goal(db: &SqlitePool, goal: &Goal, items: &[GoalItem], spent: f64) -> (Vec<Option<Est>>, Value) {
+    if matches!(goal.status.as_str(), "done" | "cancelled") {
+        return (items.iter().map(|_| None).collect(), Value::Null); // nothing more will run
+    }
     let past = history(db, &goal.kind).await;
     let per: Vec<Option<Est>> = items
         .iter()

@@ -555,7 +555,7 @@ function GoalView({ id }: { id: string }) {
                   <span className="mt-0.5 w-5 shrink-0 text-xs text-[var(--color-text-muted)]">{it.position}.</span>
                   <span className="min-w-0 flex-1 text-sm">{it.title}</span>
                   <span className={`shrink-0 rounded-full px-2 py-0.5 text-2xs ${it.status === "merged" || it.status === "done" ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : it.status === "failed" ? "bg-[var(--color-danger,#c33)] text-white" : "border border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>
-                    {ITEM_BADGE[it.status]}
+                    {it.status === "pending" && ended ? "Not started" : ITEM_BADGE[it.status]}
                   </span>
                 </div>
                 {it.status === "pending" && !review && (models || ownModel(goal, it, zoneModel)) && (
