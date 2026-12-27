@@ -96,6 +96,12 @@ fn http() -> &'static reqwest::Client {
     C.get_or_init(|| reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default())
 }
 
+/// The host's answer, read no further than the biggest board could be.
+async fn answer(mut r: reqwest::Response) -> Option<Value> {
+    let (body, more) = crate::tools::web_util::read_up_to(&mut r, crate::api::board_body()).await.ok()?;
+    if more { None } else { serde_json::from_slice(&body).ok() }
+}
+
 fn unreachable(base: &str) -> AppError {
     AppError::Other(format!("Couldn't reach the host at {base}: edits wait until it is back."))
 }
@@ -126,7 +132,7 @@ async fn call_with(db: &SqlitePool, j: &Joined, method: reqwest::Method, path: &
     let rq = with(http().request(method, format!("{}{path}", j.base)).bearer_auth(token).timeout(Duration::from_secs(30)));
     let r = rq.send().await.map_err(|_| unreachable(&j.base))?;
     let status = r.status();
-    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let v = answer(r).await.unwrap_or(Value::Null);
     match status.as_u16() {
         200..=299 => Ok(v),
         401 => {
@@ -324,10 +330,10 @@ pub async fn join(db: &SqlitePool, link: &str, name: &str) -> AppResult<Value> {
         .await
         .map_err(|_| unreachable(&l.base))?;
     let status = r.status();
-    let v: Value = match r.json().await {
-        Ok(v) => v,
-        Err(_) if status.is_success() => return Err(unreachable(&l.base)),
-        Err(_) => Value::Null,
+    let v = match answer(r).await {
+        Some(v) => v,
+        None if status.is_success() => return Err(unreachable(&l.base)),
+        None => Value::Null,
     };
     if !status.is_success() {
         heard(&once);
@@ -339,7 +345,7 @@ pub async fn join(db: &SqlitePool, link: &str, name: &str) -> AppResult<Value> {
     }
     let r = http().get(format!("{}/api/guest/board", l.base)).bearer_auth(token).timeout(Duration::from_secs(10)).send().await.map_err(|_| unreachable(&l.base))?;
     let status = r.status();
-    let v2: Value = r.json().await.unwrap_or(Value::Null);
+    let v2 = answer(r).await.unwrap_or(Value::Null);
     heard(&once); // not before: tried again after a board that never came, it is the same guest
     if !status.is_success() {
         return Err(host_error(&v2, status));

@@ -34,13 +34,13 @@ pub async fn open(app: &AppHandle, link: &str) -> AppResult<Value> {
         .user_agent("MultiZone-install-link")
         .build()
         .map_err(|e| AppError::Other(e.to_string()))?;
-    let res = client.get(&url).send().await.map_err(|e| AppError::Other(format!("Couldn't fetch the pack: {e}")))?;
+    let mut res = client.get(&url).send().await.map_err(|e| AppError::Other(format!("Couldn't fetch the pack: {e}")))?;
     if !res.status().is_success() {
         return Err(AppError::Other(format!("The pack's address answered {}.", res.status())));
     }
-    let bytes = res.bytes().await.map_err(|e| AppError::Other(format!("Couldn't read the pack: {e}")))?;
-    if bytes.len() > MAX_PACK {
-        return Err(AppError::Invalid(format!("That pack is {:.1} MB, and a link can bring in {} MB. Download the file and import it instead.", bytes.len() as f64 / 1048576.0, MAX_PACK >> 20)));
+    let (bytes, more) = crate::tools::web_util::read_up_to(&mut res, MAX_PACK).await.map_err(|e| AppError::Other(format!("Couldn't read the pack: {e}")))?;
+    if more {
+        return Err(AppError::Invalid(format!("That pack is over {} MB, the most a link can bring in. Download the file and import it instead.", MAX_PACK >> 20)));
     }
     let pack: Value = serde_json::from_slice(&bytes).map_err(|_| AppError::Invalid("That address is not a pack.".into()))?;
     let pack = crate::commands::packs::parse(pack)?;

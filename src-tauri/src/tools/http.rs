@@ -20,6 +20,8 @@ use std::time::Duration;
 /// Response bodies are truncated at this size — a model can't use more, and a
 /// large binary payload would blow the context window.
 const MAX_BODY_BYTES: usize = 100_000;
+/// Read past the cut: the longest a saved secret can be, 8 KB, at up to six bytes for one when it is encoded.
+const SPARE: usize = 6 * 8192;
 const TIMEOUT_SECS: u64 = 30;
 
 pub fn definition() -> Tool {
@@ -98,7 +100,7 @@ pub async fn run(args: &Value, http: &reqwest::Client) -> AppResult<String> {
         }
     }
 
-    let resp = match req.send().await {
+    let mut resp = match req.send().await {
         Ok(r) => r,
         Err(e) => return Ok(json!({ "error": format!("request failed: {e}") }).to_string()),
     };
@@ -114,14 +116,15 @@ pub async fn run(args: &Value, http: &reqwest::Client) -> AppResult<String> {
         })
         .collect();
 
-    let bytes = match resp.bytes().await {
-        Ok(b) => b,
+    let (bytes, more) = match super::web_util::read_up_to(&mut resp, MAX_BODY_BYTES + SPARE).await {
+        Ok(r) => r,
         Err(e) => return Ok(json!({ "error": format!("failed to read response body: {e}") }).to_string()),
     };
-    let truncated = bytes.len() > MAX_BODY_BYTES;
-    // Saved secrets are hidden before the cut, so one split by it can't show half of itself.
-    let window = &bytes[..bytes.len().min(MAX_BODY_BYTES + 8192)];
-    let mut body = crate::secrets::redact_active(&String::from_utf8_lossy(window));
+    // Saved secrets are hidden before the cut, so one split by it can't show half of itself, nor one
+    // split where the reading stopped (hiding others can bring that end before the cut).
+    let text = String::from_utf8_lossy(&bytes);
+    let mut body = if more { crate::secrets::redact_active_cut(&text) } else { crate::secrets::redact_active(&text) };
+    let truncated = more || body.len() > MAX_BODY_BYTES;
     if body.len() > MAX_BODY_BYTES {
         let mut cut = MAX_BODY_BYTES;
         while !body.is_char_boundary(cut) {
@@ -144,4 +147,41 @@ pub async fn run(args: &Value, http: &reqwest::Client) -> AppResult<String> {
         "truncated": truncated,
     })
     .to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A server that sends `start`, then `x` without end.
+    async fn endless(start: String) -> String {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let _ = s.read(&mut [0; 4096]).await;
+            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{start}").as_bytes()).await;
+            while s.write_all(&[b'x'; 65_536]).await.is_ok() {}
+        });
+        format!("http://{at}/")
+    }
+
+    #[tokio::test]
+    async fn an_answer_without_end_is_read_only_as_far_as_it_is_used() {
+        let got = tokio::time::timeout(Duration::from_secs(10), run(&json!({ "url": endless(String::new()).await }), &reqwest::Client::new())).await;
+        let v: Value = serde_json::from_str(&got.expect("stops by itself").unwrap()).unwrap();
+        assert_eq!((v["body"].as_str().unwrap().len(), &v["truncated"]), (MAX_BODY_BYTES, &json!(true)));
+    }
+
+    #[tokio::test]
+    async fn a_secret_split_where_the_text_or_the_reading_stops_never_shows_half() {
+        let set = std::sync::Arc::new(crate::secrets::Loaded::from_values(vec![("DEMO".into(), "hunter2-".repeat(125))]));
+        // Across the cut; and hidden so often that the end of what was read would come before the cut.
+        for start in [format!("{}{}", "a".repeat(MAX_BODY_BYTES - 500), "hunter2-".repeat(125)), "hunter2-".repeat(125 * 300)] {
+            let out = crate::secrets::scope(set.clone(), run(&json!({ "url": endless(start).await }), &reqwest::Client::new())).await.unwrap();
+            let body = serde_json::from_str::<Value>(&out).unwrap()["body"].as_str().unwrap().to_string();
+            assert!(body.len() > 1000 && !body.contains("hunt"), "{} bytes", body.len());
+        }
+    }
 }

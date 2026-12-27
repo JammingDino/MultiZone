@@ -187,13 +187,16 @@ pub async fn import_connectors(
             if !crate::tools::web_util::is_http_link(url) {
                 return Err(AppError::Invalid("a catalog URL must start with https://".into()));
             }
-            let resp = state.http.get(url).send().await?;
+            let mut resp = state.http.get(url).send().await?;
             let status = resp.status();
-            let body = resp.text().await?;
             if !status.is_success() {
                 return Err(AppError::Other(format!("{url} returned HTTP {status}")));
             }
-            (body, Some(url.to_string()))
+            let (body, more) = crate::tools::web_util::read_up_to(&mut resp, 8 << 20).await?;
+            if more {
+                return Err(AppError::Invalid(format!("{url} sent more than 8 MB, which is too big for a catalog")));
+            }
+            (String::from_utf8_lossy(&body).into_owned(), Some(url.to_string()))
         }
         _ => return Err(AppError::Invalid("give a URL or some JSON to import".into())),
     };

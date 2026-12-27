@@ -599,6 +599,20 @@ async fn read_capped(resp: &mut wreq::Response, cap: usize) -> Result<(Vec<u8>, 
     Ok((buf, false))
 }
 
+/// [`read_capped`] for the app's plain client: what comes after `cap` is never read.
+pub async fn read_up_to(resp: &mut reqwest::Response, cap: usize) -> reqwest::Result<(Vec<u8>, bool)> {
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        let room = cap - buf.len();
+        if chunk.len() > room {
+            buf.extend_from_slice(&chunk[..room]);
+            return Ok((buf, true));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok((buf, false))
+}
+
 /// Text in the charset the header names, else the one a `<meta>` names near the
 /// top (old pages declare it only there), else UTF-8; a byte-order mark wins.
 fn decode_text(bytes: &[u8], content_type: &str) -> String {

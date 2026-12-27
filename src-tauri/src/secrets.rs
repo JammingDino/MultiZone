@@ -412,6 +412,16 @@ pub fn redact_active(s: &str) -> String {
     ACTIVE.try_with(|l| l.redact(s)).unwrap_or_else(|_| s.to_string())
 }
 
+/// [`redact_active`] for text that was not read to its end: half a value there goes too.
+pub fn redact_active_cut(s: &str) -> String {
+    ACTIVE.try_with(|l| {
+        // A character split by the end hides that the rest is a value's start.
+        let mut out = l.redact(s.trim_end_matches('\u{fffd}'));
+        out.truncate(out.len() - l.held_tail(&out));
+        out
+    }).unwrap_or_else(|_| s.to_string())
+}
+
 // ─── Substitution ─────────────────────────────────────────────────────────
 
 /// The arguments to run `tool` with: placeholders filled in where allowed.
