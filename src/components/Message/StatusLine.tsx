@@ -8,6 +8,10 @@ import { usePoll } from "@/lib/usePoll";
 import { onNextTick } from "@/lib/streamTick";
 import { laneZone } from "@/lib/grouping";
 import { zoneById } from "@/lib/zoneById";
+import { helperAsks } from "@/lib/chatMaps";
+
+/** The tools a run waits on its sub-agents in. */
+const HANDS_ON = new Set(["spawn_subagent", "send_subchat_message", "collect_subagents", "compete"]);
 
 /**
  * Live status line for one participant in a turn — the primary or a
@@ -27,6 +31,8 @@ function ZoneStatusLine({
   zoneId,
   approving,
   queued,
+  asking,
+  helper,
 }: {
   streaming: StreamingState;
   /** This participant's whole-turn totals; undefined only on a first-paint race. */
@@ -36,6 +42,10 @@ function ZoneStatusLine({
   approving?: string;
   /** The provider this run waits on for a free slot. */
   queued?: string;
+  /** A question of this run waits for an answer: known to a page opened meanwhile too. */
+  asking?: boolean;
+  /** A sub-agent of this chat waits for an approval. */
+  helper?: boolean;
 }) {
   // Prefer the turn-level aggregate so timer + token count survive across
   // iterations of the agentic loop; fall back to the per-iteration streaming
@@ -63,6 +73,12 @@ function ZoneStatusLine({
     // first token…" here sent people looking for a slow model.
     icon = <ShieldQuestion size={12} className="text-[var(--color-accent)]" />;
     label = "Waiting for your approval";
+  } else if (asking) {
+    icon = <Cog size={12} className="animate-spin" />;
+    label = "Waiting for your answer";
+  } else if (helper && (streaming.phase === "joined" || (streaming.phase === "tool_running" && HANDS_ON.has(streaming.runningTool ?? "")))) {
+    icon = <ShieldQuestion size={12} className="text-[var(--color-accent)]" />;
+    label = "A sub-agent is waiting for your approval";
   } else if (queued) {
     label = `Waiting for ${queued}`;
   } else if (streaming.phase === "joined") {
@@ -191,7 +207,9 @@ export function PrimaryStatusLine({
   const turn = useTurn((s) => s.turnByChat[chatId]);
   const approving = useApp((s) => s.pendingApprovalByChat[chatId]?.find((a) => !a.zoneId)?.name);
   const queued = useApp((s) => s.queuedByChat[chatId]);
-  return <ZoneStatusLine streaming={streaming} turn={turn} zoneId={zoneId} approving={approving} queued={queued} />;
+  const asking = useApp((s) => !!s.questionsByChat[chatId]?.some((q) => !q.zoneId));
+  const helper = useApp((s) => helperAsks(s.chats, s.pendingApprovalByChat, chatId));
+  return <ZoneStatusLine streaming={streaming} turn={turn} zoneId={zoneId} approving={approving} queued={queued} asking={asking} helper={helper} />;
 }
 
 /** A perspective zone's status line, reading that zone's own turn aggregate. */
@@ -207,7 +225,8 @@ export function PerspectiveStatusLine({
   // `zoneId` is the stream lane, which is `zone~consult` for an ask_zone answer.
   const turn = useTurn((s) => s.perspectiveTurnByChat[chatId]?.[zoneId]);
   const approving = useApp((s) => s.pendingApprovalByChat[chatId]?.find((a) => a.zoneId === zoneId)?.name);
-  return <ZoneStatusLine streaming={streaming} turn={turn} zoneId={laneZone(zoneId)} approving={approving} />;
+  const asking = useApp((s) => !!s.questionsByChat[chatId]?.some((q) => q.zoneId === zoneId));
+  return <ZoneStatusLine streaming={streaming} turn={turn} zoneId={laneZone(zoneId)} approving={approving} asking={asking} />;
 }
 
 /**

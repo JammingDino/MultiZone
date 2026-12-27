@@ -122,3 +122,15 @@ export function adoptQueuedApprovals<T extends Held>(byChat: Record<string, T[]>
   }
   return next;
 }
+
+/** Whether a sub-agent of chat `lead`, or one of theirs, waits for a yes: the lead stands still until it has it. A branch is not one. */
+export function helperAsks(chats: ReadonlyArray<{ id: string; parentChatId?: string | null; initiatedByZoneId?: string | null }>, approvals: Record<string, unknown[]>, lead: string): boolean {
+  const waits = Object.keys(approvals).filter((id) => approvals[id]?.length);
+  if (!waits.length) return false;
+  const of = new Map(chats.map((c) => [c.id, c]));
+  return waits.some((id) => {
+    for (let c = of.get(id), n = 0; c?.initiatedByZoneId && c.parentChatId && n < 20; c = of.get(c.parentChatId), n++)
+      if (c.parentChatId === lead) return true;
+    return false;
+  });
+}
