@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import {
   HOME_TAB, chatTab, initialLayout, openTab, closeTab, closeWhere, moveTab, navigate,
-  groups, groupOf, isShowing, parseLayout, isTabId,
+  groups, groupOf, focusedGroup, focusGroup, isShowing, parseLayout, isTabId,
   openBeside, studySetTab, studyReviewTab, studyOf, isFileTab, isAuxTab, isOwnPlace, floatTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, sectionTab, sectionOf, dockPanel, revealSection, ensureHome,
   SETTINGS_TAB, settingsOpensIn, AT_TABS, WS_SECTIONS,
@@ -315,4 +315,15 @@ test("the window's tab ids are the backend's: AT_TABS and WS_SECTIONS match comm
 test("one place is marked in the sidebar: a page with its own place there, or the chat in front", () => {
   for (const t of ["board:b1", "goal:all", "goal:g1", "@settings", "@everything"]) assert.ok(isOwnPlace(t), t);
   for (const t of ["chat:c1", "/work/plan.md", "@home", "@sidebar", "@ws:files", ""]) assert.ok(!isOwnPlace(t), t);
+});
+
+test("to the side: a tab in the pane you are in moves to a new pane, one elsewhere is focused, an only tab stays", () => {
+  const two = navigate(navigate(initialLayout(), A, "tab"), B, "tab");
+  const split = navigate(two, A, "right");
+  assert.deepEqual(shape(split.root), { row: [[B], [A]] });
+  assert.equal(focusedGroup(split).active, A);
+  const there = navigate(focusGroup(split, groups(split.root)[0].id), A, "right");
+  assert.deepEqual(shape(there.root), shape(split.root));
+  assert.equal(focusedGroup(there).active, A);
+  assert.deepEqual(navigate(split, A, "right").root, split.root);
 });

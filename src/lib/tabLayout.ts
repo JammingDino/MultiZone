@@ -256,11 +256,15 @@ export function closeWhere(layout: TabLayout, drop: (tab: string) => boolean): T
  * the chat opens beside it as a tab. `tab` adds one (the default for a click
  * since 0.21.0), except over the new-chat screen, which the chat started from
  * it takes the place of rather than leaving an empty screen behind; `right`
- * opens it in a new group to the right.
+ * opens it in a new group to the right, moving it out of the focused one if it is there beside other tabs.
  */
 export function navigate(layout: TabLayout, tab: string, where: "here" | "tab" | "right" = "here"): TabLayout {
   const home = groupOf(layout, tab);
-  if (home) return activate(layout, home.id, tab);
+  if (home) {
+    // "To the side" of a tab in the pane you are in gives it a pane of its own, unless it is all that pane has.
+    if (where === "right" && home.id === tiledFocus(layout).id && home.tabs.length > 1) return moveTab(layout, tab, home.id, "right");
+    return activate(layout, home.id, tab);
+  }
   const g = focusedGroup(layout);
   if (where === "right") {
     const t = tiledFocus(layout);
