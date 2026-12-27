@@ -12,10 +12,11 @@ enum TokenLimitField {
     MaxCompletionTokens,
 }
 
-/// OpenAI reasoning models (o1, o3, o4, gpt-5 — excluding non-reasoning
+/// OpenAI reasoning models (o1, o3, o4, gpt-5 and later — excluding non-reasoning
 /// `*-chat*` variants like `gpt-5-chat-latest`) require `max_completion_tokens`
 /// and reject custom `temperature` on Chat Completions
-/// (https://platform.openai.com/docs/guides/reasoning).
+/// (https://developers.openai.com/api/docs/guides/reasoning,
+/// https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create).
 fn is_openai_reasoning_model(model: &str) -> bool {
     let m = model.to_lowercase();
     let leaf = m.rsplit('/').next().unwrap_or(&m);
@@ -27,7 +28,7 @@ fn is_openai_reasoning_model(model: &str) -> bool {
             || leaf.starts_with(&format!("{p}-"))
             || leaf.starts_with(&format!("{p}."))
     };
-    matches_family("o1") || matches_family("o3") || matches_family("o4") || matches_family("gpt-5")
+    matches_family("o1") || matches_family("o3") || matches_family("o4") || crate::llm::thinking::gpt_version(leaf) >= (5, 0)
 }
 
 fn default_token_field(model: &str) -> TokenLimitField {
@@ -64,7 +65,7 @@ fn set_thinking(req: &mut ChatRequest, shape: Option<crate::llm::thinking::Contr
     req.chat_template_kwargs = None;
     req.thinking_extra.clear();
     let (Some(shape), Some(ask)) = (shape, req.thinking_ask.as_mut()) else { return };
-    let c = crate::llm::thinking::fields_for(shape, ask.enabled, &ask.level, ask.family);
+    let c = crate::llm::thinking::fields_for(shape, ask.enabled, &ask.level, ask.off);
     req.reasoning_effort = c.reasoning_effort;
     req.chat_template_kwargs = c.chat_template_kwargs;
     req.thinking_extra = c.extra;
@@ -865,7 +866,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         let http = reqwest::Client::new();
         let client = LlmClient::new(&http, &base, None);
-        let ask = crate::llm::thinking::Ask { enabled: true, level: "high".into(), style: crate::llm::thinking::Control::Effort, family: "hosted model" };
+        let ask = crate::llm::thinking::Ask { enabled: true, level: "high".into(), style: crate::llm::thinking::Control::Effort, off: None };
         let req = |model: &str| ChatRequest {
             model: model.into(), messages: vec![], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
             reasoning_effort: Some("high".into()), chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: Some(ask.clone()),
@@ -901,7 +902,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         let http = reqwest::Client::new();
         let client = LlmClient::new(&http, &base, None);
-        let ask = crate::llm::thinking::Ask { enabled: true, level: "high".into(), style: crate::llm::thinking::Control::Effort, family: "hosted model" };
+        let ask = crate::llm::thinking::Ask { enabled: true, level: "high".into(), style: crate::llm::thinking::Control::Effort, off: None };
         for (model, guessed) in [("template", true), ("none", true), ("none", false)] {
             let req = ChatRequest {
                 model: model.into(), messages: vec![], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
@@ -1267,13 +1268,13 @@ mod tests {
             stream: false,
         };
 
-        for model in ["o1", "o3", "o3-mini", "o4-mini-2025-04-16", "gpt-5", "openai/gpt-5-mini"] {
+        for model in ["o1", "o3", "o3-mini", "o4-mini-2025-04-16", "gpt-5", "openai/gpt-5-mini", "gpt-5.4", "gpt-6-luna", "openai/gpt-7", "gpt-10.1"] {
             let (_, body) = client.wire(&mk(model));
             assert_eq!(body["max_completion_tokens"], 4000, "{model}");
             assert!(body.get("max_tokens").is_none(), "{model} must not send max_tokens");
             assert!(body.get("temperature").is_none(), "{model} must omit temperature");
         }
-        for model in ["gpt-4o", "gpt-5-chat-latest", "openai/gpt-5.1-chat-latest", "claude-sonnet-4-6", "qwen3-32b", "deepseek-chat"] {
+        for model in ["gpt-4o", "gpt-35-turbo", "gpt-oss-120b", "gpt-5-chat-latest", "openai/gpt-5.1-chat-latest", "claude-sonnet-4-6", "qwen3-32b", "deepseek-chat"] {
             let (_, body) = client.wire(&mk(model));
             assert_eq!(body["max_tokens"], 4000, "{model} must keep max_tokens");
             assert!(body.get("max_completion_tokens").is_none(), "{model}");

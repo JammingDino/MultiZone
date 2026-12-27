@@ -115,7 +115,8 @@ pub struct Ask {
     pub enabled: bool,
     pub level: String,
     pub style: Control,
-    pub family: &'static str,
+    /// The effort that says "off" to this model; none: nothing is sent.
+    pub off: Option<&'static str>,
 }
 
 /// The hosted shapes, in the order a refusal walks them (0.18.1). Every one
@@ -206,6 +207,40 @@ pub fn profile_with(model: &str, base_url: &str, hint: &Hint) -> Profile {
     p
 }
 
+/// The version in an OpenAI GPT name ("gpt-5.4-mini" is 5.4), lowercase and without a vendor; 0.0 for any other name.
+pub fn gpt_version(name: &str) -> (u32, u32) {
+    let version = name.strip_prefix("gpt-").and_then(|v| v.split(['-', '_', ':', '@']).next()).unwrap_or("");
+    let mut parts = version.split('.').map(|n| n.parse().ok());
+    match (parts.next().flatten(), parts.next()) {
+        (Some(35), None) => (3, 5), // Azure's name for 3.5
+        (Some(major), None) => (major, 0),
+        (Some(major), Some(Some(minor))) => (major, minor),
+        _ => (0, 0),
+    }
+}
+
+/// The efforts a GPT-5 or later takes, and the one that says "off": `none`, or the least it has. From each model's page
+/// under https://developers.openai.com/api/docs/models and https://developers.openai.com/api/docs/guides/reasoning.
+fn gpt_efforts(name: &str) -> (Vec<&'static str>, &'static str) {
+    let v = name.rfind("gpt-").map_or((0, 0), |at| gpt_version(&name[at..]));
+    let word = |w: &str| name.split(['-', '_', '/', ':']).any(|x| x == w);
+    if word("pro") {
+        return if v < (5, 2) { (vec!["high"], "high") } else { (vec!["medium", "high", "xhigh"], "medium") };
+    }
+    if v < (5, 1) && !word("codex") {
+        return (vec!["minimal", "low", "medium", "high"], "minimal");
+    }
+    let mut levels = vec!["low", "medium", "high"];
+    if v >= (5, 2) {
+        levels.push("xhigh");
+    }
+    if v >= (5, 6) && !word("codex") {
+        levels.push("max");
+    }
+    let always = word("codex") || word("astra") || word("sol") && v >= (6, 1);
+    (levels, if always { "low" } else { "none" })
+}
+
 /// What a shape sends, for the editor's note.
 fn describe(control: Control) -> &'static str {
     match control {
@@ -229,6 +264,7 @@ fn guess(model: &str, base_url: &str) -> Profile {
     let local = is_local_server(base_url);
     let has = |needle: &str| m.contains(needle);
     let levels3 = vec!["low", "medium", "high"];
+    let gpt5 = m.rfind("gpt-").is_some_and(|at| gpt_version(&m[at..]) >= (5, 0));
 
     let p = |family: &'static str, control: Control, levels: Vec<&'static str>, can_disable: bool, note: String| Profile {
         family,
@@ -259,13 +295,14 @@ fn guess(model: &str, base_url: &str) -> Profile {
         return p("gpt-oss", Control::Effort, levels3, false,
             "gpt-oss always reasons; the level sets how much (sent as reasoning_effort). Off sends 'low'.".into());
     }
-    if has("gpt-4") || has("gpt-3.5") || has("chatgpt") || leaf.starts_with("gpt-5-chat") {
+    if has("gpt-4") || has("gpt-3.5") || has("chatgpt") || gpt5 && leaf.contains("-chat") {
         return p("GPT-4 class", Control::None, vec![], true,
             "This model has no reasoning mode; nothing is sent and the switch is ignored.".into());
     }
-    if has("gpt-5") || has("codex") {
-        return p("GPT-5", Control::Effort, vec!["minimal", "low", "medium", "high"], true,
-            "Sent as reasoning_effort. Off sends 'minimal', the least this family can do.".into());
+    if gpt5 || has("codex") {
+        let (levels, off) = gpt_efforts(&m);
+        let least = if off == "none" { "" } else { ", the least this model can do" };
+        return p("GPT", Control::Effort, levels, true, format!("Sent as reasoning_effort. Off sends '{off}'{least}."));
     }
     if leaf.starts_with("o1") || leaf.starts_with("o3") || leaf.starts_with("o4") {
         return p("OpenAI o-series", Control::Effort, levels3, false,
@@ -345,34 +382,31 @@ pub fn controls(model: &str, base_url: &str, enabled: bool, effort: &str) -> Con
 pub fn controls_with(model: &str, base_url: &str, enabled: bool, effort: &str, hint: &Hint) -> Controls {
     let prof = profile_with(model, base_url, hint);
     let level = snap_level(&effort.trim().to_lowercase(), &prof.levels);
-    let mut c = fields_for(prof.control, enabled, &level, prof.family);
+    let off = match prof.family {
+        "gpt-oss" => Some("low"),
+        "GPT" => Some(gpt_efforts(&model.to_lowercase()).1),
+        "Gemini" | "Ollama" => Some("none"),
+        _ => None,
+    };
+    let mut c = fields_for(prof.control, enabled, &level, off);
     let sends_something =
         c.reasoning_effort.is_some() || c.chat_template_kwargs.is_some() || !c.extra.is_empty();
     let chosen = hint.control.is_some() || hint.detected.is_some();
     if !chosen && sends_something && FALLBACK_CHAIN.contains(&prof.control) {
-        c.ask = Some(Ask { enabled, level, style: prof.control, family: prof.family });
+        c.ask = Some(Ask { enabled, level, style: prof.control, off });
     }
     c
 }
 
-/// The request fields one shape uses to say "think at this level" or "don't".
-pub fn fields_for(style: Control, enabled: bool, level: &str, family: &'static str) -> Controls {
+/// The request fields one shape uses to say "think at this level" or "don't"; `off` as in [`Ask`].
+pub fn fields_for(style: Control, enabled: bool, level: &str, off: Option<&'static str>) -> Controls {
     let mut c = Controls::default();
     match style {
         Control::Inline => c.parse_inline = enabled,
         Control::None | Control::Always => {}
         Control::Toggle => c.chat_template_kwargs = Some(json!({ "enable_thinking": enabled })),
         Control::Effort => {
-            c.reasoning_effort = if enabled {
-                Some(level.to_string())
-            } else {
-                match family {
-                    "gpt-oss" => Some("low".to_string()),
-                    "GPT-5" => Some("minimal".to_string()),
-                    "Gemini" | "Ollama" => Some("none".to_string()),
-                    _ => None,
-                }
-            };
+            c.reasoning_effort = if enabled { Some(level) } else { off }.map(str::to_string);
         }
         Control::Budget => {
             if enabled {
@@ -719,9 +753,9 @@ mod tests {
         assert_eq!(ask.style, Control::Effort);
         assert_eq!(next_style(Control::Effort), Some(Control::ReasoningObject));
         assert_eq!(next_style(Control::EnableThinking), None);
-        let r = fields_for(Control::ReasoningObject, true, "high", ask.family);
+        let r = fields_for(Control::ReasoningObject, true, "high", ask.off);
         assert_eq!(r.extra.get("reasoning"), Some(&json!({ "effort": "high" })));
-        let t = fields_for(Control::ThinkingObject, false, "high", ask.family);
+        let t = fields_for(Control::ThinkingObject, false, "high", ask.off);
         assert_eq!(t.extra.get("thinking"), Some(&json!({ "type": "disabled" })));
     }
 
@@ -763,6 +797,48 @@ mod tests {
         let off = controls("gpt-5", "https://api.openai.com/v1", false, "medium");
         assert_eq!(off.reasoning_effort.as_deref(), Some("minimal"));
         assert!(off.ask.is_some(), "a hosted off-guess can be remembered if refused");
+    }
+
+    #[test]
+    fn each_gpt_gets_only_the_efforts_its_page_lists() {
+        const LOW_TO_XHIGH: &[&str] = &["low", "medium", "high", "xhigh"];
+        const LOW_TO_MAX: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+        let base = "https://api.openai.com/v1";
+        for (model, levels, off) in [
+            ("gpt-5", &["minimal", "low", "medium", "high"][..], "minimal"),
+            ("gpt-5-mini-2025-08-07", &["minimal", "low", "medium", "high"], "minimal"),
+            ("gpt-5-pro", &["high"], "high"),
+            ("gpt-5.1", &["low", "medium", "high"], "none"),
+            ("gpt-5.2", LOW_TO_XHIGH, "none"),
+            ("gpt-5.2-pro", &["medium", "high", "xhigh"], "medium"),
+            ("gpt-5.3-codex", LOW_TO_XHIGH, "low"),
+            ("codex-mini-latest", &["low", "medium", "high"], "low"),
+            ("openai/gpt-5.4-mini", LOW_TO_XHIGH, "none"),
+            ("gpt-5.5", LOW_TO_XHIGH, "none"),
+            ("gpt-5.6-sol", LOW_TO_MAX, "none"),
+            ("gpt-6-sol", LOW_TO_MAX, "none"),
+            ("gpt-6-astra", LOW_TO_MAX, "low"),
+            ("gpt-6.1-terra", LOW_TO_MAX, "none"),
+            ("gpt-6.2-sol", LOW_TO_MAX, "low"),
+            ("gpt-7", LOW_TO_MAX, "none"),
+        ] {
+            assert_eq!(profile_with(model, base, &Hint::default()).levels, levels, "{model}");
+            assert_eq!(controls(model, base, false, "high").reasoning_effort.as_deref(), Some(off), "{model} off");
+            for asked in LADDER {
+                let sent = controls(model, base, true, asked).reasoning_effort.unwrap();
+                assert!(levels.contains(&sent.as_str()), "{model}: {asked} went as {sent}");
+            }
+        }
+        assert_eq!(controls("gpt-5.4", base, true, "minimal").reasoning_effort.as_deref(), Some("low"));
+        assert_eq!(controls("gpt-5.4", base, true, "max").reasoning_effort.as_deref(), Some("xhigh"));
+        assert_eq!(profile_with("gpt-5.3-chat-latest", base, &Hint::default()).control, Control::None);
+    }
+
+    #[test]
+    fn a_gpt_name_gives_its_version() {
+        for (name, v) in [("gpt-5", (5, 0)), ("gpt-5.4-mini", (5, 4)), ("gpt-5-2025-08-07", (5, 0)), ("gpt-10.1", (10, 1)), ("gpt-35-turbo", (3, 5)), ("gpt-4o", (0, 0)), ("gpt-oss-120b", (0, 0)), ("gpt-13b", (0, 0)), ("ft:gpt-5:x", (0, 0))] {
+            assert_eq!(gpt_version(name), v, "{name}");
+        }
     }
 
     #[test]
