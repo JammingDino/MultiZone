@@ -12,12 +12,16 @@ enum TokenLimitField {
     MaxCompletionTokens,
 }
 
-/// OpenAI reasoning models (o1, o3, o4, gpt-5) require `max_completion_tokens`
+/// OpenAI reasoning models (o1, o3, o4, gpt-5 — excluding non-reasoning
+/// `*-chat*` variants like `gpt-5-chat-latest`) require `max_completion_tokens`
 /// and reject custom `temperature` on Chat Completions
 /// (https://platform.openai.com/docs/guides/reasoning).
 fn is_openai_reasoning_model(model: &str) -> bool {
     let m = model.to_lowercase();
     let leaf = m.rsplit('/').next().unwrap_or(&m);
+    if leaf.contains("-chat") {
+        return false;
+    }
     let matches_family = |p: &str| {
         leaf == p
             || leaf.starts_with(&format!("{p}-"))
@@ -1107,7 +1111,7 @@ mod tests {
             assert!(body.get("max_tokens").is_none(), "{model} must not send max_tokens");
             assert!(body.get("temperature").is_none(), "{model} must omit temperature");
         }
-        for model in ["gpt-4o", "claude-sonnet-4-6", "qwen3-32b", "deepseek-chat"] {
+        for model in ["gpt-4o", "gpt-5-chat-latest", "openai/gpt-5.1-chat-latest", "claude-sonnet-4-6", "qwen3-32b", "deepseek-chat"] {
             let (_, body) = client.wire(&mk(model));
             assert_eq!(body["max_tokens"], 4000, "{model} must keep max_tokens");
             assert!(body.get("max_completion_tokens").is_none(), "{model}");
