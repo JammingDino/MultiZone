@@ -10,8 +10,9 @@
 //! time got every one of them to refuse within a few searches (16 Dec). So two
 //! are asked at a time and others only if those bring nothing, one that refuses
 //! is left alone for a growing while by every chat, requests to one engine are
-//! spaced out, and an answer is reused for a while. Wikipedia, whose API is made
-//! for programs, is the one that can be counted on and is asked last.
+//! spaced out, and an answer is reused for a while. Wikipedia, Hacker News
+//! (Algolia) and Stack Overflow (Stack Exchange API), whose APIs are made for
+//! programs without a key, are asked together last.
 //!
 //! What an engine really sent is told apart (a challenge, hidden links, decoys,
 //! a changed page, nothing found), and when none answers the model is told when
@@ -42,8 +43,9 @@ pub fn definition() -> Tool {
         function: ToolFunction {
             name: "smart_search".into(),
             description:
-                "Search the web. Asks a few independent engines (DuckDuckGo, Bing, Brave, Yandex, Ecosia, \
-                 Yahoo) and merges the results, with Wikipedia when none of them answers. Keyless: no API key or \
+                "Search the web. Asks a few independent engines (Yandex, DuckDuckGo, Bing, Brave, Yahoo, \
+                 Ecosia) and merges the results, with Wikipedia, Hacker News and Stack Overflow when none of \
+                 them answers. Keyless: no API key or \
                  paid service. Engines limit automated searches, so make each query count and don't repeat one. \
                  Returns ranked results with title, url, and snippet, plus which engines found each. If it says \
                  search is unavailable, do as it says rather than searching again."
@@ -109,9 +111,14 @@ pub(crate) async fn try_searxng(address: &str) -> Result<usize, String> {
 
 // ── Asking the engines ────────────────────────────────────────────────────────
 
-/// The web engines, best first. Wikipedia is asked only when none of them answers.
-const WEB: [&str; 6] = ["duckduckgo", "bing", "brave", "yahoo", "ecosia", "yandex"];
+/// The web engines, best first. Yandex is currently the only one answering
+/// reliably without a challenge, so it is tried first. The open keyless APIs
+/// are asked together only when none of them answers.
+const WEB: [&str; 6] = ["yandex", "duckduckgo", "bing", "brave", "yahoo", "ecosia"];
 const WIKIPEDIA: &str = "wikipedia";
+const HACKERNEWS: &str = "hackernews";
+const STACKOVERFLOW: &str = "stackoverflow";
+const OPEN: [&str; 3] = [WIKIPEDIA, HACKERNEWS, STACKOVERFLOW];
 /// The user's own server, asked before all of them when its address is set.
 const SEARXNG: &str = "searxng";
 const ADD_SERVER: &str = "The user can get dependable web results by adding a SearXNG address in Settings, Runs, Web search, \
@@ -234,12 +241,26 @@ impl Engines {
                 `ref` number in square brackets immediately after the claim, e.g. \"The crate is \
                 memory-safe [1].\" Combine multiple sources as [1][3]. Only cite results you used.",
         });
-        if lists.iter().all(|(e, _)| *e == WIKIPEDIA) {
-            out["note"] = json!(
-                "Only Wikipedia answered: the web search engines are refusing automated searches from this connection for \
-                 now. For what an encyclopedia lacks (prices, news, products), read pages whose address you know with \
-                 smart_fetch, such as an official site, and tell the user web search was limited."
-            );
+        if lists.iter().all(|(e, _)| OPEN.contains(e)) {
+            let names: Vec<&str> = lists
+                .iter()
+                .map(|(e, _)| match *e {
+                    WIKIPEDIA => "Wikipedia",
+                    HACKERNEWS => "Hacker News",
+                    STACKOVERFLOW => "Stack Overflow",
+                    other => other,
+                })
+                .collect();
+            let who = match names.as_slice() {
+                [one] => (*one).to_string(),
+                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+                [] => "no web engine".into(),
+            };
+            out["note"] = json!(format!(
+                "Only {who} answered: the web search engines are refusing automated searches from this connection for \
+                 now. For what those sources lack (general web pages, prices, local places), read pages whose address \
+                 you know with smart_fetch, such as an official site, and tell the user web search was limited."
+            ));
             unavailable(&mut out, server.is_some());
         }
         if !failures.is_empty() {
@@ -268,7 +289,8 @@ impl Engines {
                 match res {
                     Ok(hits) => lists.push((engine, hits)),
                     Err(Miss::Empty) => {
-                        empty = true;
+                        // These two cover little, so their silence doesn't mean the web has nothing.
+                        empty |= !matches!(engine, HACKERNEWS | STACKOVERFLOW);
                         failures.push(format!("{engine}: no results"));
                     }
                     Err(Miss::Refused(why, _) | Miss::Unreached(why)) => failures.push(format!("{engine}: {why}")),
@@ -291,8 +313,8 @@ impl Engines {
         };
         next.sort_by_key(|e| st.engines.get(e).and_then(|s| s.last));
         next.truncate(AT_ONCE);
-        if next.is_empty() && ready(&st, WIKIPEDIA) {
-            next.push(WIKIPEDIA);
+        if next.is_empty() {
+            next.extend(OPEN.into_iter().filter(|e| ready(&st, e)));
         }
         next.into_iter()
             .map(|e| {
@@ -348,6 +370,14 @@ impl Engines {
             "ecosia" => ("https://www.ecosia.org/search", vec![("q", query)]),
             "yandex" => ("https://yandex.com/search/", vec![("text", query)]),
             SEARXNG => (server.unwrap_or_default(), vec![("q", query), ("format", "json")]),
+            HACKERNEWS => (
+                "https://hn.algolia.com/api/v1/search",
+                vec![("query", query), ("tags", "story"), ("hitsPerPage", "10")],
+            ),
+            STACKOVERFLOW => (
+                "https://api.stackexchange.com/2.3/search/advanced",
+                vec![("order", "desc"), ("sort", "relevance"), ("site", "stackoverflow"), ("pagesize", "10"), ("q", query)],
+            ),
             _ => (
                 "https://en.wikipedia.org/w/api.php",
                 vec![("action", "query"), ("list", "search"), ("format", "json"), ("srlimit", "10"), ("srsearch", query)],
@@ -373,14 +403,24 @@ impl Engines {
                 (status, retry, resp.text().await.map_err(|_| Miss::Refused("its answer broke off".into(), None))?)
             }};
         }
-        // Wikipedia's API wants a client that says what it is, and refuses one that poses as a browser.
-        let (status, retry, body) = if engine == WIKIPEDIA || engine == SEARXNG { get!(plain_client()) } else { get!(client()) };
+        // APIs that welcome programs want a client that says what it is, not one posing as a browser.
+        let use_plain = matches!(engine, WIKIPEDIA | HACKERNEWS | STACKOVERFLOW | SEARXNG);
+        let (status, retry, body) = if use_plain { get!(plain_client()) } else { get!(client()) };
         if engine == SEARXNG && status == 403 {
             return Err(Miss::Refused("HTTP 403: add json to search.formats in the server's settings.yml, or let this device past its limiter".into(), None));
         }
         // DuckDuckGo sends its challenge page as a 202.
         if !(200..300).contains(&status) {
             return Err(Miss::Refused(format!("HTTP {status}"), retry));
+        }
+        // Stack Exchange's terms: a `backoff` in an answer is how long to stay away.
+        if engine == STACKOVERFLOW {
+            if let Some(secs) = serde_json::from_str::<Value>(&body).ok().and_then(|v| v["backoff"].as_u64()) {
+                let mut st = self.state();
+                let s = st.engines.entry(STACKOVERFLOW).or_default();
+                s.rest_until = Some(Instant::now() + Duration::from_secs(secs).min(MAX_RETRY_AFTER));
+                s.why = "asked for a pause".into();
+            }
         }
         match parse(engine, query, &body) {
             Ok(hits) if hits.is_empty() => Err(Miss::Empty),
@@ -403,7 +443,7 @@ impl Engines {
         let st = self.state();
         let mut resting: Vec<(Duration, String)> = WEB
             .into_iter()
-            .chain([WIKIPEDIA])
+            .chain(OPEN)
             .chain(server.then_some(SEARXNG))
             .filter_map(|e| {
                 let s = st.engines.get(e)?;
@@ -425,9 +465,12 @@ impl Engines {
                      no results. Answer from what you already have, and tell the user that search was unavailable."
                 .into(),
         };
+        let any_resting = !resting.is_empty();
         let why: Vec<String> = if resting.is_empty() { failures } else { resting.into_iter().map(|(_, l)| l).collect() };
         let mut out = json!({ "query": query, "results": [], "error": error, "engine_failures": why });
-        unavailable(&mut out, server);
+        if any_resting {
+            unavailable(&mut out, server);
+        }
         out
     }
 }
@@ -521,14 +564,20 @@ fn parse(engine: &str, query: &str, body: &str) -> Result<Vec<Hit>, String> {
     let hits = match engine {
         WIKIPEDIA => return parse_wikipedia(body),
         SEARXNG => return parse_searxng(body),
+        HACKERNEWS => parse_hackernews(body),
+        STACKOVERFLOW => parse_stackexchange(body),
         "duckduckgo" => parse_duckduckgo(body),
         "bing" => parse_bing(body),
         "yahoo" => parse_yahoo(body),
         // Organic titles only; these engines' enrichment cards use other classes.
         "brave" => parse_direct_anchors(body, "a.l1", "brave.com"),
         "ecosia" => parse_direct_anchors(body, "a.result__link", "ecosia.org"),
-        _ => parse_direct_anchors(body, "a.OrganicTitle-Link", "yandex"),
+        _ => parse_yandex(body),
     }?;
+    // An open API that has nothing on the subject has not refused.
+    if matches!(engine, HACKERNEWS | STACKOVERFLOW) {
+        return Ok(if related(query, &hits) { hits } else { Vec::new() });
+    }
     if !hits.is_empty() {
         return if related(query, &hits) { Ok(hits) } else { Err("sent results that have nothing to do with the query".into()) };
     }
@@ -738,6 +787,43 @@ fn parse_direct_anchors(
     Ok(hits)
 }
 
+// ── Engine: Yandex ────────────────────────────────────────────────────────────
+
+fn parse_yandex(html: &str) -> Result<Vec<Hit>, String> {
+    let doc = Html::parse_document(html);
+    let link_sel = Selector::parse("a.OrganicTitle-Link").map_err(|e| e.to_string())?;
+    let snip_sel = Selector::parse(".OrganicText").map_err(|e| e.to_string())?;
+    let mut hits = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for link in doc.select(&link_sel) {
+        if hits.len() >= PER_ENGINE {
+            break;
+        }
+        let href = link.value().attr("href").unwrap_or("");
+        if !href.starts_with("http") || href.contains("yandex") {
+            continue;
+        }
+        if !seen.insert(href.to_string()) {
+            continue;
+        }
+        let title = link.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+        // The snippet in this result's own card, stopping before an ancestor holding another result.
+        let snippet = link
+            .ancestors()
+            .filter_map(scraper::ElementRef::wrap)
+            .take_while(|a| a.select(&link_sel).count() == 1)
+            .find_map(|a| a.select(&snip_sel).next())
+            .map(|s| s.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default();
+        hits.push(Hit {
+            title,
+            url: href.to_string(),
+            snippet,
+        });
+    }
+    Ok(hits)
+}
+
 // ── Engine: Yahoo ─────────────────────────────────────────────────────────────
 // Result titles are `<h3 ...> <a>` whose href is an `r.search.yahoo.com/…/RU=…`
 // redirect wrapping the real target (percent-encoded in the `RU=` path segment).
@@ -798,6 +884,64 @@ fn parse_wikipedia(body: &str) -> Result<Vec<Hit>, String> {
             let snippet = Html::parse_fragment(r["snippet"].as_str().unwrap_or("")).root_element().text().collect();
             // `?curid=` needs no escaping of the title, but a readable address makes a better citation.
             let url = format!("https://en.wikipedia.org/wiki/{}", title.replace(' ', "_").replace('%', "%25").replace('?', "%3F").replace('#', "%23"));
+            Some(Hit { title, url, snippet })
+        })
+        .collect())
+}
+
+// ── Engine: Hacker News (Algolia) ─────────────────────────────────────────────
+// Keyless JSON API: https://hn.algolia.com/api (10,000 requests/hour per IP).
+
+fn parse_hackernews(body: &str) -> Result<Vec<Hit>, String> {
+    let data: Value = serde_json::from_str(body).map_err(|_| "sent an answer this app can't read".to_string())?;
+    let rows = data["hits"].as_array().ok_or("sent an answer this app can't read")?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| {
+            let title = r["title"].as_str()?.trim().to_string();
+            if title.is_empty() {
+                return None;
+            }
+            let url = r["url"]
+                .as_str()
+                .filter(|u| crate::tools::web_util::is_http_link(u))
+                .map(String::from)
+                .or_else(|| r["objectID"].as_str().map(|id| format!("https://news.ycombinator.com/item?id={id}")))?;
+            let snippet = r["story_text"]
+                .as_str()
+                .map(|s| Html::parse_fragment(s).root_element().text().collect::<String>())
+                .map(|s| crate::tools::web_util::collapse_ws(&s))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    let date = r["created_at"].as_str().and_then(|d| d.get(..10)).unwrap_or("");
+                    if date.is_empty() { String::new() } else { format!("Hacker News, {date}") }
+                });
+            Some(Hit { title, url, snippet })
+        })
+        .collect())
+}
+
+// ── Engine: Stack Overflow (Stack Exchange API) ───────────────────────────────
+// Keyless anonymous JSON API: 300 requests/day per IP. Because reqwest has no
+// gzip feature enabled here, Stack Exchange answers with plain JSON.
+
+fn parse_stackexchange(body: &str) -> Result<Vec<Hit>, String> {
+    let data: Value = serde_json::from_str(body).map_err(|_| "sent an answer this app can't read".to_string())?;
+    let rows = data["items"].as_array().ok_or("sent an answer this app can't read")?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| {
+            let raw_title = r["title"].as_str()?;
+            let title = Html::parse_fragment(raw_title).root_element().text().collect::<String>();
+            let title = crate::tools::web_util::collapse_ws(&title);
+            let url = r["link"].as_str().filter(|u| crate::tools::web_util::is_http_link(u))?.to_string();
+            let tags: Vec<&str> = r["tags"].as_array().into_iter().flatten().filter_map(Value::as_str).take(5).collect();
+            let answered = if r["is_answered"].as_bool().unwrap_or(false) { "answered" } else { "unanswered" };
+            let snippet = if tags.is_empty() {
+                format!("Stack Overflow ({answered})")
+            } else {
+                format!("Stack Overflow ({answered}) · tags: {}", tags.join(", "))
+            };
             Some(Hit { title, url, snippet })
         })
         .collect())
@@ -1057,6 +1201,9 @@ mod tests {
         (engines, seen)
     }
 
+    fn yandex_page() -> String {
+        r#"<li class="serp-item"><a class="OrganicTitle-Link" href="https://cycling.org/h">The history of the bicycle</a><div class="OrganicText">Early bicycle history.</div></li>"#.into()
+    }
     fn bing_page() -> String {
         r#"<li class="b_algo"><h2><a href="https://cycling.org/h">The history of the bicycle</a></h2><p>Early bicycle history.</p></li>"#.into()
     }
@@ -1067,16 +1214,73 @@ mod tests {
         (429, "", "no".into())
     }
 
+    #[test]
+    fn yandex_results_and_snippets_are_parsed() {
+        let html = r#"<ul>
+            <li class="serp-item">
+                <a class="OrganicTitle-Link" href="https://one.example/bicycle">One <b>Bicycle</b></a>
+            </li>
+            <li class="serp-item">
+                <a class="OrganicTitle-Link" href="https://two.example/bicycle">Two Bicycle</a>
+                <div class="OrganicText">About <b>two</b> bicycles.</div>
+            </li>
+            <li class="serp-item">
+                <a class="OrganicTitle-Link" href="https://yandex.com/search/">Self link</a>
+                <div class="OrganicText">Skip me.</div>
+            </li>
+        </ul>"#;
+        let hits = parse_yandex(html).unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].title, "One Bicycle");
+        assert_eq!(hits[0].snippet, "");
+        assert_eq!(hits[1].title, "Two Bicycle");
+        assert_eq!(hits[1].snippet, "About two bicycles.");
+    }
+
     #[tokio::test]
     async fn asks_two_engines_and_reuses_the_answer() {
-        let (e, seen) = fake(|engine, _| if engine == "bing" { (200, "", bing_page()) } else { (202, "", DDG_CHALLENGE.into()) }).await;
+        let (e, seen) = fake(|engine, _| if engine == "yandex" { (200, "", yandex_page()) } else { (202, "", DDG_CHALLENGE.into()) }).await;
         let out = e.search(BICYCLE, 8, None).await;
-        assert_eq!(out["engines_used"], json!(["bing"]));
+        assert_eq!(out["engines_used"], json!(["yandex"]));
         assert_eq!(out["results"][0]["url"], "https://cycling.org/h");
+        assert_eq!(out["results"][0]["snippet"], "Early bicycle history.");
         assert!(out["partial_engine_failures"][0].as_str().unwrap().contains("proof"));
         assert_eq!(seen.lock().unwrap().len(), 2);
         assert_eq!(e.search("History of the Bicycle", 3, None).await["results"][0]["url"], "https://cycling.org/h");
         assert_eq!(seen.lock().unwrap().len(), 2, "the same question is not asked again");
+    }
+
+    fn hn_page() -> String {
+        json!({ "hits": [{ "objectID": "42", "title": "History of the bicycle", "url": "https://hn.example/bicycle", "created_at": "2026-12-01T00:00:00Z" }] }).to_string()
+    }
+    fn so_page() -> String {
+        json!({ "items": [{ "title": "How the bicycle gears work &amp; shift", "link": "https://stackoverflow.com/questions/1", "tags": ["bicycle", "gears"], "is_answered": true }] }).to_string()
+    }
+
+    #[test]
+    fn open_source_parsers_and_relevance() {
+        let hn = parse(HACKERNEWS, BICYCLE, &json!({
+            "hits": [
+                { "objectID": "1", "title": "History of the bicycle", "url": "https://news.example/bike", "created_at": "2026-12-10T12:00:00Z" },
+                { "objectID": "2", "title": "Ask HN: Best bicycle history book?", "story_text": "Looking for <b>bicycle</b> history." }
+            ]
+        }).to_string()).unwrap();
+        assert_eq!(hn.len(), 2);
+        assert_eq!(hn[0].snippet, "Hacker News, 2026-12-10");
+        assert_eq!(hn[1].url, "https://news.ycombinator.com/item?id=2");
+        assert_eq!(hn[1].snippet, "Looking for bicycle history.");
+        assert!(parse(HACKERNEWS, BICYCLE, r#"{"hits":[]}"#).unwrap().is_empty());
+
+        let so = parse(STACKOVERFLOW, "rust borrow checker error", &json!({
+            "items": [{ "title": "Rust &amp; borrow checker error", "link": "https://stackoverflow.com/questions/9", "tags": ["rust"], "is_answered": true }]
+        }).to_string()).unwrap();
+        assert_eq!(so.len(), 1);
+        assert_eq!(so[0].title, "Rust & borrow checker error");
+        assert!(so[0].snippet.contains("answered") && so[0].snippet.contains("rust"));
+        assert!(parse(STACKOVERFLOW, BICYCLE, r#"{"items":[]}"#).unwrap().is_empty());
+        assert!(parse(STACKOVERFLOW, "how to make sourdough bread", &json!({
+            "items": [{ "title": "Dynamic variables in R dataframe", "link": "https://stackoverflow.com/questions/2", "tags": ["r"], "is_answered": true }]
+        }).to_string()).unwrap().is_empty(), "off the subject is nothing found, not a refusal");
     }
 
     /// The user's run: every web engine refuses. Twenty searches still get
@@ -1085,6 +1289,8 @@ mod tests {
     async fn twenty_searches_with_the_web_engines_down() {
         let (e, seen) = fake(|engine, _| match engine {
             WIKIPEDIA => (200, "", wiki_page()),
+            HACKERNEWS => (200, "", hn_page()),
+            STACKOVERFLOW => (200, "", so_page()),
             "bing" => (200, "", BING_DECOY.into()),
             "brave" => (200, "", BRAVE_CLOAKED.into()),
             "yahoo" => (500, "", String::new()),
@@ -1093,14 +1299,46 @@ mod tests {
         .await;
         for i in 0..20 {
             let out = e.search(&format!("{BICYCLE} {i}"), 8, None).await;
-            assert_eq!(out["results"][0]["url"], "https://en.wikipedia.org/wiki/Why_a_bicycle%3F", "search {i}: {out}");
-            assert_eq!(out["results"][0]["snippet"], "a bicycle & more");
-            assert!(out["note"].as_str().unwrap().contains("Only Wikipedia"));
+            let results = out["results"].as_array().unwrap();
+            assert!(!results.is_empty(), "search {i}: {out}");
+            assert_eq!(out["web_search"], "unavailable");
+            assert!(out["for_the_user"].as_str().unwrap().contains("SearXNG"));
+            let note = out["note"].as_str().unwrap();
+            assert!(note.starts_with("Only ") && note.contains("Wikipedia"), "{note}");
+            assert!(!note.contains("Only Wikipedia answered"), "note must name the open sources that answered: {note}");
         }
         let seen = seen.lock().unwrap();
         for engine in WEB {
             assert_eq!(seen.iter().filter(|s| *s == engine).count(), 1, "{engine}");
         }
+    }
+
+    /// Small sources with nothing to say don't turn an outage into "nothing matches", and a pause one asks for is kept.
+    #[tokio::test]
+    async fn quiet_open_sources_and_a_backoff() {
+        let (e, seen) = fake(|engine, _| match engine {
+            HACKERNEWS => (200, "", r#"{"hits":[]}"#.into()),
+            STACKOVERFLOW => (200, "", r#"{"items":[],"backoff":60}"#.into()),
+            _ => refused(),
+        })
+        .await;
+        let out = e.search(BICYCLE, 8, None).await;
+        assert!(out.get("error").is_some() && out.get("for_the_user").is_some(), "{out}");
+        e.search("another bicycle question", 8, None).await;
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.iter().filter(|s| *s == STACKOVERFLOW).count(), 1);
+        assert_eq!(seen.iter().filter(|s| *s == HACKERNEWS).count(), 2);
+    }
+
+    /// Two searches started together from a fresh state both get results when only one web engine answers.
+    #[tokio::test]
+    async fn two_fresh_searches_at_once_both_get_results() {
+        let (e, _) = fake(|engine, _| if engine == "yandex" { (200, "", yandex_page()) } else { refused() }).await;
+        let (a, b) = tokio::join!(e.search("history of the bicycle one", 5, None), e.search("history of the bicycle two", 5, None));
+        assert_eq!(a["engines_used"], json!(["yandex"]), "{a}");
+        assert_eq!(b["engines_used"], json!(["yandex"]), "{b}");
+        assert!(!a["results"].as_array().unwrap().is_empty());
+        assert!(!b["results"].as_array().unwrap().is_empty());
     }
 
     /// Nothing answers: the model is told when to come back and what to do, and nobody is asked again.
@@ -1110,11 +1348,12 @@ mod tests {
         let out = e.search(BICYCLE, 8, None).await;
         let error = out["error"].as_str().unwrap();
         assert!(error.contains("about 2 min") && error.contains("smart_fetch"), "{error}");
+        assert!(out["for_the_user"].as_str().unwrap().contains("SearXNG"));
         let why: Vec<&str> = out["engine_failures"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-        assert_eq!(why.len(), 7);
-        assert!(why[6].contains("bing: HTTP 429, ready again in about 15 min"), "its Retry-After is honoured: {why:?}");
+        assert_eq!(why.len(), 9);
+        assert!(why[8].contains("bing: HTTP 429, ready again in about 15 min"), "its Retry-After is honoured: {why:?}");
         e.search("another bicycle question", 8, None).await;
-        assert_eq!(seen.lock().unwrap().len(), 7);
+        assert_eq!(seen.lock().unwrap().len(), 9);
     }
 
     #[tokio::test]
@@ -1136,14 +1375,22 @@ mod tests {
     #[tokio::test]
     async fn slow_empty_and_unreachable() {
         // A slow engine doesn't hold up one that answered.
-        let (e, _) = fake(|engine, _| if engine == "bing" { (200, "", bing_page()) } else { (0, "", String::new()) }).await;
+        let (e, _) = fake(|engine, _| if engine == "yandex" { (200, "", yandex_page()) } else { (0, "", String::new()) }).await;
         let t = Instant::now();
-        assert_eq!(e.search(BICYCLE, 8, None).await["engines_used"], json!(["bing"]));
+        assert_eq!(e.search(BICYCLE, 8, None).await["engines_used"], json!(["yandex"]));
         assert!(t.elapsed() < Duration::from_secs(2));
 
         // Everyone answers "nothing": that is not an outage, and no engine rests for it.
         let nothing = r#"<li class="b_no"></li><div class="no-results"></div>"#;
-        let (e, _) = fake(move |engine, _| (200, "", if engine == WIKIPEDIA { r#"{"query":{"search":[]}}"#.into() } else { nothing.into() })).await;
+        let (e, _) = fake(move |engine, _| {
+            let body = match engine {
+                WIKIPEDIA => r#"{"query":{"search":[]}}"#,
+                HACKERNEWS => r#"{"hits":[]}"#,
+                STACKOVERFLOW => r#"{"items":[]}"#,
+                _ => nothing,
+            };
+            (200, "", body.into())
+        }).await;
         let out = e.search(BICYCLE, 8, None).await;
         assert!(out.get("error").is_none() && out["note"].as_str().unwrap().contains("different"), "{out}");
         assert!(e.state().engines.values().all(|s| s.rest_until.is_none()));
@@ -1219,7 +1466,7 @@ mod tests {
 
         let out = e.search("another bicycle question", 8, Some(&server)).await;
         assert!(out["engine_failures"].to_string().contains("not answering it (google)"), "{out}");
-        assert_eq!(seen.lock().unwrap().len(), 9, "the six engines and Wikipedia are asked after it");
+        assert_eq!(seen.lock().unwrap().len(), 11, "the six engines and three open sources are asked after it");
     }
 
     #[tokio::test]
@@ -1251,13 +1498,22 @@ mod tests {
         assert!(asked >= 2 && t.elapsed() >= e.gap * (asked - 1), "{asked} in {:?}", t.elapsed());
     }
 
-    /// A few real searches through the real engines, spaced as the app spaces them.
+    /// A few real searches through the real engines, spaced as the app spaces them; `SEARCH_QUERIES="a|b"` for your own,
+    /// `SEARCH_OPEN_ONLY=1` for what is left when every web engine refuses.
     ///   cargo test --lib smart_search::tests::live -- --ignored --nocapture
     #[tokio::test]
     #[ignore = "hits the live network"]
     async fn live() {
         let e = Engines::default();
-        for q in ["history of the bicycle", "how do heat pump water heaters compare with gas", "best materials for a touring bicycle frame"] {
+        // As when every web engine refuses.
+        if std::env::var("SEARCH_OPEN_ONLY").is_ok() {
+            for w in WEB {
+                e.state().engines.entry(w).or_default().rest_until = Some(Instant::now() + MAX_REST);
+            }
+        }
+        let ask = std::env::var("SEARCH_QUERIES")
+            .unwrap_or_else(|_| "history of the bicycle|how do heat pump water heaters compare with gas|best materials for a touring bicycle frame".into());
+        for q in ask.split('|') {
             let t = Instant::now();
             let out = e.search(q, 5, None).await;
             println!("{q} ({:?}): {}", t.elapsed(), serde_json::to_string_pretty(&out).unwrap());

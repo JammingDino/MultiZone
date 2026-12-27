@@ -3260,7 +3260,7 @@ export const ALL_TOOLS: ToolInfo[] = [
   // `ToolId::from_str`, so a zone that predates the change keeps its capability;
   // for a paid provider, connect a search MCP.
   // Hound-based searching tools — https://github.com/dondai1234/master-fetch
-  { id: "smart_search", label: "Search the web",      category: "Web", safety: 1, description: "Search the web through a few independent engines (DuckDuckGo, Bing, Brave, Yandex, Ecosia, Yahoo), and Wikipedia when they refuse. Free, with no key. For a paid one like Tavily, connect its MCP server." },
+  { id: "smart_search", label: "Search the web",      category: "Web", safety: 1, description: "Search the web through a few independent engines (Yandex, DuckDuckGo, Bing, Brave, Yahoo, Ecosia), with Wikipedia, Hacker News and Stack Overflow when they refuse. Free, with no key. For a paid one like Tavily, connect its MCP server." },
   { id: "smart_fetch",  label: "Fetch a page or PDF", category: "Web", safety: 1, description: "Read web pages and PDFs in full, or only the parts that matter. It can't read a page that needs JavaScript, and says so." },
   { id: "smart_crawl",  label: "Crawl a site",        category: "Web", safety: 1, description: "Follow links within one site and read several pages, the most useful first. Good for a site's help or manual." },
   { id: "http_request", label: "Call an API",         category: "Web", safety: 2, description: "Send a request to any web address and get the raw answer, for services rather than pages. You see each request and approve it first." },

@@ -304,7 +304,7 @@ export function samePlace(a: string, b: string): boolean {
  */
 export function missingConnection(
   tool: string,
-  result: { error?: unknown; for_the_user?: unknown } | null | undefined,
+  result: { error?: unknown; for_the_user?: unknown; results?: unknown } | null | undefined,
   servers: { id: string; name: string; state: string; pending: boolean }[],
 ): { text: string; button: string; target: "google" | "search" | `server:${string}` } | null {
   if (!result || typeof result !== "object") return null;
@@ -313,6 +313,8 @@ export function missingConnection(
     return { text: `${tool.startsWith("gmail") ? "Gmail" : "Calendar"} isn't connected.`, button: "Connect", target: "google" };
   }
   if (tool === "smart_search" && typeof result.for_the_user === "string" && result.for_the_user.includes("SearXNG")) {
+    // Only show the bar when search brought no results at all (fallback answers keep note/for_the_user for the model).
+    if (Array.isArray(result.results) && result.results.length > 0) return null;
     return { text: "The free search engines are refusing just now.", button: "Use your own", target: "search" };
   }
   const short = /^mcp__([0-9a-f]+)__/.exec(tool)?.[1];
