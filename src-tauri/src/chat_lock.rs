@@ -1406,6 +1406,32 @@ mod tests {
         pool
     }
 
+    /// Every command that names a chat asks for its lock, but for what a locked chat's row and menu offer and what only borrows
+    /// its zone. (The API has one layer for all of them, `api::chat_lock_mw`.)
+    #[test]
+    fn the_windows_chat_commands_ask_for_the_lock() {
+        let left_open = [
+            "rename_chat", "set_chat_project", "add_board_card", "grant_chat_path", "quick_open_in_main", "kept_edits",
+            "start_chat_share", "end_chat_share", // refused for a locked chat by itself; stopping is always allowed
+            "get_chat_tail", // says it is locked
+            "summarize_for_speech", "setup_new_project",
+        ];
+        let mut asks_not = Vec::new();
+        for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/commands")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "rs")) {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for command in text.split("#[tauri::command(root = \"crate\")]").skip(1) {
+                let command = command.split("\n}\n").next().unwrap();
+                let (name, rest) = command.split_once("fn ").unwrap().1.split_once('(').unwrap();
+                let takes = rest.split('{').next().unwrap();
+                let chat = takes.contains("chat_id: String") || (file.ends_with("chats.rs") && takes.contains(" id: String"));
+                if chat && !rest.contains("chat_lock::ensure_") && !left_open.contains(&name) {
+                    asks_not.push(name.to_string());
+                }
+            }
+        }
+        assert!(asks_not.is_empty(), "{asks_not:?}");
+    }
+
     #[test]
     fn a_password_verifies_and_a_wrong_one_does_not() {
         let h = hash_with("correct horse", 1_000);

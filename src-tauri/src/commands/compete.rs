@@ -16,6 +16,7 @@ pub async fn start_compete(
     task: String,
     #[allow(unused_variables)] send: Option<bool>,
 ) -> AppResult<Value> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let r = run::arm(&state.db, &chat_id, task.trim()).await?;
     run::announce(&app, &r);
     Ok(run::view(&r))
@@ -45,7 +46,8 @@ pub async fn compete_diff(state: State<'_, AppState>, id: String, k: usize) -> A
 
 /// Stop a run: it ends, its copies go, and the lead's edits are released.
 #[tauri::command(root = "crate")]
-pub async fn stop_compete(app: AppHandle, id: String) -> AppResult<Value> {
+pub async fn stop_compete(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<Value> {
+    crate::chat_lock::ensure_row_open(&state.db, "compete_runs", &id).await?;
     Ok(run::view(&run::stop_by_user(&app, &id).await?))
 }
 

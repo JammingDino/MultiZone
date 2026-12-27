@@ -48,6 +48,7 @@ pub async fn fix_diagram(
     source: String,
     error: String,
 ) -> AppResult<DiagramFix> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let source = source.trim();
     if source.is_empty() {
         return Err(AppError::Invalid("no diagram source to fix".into()));

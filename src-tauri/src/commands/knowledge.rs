@@ -251,6 +251,7 @@ pub async fn set_chat_knowledge(
     chat_id: String,
     enabled: bool,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     sqlx::query("UPDATE chats SET knowledge_enabled = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(enabled)
         .bind(now_ts())

@@ -2058,18 +2058,21 @@ pub async fn get_chat_tail(state: State<'_, AppState>, chat_id: String, chars: O
 /// What arrows into this chat's cards hand it with its next message (src-tauri/src/handover.rs).
 #[tauri::command(root = "crate")]
 pub async fn get_chat_handover(state: State<'_, AppState>, chat_id: String) -> AppResult<Value> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::handover::list(&state.db, &chat_id).await
 }
 
 /// What went with a message the window sent: each `{key, hash}` as the list gave it, so it goes again only once it changed.
 #[tauri::command(root = "crate")]
 pub async fn mark_chat_handover_sent(state: State<'_, AppState>, chat_id: String, items: Vec<Value>) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::handover::mark(&state.db, &chat_id, &items, "sent").await
 }
 
 /// Takes one off the next message, as it is now (it comes back when it changes); answers the list.
 #[tauri::command(root = "crate")]
 pub async fn take_off_chat_handover(state: State<'_, AppState>, chat_id: String, key: String) -> AppResult<Value> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::handover::take_off(&state.db, &chat_id, &key).await
 }
 

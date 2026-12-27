@@ -411,6 +411,7 @@ pub async fn queue_chat_message(
     zone_id: Option<String>,
     model: Option<String>,
 ) -> AppResult<serde_json::Value> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let pick = Pick::new(zone_id, model);
     let mode = pick.mode(mode);
     // Every window and the phone show the chip, not only the one that typed it.
@@ -446,6 +447,7 @@ pub fn turn_of(queued: &[Pending]) -> crate::commands::messages::TurnOverride {
 /// Drop a queued message that hasn't been delivered yet.
 #[tauri::command(root = "crate")]
 pub async fn cancel_pending_message(state: State<'_, AppState>, chat_id: String, message_id: String) -> AppResult<bool> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let removed = remove(&chat_id, &message_id);
     forget(&state.db, &[message_id]).await;
     Ok(removed)
@@ -453,13 +455,15 @@ pub async fn cancel_pending_message(state: State<'_, AppState>, chat_id: String,
 
 /// The chat's queued and held messages (what a window or phone lists on opening it).
 #[tauri::command(root = "crate")]
-pub async fn list_pending_messages(chat_id: String) -> AppResult<Vec<Pending>> {
+pub async fn list_pending_messages(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<Pending>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     Ok(list(&chat_id))
 }
 
 /// Discard: drop one, and tell every window.
 #[tauri::command(root = "crate")]
 pub async fn discard_pending_message(app: AppHandle, state: State<'_, AppState>, chat_id: String, pid: String) -> AppResult<bool> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let removed = remove(&chat_id, &pid);
     forget(&state.db, &[pid.clone()]).await;
     StreamSink::tauri(app).emit(&chat_id, StreamPayload::PendingCleared { ids: vec![pid] });
@@ -470,6 +474,7 @@ pub async fn discard_pending_message(app: AppHandle, state: State<'_, AppState>,
 /// carried (a `/skill`'s instructions), in the background.
 #[tauri::command(root = "crate")]
 pub async fn send_pending_message(app: AppHandle, state: State<'_, AppState>, chat_id: String, pid: String) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let p = take_held(&chat_id, &pid).ok_or_else(|| crate::error::AppError::NotFound(format!("held message {pid}")))?;
     let sink = StreamSink::tauri(app);
     sink.emit(&chat_id, StreamPayload::PendingCleared { ids: vec![pid] });

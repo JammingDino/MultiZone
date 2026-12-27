@@ -159,6 +159,7 @@ pub async fn set_chat_zone(
     id: String,
     zone_id: Option<String>,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &id).await?;
     set_zone(&state.db, &id, zone_id.as_deref()).await
 }
 
@@ -207,6 +208,7 @@ pub async fn set_chat_smart(
     id: String,
     smart: bool,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &id).await?;
     if smart {
         sqlx::query("UPDATE chats SET smart_routing = 1, zone_id = NULL, edited_at = ?1 WHERE id = ?2")
             .bind(now_ts())
@@ -257,6 +259,7 @@ pub async fn set_chat_project_context(
     chat_id: String,
     enabled: bool,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     sqlx::query(
         "UPDATE chats SET project_context_enabled = ?1, edited_at = ?2 WHERE id = ?3",
     )
@@ -273,6 +276,7 @@ pub async fn get_chat_tags(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Vec<ChatTagEntry>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let rows = sqlx::query_as::<_, ChatTagEntry>(
         "SELECT t.id AS tag_id, t.name, t.color, t.context_snippet, ct.context_enabled
          FROM chat_tags ct
@@ -306,6 +310,7 @@ pub async fn add_chat_tag(
     chat_id: String,
     tag_id: String,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     sqlx::query(
         "INSERT OR IGNORE INTO chat_tags (chat_id, tag_id, context_enabled) VALUES (?1, ?2, 0)",
     )
@@ -322,6 +327,7 @@ pub async fn remove_chat_tag(
     chat_id: String,
     tag_id: String,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let gone = sqlx::query("DELETE FROM chat_tags WHERE chat_id = ?1 AND tag_id = ?2")
         .bind(&chat_id)
         .bind(&tag_id)
@@ -340,6 +346,7 @@ pub async fn set_chat_tag_context(
     tag_id: String,
     enabled: bool,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     sqlx::query(
         "UPDATE chat_tags SET context_enabled = ?1 WHERE chat_id = ?2 AND tag_id = ?3",
     )
@@ -358,6 +365,7 @@ pub async fn get_chat_zones(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Vec<ChatZone>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let rows = sqlx::query_as::<_, ChatZone>(
         "SELECT chat_id, zone_id FROM chat_zones WHERE chat_id = ?1 ORDER BY rowid",
     )
@@ -373,6 +381,7 @@ pub async fn add_perspective_zone(
     chat_id: String,
     zone_id: String,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     add_perspective(&state.db, &chat_id, &zone_id).await
 }
 
@@ -384,6 +393,7 @@ pub async fn set_chat_perspective_mode(
     chat_id: String,
     mode: Option<String>,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     // Only persist recognised values; treat anything else as "inherit".
     let mode = mode.filter(|m| m == "sequential" || m == "parallel");
@@ -402,6 +412,7 @@ pub async fn remove_perspective_zone(
     chat_id: String,
     zone_id: String,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     sqlx::query("DELETE FROM chat_zones WHERE chat_id = ?1 AND zone_id = ?2")
         .bind(&chat_id)
@@ -421,6 +432,7 @@ pub struct ModelRef {
 
 #[tauri::command(root = "crate")]
 pub async fn set_chat_models(state: State<'_, AppState>, chat_id: String, models: Vec<ModelRef>) -> AppResult<Vec<crate::db::models::Zone>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     set_models(&state.db, &chat_id, models).await
 }
 
@@ -519,6 +531,7 @@ pub async fn get_chat_subagents(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Vec<ChatZone>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let rows = sqlx::query_as::<_, ChatZone>(
         "SELECT chat_id, zone_id FROM chat_subagents WHERE chat_id = ?1",
     )
@@ -537,6 +550,7 @@ pub async fn set_chat_subagents(
     chat_id: String,
     zone_ids: Vec<String>,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let mut tx = state.db.begin_with(crate::db::WRITE).await?;
     sqlx::query("DELETE FROM chat_subagents WHERE chat_id = ?1")
         .bind(&chat_id)
@@ -571,6 +585,7 @@ pub async fn get_subchat_tree(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Vec<crate::db::models::SubchatNode>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let rows = sqlx::query_as::<_, crate::db::models::SubchatNode>(
         "WITH RECURSIVE descendants(id) AS (
             SELECT id FROM chats
@@ -1059,6 +1074,7 @@ pub async fn delete_messages_from(
     chat_id: String,
     message_id: String,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     delete_from(&state.db, &chat_id, &message_id).await
 }
 
@@ -1082,6 +1098,7 @@ pub async fn delete_participant_messages(
     chat_id: String,
     zone_id: Option<String>,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     remove_answer(&state.db, &chat_id, zone_id.as_deref()).await?;
     crate::remote::share::chat_rewritten(&chat_id);
@@ -2428,6 +2445,7 @@ pub async fn compact_chat(
     chat_id: String,
     method: String,
 ) -> AppResult<CompactReport> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let mut note = None;
     let (n, text) = match method.as_str() {
         "smart" => {
@@ -2489,6 +2507,7 @@ pub async fn set_chat_rolling_context(
     chat_id: String,
     tokens: Option<i64>,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     sqlx::query("UPDATE chats SET rolling_context_tokens = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(tokens.map(|n| n.max(0)))
         .bind(now_ts())
@@ -2516,6 +2535,7 @@ pub async fn delete_context_pin(
     chat_id: String,
     pin_id: String,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     if crate::tools::rolling::delete(&state.db, &chat_id, &pin_id).await? == 0 {
         return Err(AppError::NotFound(format!("pin {pin_id} in chat {chat_id}")));
     }
