@@ -84,6 +84,9 @@ function ZonePick({ value, same, onChange }: { value: string | null | undefined;
   return <Pick label="Zone" value={value ?? ""} onChange={(v) => onChange(v || null)}><option value="">{same}</option>{value && !zones.some((z) => z.id === value) && <option value={value}>A deleted zone</option>}{zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</Pick>;
 }
 
+/** Words that may run over lines, in a box that grows with them (`rows` where it can't). Enter does what it did on one line: nothing. Shift+Enter starts a line. */
+const Lines = (p: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) => <textarea rows={p.value.split("\n").length} {...p} className="fe-in fe-grow fe-multi" onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) e.preventDefault(); }} />;
+
 function CheckEditor({ s }: { s: Step }) {
   const F = useF(), f = useFlow((x) => x.flow), c = s.check ?? { type: "contains" as const, text: "" }, set = (p: Partial<Check>) => F.setStep(s.id, { check: { ...c, ...p } }, "check");
   const near = givers(f, s.id), others = before(f, s.id).map((b) => stepOf(f, b)!).filter((b) => (b.kind === "run" || b.kind === "on") && !(near.length === 1 && near[0] === b));
@@ -94,7 +97,7 @@ function CheckEditor({ s }: { s: Step }) {
       <Pick label="What to check" value={c.type} onChange={(v) => set({ type: v as Check["type"] })}>
         <option value="contains">{others.length ? "says" : `${what} says`}</option><option value="notContains">{others.length ? "doesn't say" : `${what} doesn't say`}</option><option value="model">a model says yes to</option>
       </Pick>
-      <input className="fe-in fe-grow" type="text" aria-label={c.type === "model" ? "Question" : "Words to look for"} placeholder={c.type === "model" ? "Is it urgent?" : "urgent"} value={c.text} onChange={(e) => set({ text: e.target.value })} />
+      <Lines aria-label={c.type === "model" ? "Question" : "Words to look for"} placeholder={c.type === "model" ? "Is it urgent?" : "urgent"} value={c.text} onChange={(e) => set({ text: e.target.value })} />
     </div>
   );
 }
@@ -105,14 +108,14 @@ export function StepEditor({ s }: { s: Step }) {
   const meets = n > 1 && <p className="fe-hint">{n === 2 ? "Two" : n} paths meet here. It waits for {n === 2 ? "both" : "all of them"}; one that went another way is not waited for.</p>;
   if (s.kind === "split") return <><Row label="Yes if"><CheckEditor s={s} /></Row><p className="fe-hint">Yes goes one way, no the other. Both can meet again later.</p>{meets}<Result id={s.id} /><Foot s={s} /></>;
   const only = <div className="fe-row"><span className="fe-label">Only if</span><div className="fe-val"><Toggle label="Only if" checked={!!s.check} onChange={(v) => F.setStep(s.id, { check: v ? { type: "contains", text: "" } : null })} />{s.check ? <CheckEditor s={s} /> : <span className="fe-hint">{s.kind === "ask" ? "Asks every time" : "Runs every time"}</span>}</div></div>;
-  if (s.kind === "ask") return <><Row label="It asks"><input className="fe-in fe-grow" type="text" aria-label="What it asks" placeholder="Shall I go on?" value={s.ask ?? ""} onChange={(e) => F.setStep(s.id, { ask: e.target.value }, "ask")} /></Row><p className="fe-hint">It waits for your yes, and hands on what it was given.</p>{only}{meets}<Result id={s.id} /><Foot s={s} /></>;
+  if (s.kind === "ask") return <><Row label="It asks"><Lines aria-label="What it asks" placeholder="Shall I go on?" value={s.ask ?? ""} onChange={(e) => F.setStep(s.id, { ask: e.target.value }, "ask")} /></Row><p className="fe-hint">It waits for your yes, and hands on what it was given.</p>{only}{meets}<Result id={s.id} /><Foot s={s} /></>;
   return (
     <>
       <Prompt s={s} />
       <Row label="Zone"><ZonePick value={s.zone} same="The automation's zone" onChange={(zone) => F.setStep(s.id, { zone })} /></Row>
       {only}
       <div className="fe-row"><span className="fe-label">Ask me first</span><div className="fe-val"><Toggle label="Ask me first" checked={s.ask != null} onChange={(v) => F.setStep(s.id, { ask: v ? "Shall I go on?" : null })} />
-        {s.ask != null ? <input className="fe-in fe-grow" type="text" aria-label="What it asks" value={s.ask} onChange={(e) => F.setStep(s.id, { ask: e.target.value }, "ask")} /> : <span className="fe-hint">Runs without asking</span>}</div></div>
+        {s.ask != null ? <Lines aria-label="What it asks" value={s.ask} onChange={(e) => F.setStep(s.id, { ask: e.target.value }, "ask")} /> : <span className="fe-hint">Runs without asking</span>}</div></div>
       <Row label="If it fails"><Pick label="If it fails" value={String(s.retries ?? own)} onChange={(v) => F.setStep(s.id, { retries: +v })}><option value="0">Stop</option>{[1, 2, 3, 4, 5].map((k) => <option key={k} value={k}>Try again {k === 1 ? "once" : `${k} times`}, then stop</option>)}</Pick></Row>
       {meets}
       <Result id={s.id} />

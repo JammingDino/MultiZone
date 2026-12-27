@@ -36,6 +36,7 @@ test("estimates read as a range, or say how few there are, or say nothing", () =
   assert.equal(estimateText({ basis: 4, lowMs: 600_000, highMs: 1_500_000, lowUsd: 0.4, highUsd: 0.7, failShare: 0.25 }), "About 10-25 min, $0.40-0.70. 25% of those failed");
   assert.equal(estimateText({ basis: 1 }), "No estimate yet (1 like it so far)");
   assert.equal(estimateText({ basis: 0 }), null);
+  assert.equal(estimateText({ basis: 3, lowMs: 20_000, highMs: 70_000 }), "About 1 min", "never 1-1");
   assert.equal(estimateText({ estimated: 0, of: 3 }), null, "no history at all: nothing shown");
   assert.equal(totalNote({ estimated: 2, of: 3, partial: true }), " (partly estimated: 2 of 3 items)");
 });

@@ -137,7 +137,7 @@ export function useOpenFocus(open: string | null) {
   useEffect(() => {
     const n = open ? nodeEl(F, open) : null;
     if (n && (lastAt.type === "touch" || lastAt.type === "pen")) { n.focus({ preventScroll: true }); openedAt = performance.now(); } // no keyboard over it until a field is pressed
-    else if (n) { if (!n.contains(document.activeElement) || document.activeElement === n) (n.querySelector<HTMLElement>("[contenteditable]") ?? n.querySelector<HTMLElement>(".fe-check input, select, input:not(.fe-name)"))?.focus({ preventScroll: true }); }
+    else if (n) { if (!n.contains(document.activeElement) || document.activeElement === n) (n.querySelector<HTMLElement>("[contenteditable]") ?? n.querySelector<HTMLElement>(".fe-check input, .fe-check textarea, select, input:not(.fe-name), textarea.fe-multi"))?.focus({ preventScroll: true }); }
     else if (was.current && (document.activeElement === document.body || !document.activeElement)) nodeEl(F, was.current)?.focus({ preventScroll: true });
     was.current = open;
   }, [open, F]);

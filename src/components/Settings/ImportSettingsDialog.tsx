@@ -329,8 +329,8 @@ function ImportOutcome({ result }: { result: ImportResult }) {
         <div className="flex gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs">
           <AlertTriangle size={14} className="mt-px shrink-0 text-amber-500" />
           <span>
-            No provider found for: {result.unresolvedProviders.join(", ")}. Open the zone
-            editor and pick one before using them.
+            No provider found for: {result.unresolvedProviders.join(", ")}. Pick one in
+            the zone editor or in Settings before using them.
           </span>
         </div>
       )}

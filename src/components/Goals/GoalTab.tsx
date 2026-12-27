@@ -383,6 +383,7 @@ function GoalView({ id }: { id: string }) {
   const [ask, askDialog] = useConfirmDelete();
   const [raise, setRaise] = useState<string | null>(null); // the new cap being typed, when a capped goal is resumed
   const [retrying, setRetrying] = useState<string | null>(null); // the item waiting for that cap, when Try again meets the limit
+  const [askedAfter, setAskedAfter] = useState<string | null>(null); // the lead's last report when "Check in now" was pressed
   const [allGood, setAllGood] = useState<string[]>([]); // what "Looks good to all" just marked, for Undo
   const [menu, setMenu] = useState<"more" | "board" | null>(null);
   const [templating, setTemplating] = useState(false);
@@ -453,7 +454,7 @@ function GoalView({ id }: { id: string }) {
         </p>
         {goal.note && <Markdown source={goal.note} className="text-sm" />}
         {!review && <div className="flex flex-wrap gap-1.5">
-          {live && <button type="button" className={BTN} onClick={act(() => api.checkInGoal(id), "Couldn't check in")}><RefreshCw size={13} /> Check in now</button>}
+          {live && <button type="button" className={BTN} onClick={act(() => api.checkInGoal(id).then(() => setAskedAfter(latest?.id ?? "")), "Couldn't check in")}><RefreshCw size={13} /> Check in now</button>}
           {live && <button type="button" className={BTN} onClick={act(() => api.pauseGoal(id), "Couldn't pause")}><Pause size={13} /> Pause</button>}
           {stopped && (
             <button type="button" className={BTN_MAIN} onClick={() => (goal.status === "capped" ? setRaise(String(Math.ceil((goal.capUsd ?? 0) * 2))) : act(() => api.resumeGoal(id), "Couldn't resume")())}><Play size={13} /> Resume</button>
@@ -481,6 +482,7 @@ function GoalView({ id }: { id: string }) {
           </Popover>
           <SaveAsTemplate goalId={id} title={goal.title} hasFolder={!!goal.folder} open={templating} setOpen={setTemplating} />
         </div>}
+        {live && askedAfter === (latest?.id ?? "") && <p role="status" className="text-xs text-[var(--color-text-muted)]">Asked the lead to check in. Its report appears here when it answers.</p>}
       </header>
       {askDialog}
       {raise !== null && (
@@ -555,7 +557,7 @@ function GoalView({ id }: { id: string }) {
                   <span className="mt-0.5 w-5 shrink-0 text-xs text-[var(--color-text-muted)]">{it.position}.</span>
                   <span className="min-w-0 flex-1 text-sm">{it.title}</span>
                   <span className={`shrink-0 rounded-full px-2 py-0.5 text-2xs ${it.status === "merged" || it.status === "done" ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : it.status === "failed" ? "bg-[var(--color-danger,#c33)] text-white" : "border border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>
-                    {ITEM_BADGE[it.status]}
+                    {it.status === "pending" && ended ? (it.chatId ? "Not finished" : "Not started") : ITEM_BADGE[it.status]}
                   </span>
                 </div>
                 {it.status === "pending" && !review && (models || ownModel(goal, it, zoneModel)) && (
@@ -617,7 +619,9 @@ export function CardView({ card, ended, onSaved, dated, onRetry }: { card: GoalC
   const setComment = (v: string | undefined) => { setTyped(v); if (v === undefined) unsent.delete(card.id); else unsent.set(card.id, v); };
   useEffect(() => { if (typed?.trim() === (card.comment ?? "")) setComment(undefined); }, [card.comment]); // sent: it is kept without the space or line typed after it
   const answer = (a: { rating?: number; ticked?: boolean; comment?: string }) => void api.answerGoalCard(card.id, a).then(onSaved, reportError("Couldn't save your answer"));
-  const answerable = card.kind !== "note";
+  // A question nobody answered that is closed (retried, or the goal over) is no longer asked.
+  const closed = card.kind === "question" && !card.comment && (card.answeredAt != null || !!ended);
+  const answerable = card.kind !== "note" && !closed;
   return (
     <article className={`rounded-lg border p-3 ${cardOpen(card) ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`}>
       <div className="flex items-baseline gap-2">
@@ -625,7 +629,7 @@ export function CardView({ card, ended, onSaved, dated, onRetry }: { card: GoalC
         <time className="shrink-0 text-2xs text-[var(--color-text-muted)]">{new Date(card.createdAt).toLocaleString([], { ...(dated && { weekday: "short" }), hour: "2-digit", minute: "2-digit" })}</time>
       </div>
       {card.body && <Markdown source={card.body} className="mt-1 text-sm" />}
-      {card.question && <p className="mt-2 text-sm font-medium">Your call: {card.question}</p>}
+      {card.question && !closed && <p className="mt-2 text-sm font-medium">Your call: {card.question}</p>}
       {answerable && (
         <div className="mt-2 space-y-2">
           {/* A question wants words; there is nothing in it to rate. */}

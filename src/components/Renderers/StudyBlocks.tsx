@@ -306,6 +306,7 @@ export function FlashcardDeckBlock({ setId, title, cards, inStudy }: DeckData & 
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const openStudy = useOpenStudyTab();
+  const { missing } = useQuizAnswers(setId); // whether the set is still there, as a quiz asks
   const card = cards[Math.min(idx, cards.length - 1)];
 
   const go = (to: number) => {
@@ -338,21 +339,22 @@ export function FlashcardDeckBlock({ setId, title, cards, inStudy }: DeckData & 
         <span>{cards.length} card{cards.length === 1 ? "" : "s"}</span>
         {reviewed > 0 && <span>· {reviewed} reviewed</span>}
         <span className="ml-auto flex items-center gap-2">
-          <PopOutButton setId={setId} title={title} />
-          {!inStudy && (
+          {!missing && <PopOutButton setId={setId} title={title} />}
+          {!inStudy && !missing && (
             <button type="button" onClick={openStudy} className="mz-hit text-2xs hover:text-[var(--color-accent)]">
               Open in Study
             </button>
           )}
         </span>
       </div>
+      {missing && <div className="text-2xs text-[var(--color-text-muted)]">This deck is no longer in the project, so grades aren't recorded.</div>}
       <Flashcard
         front={card.front}
         back={card.back}
         source={card.source}
         flipped={flipped}
         onFlip={() => setFlipped((f) => !f)}
-        onGrade={grade}
+        onGrade={missing ? undefined : grade}
         busy={busy}
         note={!flipped ? notes[card.id] : null}
       />
@@ -377,7 +379,7 @@ export function FlashcardDeckBlock({ setId, title, cards, inStudy }: DeckData & 
           Next <ChevronRight size={12} />
         </button>
       </div>
-      {error && <div className="text-2xs text-[var(--color-danger-ink)]">{error}</div>}
+      {error && !missing && <div className="text-2xs text-[var(--color-danger-ink)]">{error}</div>}
     </div>
   );
 }
@@ -404,6 +406,7 @@ export function useQuizAnswers(setId: string) {
         .getStudySet(setId)
         .then((d) => {
           if (!live) return;
+          setMissing(false);
           setChoices((cur) => {
             const next = { ...cur };
             for (const q of d.questions) {

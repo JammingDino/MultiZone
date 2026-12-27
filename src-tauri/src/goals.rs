@@ -754,7 +754,7 @@ async fn status_in(tx: &mut sqlx::SqliteConnection, id: &str, status: &str, note
         .bind(now_ts())
         .execute(&mut *tx)
         .await?;
-    if status == "cancelled" {
+    if matches!(status, "done" | "cancelled") {
         // Nobody would read an answer any more.
         sqlx::query("UPDATE goal_cards SET answered_at = ?2, fed_back_at = ?2 WHERE goal_id = ?1 AND kind = 'question' AND answered_at IS NULL").bind(id).bind(now_ts()).execute(&mut *tx).await?;
     }
@@ -1423,7 +1423,9 @@ pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str
             if run.not_run {
                 return Err(AppError::Other(format!("{CANT_CHECK}{}", run.tail)));
             }
-            return Ok(Merge::TestsFailed(run.tail));
+            // Silent checks happen (`test -f x`): the reason must not be empty.
+            let silent = run.exit_code.filter(|_| run.tail.trim().is_empty()).map(|c| format!("It printed nothing and ended with exit code {c}."));
+            return Ok(Merge::TestsFailed(silent.unwrap_or(run.tail)));
         }
     }
     git_id(goal_dir, &["commit", "-q", "--no-verify", "-m", &format!("goal: merge {branch}")]).await?;
@@ -2636,7 +2638,7 @@ fn account(all: &[GoalItem], spent: f64, ms: i64) -> String {
     let done = all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "done")).count();
     let total = all.iter().filter(|i| i.status != "skipped").count();
     let mut s = format!("{done} of {} done · ${spent:.2} · {} from start to end", count(total as i64, "item"), long_time(ms));
-    let left: Vec<String> = all.iter().filter(|i| matches!(i.status.as_str(), "failed" | "skipped")).map(|i| format!("- {}: {}", i.title, clip(i.note.as_deref().unwrap_or("not done").lines().next().unwrap_or_default(), 200))).collect();
+    let left: Vec<String> = all.iter().filter(|i| matches!(i.status.as_str(), "failed" | "skipped")).map(|i| format!("- {}: {}", i.title, clip(i.note.as_deref().unwrap_or("not done").lines().next().unwrap_or_default().trim_end_matches(':'), 200))).collect();
     if !left.is_empty() {
         s.push_str(&format!("\n\nNot done:\n{}", left.join("\n")));
     }
@@ -3426,6 +3428,22 @@ mod tests {
         assert_eq!(next.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["a"]);
     }
 
+    /// T419: a goal that is over asks nothing and expects nothing more.
+    #[tokio::test]
+    async fn a_finished_goal_has_no_open_question_and_no_estimate() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for status in ["done", "cancelled"] {
+            sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, created_at, updated_at) VALUES (?1, 't', 'd', '/f', 'main', 'goal/g', 'running', 0, 0)").bind(status).execute(&db).await.unwrap();
+            let its = apply_plan(&db, status, &[json!("A")]).await.unwrap();
+            add_card(&db, status, Some(&its[0].id), "question", "Couldn't finish: A", "", Some("?")).await.unwrap();
+            set_status(&db, status, status, None).await.unwrap();
+            assert!(cards(&db, status).await.unwrap().iter().all(|c| c.answered_at.is_some()), "{status}");
+            let (per, total) = crate::goal_estimate::for_goal(&db, &get(&db, status).await.unwrap(), &its, 0.0).await;
+            assert!(per.iter().all(Option::is_none) && total.is_null(), "{status}");
+        }
+    }
+
     /// Send pressed twice, the second after the lead has read the first.
     #[tokio::test]
     async fn the_same_answer_again_is_not_told_the_lead_twice() {
@@ -4136,7 +4154,7 @@ mod tests {
         l[0].status = "merged".into();
         (l[1].status, l[1].note) = ("failed".into(), Some("The check failed:\nlong output".into()));
         (l[2].status, l[2].note) = ("skipped".into(), Some("Left out of the plan".into()));
-        assert_eq!(account(&l, 4.2, 183_600_000), "1 of 2 items done · $4.20 · 2 days 3 h from start to end\n\nNot done:\n- Docs: The check failed:\n- Lint: Left out of the plan");
+        assert_eq!(account(&l, 4.2, 183_600_000), "1 of 2 items done · $4.20 · 2 days 3 h from start to end\n\nNot done:\n- Docs: The check failed\n- Lint: Left out of the plan");
         assert_eq!((long_time(20_000), long_time(5_400_000), long_time(86_400_000)), ("1 min".into(), "1 h 30 min".into(), "1 day".into()));
     }
 
@@ -4181,6 +4199,7 @@ mod tests {
 
         sh(&repo, "git checkout -q -b breaks goal/x && printf 'nope\\n' > a.txt && git commit -qam breaks && git checkout -q main");
         assert!(matches!(merge_item(&gdir, "breaks", check, limit, &Value::Null).await.unwrap(), Merge::TestsFailed(_)));
+        assert_eq!(merge_item(&gdir, "breaks", Some("exit 3"), limit, &Value::Null).await.unwrap(), Merge::TestsFailed("It printed nothing and ended with exit code 3.".into()), "a silent check still says why");
         assert_eq!(head(&gdir), before, "a failed check undoes the merge");
         assert_eq!(std::fs::read_to_string(gdir.join("a.txt")).unwrap(), "ok\n");
 
