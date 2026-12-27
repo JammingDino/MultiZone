@@ -1,14 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  ChevronDown,
-  ChevronRight,
-  Network,
-  Crown,
-  Loader2,
-  MessageSquare,
-  RefreshCw,
-} from "lucide-react";
+import { ChevronDown, ChevronRight, Network, Crown, Loader2, MessageSquare, RefreshCw, AlertCircle, Square } from "lucide-react";
 import { Disclosure } from "@/components/common/Disclosure";
+import { byId } from "@/lib/byId";
 import type { ContentPart, Message, SubchatNode } from "@/lib/types";
 import type { TurnBlock } from "@/lib/grouping";
 import { useApp } from "@/store/app";
@@ -198,6 +191,7 @@ function SubchatNodeRow({
   const ZoneIcon = getZoneIcon(zone?.icon);
   const color = zone?.accentColor ?? null;
   const children = childMap.get(node.id) ?? [];
+  const ended = useApp((s) => byId(s.chats, node.id)?.agentEnded);
 
   return (
     <div className="py-0.5">
@@ -235,6 +229,8 @@ function SubchatNodeRow({
             {node.runawayCount > 1 && node.runawayCount}
           </span>
         )}
+        {ended === "failed" && <span role="img" aria-label="Failed" title="Failed: open the transcript" className="shrink-0"><AlertCircle size={12} className="text-[var(--color-danger-ink)]" /></span>}
+        {ended === "stopped" && <span role="img" aria-label="Stopped" title="Stopped" className="shrink-0"><Square size={11} className="text-[var(--color-text-muted)]" /></span>}
         <span className="ml-auto flex shrink-0 items-center gap-1 text-[var(--color-text-muted)]">
           <MessageSquare size={10} />
           {node.messageCount}

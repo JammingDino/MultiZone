@@ -84,3 +84,11 @@ test("a notice that ends its own sentence is not given a second full stop", () =
   assert.equal(undoSaid("Archived “Shed” and its chats."), "Archived “Shed” and its chats. Undo: F6, then Enter.");
   assert.equal(undoSaid("Deleted a chat"), "Deleted a chat. Undo: F6, then Enter.");
 });
+
+test("a wait that was given up is one card of its own, over the provider's last error", () => {
+  const c = turnCards([err("429 usage limit"), err("500", "z")], stopped("gave_up"), false);
+  assert.deepEqual(c.errors, [err("500", "z")]);
+  assert.equal(c.paused, true);
+  assert.equal(goOnWords("gave_up", true).button, "Try again");
+  assert.match(turnEnd("A", [err("429")], stopped("gave_up"), (m) => m), /Stopped waiting/);
+});

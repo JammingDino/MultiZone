@@ -127,12 +127,16 @@ mod tests {
         let read = |end: &str| std::fs::read_to_string(format!("{}{end}", to.display())).unwrap();
         assert_eq!([read(""), read("-wal"), read("-shm"), read("-before-upgrade")], ["bad", "log", "shm", "copy"]);
         assert!(kept(dir.path()) && !at("multizone.db").exists() && !at("multizone.db-wal").exists());
-        start(dir.path()).await.expect("a new one").close().await;
 
         // Again the same day: another name. A name that is taken changes nothing.
         fill();
         assert_ne!(free_name(dir.path()), to);
         assert!(move_aside(dir.path(), &to).is_err());
         assert_eq!((read(""), std::fs::read_to_string(at("multizone.db")).unwrap(), std::fs::read_to_string(at("multizone.db-wal")).unwrap()), ("bad".into(), "bad".into(), "log".into()));
+        // The new one starts last: one still closing could write over a file made under its name.
+        let next = free_name(dir.path());
+        move_aside(dir.path(), &next).unwrap();
+        start(dir.path()).await.expect("a new one").close().await;
+        assert_eq!((read(""), std::fs::read_to_string(&next).unwrap()), ("bad".into(), "bad".into()));
     }
 }

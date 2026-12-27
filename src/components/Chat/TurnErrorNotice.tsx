@@ -193,7 +193,7 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
           />
         ),
       )}
-      {cards.paused && interrupted && <InterruptedCard chatId={chatId} reason={interrupted.reason} kept={keptSteps(messages)} />}
+      {cards.paused && interrupted && <InterruptedCard chatId={chatId} reason={interrupted.reason} why={interrupted.error} kept={keptSteps(messages)} />}
       {limit && <LimitResumeCard chatId={chatId} at={limit.resetsAt + 60_000} attempts={limit.attempts} error={errors?.find((e) => !e.zoneId && !e.kind)?.message} />}
       {waiting.map((id) => <HelperWaitLine key={id} chatId={id} />)}
     </div>
@@ -322,7 +322,7 @@ function LimitResumeCard({ chatId, at, attempts, error }: { chatId: string; at: 
  * ran, or the user stopped it. Every step that completed is in the
  * transcript above; Resume carries on from there.
  */
-function InterruptedCard({ chatId, reason, kept }: { chatId: string; reason: InterruptedRun["reason"]; kept: boolean }) {
+function InterruptedCard({ chatId, reason, why, kept }: { chatId: string; reason: InterruptedRun["reason"]; why: string | null; kept: boolean }) {
   const resume = useApp((s) => s.resumeRun);
   const dismiss = useApp((s) => s.dismissInterrupted);
   const [busy, setBusy] = useState(false);
@@ -333,10 +333,10 @@ function InterruptedCard({ chatId, reason, kept }: { chatId: string; reason: Int
         <Tile tone="amber"><PauseCircle size={18} /></Tile>
         <div className="min-w-0 flex-1">
           <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">
-            {reason === "stopped" ? "You stopped this run" : "This run was interrupted when MultiZone closed"}
+            {reason === "stopped" ? "You stopped this run" : reason === "gave_up" ? "Stopped waiting for the usage limit" : "This run was interrupted when MultiZone closed"}
           </div>
           <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">
-            {words.text}
+            {reason === "gave_up" ? why : words.text}
           </div>
           <div className="mt-3">
             <button
@@ -352,7 +352,8 @@ function InterruptedCard({ chatId, reason, kept }: { chatId: string; reason: Int
             </button>
           </div>
         </div>
-        <button onClick={() => dismiss(chatId)} aria-label="Dismiss" className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}>
+        {/* The provider's error is hidden behind this card: it goes with it. */}
+        <button onClick={() => { if (reason === "gave_up") useApp.getState().dismissChatErrors(chatId); dismiss(chatId); }} aria-label="Dismiss" className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}>
           <X size={13} />
         </button>
       </div>

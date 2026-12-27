@@ -1,7 +1,7 @@
 // The home screen's list (docs/designs/home-screen.md): what counts as waiting for you, what is left out, locked chats.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dayLog, homeRows, planWaits, pickRows, relTime, rowsFor, tryRows } from "../src/lib/homeFeed.ts";
+import { dayLog, homeRows, stoppedAs, planWaits, pickRows, relTime, rowsFor, tryRows } from "../src/lib/homeFeed.ts";
 
 const chat = (id, updatedAt, extra = {}) => ({ id, title: `Chat ${id}`, zoneId: null, projectId: null, initiatedByZoneId: null, updatedAt, ...extra });
 const base = (extra = {}) => ({
@@ -153,4 +153,10 @@ test("a waiting plan needs you, until this window has seen it approved or discar
   assert.equal(planWaits({ b: {} }, chat("b", 1)), true, "filed since the list was read");
   const { needs } = homeRows(base({ chats: [c], plans: ["a"] }));
   assert.deepEqual(needs.map((r) => [r.id, r.need.what, r.need.action]), [["a", "plan", "Review"]]);
+});
+
+test("a rate limit is not a model that stopped answering", () => {
+  assert.equal(stoppedAs({ reason: "outage", error: "429 Too Many Requests" }), "rate");
+  assert.equal(stoppedAs({ reason: "outage", error: "503" }), "outage");
+  assert.equal(stoppedAs({ reason: "gave_up", error: "429" }), "gave_up");
 });

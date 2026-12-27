@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useKept } from "@/lib/kept";
-import { Bot, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
+import { Bot, Loader2, CheckCircle2, AlertCircle, Square } from "lucide-react";
+import { agentEnd } from "@/lib/stepSummary";
 import { Disclosure } from "@/components/common/Disclosure";
 import { SubchatTranscript } from "../StackTrace";
 import { Shaped } from "./Shaped";
@@ -76,8 +77,8 @@ export function AgentVisual({
             key={i}
             zone={str(c.zone)}
             subchatId={str(c.subchat_id)}
-            body={str(c.response) || str(c.error)}
-            status={str(c.status)}
+            body={agentEnd(c) === "failed" ? str(c.failed) || str(c.stopped) || str(c.error) : str(c.response) || str(c.error)}
+            status={agentEnd(c) ?? str(c.status)}
             facts={[
               typeof c.running_for_seconds === "number"
                 ? `${c.running_for_seconds}s so far`
@@ -104,8 +105,8 @@ export function AgentVisual({
       zone={zone}
       subchatId={subchatId}
       task={str(args?.initial_message) || str(args?.message)}
-      body={str(result.response) || str(result.transcript)}
-      status={str(result.status)}
+      body={agentEnd(result) === "failed" ? str(result.failed) || str(result.stopped) : str(result.response) || str(result.transcript)}
+      status={agentEnd(result) ?? str(result.status)}
       facts={[str(result.note) || null]}
     />
   );
@@ -205,7 +206,9 @@ function StatusPill({ status }: { status: string }) {
       ? (["running", "text-[var(--color-accent)]", Loader2] as const)
       : status === "failed"
         ? (["failed", "text-[var(--color-danger-ink)]", AlertCircle] as const)
-        : status === "unknown"
+        : status === "stopped"
+          ? (["stopped", "text-[var(--color-text-muted)]", Square] as const)
+          : status === "unknown"
           ? (["no reply", "text-[var(--color-text-muted)]", AlertCircle] as const)
           : (["done", "text-emerald-400", CheckCircle2] as const);
   return (

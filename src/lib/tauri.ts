@@ -1082,6 +1082,9 @@ export const readFileData = (path: string) =>
 /** `modifiedMs`: the file's time as it was read, so one changed since is refused rather than written over. */
 export const writeWorkspaceFile = (path: string, content: string, modifiedMs?: number | null) =>
   invoke<FileText>("write_workspace_file", { path, content, modifiedMs });
+/** A file deleted while it was open with unsaved words, written again on the user's press. */
+export const createWorkspaceFile = (path: string, content: string) =>
+  invoke<FileText>("create_workspace_file", { path, content });
 
 // Paths handed to a chat (0.19.3) — see `src-tauri/src/grants.rs`.
 export const listChatPaths = (chatId: string) =>

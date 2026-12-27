@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { askLabel, heldSteps, summarizeRun, redoneKeys, resultStatus, setupIssueWords, runningWords, stepLabel } from "../src/lib/stepSummary.ts";
+import { askLabel, heldSteps, summarizeRun, redoneKeys, resultStatus, setupIssueWords, runningWords, stepLabel, analyzeToolStep } from "../src/lib/stepSummary.ts";
 
 let n = 0;
 const step = (name, args, result) => ({
@@ -122,4 +122,13 @@ test("a call that waits for approval is not said to run, nor are those after it"
   assert.equal(askLabel("Wants", "bash", JSON.stringify({ command: "echo hello" }), []), "Wants to run this command · echo hello");
   assert.equal(askLabel("Wanted", "write", JSON.stringify({ path: "docs/notes.md" }), []), "Wanted to write “notes.md”");
   assert.equal(summarizeRun(steps).current, steps[1], "calls run in order: the first without an answer is the one on now");
+});
+
+test("a sub-agent whose turn failed is a failed step, one the user stopped a stopped one", () => {
+  const at = (name, body) => analyzeToolStep({ toolCall: { id: "1", function: { name, arguments: "{}" } }, toolResult: { content: JSON.stringify([{ type: "text", text: JSON.stringify(body) }]) } }).status;
+  assert.equal(at("spawn_subagent", { status: "failed", failed: "x" }), "error");
+  assert.equal(at("spawn_subagent", { status: "stopped", stopped: "The turn failed: 401" }), "error", "stored before 0.23.15");
+  assert.equal(at("spawn_subagent", { status: "stopped", stopped: "It was stopped before it finished" }), "stopped");
+  assert.equal(at("collect_subagents", { status: "ok", collected: [{ status: "ok" }, { status: "failed", error: "e" }] }), "error");
+  assert.equal(at("spawn_subagent", { status: "ok" }), "done");
 });

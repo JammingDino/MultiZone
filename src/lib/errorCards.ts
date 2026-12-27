@@ -17,6 +17,7 @@ export const keptSteps = (messages: Message[], lane?: string) => said(messages, 
 
 /** What the "this run stopped" card says under its title, and its button. */
 export function goOnWords(reason: InterruptedRun["reason"], kept: boolean): { text: string; button: string } {
+  if (reason === "gave_up") return { text: "", button: "Try again" }; // the card says what the app said then
   if (!kept) return { text: "Nothing had been answered yet. Try again asks it again.", button: "Try again" };
   return reason === "stopped"
     ? { text: "Continue picks up from above, including a stopped command's output.", button: "Continue" }
@@ -59,7 +60,8 @@ export function turnCards<E extends Problem>(errors: E[], interrupted: Interrupt
   const own = (e: Problem) => !e.zoneId && !e.kind;
   const outage = interrupted?.reason === "outage";
   // A wait for the usage limit has its own card, which is this problem's.
-  const shown: (E | Problem)[] = limited ? errors.filter((e) => !own(e)) : [...errors];
+  // So has one that was given up: the provider's last error would read as something to wait out.
+  const shown: (E | Problem)[] = limited || interrupted?.reason === "gave_up" ? errors.filter((e) => !own(e)) : [...errors];
   // After a reload, or on another device, only the stored outage is left: the same card.
   if (outage && !limited && !errors.some(own)) shown.unshift({ message: interrupted!.error ?? "", at: interrupted!.at });
   return {
@@ -73,6 +75,7 @@ export function turnCards<E extends Problem>(errors: E[], interrupted: Interrupt
 
 /** What a screen reader is told when an answer ends: how it ended, not only that it did. */
 export function turnEnd(chat: string, errors: Problem[], interrupted: InterruptedRun | undefined, headline: (message: string) => string): string {
+  if (interrupted?.reason === "gave_up") return `Stopped waiting for the usage limit in ${chat}`;
   const failed = errors.filter((e) => !e.kind).at(-1)?.message ?? (interrupted?.reason === "outage" ? interrupted.error ?? "" : undefined);
   if (failed !== undefined) return `No full answer in ${chat}: ${headline(failed)}`;
   return interrupted ? `Stopped in ${chat}` : `Reply finished in ${chat}`;

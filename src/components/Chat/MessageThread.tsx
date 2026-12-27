@@ -77,9 +77,7 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
   const lastGeomRef = useRef<ScrollGeom>({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 });
   const [jumpShown, setJumpShown] = useState(false);
 
-  // A close cut this chat's run off (its card may be dismissed by now): see `closedCalls`.
-  const cut = useApp((s) => !s.streamingByChat[chatId] && (s.interruptedByChat[chatId]?.reason === "crash" || cutChats.has(chatId)));
-  const shownMessages = useMemo(() => (cut ? closedCalls(messages) : messages), [cut, messages]);
+  const shownMessages = useShownMessages(chatId, messages);
   const units = useMemo(
     () => groupThread(shownMessages, streaming, perspectiveStreams, zoneOrder),
     [shownMessages, streaming, perspectiveStreams, zoneOrder],
@@ -823,6 +821,14 @@ function WatchWhileInFront({ chatId }: { chatId: string }) {
   const inFront = useInFront();
   useEffect(() => (inFront ? watchChat(chatId) : undefined), [inFront, chatId]);
   return null;
+}
+
+/** The chat's messages as drawn: a call that was cut off doesn't spin (`closedCalls`). */
+export function useShownMessages(chatId: string, messages: Message[]): Message[] {
+  // Known not to be running: a run left to resume (its card may be dismissed by now), or a turn that ended on an error.
+  const idle = useApp((s) => !s.streamingByChat[chatId] && (!!s.interruptedByChat[chatId] || cutChats.has(chatId) || !!s.errorsByChat[chatId]?.some((e) => !e.zoneId && !e.kind)));
+  const live = useApp((s) => s.perspectiveStreamsByChat[chatId]);
+  return useMemo(() => closedCalls(messages, idle, live), [idle, live, messages]);
 }
 
 /** What one turn draws. Memoized: settled turns are the same objects from one token to the next (groupThread). */

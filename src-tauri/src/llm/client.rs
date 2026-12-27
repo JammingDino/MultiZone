@@ -771,11 +771,18 @@ impl<'a> LlmClient<'a> {
         if !res.status().is_success() {
             let status = res.status();
             let wait = retry_after(res.headers());
+            // A long one is a usage limit: said in the words, which is what `limit_resume::reset_of` reads.
+            let later = res.headers().get(reqwest::header::RETRY_AFTER)
+                .filter(|_| status.as_u16() == 429)
+                .and_then(|v| crate::tools::smart_search::retry_after(v.to_str().ok()?))
+                .filter(|d| d.as_millis() as i64 > crate::limit_resume::MIN_STATED_MS)
+                .map(|d| format!("\nRate limit: the provider says to try again in {}s", d.as_secs()))
+                .unwrap_or_default();
             let body = res.text().await.unwrap_or_default();
             return Err((
                 Some(status),
                 wait,
-                AppError::Provider(format!("{} {status}: {body}", &path[1..])),
+                AppError::Provider(format!("{} {status}: {body}{later}", &path[1..])),
             ));
         }
         Ok(res)

@@ -1976,6 +1976,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // A failed turn may be resumable (a provider outage): ask once it has
     // been recorded, which is before this event is sent.
     if (event.type === "error" && !perspectiveZoneId) void get().refreshTurnState(chatId);
+    // A sub-agent's marks (failed, stopped) come with the chat list.
+    if ((event.type === "done" || event.type === "error" || event.type === "cancelled") && get().chats.some((c) => c.id === chatId && c.initiatedByZoneId)) refreshChatsSoon();
     // A new turn replaces the last one's Resume/Continue card (0.23.3).
     if (event.type === "assistant_start" && !perspectiveZoneId && get().interruptedByChat[chatId]) {
       set((s) => {

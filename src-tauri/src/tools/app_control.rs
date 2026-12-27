@@ -597,6 +597,7 @@ mod tests {
         // A file is written by the edit tools, under the user's edit rules; reading one is fine.
         assert!(refusal("PUT", "/api/fs/file").is_some());
         assert!(refusal("PUT", "/api/fs/file?x=1").is_some());
+        assert!(refusal("POST", "/api/fs/file").is_some(), "nor a new one");
         assert!(refusal("GET", "/api/fs/file?path=/tmp/a").is_none());
     }
 

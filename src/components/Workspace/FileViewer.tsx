@@ -1,6 +1,8 @@
 import { pageMayReachWeb, showOnce, usePictureRules, wasShown } from "@/lib/webPictures";
 import { HeldBack } from "@/components/Renderers/WebPicture";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { movedCaret } from "@/lib/movedCaret";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { AlertCircle, ChevronDown, ChevronUp, Code2, Eye, Search, X, FileText as FileTextIcon, Loader2, Minus, Plus, RefreshCw, Save } from "lucide-react";
 import { useCloseGuard, useViewBadge } from "@danfessler/trellis-react";
@@ -87,7 +89,7 @@ function Zoom({ value, onChange }: { value: number; onChange: (z: number) => voi
 const KEEP_MAX = 1_000_000;
 
 /** What was typed into this file here and not saved, with the file's time when it was read and the saves nobody answered. */
-function unsavedIn(path: string): { modifiedMs: number | null; text: string; tried?: string[] } | null {
+function unsavedIn(path: string): { modifiedMs: number | null; text: string; tried?: string[]; eol?: string } | null {
   try { return JSON.parse(draftOf(`file:${path}`)); } catch { return null; }
 }
 
@@ -114,7 +116,50 @@ const boxed = (text: string) => text.replace(/\r\n?/g, "\n");
  * A file's text as a text box holds it: with "\n" for every line end. Save puts a Windows file's back; an old Mac file's
  * (a lone "\r", `oldMac`) are put back here.
  */
-const asTyped = (f: FileTextData) => ({ ...f, content: boxed(f.content), oldMac: f.content.includes("\r") && !f.content.includes("\n") });
+const asTyped = (f: FileTextData) => {
+  const oldMac = f.content.includes("\r") && !f.content.includes("\n");
+  return { ...f, content: boxed(f.content), oldMac, eol: oldMac ? "\r" : f.content.includes("\r\n") ? "\r\n" : "\n" };
+};
+
+/** Calls `changed` when the file at `path` is written, only while `el` is on screen and the window can be seen (and once
+ * when they come back), so a hidden view costs nothing. A look reads the folder's listing, never the file: that is left to `changed`. */
+function followFile(el: Element, path: string, changed: () => void): () => void {
+  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  const dir = path.slice(0, cut) || "/", name = path.slice(cut + 1);
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/$/, "");
+  // (Not randomUUID: a phone on plain http has none.)
+  const id = Math.random().toString(36).slice(2);
+  let seen = "", stop: (() => void) | null = null;
+  const look = async () => {
+    if (document.hidden) return;
+    const e = (await api.listDir(dir).catch(() => null))?.find((x) => x.name === name);
+    const now = e ? `${e.modifiedMs} ${e.size}` : "";
+    if (now && now !== seen) { seen = now; changed(); }
+  };
+  const start = () => {
+    const watch = () => { if (!document.hidden) void api.watchDir(id, dir).catch(() => {}); }; // the focus re-read covers a refusal
+    watch();
+    const beat = window.setInterval(watch, 30_000); // the watch is a lease
+    const off = api.onFilesChanged((dirs) => { if (dirs.some((d) => norm(d) === norm(dir))) void look(); });
+    const onBack = () => { watch(); void look(); };
+    window.addEventListener("focus", onBack);
+    document.addEventListener("visibilitychange", onBack);
+    void look();
+    return () => {
+      window.clearInterval(beat);
+      void api.watchDir(id, null).catch(() => {});
+      void off.then((f) => f());
+      window.removeEventListener("focus", onBack);
+      document.removeEventListener("visibilitychange", onBack);
+    };
+  };
+  const view = new IntersectionObserver(([x]) => {
+    if (x!.isIntersecting) stop ??= start();
+    else { stop?.(); stop = null; }
+  });
+  view.observe(el);
+  return () => { view.disconnect(); stop?.(); };
+}
 
 export function FileViewer({ path }: { path: string }) {
   const [file, setFile] = useState<ReturnType<typeof asTyped> | null>(null);
@@ -127,6 +172,8 @@ export function FileViewer({ path }: { path: string }) {
   const [version, setVersion] = useState(0);
   /** The last save was refused because something else changed the file after it was read here. */
   const [newer, setNewer] = useState(false);
+  /** A save found the file deleted or moved: it can be made again, when asked. */
+  const [gone, setGone] = useState(false);
   /** The texts of saves nobody answered since the file was read: one may have landed. */
   const [tried, setTried] = useState<string[]>([]);
 
@@ -149,6 +196,7 @@ export function FileViewer({ path }: { path: string }) {
     setSavedAt(null);
     setSaveError(null);
     setNewer(false);
+    setGone(false);
   }, [path]);
 
   const load = useCallback(() => {
@@ -170,6 +218,7 @@ export function FileViewer({ path }: { path: string }) {
         setNewer(!!was && !own && was.modifiedMs !== f.modifiedMs);
       })
       .catch((e) => setError(String(e)));
+    setGone(false);
   }, [path]);
   useEffect(() => {
     setFile(null);
@@ -183,10 +232,14 @@ export function FileViewer({ path }: { path: string }) {
   useEffect(() => {
     if (file?.path !== path || !(dirty || mine.current)) return;
     mine.current = dirty;
-    keepDraft(`file:${path}`, dirty && !tooBig ? () => JSON.stringify({ modifiedMs: file.modifiedMs, text: draft, tried: tried.join("").length > KEEP_MAX ? [] : tried }) : "");
+    keepDraft(`file:${path}`, dirty && !tooBig ? () => JSON.stringify({ modifiedMs: file.modifiedMs, eol: file.eol, text: draft, tried: tried.join("").length > KEEP_MAX ? [] : tried }) : "");
   }, [file, path, draft, dirty, tooBig, tried]);
   /** The file can't be read, and words typed into it before are still kept. */
   const stranded = error !== null && unsavedIn(path) !== null;
+
+  const pane = useRef<HTMLDivElement | null>(null);
+  const zoomRef = useCtrlWheelZoom(setZoom);
+  const paneRef = useCallback((node: HTMLDivElement | null) => { pane.current = node; return zoomRef(node); }, [zoomRef]);
 
   const save = useCallback(async (over = false) => {
     if (!file || !dirty || saving) return;
@@ -209,11 +262,67 @@ export function FileViewer({ path }: { path: string }) {
       setVersion((v) => v + 1);
       setNewer(false);
     } catch (e) {
+      if (/is not an existing file/.test(String(e))) setGone(true);
       setSaveError(errorText(e));
     } finally {
       setSaving(false);
     }
   }, [file, dirty, saving, path, draft, tried]);
+
+  const saveAgain = async () => {
+    const kept = file ? null : unsavedIn(path);
+    const [text, eol] = file ? [draft, file.eol] : [kept?.text, kept?.eol ?? "\n"];
+    if (text === undefined || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const f = asTyped(await api.createWorkspaceFile(path, text.replace(/\n/g, eol)));
+      if (!file) keepDraft(`file:${path}`, "");
+      setError(null);
+      setFile(f);
+      setTried([]);
+      setDraft((d) => (!file || d === text ? f.content : d));
+      setGone(false);
+      setNewer(false);
+      setSavedAt(Date.now());
+      setVersion((v) => v + 1);
+    } catch (e) {
+      // Something is there again: the ordinary save and its questions take over.
+      if (/again meanwhile/.test(String(e))) setGone(false);
+      setSaveError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const again = (
+    <button onClick={() => void saveAgain()} disabled={saving} className="rounded border border-[var(--color-border)] px-2 py-0.5 text-2xs text-[var(--color-text)] hover:bg-[var(--color-panel-hover)] coarse:min-h-11 coarse:px-3">
+      Save it again as a new file
+    </button>
+  );
+
+  // What is on screen, for the look that runs when the file is written (`followFile`).
+  const now = useRef({ file, draft, dirty, saving });
+  now.current = { file, draft, dirty, saving };
+  const reread = useCallback(async () => {
+    if (viewOnlyKind(path)) return setVersion((v) => v + 1);
+    const was = now.current.file;
+    if (!was || was.path !== path || now.current.saving) return;
+    const f = await api.readWorkspaceFile(path).then(asTyped).catch(() => null);
+    const at = now.current;
+    if (!f || at.file !== was || at.saving) return;
+    // Unsaved words are never replaced: said instead, and Save refuses as before.
+    if (at.dirty) return setNewer(f.content !== was.content);
+    if (f.content === was.content) return setFile(f);
+    const box = pane.current?.querySelector("textarea");
+    const kept = box && { start: movedCaret(at.draft, f.content, box.selectionStart), end: movedCaret(at.draft, f.content, box.selectionEnd), top: box.scrollTop, left: box.scrollLeft };
+    flushSync(() => { setFile(f); setDraft(f.content); setNewer(false); setSavedAt(null); setVersion((v) => v + 1); });
+    if (box && kept) {
+      box.setSelectionRange(kept.start, kept.end);
+      box.scrollTop = kept.top;
+      box.scrollLeft = kept.left;
+    }
+  }, [path]);
+  useEffect(() => (pane.current ? followFile(pane.current, path, () => void reread()) : undefined), [path, reread]);
 
   useViewBadge(dirty || null);
   // Ctrl+W is one slip away from Ctrl+S; closing must not drop an unsaved edit.
@@ -225,7 +334,6 @@ export function FileViewer({ path }: { path: string }) {
     return true;
   });
 
-  const paneRef = useCtrlWheelZoom(setZoom);
   const name = file?.name ?? path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
 
   return (
@@ -272,11 +380,13 @@ export function FileViewer({ path }: { path: string }) {
             saveError || newer ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"
           }`}
         >
-          {newer ? "Not saved: something else changed this file after you opened it."
+          {gone && saveError?.includes("is not an existing file") ? "Not saved: this file was deleted or moved."
+            : newer ? "Not saved: something else changed this file after you opened it."
             : saveError ? `Couldn't save. ${saveError}`
             : tooBig ? "Not saved. An edit this big isn't kept if the window reloads or closes, so save it."
             : `Saved ${new Date(savedAt!).toLocaleTimeString()}`}
-          {newer && (
+          {gone && again}
+          {newer && !gone && (
             <button onClick={() => save(true)} disabled={saving} className="rounded border border-[var(--color-border)] px-2 py-0.5 text-[var(--color-text)] hover:bg-[var(--color-panel-hover)] coarse:min-h-11 coarse:px-3">
               Save mine over it
             </button>
@@ -298,7 +408,13 @@ export function FileViewer({ path }: { path: string }) {
         ) : error ? (
           <Notice icon={<AlertCircle size={12} />} danger>
             <ErrorNote error={error} className="" />
-            {stranded && <span className="mt-2">You typed changes into this file that aren't saved. They are kept, and come back when it can be read.</span>}
+            {stranded && (
+              <>
+                <span className="mt-2">You typed changes into this file that aren't saved. They are kept, and come back when it can be read.</span>
+                <span className="mt-2">{again}</span>
+                {saveError && <span className="mt-2" role="alert">{saveError}</span>}
+              </>
+            )}
           </Notice>
         ) : !file ? (
           <Notice icon={<Loader2 size={12} className="animate-spin text-[var(--color-accent)]" />}>Loading…</Notice>

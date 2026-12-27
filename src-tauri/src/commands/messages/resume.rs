@@ -54,7 +54,7 @@ pub struct Interrupted {
     pub chat_id: String,
     pub chat_title: String,
     pub turn_id: String,
-    /// `"crash"`, `"outage"`, `"stopped"` or (only in `TurnState::failed`) `"failed"`.
+    /// `"crash"`, `"outage"`, `"stopped"`, `"gave_up"` (waiting for a usage limit) or (only in `TurnState::failed`) `"failed"`.
     pub reason: &'static str,
     /// The provider's error, for an outage.
     pub error: Option<String>,
@@ -459,7 +459,14 @@ pub async fn turn_to_resume(db: &SqlitePool, chat_id: &str, retry: bool) -> Opti
     let last = last.as_ref().map(|(role, calls, before)| {
         (role.as_str(), (*before && !removed) || calls.as_deref().is_some_and(|c| c.trim() != "[]" && !c.trim().is_empty()))
     });
-    let (reason, error) = match classify(&events, last) {
+    // The wait for a usage limit was given up since this turn began: said until something else is sent.
+    let gave_up: Option<String> = sqlx::query_scalar("SELECT label FROM session_events WHERE chat_id = ?1 AND created_at >= ?2 AND kind = 'limit_gave_up' ORDER BY created_at DESC, rowid DESC LIMIT 1")
+        .bind(chat_id)
+        .bind(at)
+        .fetch_optional(db)
+        .await
+        .ok()?;
+    let (reason, error) = match gave_up.filter(|_| !removed).map(|why| ("gave_up", Some(why))).or_else(|| classify(&events, last)) {
         Some(c) => c,
         None if retry && !failure_cleared(db, chat_id, at).await => match failed_error(&events, last) {
             Some(e) => ("failed", Some(e)),
@@ -612,6 +619,7 @@ fn resume_note(i: &Interrupted) -> String {
         ("outage", Some(e)) => format!("the provider could not be reached ({})", crate::llm::repair::clip(first_line(e), 200)),
         ("outage", None) => "the provider could not be reached".to_string(),
         ("limit", _) => "it reached the chat's token limit, which the user has now raised".to_string(),
+        ("gave_up", _) => "it was stopped by the plan's usage limit".to_string(),
         ("failed", e) => format!("the last attempt failed ({})", crate::llm::repair::clip(first_line(e.as_deref().unwrap_or("no reason given")), 200)),
         _ => "MultiZone closed while it was running (if the last thing you wrote is an answer, it stops part-way: go on from its last word)".to_string(),
     };
@@ -630,6 +638,7 @@ fn resumed_label(reason: &str) -> &'static str {
         "stopped" => "Continued the run you stopped",
         "failed" => "Retried the answer that failed",
         "limit" => "Carried on past the token limit",
+        "gave_up" => "Tried again after the usage limit",
         _ => "Resumed the run that was interrupted when MultiZone closed",
     }
 }
@@ -1341,6 +1350,25 @@ mod tests {
         // The message it answered is gone.
         sqlx::query("DELETE FROM messages").execute(&db).await.unwrap();
         assert!(turn_to_resume(&db, "c", true).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_wait_given_up_is_said_until_something_else_is_sent() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'c', 'user', '[]', 1)").execute(&db).await.unwrap();
+        crate::events::record(&db, "c", Some("t1"), None, "turn_start", "x", None).await;
+        crate::events::record(&db, "c", Some("t1"), None, "turn_error", "x", Some(serde_json::json!({ "error": "429", "transient": true }))).await;
+        crate::events::record(&db, "c", None, None, "limit_gave_up", "stopped waiting", None).await;
+        let ctx = EngineCtx { db: db.clone(), http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
+        let listed = list_interrupted(&ctx).await;
+        assert_eq!((listed[0].reason, listed[0].error.as_deref()), ("gave_up", Some("stopped waiting")));
+        assert_eq!(turn_state(&ctx, "c").await.interrupted.map(|i| i.reason), Some("gave_up"));
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        crate::events::record(&db, "c", Some("t2"), None, "turn_start", "x", None).await;
+        crate::events::record(&db, "c", Some("t2"), None, "turn_end", "x", None).await;
+        assert!(turn_state(&ctx, "c").await.interrupted.is_none());
     }
 
     #[tokio::test]

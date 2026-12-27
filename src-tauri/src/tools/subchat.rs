@@ -1352,11 +1352,17 @@ pub(crate) async fn transcript(db: &SqlitePool, chat_id: &str) -> AppResult<Stri
     Ok(out.trim_end().to_string())
 }
 
-/// A sub-agent's result for its leader: `ok`, or `stopped` with why (0.22.0).
-async fn with_outcome(db: &SqlitePool, subchat_id: &str, mut out: Value) -> Value {
+/// A sub-agent's result for its leader: `ok`, `failed` with why, or `stopped` with why (0.22.0).
+pub(crate) async fn with_outcome(db: &SqlitePool, subchat_id: &str, mut out: Value) -> Value {
     if let Some(why) = crate::commands::messages::resume::stop_reason(db, subchat_id).await {
-        out["status"] = json!("stopped");
-        out["stopped"] = json!(why);
+        // A turn that ended on an error is not one somebody stopped: said so, or the leader takes it for one cut short.
+        if why.starts_with("The turn failed") {
+            out["status"] = json!("failed");
+            out["failed"] = json!(format!("The sub-agent failed, so this is not a finished answer. {why}"));
+        } else {
+            out["status"] = json!("stopped");
+            out["stopped"] = json!(why);
+        }
     }
     out
 }

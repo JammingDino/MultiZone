@@ -159,6 +159,10 @@ pub struct Chat {
     #[sqlx(default)]
     #[serde(default)]
     pub plan_waiting: bool,
+    /// A sub-agent's latest turn ended badly: `"failed"` or `"stopped"`. Only the chat list reads it.
+    #[sqlx(default)]
+    #[serde(default)]
+    pub agent_ended: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

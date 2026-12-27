@@ -780,6 +780,13 @@ pub async fn set_enabled(db: &SqlitePool, id: &str, enabled: bool) -> AppResult<
     if enabled && matches!(&row.kind[..], "imap" | "github") && crate::secret_store::get(db, &password_key(id)).await?.is_none() {
         return Err(bad(if row.kind == "imap" { "Not yet: it needs the mail account's app password." } else { "Not yet: it needs a GitHub token." }));
     }
+    // Over the day's limit it would skip its next event and pause again: the switch says so instead.
+    if enabled {
+        if let Some(c) = used_up(db, id, 0).await {
+            let whose = if c.id == row.id { "its".to_string() } else { format!("the \"{}\"", c.name) };
+            return Err(bad(format!("Not yet: ${:.2} was spent today, and {whose} daily limit is ${:.2}. Raise the limit, or turn it on tomorrow.", c.spent as f64 / 1e6, c.micros as f64 / 1e6)));
+        }
+    }
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     let mut state = state_now(&mut tx, id).await?;
     if enabled && !row.enabled && looks_afresh(&row.kind, &row.config()) {
@@ -789,7 +796,8 @@ pub async fn set_enabled(db: &SqlitePool, id: &str, enabled: bool) -> AppResult<
         not_passed(&row.config())?;
         state["nextRunAt"] = json!(first_time(&row.config(), now_ts()));
     }
-    sqlx::query("UPDATE triggers SET enabled = ?1, state = ?2, updated_at = MAX(?3, updated_at + 1) WHERE id = ?4")
+    // A cap's "Paused:" is over once it is on again.
+    sqlx::query("UPDATE triggers SET enabled = ?1, state = ?2, updated_at = MAX(?3, updated_at + 1), last_error = CASE WHEN ?1 AND last_error LIKE 'Paused: reached %' THEN NULL ELSE last_error END WHERE id = ?4")
         .bind(enabled)
         .bind(state.to_string())
         .bind(now_ts())
@@ -1538,13 +1546,13 @@ fn said_at_cap(t: &Row, c: &Cap, cap: f64, spent: f64, with_others: bool) -> (St
         return (
             format!("\"{}\" was paused at its spending limit", t.name),
             format!("{who} spent ${spent:.2} today, its cap is ${cap:.2}. Turn it on again to carry on (raise the cap first, or wait for tomorrow)."),
-            format!("Paused: reached its daily spending limit of ${cap:.2}."),
+            format!("Paused: reached its daily spending limit of ${cap:.2}. Raise the limit, or turn it on tomorrow."),
         );
     }
     (
         format!("\"{}\" was paused at the spending limit of \"{}\"", t.name, c.name),
         format!("What it spends counts towards the daily cap of \"{}\": ${spent:.2} was spent today, that cap is ${cap:.2}. Turn it on again to carry on (raise that cap first, or wait for tomorrow).", c.name),
-        format!("Paused: reached the daily spending limit of ${cap:.2} of \"{}\", which it counts towards.", c.name),
+        format!("Paused: reached the daily spending limit of ${cap:.2} of \"{}\", which it counts towards. Raise that limit, or turn it on tomorrow.", c.name),
     )
 }
 
@@ -2840,6 +2848,14 @@ mod tests {
         add("b", 0, 200_000).await;
         assert!(cap_reached(&db, &row).await);
         assert_eq!(spent_today(&db, &t.id).await, 500_000);
+        // Switched on while over: refused with how it lifts. Under a higher limit: on, and the cap's "Paused" gone.
+        sqlx::query("UPDATE triggers SET enabled = 0, last_error = 'Paused: reached its daily spending limit of $0.50.' WHERE id = ?1").bind(&t.id).execute(&db).await.unwrap();
+        let no = set_enabled(&db, &t.id, true).await.unwrap_err().to_string();
+        assert!(no.contains("$0.50 was spent today") && no.contains("tomorrow"), "{no}");
+        sqlx::query("UPDATE triggers SET daily_cap_micros = 600000 WHERE id = ?1").bind(&t.id).execute(&db).await.unwrap();
+        let on = set_enabled(&db, &t.id, true).await.unwrap();
+        assert!(on.enabled && on.last_error.is_none());
+        sqlx::query("UPDATE triggers SET daily_cap_micros = 500000 WHERE id = ?1").bind(&t.id).execute(&db).await.unwrap();
         let none = upsert(&db, TriggerInput { id: Some(t.id.clone()), kind: "webhook".into(), prompt: "p".into(), daily_cap_usd: Some(0.0), ..Default::default() }).await.unwrap();
         assert_eq!(none.daily_cap_usd, None, "0 is no cap");
         assert!(upsert(&db, TriggerInput { kind: "github".into(), prompt: "p".into(), config: Some(json!({ "repo": "o/r" })), ..Default::default() }).await.is_err(), "needs a token");
