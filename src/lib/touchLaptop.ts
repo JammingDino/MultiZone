@@ -6,13 +6,13 @@
  *    pressed). The rows round it are marked `data-near` and look hovered, as on a phone; the control itself is marked
  *    `data-tapped` and does not. Both hang on Tailwind's own `hover:` (styles.css).
  *  - A tap that misses a small button by a little presses it, as if it were 44 px. Not when it may have meant something else:
- *    on words, to let go of selected ones, or with a second button about as near.
+ *    on words, to let go of selected ones, to put a menu away, or with a second button about as near.
  */
 const HOLDER = ':is(.group, [class*="group/"], .msg-row, .nb-entry, .mz-chrome):not(button, a)';
 const CONTROL = "button, a, summary, label, [role=button], .cursor-pointer";
 const SMALL = 'button, summary, [role=button], input:is([type="checkbox"], [type="radio"])';
 /** What answers a tap itself: a field, a drawing, a page, a handle, and the backdrop whose tap puts a menu or dialog away. */
-const OWN = `${CONTROL}, input, textarea, select, canvas, iframe, [contenteditable], [role=separator], [role=slider], .nb-grip, .mz-chrome-edge`, BACKDROP = ".fixed.inset-0";
+const OWN = `${CONTROL}, input, textarea, select, canvas, iframe, [contenteditable], [role=separator], [role=slider], .nb-grip, .mz-chrome-edge`, BACKDROP = ".fixed.inset-0", MENU = "[role=menu], [data-mz-popover], .trellis-menu";
 export const REACH = 44;
 
 type Box = { left: number; top: number; right: number; bottom: number };
@@ -42,7 +42,7 @@ function onWords(at: Element, x: number, y: number): boolean {
 
 /** The small button beside a press that landed on nothing. */
 function missed(at: Element, x: number, y: number): Element | null {
-  if (at.closest(OWN) || at.matches(BACKDROP) || getSelection()?.isCollapsed === false || onWords(at, x, y)) return null;
+  if (at.closest(OWN) || at.matches(BACKDROP) || (document.querySelector(MENU) && !at.closest(MENU)) || getSelection()?.isCollapsed === false || onWords(at, x, y)) return null;
   const found = new Map<Element, number>();
   for (const r of [7, 14]) for (let i = 0; i < 8; i++) {
     const el = document.elementFromPoint(x + r * Math.cos(i * Math.PI / 4), y + r * Math.sin(i * Math.PI / 4))?.closest(SMALL);
@@ -72,7 +72,9 @@ export function touchLaptop() {
     const button = (e.target as Element).closest(CONTROL), row = rowOf(button);
     blind = hovers.matches && !!row && unseen(button, row);
     // Looked for now: by the click another button may have come up there, and its place is moved into what the browser took it for.
-    if (hovers.matches && e.pointerType === "touch" && e.isTrusted) beside = missed(e.target as Element, e.clientX, e.clientY);
+    // By place, not `target`: the browser may take the press for a button near it and then send the click to what holds both.
+    const under = hovers.matches && e.pointerType === "touch" && e.isTrusted ? document.elementFromPoint(e.clientX, e.clientY) : null;
+    beside = under && missed(under, e.clientX, e.clientY);
   }, true);
   // On the click, not the press: a button shown under the finger would take the tap meant for the row.
   addEventListener("click", (e) => {

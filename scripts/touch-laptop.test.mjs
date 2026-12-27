@@ -23,7 +23,7 @@ function page(hover) {
   Object.assign(globalThis, {
     addEventListener: (t, f) => { on[t] = f; }, removeEventListener: (t) => { delete on[t]; },
     matchMedia: () => ({ matches: hover }), getComputedStyle: (e) => ({ opacity: e.is.includes("faint") ? "0" : "1" }),
-    document: { elementFromPoint: (x, y) => at(x, y), createRange: () => ({ selectNodeContents(t) { this.t = t; }, getClientRects() { return this.t.rects; } }) },
+    document: { querySelector: () => page.menu ?? null, elementFromPoint: (x, y) => (x || y ? at(x, y) : page.under), createRange: () => ({ selectNodeContents(t) { this.t = t; }, getClientRects() { return this.t.rects; } }) },
     getSelection: () => ({ isCollapsed: !page.chosen }),
   });
   let at = () => null;
@@ -31,7 +31,7 @@ function page(hover) {
   const press = (target, pointerType = "touch") => {
     let stopped = false;
     const e = { target, pointerType, clientX: 0, clientY: 0, isTrusted: true, preventDefault() {}, stopPropagation() { stopped = true; } };
-    on.pointerdown(e); on.click(e); return stopped;
+    page.under = target; on.pointerdown(e); on.click(e); return stopped;
   };
   const row = el("row"), text = el("", row), other = el("row"), remove = el("button faint", row);
   return { on, press, row, text, other, remove, el, look: (f) => { at = f; } };
@@ -47,8 +47,10 @@ test("a tap beside one small button presses it, not on words, over a selection, 
   assert.equal(got((x) => (x > 6 ? a : x < -6 ? b : null)), "", "8 px from one, 9 from the other");
   assert.equal(got((x) => (x > 6 ? a : null), Object.assign(el("words"), { childNodes: [{ nodeType: 3, rects: [{ left: -5, right: 5, top: -5, bottom: 5 }] }] })), "");
   page.chosen = true; assert.equal(got((x) => (x > 6 ? a : null)), ""); page.chosen = false;
+  page.menu = {}; assert.equal(got((x) => (x > 6 ? a : null)), "", "it puts the menu away"); page.menu = null;
   const e = { target: blank, pointerType: "touch", clientX: 0, clientY: 0, isTrusted: true, preventDefault() {}, stopPropagation() {} };
-  look(() => null); on.pointerdown(e); look((x) => (x > 6 ? a : null)); hits.length = 0; on.click(e); assert.equal(hits.join(), "");
+  page.under = blank; look(() => null); on.pointerdown(e); look((x) => (x > 6 ? a : null)); hits.length = 0; on.click(e); assert.equal(hits.join(), "");
+  on.pointerdown({ ...e, target: a }); on.click(e); assert.equal(hits.join(), "a", "the browser took the press for it, not the click");
 });
 
 test("a tap shows what its row shows on a hover, until the next tap or the mouse moves", () => {
