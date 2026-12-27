@@ -333,10 +333,41 @@ impl<'a> LlmClient<'a> {
     /// The request as it goes on the wire: the endpoint path and the body.
     fn wire(&self, req: &ChatRequest) -> (&'static str, serde_json::Value) {
         match self.dialect(&req.model) {
-            Dialect::ChatCompletions => (
-                "/chat/completions",
-                serde_json::to_value(req).unwrap_or(serde_json::Value::Null),
-            ),
+            Dialect::ChatCompletions => {
+                let mut v = serde_json::to_value(req).unwrap_or(serde_json::Value::Null);
+                let replay = crate::llm::thinking::needs_reasoning_replay(&req.model, &self.base_url);
+                let thinking_on = req.reasoning_effort.is_some()
+                    || req
+                        .thinking_extra
+                        .get("thinking")
+                        .and_then(|t| t.get("type"))
+                        .and_then(|v| v.as_str())
+                        == Some("enabled")
+                    || req.model.to_lowercase().contains("reasoner")
+                    || req.model.to_lowercase().contains("r1");
+                if let Some(msgs) = v.get_mut("messages").and_then(|m| m.as_array_mut()) {
+                    let last_user = msgs
+                        .iter()
+                        .rposition(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"));
+                    for (i, m) in msgs.iter_mut().enumerate() {
+                        let Some(obj) = m.as_object_mut() else { continue };
+                        let in_turn = last_user.is_none_or(|u| i > u);
+                        let is_tool_assistant = obj.get("role").and_then(|r| r.as_str()) == Some("assistant")
+                            && obj
+                                .get("tool_calls")
+                                .and_then(|t| t.as_array())
+                                .is_some_and(|a| !a.is_empty());
+                        if replay && in_turn && is_tool_assistant {
+                            if !obj.contains_key("reasoning_content") && thinking_on {
+                                obj.insert("reasoning_content".into(), serde_json::Value::String(String::new()));
+                            }
+                        } else {
+                            obj.remove("reasoning_content");
+                        }
+                    }
+                }
+                ("/chat/completions", v)
+            }
             Dialect::Responses => ("/responses", responses::request(req)),
         }
     }
@@ -801,5 +832,63 @@ mod tests {
         .await;
         assert!(kept);
         assert_eq!(*seen.lock().unwrap(), vec![2, 1, 0], "rounded up, ending at zero");
+    }
+
+    #[test]
+    fn reasoning_content_is_replayed_only_for_deepseek_in_turn_tool_steps() {
+        use crate::llm::types::{ChatMessage, FunctionCall, MessageContent, ToolCall};
+        let http = Client::new();
+        let tc = |id: &str| ToolCall {
+            id: id.into(),
+            call_type: "function".into(),
+            function: FunctionCall { name: "read".into(), arguments: "{}".into() },
+        };
+        let req = ChatRequest {
+            model: "deepseek-reasoner".into(),
+            messages: vec![
+                ChatMessage { role: "user".into(), content: Some(MessageContent::Text("turn 1".into())), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None },
+                ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![tc("c1")]), tool_call_id: None, name: None, reasoning_content: Some("old thought".into()) },
+                ChatMessage { role: "tool".into(), content: Some(MessageContent::Text("r1".into())), tool_calls: None, tool_call_id: Some("c1".into()), name: None, reasoning_content: None },
+                ChatMessage { role: "user".into(), content: Some(MessageContent::Text("turn 2".into())), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None },
+                ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![tc("c2")]), tool_call_id: None, name: None, reasoning_content: Some("active thought".into()) },
+                ChatMessage { role: "tool".into(), content: Some(MessageContent::Text("r2".into())), tool_calls: None, tool_call_id: Some("c2".into()), name: None, reasoning_content: None },
+            ],
+            temperature: None,
+            max_tokens: None,
+            top_p: None,
+            tools: None,
+            tool_choice: None,
+            reasoning_effort: None,
+            chat_template_kwargs: None,
+            thinking_extra: Default::default(),
+            thinking_ask: None,
+            stream_options: None,
+            stream: true,
+        };
+
+        // DeepSeek gets active-turn reasoning_content and drops prior-turn reasoning_content.
+        let ds = LlmClient::new(&http, "https://api.deepseek.com/v1", None);
+        let (_, ds_body) = ds.wire(&req);
+        assert!(ds_body["messages"][1].get("reasoning_content").is_none());
+        assert_eq!(ds_body["messages"][4]["reasoning_content"], "active thought");
+
+        // Fallback to another maker strips reasoning_content completely (byte-for-byte identical to a request without it).
+        let mut other_req = req.clone();
+        other_req.model = "gpt-4o".into();
+        let mut clean_req = other_req.clone();
+        for m in &mut clean_req.messages {
+            m.reasoning_content = None;
+        }
+        let openai = LlmClient::new(&http, "https://api.openai.com/v1", None);
+        let (_, fallback_body) = openai.wire(&other_req);
+        let (_, clean_body) = openai.wire(&clean_req);
+        assert_eq!(fallback_body, clean_body);
+        assert!(fallback_body["messages"][4].get("reasoning_content").is_none());
+
+        // Fallback from a non-thinking step into DeepSeek thinking mode fills empty reasoning_content.
+        let mut into_ds = clean_req;
+        into_ds.model = "deepseek-reasoner".into();
+        let (_, into_ds_body) = ds.wire(&into_ds);
+        assert_eq!(into_ds_body["messages"][4]["reasoning_content"], "");
     }
 }

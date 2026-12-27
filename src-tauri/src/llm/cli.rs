@@ -1390,6 +1390,7 @@ pub async fn complete(cli: Cli, req: &ChatRequest, session: &str, workdir: Optio
                 tool_calls: None,
                 tool_call_id: None,
                 name: None,
+                reasoning_content: None,
             },
             finish_reason: Some("stop".into()),
         }],
@@ -1413,7 +1414,7 @@ mod tests {
     use super::*;
 
     fn msg(role: &str, text: &str) -> ChatMessage {
-        ChatMessage { role: role.into(), content: Some(MessageContent::Text(text.into())), tool_calls: None, tool_call_id: None, name: None }
+        ChatMessage { role: role.into(), content: Some(MessageContent::Text(text.into())), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None }
     }
 
     #[test]
@@ -1449,7 +1450,7 @@ mod tests {
         if !text.is_empty() {
             parts.insert(0, ContentPart::Text { text: text.into() });
         }
-        ChatMessage { role: role.into(), content: Some(MessageContent::Parts(parts)), tool_calls: None, tool_call_id: None, name: None }
+        ChatMessage { role: role.into(), content: Some(MessageContent::Parts(parts)), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None }
     }
 
     #[test]

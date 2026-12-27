@@ -457,6 +457,15 @@ pub fn rejection_names_thinking(body: &str) -> bool {
         || b.contains("thinking")
 }
 
+/// DeepSeek's thinking mode requires `reasoning_content` echoed back on tool-call
+/// steps within the same turn (https://api-docs.deepseek.com/guides/thinking_mode).
+pub fn needs_reasoning_replay(model: &str, base_url: &str) -> bool {
+    let host = crate::llm::context_window::host_of(base_url);
+    host == "api.deepseek.com"
+        || host.ends_with(".deepseek.com")
+        || model.to_lowercase().contains("deepseek")
+}
+
 // ── Detection (0.24) ─────────────────────────────────────────────────────────
 //
 // The name table above is a guess. Most servers can say for themselves whether

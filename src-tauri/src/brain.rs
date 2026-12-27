@@ -1240,7 +1240,7 @@ where ref is the message it comes from. Use empty lists when there are none. [br
 pub(crate) async fn complete(db: &SqlitePool, http: &reqwest::Client, provider_id: &str, model: &str, system: &str, user: impl Into<crate::llm::types::MessageContent>) -> AppResult<String> {
     use crate::llm::types::{ChatMessage, ChatRequest, ContentPart, MessageContent};
     let provider = knowledge::load_provider(db, provider_id).await?;
-    let msg = |role: &str, content: MessageContent| ChatMessage { role: role.into(), content: Some(content), tool_calls: None, tool_call_id: None, name: None };
+    let msg = |role: &str, content: MessageContent| ChatMessage { role: role.into(), content: Some(content), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None };
     let req = ChatRequest {
         model: model.to_string(),
         messages: vec![msg("system", MessageContent::Text(system.to_string())), msg("user", user.into())],

@@ -811,6 +811,7 @@ Respond with ONLY the spoken summary — no preamble, no markdown.\n\nResponse:\
             tool_calls: None,
             tool_call_id: None,
             name: None,
+            reasoning_content: None,
         }],
         temperature: Some(0.3),
         max_tokens: Some(1024),

@@ -1155,7 +1155,7 @@ fn add_system(out: &mut Vec<ChatMessage>, text: String) {
         t.push_str(&text);
         return;
     }
-    out.insert(0, ChatMessage { role: "system".into(), content: Some(MessageContent::Text(text)), tool_calls: None, tool_call_id: None, name: None });
+    out.insert(0, ChatMessage { role: "system".into(), content: Some(MessageContent::Text(text)), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None });
 }
 
 /// What a model can be shown.
@@ -1263,6 +1263,7 @@ pub(crate) async fn history_for(
             tool_calls: None,
             tool_call_id: None,
             name: None,
+            reasoning_content: None,
         });
     }
 
@@ -1371,8 +1372,9 @@ pub(crate) async fn history_for(
     // heuristic in both directions, for models the heuristic can't classify
     // (e.g. fine-tunes whose names hide the base family).
     let takes = Takes::of(db, &zone.model).await;
+    let last_user_idx = rows.iter().rposition(|m| m.role == "user");
 
-    for m in rows.into_iter() {
+    for (idx, m) in rows.into_iter().enumerate() {
         let mut content_parts: Vec<ContentPart> =
             serde_json::from_str(&m.content).unwrap_or_default();
         // For historical assistant turns, strip inline thinking blocks before
@@ -1409,12 +1411,22 @@ pub(crate) async fn history_for(
             Some(MessageContent::Parts(content_parts))
         };
 
+        let reasoning_content = if m.role == "assistant"
+            && last_user_idx.is_none_or(|u| idx > u)
+            && tool_calls.as_ref().is_some_and(|c| !c.is_empty())
+        {
+            m.reasoning.filter(|s| !s.is_empty())
+        } else {
+            None
+        };
+
         out.push(ChatMessage {
             role: m.role,
             content,
             tool_calls,
             tool_call_id: m.tool_call_id,
             name: None,
+            reasoning_content,
         });
     }
 
@@ -1820,6 +1832,7 @@ pub(super) async fn build_multi_model_history(
                         tool_calls: None,
                         tool_call_id: None,
                         name: None,
+                        reasoning_content: None,
                     });
                 }
             }
@@ -1908,6 +1921,7 @@ pub(super) fn push_merged_round(out: &mut Vec<ChatMessage>, pending: &mut Vec<(S
         tool_calls: None,
         tool_call_id: None,
         name: None,
+        reasoning_content: None,
     });
 }
 
@@ -2699,5 +2713,37 @@ mod section_tests {
             assert!(held.total_tokens < auto.total_tokens, "{label}");
             assert!(held.sections.iter().all(|s| s.id != "leader"), "{label}");
         }
+    }
+
+    #[tokio::test]
+    async fn history_for_keeps_reasoning_only_on_active_turn_tool_steps() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('p1', 'DS', 'https://api.deepseek.com/v1', 1)")
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES ('z1', 'DS', 'p1', 'deepseek-reasoner', 1, 1)")
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c_ds', 'DS', 'z1', 1, 1)")
+            .execute(&db).await.unwrap();
+        let tc = serde_json::json!([{"id": "call_1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]).to_string();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m1', 'c_ds', 'user', '[{\"type\":\"text\",\"text\":\"first\"}]', 10)")
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, reasoning, created_at) VALUES ('m2', 'c_ds', 'assistant', '[]', ?1, 'old reasoning', 20)")
+            .bind(&tc).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_call_id, created_at) VALUES ('m3', 'c_ds', 'tool', '[{\"type\":\"text\",\"text\":\"ok\"}]', 'call_1', 30)")
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m4', 'c_ds', 'user', '[{\"type\":\"text\",\"text\":\"second\"}]', 40)")
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, reasoning, created_at) VALUES ('m5', 'c_ds', 'assistant', '[]', ?1, 'resumed reasoning', 50)")
+            .bind(&tc).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_call_id, created_at) VALUES ('m6', 'c_ds', 'tool', '[{\"type\":\"text\",\"text\":\"ok2\"}]', 'call_1', 60)")
+            .execute(&db).await.unwrap();
+
+        let zone: Zone = sqlx::query_as(&format!("SELECT {} FROM zones WHERE id = 'z1'", crate::db::models::ZONE_COLS))
+            .fetch_one(&db).await.unwrap();
+        let msgs = history_for(&db, "c_ds", &zone, None, None, None).await.unwrap();
+        let assistants: Vec<_> = msgs.iter().filter(|m| m.role == "assistant").collect();
+        assert_eq!(assistants.len(), 2);
+        assert_eq!(assistants[0].reasoning_content, None, "prior turn reasoning is dropped");
+        assert_eq!(assistants[1].reasoning_content.as_deref(), Some("resumed reasoning"));
     }
 }
