@@ -712,9 +712,9 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, mut ov: Tu
         Some(_) => Ok(ov.guest.clone()),
         None => crate::remote::share::asked_again(&ctx.db, chat_id).await,
     };
-    // Continuing a run the user stopped continues the plan that Stop stopped.
-    if i.reason == "stopped" && matches!(asked, Ok(None)) {
-        if let Err(e) = crate::plans::resume_latest_stopped(&ctx.db, chat_id).await {
+    // Continuing a run the user stopped, or one a close cut off, takes its plan up again.
+    if matches!(i.reason, "stopped" | "crash") && matches!(asked, Ok(None)) {
+        if let Err(e) = crate::plans::resume_latest_halted(&ctx.db, chat_id).await {
             asked = Err(e);
         }
     }

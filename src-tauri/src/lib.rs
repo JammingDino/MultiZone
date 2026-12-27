@@ -416,6 +416,9 @@ pub fn run() {
                 if let Err(e) = commands::messages::partial::recover(&handle.state::<AppState>().db).await {
                     tracing::warn!("answers cut off by the last close were not kept: {e}");
                 }
+                if let Err(e) = plans::settle_after_restart(&handle.state::<AppState>().db).await {
+                    tracing::warn!("plans cut off by the last close still read as running: {e}");
+                }
                 commands::pending::restore(&handle.state::<AppState>().db).await;
                 {
                     let st = handle.state::<AppState>();

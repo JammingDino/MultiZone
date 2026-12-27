@@ -1000,6 +1000,25 @@ pub async fn settle_after_turn(db: &SqlitePool, chat_id: &str, stopped: bool) ->
     Ok(changed)
 }
 
+/// The app has just started, so no turn is running: a plan a close left mid-run is settled as a turn's end would
+/// (it read "Running 1/3" for ever, with no Continue). "Mid-run": a turn began here since it was approved, so one
+/// approved and never started keeps its Start button, and one synced from another computer is left to that computer.
+/// Goals and automations pick their own chats up again, so theirs are left to them.
+pub async fn settle_after_restart(db: &SqlitePool) -> AppResult<()> {
+    let chats: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT p.chat_id FROM plans p WHERE p.status IN ('approved', 'executing') AND EXISTS (
+             SELECT 1 FROM session_events e WHERE e.chat_id = p.chat_id AND e.kind = 'turn_start' AND e.created_at >= COALESCE(p.approved_at, p.created_at))",
+    )
+    .fetch_all(db)
+    .await?;
+    for chat in chats {
+        if !crate::goals::is_goal_chat(db, &chat).await && !crate::triggers::restart::owns(db, &chat).await {
+            settle_after_turn(db, &chat, false).await?;
+        }
+    }
+    Ok(())
+}
+
 /// Continue a stopped or paused plan: it is the next turn's task list again.
 /// Like approving, nothing runs until a message follows.
 pub async fn resume_plan(db: &SqlitePool, id: &str) -> AppResult<Plan> {
@@ -1016,10 +1035,10 @@ pub async fn resume_plan(db: &SqlitePool, id: &str) -> AppResult<Plan> {
     get(db, id).await
 }
 
-/// Continuing a run the user stopped: the chat's newest plan, if Stop stopped it.
-pub async fn resume_latest_stopped(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+/// Continuing a run that was stopped or cut off by a close: the chat's newest plan, if that left it unfinished.
+pub async fn resume_latest_halted(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
     if let Some(plan) = list_for_chat(db, chat_id).await?.into_iter().max_by_key(|p| p.created_at) {
-        if plan.status == "stopped" {
+        if matches!(plan.status.as_str(), "stopped" | "paused") {
             resume_plan(db, &plan.id).await?;
         }
     }
@@ -2240,7 +2259,7 @@ mod tests {
         settle_after_turn(&db, "c1", true).await.unwrap();
         assert_eq!(get(&db, &plan.id).await.unwrap().status, "stopped");
         assert!(active_plan(&db, "c1", None).await.is_none(), "Stop keeps it off later turns");
-        resume_latest_stopped(&db, "c1").await.unwrap();
+        resume_latest_halted(&db, "c1").await.unwrap();
         assert_eq!(get(&db, &plan.id).await.unwrap().status, "executing");
 
         let mut steps = get(&db, &plan.id).await.unwrap().parsed_steps();
@@ -2249,6 +2268,29 @@ mod tests {
         settle_after_turn(&db, "c1", false).await.unwrap();
         assert_eq!(get(&db, &plan.id).await.unwrap().status, "done");
         assert!(resume_plan(&db, &plan.id).await.is_err(), "nothing left to continue");
+    }
+
+    /// Killed mid-run: the next start pauses it. Approved and never run keeps its Start; a goal's chat is the goal's.
+    #[tokio::test]
+    async fn a_start_settles_only_the_plans_a_close_cut_off() {
+        let db = pool().await;
+        let mut ids = vec![];
+        for chat in ["cut", "unstarted", "goals"] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 't', 0, 0)").bind(chat).execute(&db).await.unwrap();
+            let plan = save_draft(&db, chat, None, "P", None, None, &[step("a", "aa")]).await.unwrap();
+            approve(&db, &plan.id, None, false).await.unwrap();
+            if chat != "unstarted" {
+                crate::events::record(&db, chat, Some(chat), None, "turn_start", "", None).await;
+            }
+            ids.push(plan.id);
+        }
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, lead_chat_id, created_at, updated_at) VALUES ('g', 't', 'd', '', '', '', 'running', 'goals', 0, 0)").execute(&db).await.unwrap();
+        settle_after_restart(&db).await.unwrap();
+        let mut got = vec![];
+        for id in ids {
+            got.push(get(&db, &id).await.unwrap().status);
+        }
+        assert_eq!(got, ["paused", "approved", "approved"]);
     }
 
     /// Stop-after-step is for a plan that is running: on a waiting one it would
