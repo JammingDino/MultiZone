@@ -1899,8 +1899,7 @@ pub(super) async fn build_multi_model_history(
             "system" => continue,
             "user" => {
                 push_merged_round(out, &mut pending);
-                let is_historical = last_user_ts.map_or(false, |lu| m.created_at < lu);
-                if let Some(content) = user_message_content(m, is_historical) {
+                if let Some(content) = user_message_content(m) {
                     out.push(ChatMessage {
                         role: "user".into(),
                         content: Some(content),
@@ -2013,17 +2012,9 @@ pub(crate) fn assistant_text(content_json: &str) -> String {
         .join("\n\n")
 }
 
-/// Builds the API content for a stored user message, downgrading historical
-/// images to low detail (same vision-token economy as the single-zone path).
-pub(super) fn user_message_content(m: &Message, downgrade_images: bool) -> Option<MessageContent> {
-    let mut parts: Vec<ContentPart> = serde_json::from_str(&m.content).unwrap_or_default();
-    if downgrade_images {
-        for part in &mut parts {
-            if let ContentPart::ImageUrl { image_url } = part {
-                image_url.detail = Some("low".to_string());
-            }
-        }
-    }
+/// Builds the API content for a stored user message.
+pub(super) fn user_message_content(m: &Message) -> Option<MessageContent> {
+    let parts: Vec<ContentPart> = serde_json::from_str(&m.content).unwrap_or_default();
     if parts.is_empty() {
         return None;
     }
@@ -2827,6 +2818,24 @@ mod section_tests {
         let g_assistants: Vec<_> = g_msgs.iter().filter(|m| m.role == "assistant").collect();
         assert_eq!(g_assistants[0].reasoning_content, None, "host reasoning must not leak to guest");
         assert_eq!(g_assistants[1].reasoning_content.as_deref(), Some("guest turn 2 thought"));
+    }
+
+    /// Sent smaller after the next question, a picture could no longer be read when it was asked about again.
+    #[tokio::test]
+    async fn an_earlier_picture_stays_as_sent_with_several_zones() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-pic', 'P', 1, 1)").execute(&db).await.unwrap();
+        for (id, content, at) in [
+            ("p1", r#"[{"type":"text","text":"see"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AA"}}]"#, 10),
+            ("p2", r#"[{"type":"text","text":"and the left of it?"}]"#, 20),
+        ] {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'c-pic', 'user', ?2, ?3)")
+                .bind(id).bind(content).bind(at).execute(&db).await.unwrap();
+        }
+        let mut out = Vec::new();
+        build_multi_model_history(&db, "c-pic", None, None, None, &mut out).await.unwrap();
+        let sent = serde_json::to_value(&out).unwrap();
+        assert_eq!(sent[0]["content"][1]["image_url"], serde_json::json!({ "url": "data:image/png;base64,AA" }));
     }
 
     #[tokio::test]
