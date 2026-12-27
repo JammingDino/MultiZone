@@ -12,7 +12,7 @@
  * Pure, with one pure import, so `scripts/errors.test.mjs` can import it directly.
  */
 
-import { classifyUnreachable } from "./unreachable.ts";
+import { classifyUnreachable, isOnThisComputer, OWN_AWAY } from "./unreachable.ts";
 
 export type ErrorAction = "settings" | "retry" | null;
 
@@ -115,7 +115,9 @@ function classifyRest(s: string, body: string): Fallback | null {
     const at = classifyUnreachable(body);
     // The page's own fetch: a phone or browser that can't get to the computer it drives.
     if (at?.kind === "computer" && /^(typeerror: )?(failed to fetch|load failed|networkerror)/.test(s))
-      return rule("Can't reach your computer", "It may be asleep, or your connection may be down. Try again when it's back.", "retry");
+      return isOnThisComputer()
+        ? rule(OWN_AWAY.headline, OWN_AWAY.hint, "retry")
+        : rule("Can't reach your computer", "It may be asleep, or your connection may be down. Try again when it's back.", "retry");
     return rule(
       at?.name ? `Couldn't connect to ${at.name}` : "Couldn't connect",
       at?.local === false
@@ -170,7 +172,7 @@ export const providerSaid = (raw: string): string | undefined => /"message"\s*:\
 export function plainError(e: unknown): string {
   const t = rawError(e).replace(PREFIX, "").trim();
   if (/database or disk is full/i.test(t)) return "The disk is full. Free up some space."; // SQLite's own words mean nothing to a user
-  if (/^(typeerror: )?(failed to fetch|load failed|networkerror)/i.test(t)) return "Can't reach your computer."; // nor do a browser's
+  if (/^(typeerror: )?(failed to fetch|load failed|networkerror)/i.test(t)) return isOnThisComputer() ? `${OWN_AWAY.headline}.` : "Can't reach your computer."; // nor do a browser's
   return t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
 }
 

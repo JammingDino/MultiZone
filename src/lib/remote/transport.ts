@@ -47,6 +47,7 @@ import {
   STREAMING,
   unwrapValue,
 } from "./mapping";
+import { onThisComputer } from "../unreachable";
 import { readWithin, STALL_MS } from "./stall";
 import { phoneStandalone } from "./phone";
 import {
@@ -146,6 +147,8 @@ const localBrowser =
     was: wasLocalTab(),
     host: location.hostname,
   });
+
+if (localBrowser) onThisComputer();
 
 /** A plain browser that loaded the UI from the desktop's network address: a
  *  remote like a phone, paired the same way, with its own origin as the desktop. */

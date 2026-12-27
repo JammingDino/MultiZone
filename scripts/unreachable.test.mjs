@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { askedAgain, classifyUnreachable, gradeArrived, isTailscaleHost, unlessArrived, unreachableText } from "../src/lib/unreachable.ts";
+import { askedAgain, classifyUnreachable, gradeArrived, isTailscaleHost, onThisComputer, OWN_AWAY, unlessArrived, unreachableText } from "../src/lib/unreachable.ts";
 import { goneIsDone } from "../src/lib/goneIsDone.ts";
 
 test("Tailscale range is 100.64.0.0/10", () => {
@@ -111,4 +111,14 @@ test("a delete whose answer was lost is asked again: gone already is done, a ref
   const now = Date.now, slow = asks(lost, "never");
   try { let t = 0; Date.now = () => (t += 20_000); await assert.rejects(askedAgain(slow.ask, [0, 0]), /Failed to fetch/); } finally { Date.now = now; }
   assert.equal(slow.n(), 1, "a link that took its time to fail is not waited for again");
+});
+
+test("on the computer MultiZone runs on, the held message and the toasts use the banner's words", () => {
+  const gone = classifyUnreachable("Failed to fetch");
+  onThisComputer();
+  assert.equal(unreachableText(gone).headline, OWN_AWAY.headline);
+  assert.ok(unreachableText(gone).hint.startsWith(OWN_AWAY.hint));
+  assert.equal(errorText(new TypeError("Failed to fetch")).startsWith(OWN_AWAY.headline), true);
+  onThisComputer(false);
+  assert.equal(unreachableText(gone).headline, "Can't reach your computer");
 });

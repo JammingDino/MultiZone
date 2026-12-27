@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import { activeConnection } from "@/lib/remote/connections";
 import { isPhoneApp, wakeComputer } from "@/lib/remote/phone";
 import { browserRemoteOrigin, currentSession, disconnect, isLocalBrowser, retryNow } from "@/lib/remote/transport";
+import { OWN_AWAY } from "@/lib/unreachable";
 import type { ConnectionState } from "@/lib/remote/transport";
 
 export function ConnectionBanner({ state }: { state: ConnectionState }) {
@@ -56,10 +57,10 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
       <div className="min-w-[12rem] flex-1">
         {asleep ? (
           <>
-            <div>{isLocalBrowser() ? "MultiZone isn't answering." : "Can't reach your computer."}</div>
+            <div>{isLocalBrowser() ? `${OWN_AWAY.headline}.` : "Can't reach your computer."}</div>
             <div className="text-xs text-[var(--color-text-muted)]">
               {isLocalBrowser()
-                ? "It may have been closed. Start it again and it opens a new tab."
+                ? OWN_AWAY.hint
                 : "It may be asleep or on another network. What you see is from before. Messages you send go when it's back."}
             </div>
           </>
