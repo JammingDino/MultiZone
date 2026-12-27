@@ -121,7 +121,7 @@ function TextBlockView({
         live={live}
         reveal={live && !card && animation !== "none" && ms > 0 ? { unit, animation, ms } : undefined}
       />
-      {live && <span className="animate-pulse">▌</span>}
+      {live && <span className="mz-live animate-pulse">▌</span>}
     </div>
   );
 }
@@ -593,7 +593,7 @@ function TurnBody({
     <>
       {blockElements.length > 0 && <div className="flex flex-col gap-2">{blockElements}</div>}
       {isStreaming && blocks.length === 0 && (
-        <span className="animate-pulse text-[var(--color-text-muted)]">▌</span>
+        <span className="mz-live animate-pulse text-[var(--color-text-muted)]">▌</span>
       )}
     </>
   );

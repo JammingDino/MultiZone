@@ -194,7 +194,9 @@ export type StreamPhase =
   | "tool_calling"
   | "tool_running"
   /** A window that opened mid-step: the turn runs, but what the step is doing is not known yet. */
-  | "joined";
+  | "joined"
+  /** The connection has been gone a while: nothing here knows whether it is still being written. */
+  | "away";
 
 export interface StreamingState {
   messageId: string;
@@ -664,6 +666,8 @@ interface AppStore {
   refreshTurnState: (chatId: string) => Promise<void>;
   /** A remote's event stream is back: end the turns that ended while it was down, and re-read the chats. */
   resyncAfterReconnect: () => Promise<void>;
+  /** The connection went (and stayed gone), or came back: see `watchAway`. */
+  setAway: (away: boolean) => void;
   /** Pick the chat's interrupted run up from its last completed step. */
   resumeRun: (chatId: string) => Promise<void>;
   /** Run one side answer again from its failure card. */
@@ -1144,7 +1148,7 @@ function withWriting(s: Pick<AppStore, "streamingByChat" | "perspectiveStreamsBy
     const next = live && caughtUp(live, w);
     if (!next || next === live) continue;
     // Still being written, so past "joined"; and what an earlier step called is not this one's.
-    if (next.phase === "joined" || next.messageId !== live.messageId) Object.assign(next, { phase: next.content ? "answering" : "thinking", pendingTools: [], runningTool: null, firstTokenAt: next.firstTokenAt ?? Date.now() });
+    if (next.phase === "joined" || next.phase === "away" || next.messageId !== live.messageId) Object.assign(next, { phase: next.content ? "answering" : "thinking", pendingTools: [], runningTool: null, firstTokenAt: next.firstTokenAt ?? Date.now() });
     if (w.zoneId) perspectiveStreamsByChat = { ...perspectiveStreamsByChat, [chatId]: { ...perspectiveStreamsByChat[chatId], [w.zoneId]: next } };
     else streamingByChat = { ...streamingByChat, [chatId]: next };
   }
@@ -2759,6 +2763,15 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       return { limitResumeByChat: next };
     });
     return true;
+  },
+  setAway(away) {
+    document.documentElement.toggleAttribute("data-away", away); // styles.css stops the spinners and cursors
+    const mark = <T extends Record<string, StreamingState>>(streams: T) => Object.fromEntries(Object.entries(streams).map(([id, x]) =>
+      [id, away ? { ...x, phase: "away" } : x.phase === "away" ? { ...x, phase: "joined" } : x])) as T;
+    set((s) => ({
+      streamingByChat: mark(s.streamingByChat),
+      perspectiveStreamsByChat: Object.fromEntries(Object.entries(s.perspectiveStreamsByChat).map(([chat, lanes]) => [chat, mark(lanes)])),
+    }));
   },
   async resyncAfterReconnect() {
     void readList("chats", get().refreshChats);

@@ -162,6 +162,7 @@ export function stateOf(chat: string, f: CardFacts): { state: CardState; word: s
   if (f.locked) return { state: "locked", word: "Locked" };
   if (f.approvals || f.questions) return { state: "needs", word: f.questions && !f.approvals ? "Needs your answer" : "Needs you" };
   const st = f.streaming;
+  if (st?.phase === "away") return { state: "idle", word: "Connection lost" };
   if (st) {
     const tool = st.runningTool ?? st.pendingTools?.at(-1)?.name;
     const on = tool ? toolTarget(st.pendingTools?.filter((t) => t.name === tool).at(-1)?.args ?? "") : "";
