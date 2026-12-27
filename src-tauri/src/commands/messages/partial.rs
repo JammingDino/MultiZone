@@ -40,7 +40,8 @@ pub struct Clock {
     chars: usize,
 }
 
-static CLOCKS: LazyLock<Mutex<HashMap<(String, Option<String>), Arc<Mutex<Clock>>>>> = LazyLock::new(Default::default);
+/// Each for as long as its turn holds it, like [`LIVE`].
+static CLOCKS: LazyLock<Mutex<HashMap<(String, Option<String>), Weak<Mutex<Clock>>>>> = LazyLock::new(Default::default);
 
 impl Clock {
     fn at(began: Instant) -> Clock {
@@ -70,7 +71,9 @@ impl Clock {
 
 pub fn turn_began(chat_id: &str, lane: Option<&str>) -> Arc<Mutex<Clock>> {
     let clock = Arc::new(Mutex::new(Clock::at(Instant::now())));
-    CLOCKS.lock().unwrap().insert((chat_id.to_string(), lane.map(str::to_string)), clock.clone());
+    let mut clocks = CLOCKS.lock().unwrap();
+    clocks.retain(|_, c| c.strong_count() > 0);
+    clocks.insert((chat_id.to_string(), lane.map(str::to_string)), Arc::downgrade(&clock));
     clock
 }
 
@@ -78,7 +81,7 @@ pub fn timings(chat_id: &str) -> Vec<Timing> {
     let now = Instant::now();
     let clocks = CLOCKS.lock().unwrap();
     let mine = clocks.iter().filter(|((chat, _), _)| chat == chat_id);
-    mine.filter_map(|((_, lane), c)| c.lock().unwrap().timing(lane.clone(), now)).collect()
+    mine.filter_map(|((_, lane), c)| c.upgrade()?.lock().unwrap().timing(lane.clone(), now)).collect()
 }
 
 /// The answers being written now, by chat and lane (the zone beside the chat's own), each for as long as its stream holds it.
@@ -417,5 +420,11 @@ mod tests {
         c.heard("gh", at(16));
         c.heard("ij", at(17));
         assert_eq!(c.timing(None, at(20)), Some(Timing { zone_id: None, age_ms: 18_000, wait_ms: 2000, idle_ms: 13_000, chars: 10 }));
+
+        let turn = turn_began("clock-chat", Some("z"));
+        turn.lock().unwrap().heard("abc", Instant::now());
+        assert_eq!(timings("clock-chat").iter().map(|t| (t.zone_id.as_deref(), t.chars)).collect::<Vec<_>>(), [(Some("z"), 3)]);
+        drop(turn);
+        assert_eq!(timings("clock-chat"), [], "an ended turn has none");
     }
 }
