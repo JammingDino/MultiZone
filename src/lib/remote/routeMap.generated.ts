@@ -101,6 +101,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   create_goal_template: { method: "POST", path: "/api/goal-templates" },
   create_notebook: { method: "POST", path: "/api/notebooks" },
   create_reminder: { method: "POST", path: "/api/reminders" },
+  create_workspace_file: { method: "POST", path: "/api/fs/file" },
   delete_board: { method: "DELETE", path: "/api/boards/:id" },
   delete_board_audio: { method: "DELETE", path: "/api/boards/:id/audio" },
   delete_chat: { method: "DELETE", path: "/api/chats/:id" },

@@ -446,9 +446,79 @@ pub async fn write_workspace_file(path: String, content: String, modified_ms: Op
     Ok(FileText { name: name(p), size: now.len() as u64, content, binary, modified_ms, path })
 }
 
+/// Write a file again that was deleted while it was open with unsaved words, on the user's own press. Only a new file, in
+/// a folder that is still there and that the app already works in (links resolved), no larger than the viewer opens.
+#[tauri::command(root = "crate")]
+pub async fn create_workspace_file(state: State<'_, AppState>, path: String, content: String) -> AppResult<FileText> {
+    create_again(&state.db, path, content).await
+}
+
+async fn create_again(db: &sqlx::SqlitePool, path: String, content: String) -> AppResult<FileText> {
+    let p = Path::new(&path);
+    let (Some(parent), Some(name)) = (p.parent().filter(|_| p.is_absolute()), p.file_name()) else {
+        return Err(AppError::Invalid(format!("{path} is not a file's full path")));
+    };
+    let name = name.to_string_lossy().into_owned();
+    if !parent.is_dir() {
+        return Err(AppError::Invalid(format!("The folder it was in, {}, is gone too. Make the folder again, or copy your words somewhere else. Nothing was saved.", parent.display())));
+    }
+    if content.len() as u64 > MAX_VIEW_BYTES {
+        return Err(AppError::Invalid(format!("{name} is over {} MB. Nothing was saved.", MAX_VIEW_BYTES / 1024 / 1024)));
+    }
+    let real = crate::grants::strip_verbatim(&crate::own_data::real(p));
+    let default = crate::limit_resume::app_setting(db, "defaultDirectory").await;
+    let allowed = crate::tools::outputs::within(&real)
+        || default.as_str().filter(|d| !d.trim().is_empty()).is_some_and(|d| crate::grants::path_contains(&crate::own_data::real(Path::new(d)), &real))
+        || crate::grants::within_known_roots(db, &real).await?;
+    if !allowed {
+        return Err(AppError::Invalid(format!("{name} isn't in a project's folder or one a chat was given, so it can't be made again here. Nothing was saved.")));
+    }
+    let _lease = crate::tools::filesystem::lease(&[p.to_path_buf()]).await;
+    // `create_new`: never over something that is there now, a link included.
+    let mut file = match tokio::fs::OpenOptions::new().write(true).create_new(true).open(p).await {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(AppError::Conflict(format!("Something made {name} again meanwhile. Nothing was saved.")))
+        }
+        Err(e) => return Err(AppError::Other(format!("{path}: {e}"))),
+    };
+    use tokio::io::AsyncWriteExt;
+    file.write_all(content.as_bytes()).await.map_err(|e| AppError::Other(format!("{path}: {e}")))?;
+    file.flush().await.map_err(|e| AppError::Other(format!("{path}: {e}")))?;
+    drop(file);
+    read_workspace_file(path).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_deleted_file_is_made_again_only_where_the_app_works() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let (inside, outside) = (root.join("project"), root.join("elsewhere"));
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p', 'p', ?1, 0, 0)").bind(inside.to_str().unwrap()).execute(&db).await.unwrap();
+        let at = |p: &Path| p.to_string_lossy().into_owned();
+        let file = inside.join("a.txt");
+        assert_eq!(create_again(&db, at(&file), "mine".into()).await.unwrap().content, "mine");
+        assert!(matches!(create_again(&db, at(&file), "over".into()).await, Err(AppError::Conflict(_))), "never over a file");
+        assert!(create_again(&db, at(&outside.join("a.txt")), "x".into()).await.is_err());
+        assert!(create_again(&db, at(&inside.join("gone/a.txt")), "x".into()).await.unwrap_err().to_string().contains("gone too"));
+        assert!(create_again(&db, at(&inside.join("big")), "x".repeat(MAX_VIEW_BYTES as usize + 1)).await.is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, inside.join("way")).unwrap();
+            assert!(create_again(&db, at(&inside.join("way/b.txt")), "x".into()).await.is_err(), "a link out");
+            std::os::unix::fs::symlink(outside.join("c.txt"), inside.join("c.txt")).unwrap();
+            assert!(create_again(&db, at(&inside.join("c.txt")), "x".into()).await.is_err(), "a link to nowhere");
+            assert!(!outside.join("b.txt").exists() && !outside.join("c.txt").exists());
+        }
+    }
 
     #[tokio::test]
     async fn list_dir_runs_off_the_runtime_and_puts_folders_first() {
