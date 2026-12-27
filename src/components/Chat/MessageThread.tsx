@@ -1,7 +1,7 @@
 import { memo, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ArrowDown, ChevronDown, ChevronUp, Search, VolumeX, X } from "lucide-react";
-import { openMessages, useApp, type StreamingState } from "@/store/app";
+import { openMessages, cutChats, useApp, type StreamingState } from "@/store/app";
 import { byId } from "@/lib/byId";
 import { useTts, zoneVoice } from "@/store/tts";
 import type { Message, SessionEvent } from "@/lib/types";
@@ -15,7 +15,7 @@ import { WaitingRun } from "@/components/Automations/WaitingRun";
 import * as api from "@/lib/tauri";
 import { openGoals } from "@/components/Goals/openGoals";
 import { reportError } from "@/lib/reportError";
-import { groupThread, textOf, type RenderUnit } from "@/lib/grouping";
+import { closedCalls, groupThread, textOf, type RenderUnit } from "@/lib/grouping";
 import { closeFind, findHits, openFind, rangesIn, stepHit, useFind } from "@/lib/chatFind";
 import { FromAnswer, useFrontNow, useInFront } from "@/lib/paneChat";
 import { afterPaint } from "@/lib/afterPaint";
@@ -77,9 +77,12 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
   const lastGeomRef = useRef<ScrollGeom>({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 });
   const [jumpShown, setJumpShown] = useState(false);
 
+  // A close cut this chat's run off (its card may be dismissed by now): see `closedCalls`.
+  const cut = useApp((s) => !s.streamingByChat[chatId] && (s.interruptedByChat[chatId]?.reason === "crash" || cutChats.has(chatId)));
+  const shownMessages = useMemo(() => (cut ? closedCalls(messages) : messages), [cut, messages]);
   const units = useMemo(
-    () => groupThread(messages, streaming, perspectiveStreams, zoneOrder),
-    [messages, streaming, perspectiveStreams, zoneOrder],
+    () => groupThread(shownMessages, streaming, perspectiveStreams, zoneOrder),
+    [shownMessages, streaming, perspectiveStreams, zoneOrder],
   );
   // Which answers Stop cut short. Read once the chat is on screen and when a turn ends, never while words arrive.
   const busy = !!streaming;
