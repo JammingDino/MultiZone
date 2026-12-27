@@ -52,6 +52,27 @@ Next version only, against 0.23.14, 10,000 chats, full speed: a goal's page, Eve
 
 **Not measured:** Windows, a release build, a real phone, 4K; goal pages, Everything, full boards and idle after T388's own changes (nothing in them runs while idle).
 
+## Movements, before and after (T395, 27 December)
+
+**In short: panes that move no longer lay the chat out again at every width, and a new theme goes on in fewer slow frames. The rest was level.**
+
+The page of each side built as for a release, one debug engine and one made-up library behind both, Chromium with its frame limit off (a frame then takes what it costs). In turns through the heavy lock, 5 rounds, load 2.9 to 5.1. Medians (range). "Slow" is over 8.3 ms on the laptop's size (CPU slowed 3x) and over 4.17 ms at 4K (full speed). Chromium without a screen says what a frame costs the page, not whether a 240 Hz screen shows it.
+
+| | Laptop, before | after | 4K, before | after |
+|---|---|---|---|---|
+| Sidebar away: slow frames | 34 (32-38) | **2** (1-34) | 41 (35-44) | **11** (4-40) |
+| Sidebar away: p95 of a frame, ms | 10.1 (9.9-10.6) | **3.8** (3.0-13.8) | 3.9 (3.9-4.0) | **2.3** (1.9-5.1) |
+| Sidebar back: slow frames | 33 (30-33) | **3** (2-3) | 46 (40-48) | **5** (3-9) |
+| Sidebar back: p95, ms | 14.5 (14.1-16.8) | **6.5** (5.3-6.5) | 5.5 (5.1-6.2) | **2.8** (2.3-3.0) |
+| Side by side: slow frames | 17 (16-20) | **7** (6-17) | 43 (34-45) | **8** (7-46) |
+| Light theme: longest frame, ms | 185 (171-259) | **72** (58-151) | 140 (100-160) | 109 (40-153) |
+| Dark theme: longest frame, ms | 253 (154-404) | **139** (58-145) | 144 (123-158) | 120 (38-151) |
+| Pointer over 8 chats: styling, ms | 128 (118-140) | **100** (92-114) | 111 (109-114) | **93** (91-96) |
+
+The high ends of "after" for the sidebar and side by side come from one round on each size in which the machine was busy: that round was slow with nothing moving too. Level: Maximise and back, Ctrl+K, Settings, folding steps. The first frame of a split (about 50 ms, the new pane's chat) is as it was.
+
+**Not measured:** a real screen, Windows, the app's own window (WebKit), a phone.
+
 ## The coming version against 0.23.13 (T359, 26-27 December)
 
 **In short: nothing a person would feel got slower, and nothing grows while it is open.** One small thing was: listing goals (13.5 to 19.5 ms with 60 goals), half of which is won back.
