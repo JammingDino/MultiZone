@@ -883,6 +883,11 @@ async fn after_turn(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, stopped: 
     }
 }
 
+/// Whether a call of `name` in this step did not fail.
+fn ran_ok(calls: &[ToolCall], failures: &[(String, String)], name: &str) -> bool {
+    calls.iter().filter(|c| c.function.name == name).count() > failures.iter().filter(|(n, _)| n == name).count()
+}
+
 fn approval_key_belongs_to_chat(key: &str, chat_id: &str) -> bool {
     key == chat_id || key.starts_with(&format!("{chat_id}::"))
 }
@@ -4864,25 +4869,6 @@ async fn run_participant_turn_inner(
         }
         used_tools_this_turn = true;
 
-        // If the model called ask_user, execute it (it just echoes the question),
-        // emit its result so the UI can render the widget, then hand control back
-        // to the human — we don't loop into another assistant turn until they reply.
-        // Only the Claude Code / Codex bridge still hands the question back as the turn's end;
-        // everything else waits for the answer inside the call (`ask_call`).
-        let asked_user = cli
-            && agg
-                .tool_calls
-                .iter()
-                .any(|tc| tc.function.name == "ask_user");
-
-        // A filed plan ends the turn the same way a question does: the plan is
-        // now the user's to edit and approve, and anything the model said after
-        // it would be arguing with a decision that hasn't been made yet.
-        let filed_plan = agg
-            .tool_calls
-            .iter()
-            .any(|tc| tc.function.name == "exit_plan_mode");
-
         // Execute tools, persist results, push into history. The policy is read
         // per step rather than per turn: a user watching a long run and deciding
         // halfway through to stop being asked about reads should not have to
@@ -5688,6 +5674,12 @@ async fn run_participant_turn_inner(
         }
 
         last_failure = step_failures.last().cloned();
+
+        // A question the Claude Code / Codex bridge hands back, and a filed plan, end the turn: the next word is the
+        // user's (everything else waits for the answer inside the call, `ask_call`). Only a call that worked, though:
+        // one that failed goes back to the model to put right, within the step limit.
+        let asked_user = cli && ran_ok(&agg.tool_calls, &step_failures, "ask_user");
+        let filed_plan = ran_ok(&agg.tool_calls, &step_failures, "exit_plan_mode");
 
         // The calls a loop's end left out are answered too: a provider refuses the request otherwise.
         if runaway.is_some() {
@@ -6794,6 +6786,17 @@ mod tests {
     /// was offered only to a zone holding a mutating tool, so a Quick chat on a
     /// search-and-read zone — the exact setup someone asks for a report plan in
     /// — never saw the tool, and no phrasing could produce a plan.
+    /// A plan or a question sent wrong does not end the turn (T421): only a call that worked does.
+    #[test]
+    fn only_a_call_that_worked_ends_the_turn() {
+        let call = |name: &str| ToolCall { id: "k".into(), call_type: "function".into(), function: crate::llm::types::FunctionCall { name: name.into(), arguments: "{}".into() }, replay: None };
+        let failed = [("exit_plan_mode".to_string(), "no steps".to_string())];
+        assert!(!ran_ok(&[call("exit_plan_mode")], &failed, "exit_plan_mode"));
+        assert!(ran_ok(&[call("exit_plan_mode"), call("exit_plan_mode")], &failed, "exit_plan_mode"), "the second one filed it");
+        assert!(ran_ok(&[call("read"), call("ask_user")], &failed, "ask_user"));
+        assert!(!ran_ok(&[call("read")], &[], "ask_user"));
+    }
+
     #[tokio::test]
     async fn a_read_only_zone_can_still_reach_plan_mode() {
         let pool = pool_with_long_chat().await;
