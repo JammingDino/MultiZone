@@ -61,7 +61,7 @@ import { createReads } from "@/lib/readAgain";
 import { startupAnimation } from "@/lib/splash";
 import { SIDE_DEFAULT } from "@/lib/sideWidths";
 import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
-import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
+import { joinsFromTurnState, joinsStep, seededTurn, type Timing } from "@/lib/joinTurn";
 import { caughtUp, withPiece, type Ahead, type Writing } from "@/lib/catchUp";
 
 // The sidebar and the workspace became panes in the layout in 0.21.0. A
@@ -256,6 +256,8 @@ export interface MessageStats {
  * `done` / `error` / `cancelled`.
  */
 export interface TurnAggregate {
+  /** Its totals came from the computer (`seededTurn`): this window joined it part-way. */
+  seeded?: boolean;
   /** Time the turn began (user's `send` event). */
   startedAt: number;
   /** Time of the first content, thinking or tool-call token in the whole turn. */
@@ -1157,6 +1159,25 @@ function withWriting(s: Pick<AppStore, "streamingByChat" | "perspectiveStreamsBy
   return { streamingByChat, perspectiveStreamsByChat };
 }
 
+/** The computer's totals for each lane that is live here. */
+function withTimings(
+  s: Pick<AppStore, "turnByChat" | "perspectiveTurnByChat">,
+  live: Pick<AppStore, "streamingByChat" | "perspectiveStreamsByChat">,
+  chatId: string,
+  timings: Timing[] = [],
+) {
+  let { turnByChat, perspectiveTurnByChat } = s;
+  const now = Date.now();
+  for (const t of timings) {
+    if (!(t.zoneId ? live.perspectiveStreamsByChat[chatId]?.[t.zoneId] : live.streamingByChat[chatId])) continue;
+    const had = t.zoneId ? perspectiveTurnByChat[chatId]?.[t.zoneId] : turnByChat[chatId];
+    const next = seededTurn(had ?? freshTurn(now), t, now);
+    if (t.zoneId) perspectiveTurnByChat = { ...perspectiveTurnByChat, [chatId]: { ...perspectiveTurnByChat[chatId], [t.zoneId]: next } };
+    else turnByChat = { ...turnByChat, [chatId]: next };
+  }
+  return { turnByChat, perspectiveTurnByChat };
+}
+
 /** Chats asked about just now, so that every word after a gap doesn't ask again. */
 const catchingUp = new Set<string>();
 function catchUp(chatId: string, live: StreamingState | undefined) {
@@ -1164,7 +1185,10 @@ function catchUp(chatId: string, live: StreamingState | undefined) {
   if (!live?.ahead || catchingUp.has(chatId) || !watchedChats().includes(chatId)) return;
   catchingUp.add(chatId);
   void api.chatTurnState(chatId)
-    .then((st) => useApp.setState((s) => withWriting(s, chatId, st.writing)), () => {}) // the next word asks again
+    .then((st) => useApp.setState((s) => {
+      const live = withWriting(s, chatId, st.writing);
+      return { ...live, ...withTimings(s, live, chatId, st.timings) };
+    }), () => {}) // the next word asks again
     .finally(() => setTimeout(() => catchingUp.delete(chatId), 1000));
 }
 
@@ -2260,6 +2284,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         });
       });
       catchUp(chatId, get().perspectiveStreamsByChat[chatId]?.[perspectiveZoneId]);
+      if (event.type === "assistant_start" && get().perspectiveTurnByChat[chatId]?.[perspectiveZoneId]?.seeded) void get().refreshTurnState(chatId);
       return;
     }
 
@@ -2296,6 +2321,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
 
       // Turn totals span every iteration of the agentic loop — same reducer the
       // perspective branch uses, so the two can't drift apart.
+      // A word of a turn this window didn't see begin is counted from here (`withTimings` puts the earlier ones in).
+      if (!turnByChat[chatId] && (event.type === "token" || event.type === "thinking_token")) turnByChat[chatId] = freshTurn(now);
       {
         const next = applyTurnEvent(turnByChat[chatId], event, now);
         if (next) turnByChat[chatId] = next;
@@ -2419,7 +2446,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           // Stats come from the turn aggregate (which spans every iteration of
           // the agentic loop), not just this last assistant message —
           // otherwise a multi-step turn only counts the final step.
-          if (current) {
+          if (current && turnByChat[chatId]) {
             keepStats(statsByMessage, event.message.id, statsFromTurn(turnByChat[chatId], current, now));
           }
           // An assistant message that asked for tools is a step, not the end
@@ -2593,6 +2620,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     }
 
     catchUp(chatId, get().streamingByChat[chatId]);
+    if (event.type === "assistant_start" && get().turnByChat[chatId]?.seeded) void get().refreshTurnState(chatId);
 
     // The generated title is a second call to the same endpoint, so *when* it
     // goes out decides which request the provider serves first. It used to fire
@@ -2854,6 +2882,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           ? { ...s.streamingByChat, [chatId]: joinedStreaming(chatId) }
           : s.streamingByChat;
       const live = withWriting({ streamingByChat: joined, perspectiveStreamsByChat: s.perspectiveStreamsByChat }, chatId, st.writing);
+      Object.assign(live, withTimings(s, live, chatId, st.timings));
       const interruptedByChat = { ...s.interruptedByChat };
       if (st.interrupted && !dismissedInterrupted.has(st.interrupted.turnId)) interruptedByChat[chatId] = st.interrupted;
       else delete interruptedByChat[chatId];

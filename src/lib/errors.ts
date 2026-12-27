@@ -49,7 +49,7 @@ const PREFIX = /^(database error|migration error|http error|io error|json error|
 const JARGON = /[{}[\]<>]|::|os error|\(code: |panicked|backtrace|0x[0-9a-f]{4,}|[0-9a-f]{8}-[0-9a-f]{4}-|\bstd(out|in|err)\b|json-rpc|\bsse\b/i;
 
 /** A headline after a colon: "Couldn't save: the disk is full". A name keeps its capital. */
-export const midLine = (headline: string) => (/^(Windows|MultiZone)\b/.test(headline) ? headline : headline.charAt(0).toLowerCase() + headline.slice(1));
+export const midLine = (headline: string) => (/^(Windows|MultiZone|[A-Z]{2,})\b/.test(headline) ? headline : headline.charAt(0).toLowerCase() + headline.slice(1));
 
 const rule = (headline: string, hint: string, action: ErrorAction = null): Fallback => ({ headline, hint, action });
 

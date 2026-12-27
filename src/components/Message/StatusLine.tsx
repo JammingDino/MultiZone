@@ -48,11 +48,11 @@ function ZoneStatusLine({
   helper?: boolean;
 }) {
   // Prefer the turn-level aggregate so timer + token count survive across
-  // iterations of the agentic loop; fall back to the per-iteration streaming
-  // state if it's somehow missing.
+  // iterations of the agentic loop. With none (a joined turn not yet told), nothing is counted:
+  // the text so far was not written since this window's clock began.
   const firstTokenAt = turn?.firstTokenAt ?? streaming.firstTokenAt;
-  const contentChars = turn?.contentChars ?? streaming.content.length;
-  const reasoningChars = turn?.reasoningChars ?? streaming.reasoning.length;
+  const contentChars = turn?.contentChars ?? 0;
+  const reasoningChars = turn?.reasoningChars ?? 0;
   const toolCallChars = turn?.toolCallChars ?? 0;
   const toolMs = turn?.toolMs ?? 0;
   const toolStartedAt = turn?.toolStartedAt ?? null;

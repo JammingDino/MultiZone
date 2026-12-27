@@ -110,4 +110,5 @@ test("a refused clipboard is not a folder, and a name keeps its capital after a 
   assert.equal(headline("Write permission denied."), "The clipboard is blocked here");
   assert.equal(midLine(headline("io error: Permission denied (os error 13)")), "MultiZone isn't allowed to use that place");
   assert.equal(midLine("The disk is full"), "the disk is full");
+  assert.equal(midLine("HTTP 401: invalid api key"), "HTTP 401: invalid api key");
 });

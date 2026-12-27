@@ -114,6 +114,8 @@ pub struct TurnState {
     pub asks_first: Option<&'static str>,
     /// What is being written now, as far as it goes: empty for a locked chat.
     pub writing: Vec<super::partial::Writing>,
+    /// How long each running lane's turn has been writing: empty like `writing`.
+    pub timings: Vec<super::partial::Timing>,
 }
 
 /// Has this turn written its ending?
@@ -548,8 +550,9 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
         _ => (interrupted, failed, stop_note),
     };
     let answering = running && !answered(&ctx.db, chat_id).await;
-    let writing = if running && crate::chat_lock::ensure_open(&ctx.db, chat_id).await.is_ok() { super::partial::writing(chat_id) } else { Vec::new() };
-    TurnState { running, answering, interrupted, failed, runaway, spend_stop, stop_note, limit_resume, queued_for, asks_first, writing }
+    let open = running && crate::chat_lock::ensure_open(&ctx.db, chat_id).await.is_ok();
+    let (writing, timings) = if open { (super::partial::writing(chat_id), super::partial::timings(chat_id)) } else { Default::default() };
+    TurnState { running, answering, interrupted, failed, runaway, spend_stop, stop_note, limit_resume, queued_for, asks_first, writing, timings }
 }
 
 /// The chat's own latest answer ended and nothing was sent since.

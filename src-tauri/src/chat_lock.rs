@@ -2486,4 +2486,30 @@ mod tests {
         let hits = crate::search::search_messages(&db, "colorsteel").await.unwrap();
         assert_eq!(hits.iter().map(|h| h.chat_id.as_str()).collect::<Vec<_>>(), ["b"]);
     }
+
+    #[tokio::test]
+    async fn locked_chats_leave_the_search_index_whole() {
+        let db = pool().await;
+        sqlx::raw_sql(
+            r#"INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m1', 'a', 'user', '[{"type":"text","text":"qzvxmessage"}]', 0),
+                 ('m2', 'a', 'user', '[{"type":"text","text":"kept"}]', 1), ('m3', 'b', 'user', '[{"type":"text","text":"delivery"}]', 0);
+               INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', 'p', 0, 0);
+               INSERT INTO kb_documents (id, project_id, path, title, hash, chunk_count, status, indexed_at) VALUES ('d', 'p', 'chat:a', 't', 'h', 1, 'indexed', 0);
+               INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at) VALUES ('c', 'p', 'd', 0, 'qzvxchunk', x'', 0);
+               DELETE FROM kb_documents;
+               UPDATE messages SET content = '[]' WHERE id = 'm1';"#,
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let held = "SELECT (SELECT COUNT(*) FROM messages_fts_data WHERE instr(block, CAST('qzvxmessage' AS BLOB)))
+                         + (SELECT COUNT(*) FROM kb_chunks_fts_data WHERE instr(block, CAST('qzvxchunk' AS BLOB)))";
+        let count = |sql: &'static str| sqlx::query_scalar::<_, i64>(sql).fetch_one(&db);
+        assert!(count(held).await.unwrap() > 0);
+        let (_, public) = seal::new_keypair();
+        sqlx::query("UPDATE chats SET lock_kind = 'app', lock_public = ?1 WHERE id = 'a'").bind(seal::encode_key(&public)).execute(&db).await.unwrap();
+        seal::seal_root(&db, "a", &[&"a".to_string()], &[]).await.unwrap();
+        assert_eq!(count(held).await.unwrap(), 0);
+        assert_eq!(count("SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'delivery'").await.unwrap(), 1);
+    }
 }

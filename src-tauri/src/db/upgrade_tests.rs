@@ -524,3 +524,25 @@ async fn a_repair_cut_off_part_way_leaves_nothing_behind() {
         b.close().await;
     }
 }
+
+/// A library that already has a locked chat: the update rewrites its search indexes, and the rest stays findable.
+#[tokio::test]
+async fn an_update_leaves_locked_chats_out_of_the_search_index_whole() {
+    let db = memory().await;
+    up_to(801).run(&db).await.unwrap();
+    sqlx::raw_sql(
+        r#"INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0), ('d', 't', 0, 0);
+           INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'c', 'user', '[{"type":"text","text":"qzvxkernel"}]', 0),
+             ('n', 'd', 'user', '[{"type":"text","text":"delivery"}]', 0);
+           DELETE FROM messages WHERE id = 'm';
+           UPDATE chats SET lock_kind = 'app' WHERE id = 'c';"#,
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let held = "SELECT COUNT(*) FROM messages_fts_data WHERE instr(block, CAST('qzvxkernel' AS BLOB))";
+    assert!(count(&db, held).await > 0);
+    MIGRATOR.run(&db).await.unwrap();
+    assert_eq!(count(&db, held).await, 0);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'delivery'").await, 1);
+}

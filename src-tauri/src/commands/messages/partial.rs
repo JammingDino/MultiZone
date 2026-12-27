@@ -11,12 +11,78 @@ use crate::llm::types::ContentPart;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const EVERY: Duration = Duration::from_secs(2);
 
 /// What was said so far: the answer and its thinking.
 pub type Said = Arc<Mutex<(String, String)>>;
+
+/// How long a lane's turn has run, for a page that joins it part-way: ages, not clock times, since a phone's clock may differ.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Timing {
+    pub zone_id: Option<String>,
+    /// Since the turn's first word, and how long that word took.
+    pub age_ms: u64,
+    pub wait_ms: u64,
+    /// The part of `age_ms` in which nothing was being written: tools, approvals, reading.
+    pub idle_ms: u64,
+    pub chars: usize,
+}
+
+pub struct Clock {
+    began: Instant,
+    first: Option<Instant>,
+    /// Writing time of the finished steps, and the step's own first and latest word.
+    written: Duration,
+    step: Option<(Instant, Instant)>,
+    chars: usize,
+}
+
+/// Each for as long as its turn holds it, like [`LIVE`].
+static CLOCKS: LazyLock<Mutex<HashMap<(String, Option<String>), Weak<Mutex<Clock>>>>> = LazyLock::new(Default::default);
+
+impl Clock {
+    fn at(began: Instant) -> Clock {
+        Clock { began, first: None, written: Duration::ZERO, step: None, chars: 0 }
+    }
+
+    pub fn step_began(&mut self) {
+        if let Some((from, to)) = self.step.take() {
+            self.written += to - from;
+        }
+    }
+
+    pub fn heard(&mut self, delta: &str, now: Instant) {
+        self.first.get_or_insert(now);
+        self.step.get_or_insert((now, now)).1 = now;
+        self.chars += delta.encode_utf16().count();
+    }
+
+    fn timing(&self, zone_id: Option<String>, now: Instant) -> Option<Timing> {
+        let first = self.first?;
+        let age = now - first;
+        let written = self.written + self.step.map_or(Duration::ZERO, |(from, to)| to - from);
+        let ms = |d: Duration| d.as_millis() as u64;
+        Some(Timing { zone_id, age_ms: ms(age), wait_ms: ms(first - self.began), idle_ms: ms(age.saturating_sub(written)), chars: self.chars })
+    }
+}
+
+pub fn turn_began(chat_id: &str, lane: Option<&str>) -> Arc<Mutex<Clock>> {
+    let clock = Arc::new(Mutex::new(Clock::at(Instant::now())));
+    let mut clocks = CLOCKS.lock().unwrap();
+    clocks.retain(|_, c| c.strong_count() > 0);
+    clocks.insert((chat_id.to_string(), lane.map(str::to_string)), Arc::downgrade(&clock));
+    clock
+}
+
+pub fn timings(chat_id: &str) -> Vec<Timing> {
+    let now = Instant::now();
+    let clocks = CLOCKS.lock().unwrap();
+    let mine = clocks.iter().filter(|((chat, _), _)| chat == chat_id);
+    mine.filter_map(|((_, lane), c)| c.upgrade()?.lock().unwrap().timing(lane.clone(), now)).collect()
+}
 
 /// The answers being written now, by chat and lane (the zone beside the chat's own), each for as long as its stream holds it.
 static LIVE: LazyLock<Mutex<HashMap<(String, Option<String>), (String, Weak<Mutex<(String, String)>>)>>> = LazyLock::new(Default::default);
@@ -340,5 +406,25 @@ mod tests {
         crate::events::record(&db, "c", Some("p2"), Some("z"), "turn_start", "another zone's turn, beside it", None).await;
         recover(&db).await.unwrap();
         assert_eq!(count(&db, "messages").await, 1, "the last turn's half is kept");
+    }
+
+    #[test]
+    fn a_turns_timing_is_an_age_and_leaves_out_what_was_not_writing() {
+        let t0 = Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        let mut c = Clock::at(t0);
+        assert_eq!(c.timing(None, at(1)), None, "no word yet");
+        c.heard("abcd", at(2));
+        c.heard("ef", at(6));
+        c.step_began(); // ten seconds of tools
+        c.heard("gh", at(16));
+        c.heard("ij", at(17));
+        assert_eq!(c.timing(None, at(20)), Some(Timing { zone_id: None, age_ms: 18_000, wait_ms: 2000, idle_ms: 13_000, chars: 10 }));
+
+        let turn = turn_began("clock-chat", Some("z"));
+        turn.lock().unwrap().heard("abc", Instant::now());
+        assert_eq!(timings("clock-chat").iter().map(|t| (t.zone_id.as_deref(), t.chars)).collect::<Vec<_>>(), [(Some("z"), 3)]);
+        drop(turn);
+        assert_eq!(timings("clock-chat"), [], "an ended turn has none");
     }
 }
