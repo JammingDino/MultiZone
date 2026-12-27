@@ -17,6 +17,7 @@ import { loadOptouts, optedOut, setOptout } from "@/lib/everything";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { dragIntoTiles } from "@/components/Chat/Tiles";
 import { boardTab, chatTab, focusedGroup, isOwnPlace, openTab } from "@/lib/tabLayout";
+import { planWaits } from "@/lib/homeFeed";
 import { shortTime, under, type SideRow } from "@/lib/sideList";
 import { phoneNow } from "@/lib/mobileLayout";
 import { lockRoot, useChatLocks } from "@/lib/chatLock";
@@ -71,6 +72,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
   const marks = useMarks();
   const regenerating = useApp((s) => s.regeneratingTitles);
   const pendingApprovalByChat = useApp((s) => s.pendingApprovalByChat);
+  const pendingPlanByChat = useApp((s) => s.pendingPlanByChat);
   const interruptedByChat = useApp((s) => s.interruptedByChat);
   const questionsByChat = useApp((s) => s.questionsByChat);
   const limitResumeByChat = useApp((s) => s.limitResumeByChat);
@@ -188,8 +190,9 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
   const approves = (id: string) => (pendingApprovalByChat[id]?.length ?? 0) > 0 || runNews.some((n) => n.what === "waiting" && n.chatId === id);
   const asks = (id: string) => (questionsByChat[id]?.length ?? 0) > 0;
   const limited = (id: string) => !!limitResumeByChat[id];
+  const planned = (id: string) => planWaits(pendingPlanByChat, byId(allChats, id));
   // Mostly none, and then no row looks at what is folded under it.
-  const waiting = new Set([...Object.keys(pendingApprovalByChat), ...runNews.map((n) => n.chatId ?? ""), ...Object.keys(questionsByChat), ...Object.keys(limitResumeByChat)].filter((id) => approves(id) || asks(id) || limited(id)));
+  const waiting = new Set([...Object.keys(pendingApprovalByChat), ...runNews.map((n) => n.chatId ?? ""), ...Object.keys(questionsByChat), ...Object.keys(limitResumeByChat), ...allChats.filter((c) => c.planWaiting).map((c) => c.id), ...Object.keys(pendingPlanByChat)].filter((id) => approves(id) || asks(id) || limited(id) || planned(id)));
 
   const renderChat = (chat: Chat, depth: number): React.ReactNode => {
     const editing = chat.id === editingId;
@@ -198,7 +201,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
     const branchesOpen = !collapsedBranches.has(chat.id);
     const awaitingApproval = approves(chat.id), asked = asks(chat.id), goalWaits = goalsWaiting.includes(chat.id);
     // What this row waits for itself comes first; then what one folded under it does.
-    const below = waiting.size > 0 && !branchesOpen && !awaitingApproval && !asked && !goalWaits && under(childrenByParent, chat.id, (id) => waiting.has(id));
+    const below = waiting.size > 0 && !branchesOpen && !awaitingApproval && !asked && !planned(chat.id) && !goalWaits && under(childrenByParent, chat.id, (id) => waiting.has(id));
     const folded = (has: (id: string) => boolean) => below && under(childrenByParent, chat.id, has);
     // A nested child is a subchat when a zone owns it, otherwise a branch. No
     // icon for either (0.18.1): the split bar on its left says it hangs off the
@@ -219,7 +222,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
         awaitingApproval={awaitingApproval ? "Waiting for your approval" : folded(approves) ? "A chat folded under this one is waiting for your approval" : null}
         interrupted={interrupted && interrupted.reason !== "stopped" && !awaitingApproval ? (interrupted.reason === "outage" ? "outage" : "closed") : null}
         running={runningIds.has(chat.id)}
-        asked={asked ? "Waiting for your answer" : folded(asks) ? "A chat folded under this one is waiting for your answer" : null}
+        asked={asked ? "Waiting for your answer" : planned(chat.id) ? "A plan is waiting for you" : folded(asks) ? "A chat folded under this one is waiting for your answer" : folded(planned) ? "A plan in a chat folded under this one is waiting for you" : null}
         limitWaits={limitResumeByChat[chat.id] ? "Waiting for the plan limit" : folded(limited) ? "A chat folded under this one is waiting for the plan limit" : null}
         goalWaits={goalWaits}
         when={shortTime(chat.updatedAt, now)}

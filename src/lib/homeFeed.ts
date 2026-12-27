@@ -9,7 +9,7 @@ import type { RunNews } from "./runNews.ts";
 import { drawnAt } from "./sideList.ts";
 
 export type HomeKind = "chat" | "board" | "notebook" | "goal" | "automation" | "study";
-export type NeedWhat = "approval" | "question" | "stopped" | "limit" | "review" | "capped" | "run";
+export type NeedWhat = "approval" | "question" | "stopped" | "limit" | "review" | "capped" | "run" | "plan";
 
 export interface HomeRow {
   key: string;
@@ -47,6 +47,8 @@ export interface FeedInput {
   approvals: Record<string, string[]>;
   /** The first question a chat's turn is paused on. */
   questions: Record<string, string>;
+  /** Chats with a plan waiting for approval. */
+  plans?: string[];
   /** Runs that stopped and wait for you: closed mid-run, provider gone, spending limit. */
   stopped: Record<string, "closed" | "outage" | "limit">;
   goals: FeedGoal[];
@@ -62,6 +64,10 @@ export interface FeedInput {
 }
 
 const UNTITLED_BOARD = /^untitled( board)?$/i;
+
+/** Whether a chat's plan waits for the user: what this window has loaded of the chat's plan, else what the chat list said. */
+export const planWaits = (loaded: Record<string, unknown>, chat: { id: string; planWaiting?: boolean } | undefined): boolean =>
+  !!chat && (loaded[chat.id] !== undefined ? loaded[chat.id] !== null : !!chat.planWaiting);
 
 /** Every row the list could show, needs first (newest first), then the rest newest first. */
 export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
@@ -79,7 +85,7 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
     return { key: `chat:${c.id}`, kind: "chat", id: c.id, title: c.title, detail: line ?? f.projectName(c.projectId) ?? null, at, zoneId: c.zoneId };
   };
   // Chats waiting for you come first wherever they are in the history.
-  for (const id of new Set([...Object.keys(f.approvals), ...Object.keys(f.questions), ...Object.keys(f.stopped)])) {
+  for (const id of new Set([...Object.keys(f.approvals), ...Object.keys(f.questions), ...(f.plans ?? []), ...Object.keys(f.stopped)])) {
     const c = byId.get(id);
     if (!c || goalChats.has(id)) continue;
     const locked = f.locked(id);
@@ -91,6 +97,8 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
       ? { what: "approval", text: locked ? "Waiting for your approval" : `Wants to ${tool}`, action: "Review" }
       : q !== undefined
       ? { what: "question", text: locked ? "Asks you something" : `Asks: ${q}`, action: "Answer" }
+      : f.plans?.includes(id)
+      ? { what: "plan", text: "A plan is waiting for you", action: "Review" }
       : stop === "limit"
       ? { what: "limit", text: "Stopped at its token limit", action: "Open" }
       : { what: "stopped", text: stop === "outage" ? "The model stopped answering" : "Stopped when MultiZone closed", action: f.unanswered?.has(id) ? "Try again" : "Resume" };

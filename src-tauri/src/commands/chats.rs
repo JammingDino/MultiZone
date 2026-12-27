@@ -31,7 +31,8 @@ async fn knowledge_default_setting(db: impl sqlx::SqliteExecutor<'_>) -> bool {
 #[tauri::command(root = "crate")]
 pub async fn list_chats(state: State<'_, AppState>) -> AppResult<Vec<Chat>> {
     let rows = sqlx::query_as::<_, Chat>(&format!(
-        "SELECT {CHAT_COLS} FROM chats WHERE deleting_at IS NULL ORDER BY updated_at DESC"
+        "SELECT {CHAT_COLS}, EXISTS(SELECT 1 FROM plans p WHERE p.chat_id = chats.id AND p.status = 'draft') AS plan_waiting
+           FROM chats WHERE deleting_at IS NULL ORDER BY updated_at DESC"
     ))
     .fetch_all(&state.db)
     .await?;
