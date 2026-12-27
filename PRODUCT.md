@@ -76,8 +76,9 @@ Confirmed, from the repository README at v0.15.7:
   (Inventive, 0.85), Code Test Author, Code Reviewer, Code Verifier. Parallel file-disjoint slices,
   or compete mode on a hard bug (both implementers attack independently, leader picks on test
   evidence).
-- **Web tools, keyless** — `smart_search` fans out to seven engines (DuckDuckGo, Bing, Brave,
-  Yandex, Ecosia, Yahoo, Wikipedia) merged with Reciprocal Rank Fusion; `smart_fetch` reads pages
+- **Web tools, keyless** — `smart_search` asks six engines two at a time (Yandex, DuckDuckGo, Bing,
+  Brave, Yahoo, Ecosia), the one that last answered first, then Wikipedia, Hacker News and Stack Overflow if none
+  answers, merged with Reciprocal Rank Fusion; `smart_fetch` reads pages
   and PDFs as clean markdown; `smart_crawl` follows links within a site. Real Chrome TLS/HTTP-2
   fingerprint, no headless browser — JS-only pages are reported as such, not returned blank.
   Legacy key-based `web_search` providers still available (SearXNG, Brave, Tavily, Serper).

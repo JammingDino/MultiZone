@@ -117,7 +117,7 @@ Automations; stop or delete the goal.
 
 | Tool | What is sent, and to whom |
 | --- | --- |
-| Web search | The search words, to your SearXNG server if you set one. Otherwise, or if it fails, to DuckDuckGo, Bing, Brave, Yahoo, Ecosia and Yandex, two at a time until one answers, then Wikipedia |
+| Web search | The search words, to your SearXNG server if you set one. Otherwise, or if it fails, to Yandex, DuckDuckGo, Bing, Brave, Yahoo and Ecosia, two at a time until one answers (the one that last answered is asked first), then to Wikipedia, Hacker News (Algolia) and Stack Overflow |
 | Reading web pages | An ordinary page request, looking like a browser, to the site |
 | HTTP requests | Whatever the model puts in the request, to the address it names |
 | The agent's browser | What a browser sends to the sites it visits. Screenshots go to your model's provider |
