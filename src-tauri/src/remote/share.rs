@@ -1323,6 +1323,9 @@ pub async fn board_save(State(st): State<ApiState>, Extension(ctx): Extension<Gu
     if oversize_new_picture(current.items.as_ref().unwrap_or(&Value::Null), &items) {
         return refuse(StatusCode::PAYLOAD_TOO_LARGE, "a picture can be at most 4 MB, and a new one goes through the picture route");
     }
+    if crate::commands::boards::names_another_boards_picture(&st.db, &id, &serde_json::to_string(&items).map_err(AppError::from)?).await? {
+        return refuse(StatusCode::BAD_REQUEST, "a picture in this save is not on this board: send it through the picture route");
+    }
     keep_hidden(current.items.as_ref().unwrap_or(&Value::Null), &mut items);
     hold_web_pictures(current.items.as_ref().unwrap_or(&Value::Null), &mut items);
     crate::handover::gate(current.items.as_ref().unwrap_or(&Value::Null), &mut items); // a guest's arrow is a line until the owner connects it

@@ -370,7 +370,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               Guests see {board ? "this board and its chat" : "this whole chat"}, but nothing else on your computer. While shared, the agent only searches the web and draws charts: no files, commands, browser, MCP servers, memories or settings. You pay for the model, up to one daily limit for all guests together.
             </p>
             <p className="text-xs text-[var(--color-text-muted)]" data-share-limits>{CAN_ASK}</p>
-            <label className="flex items-center gap-2 text-xs">
+            <label className="flex flex-wrap items-center gap-2 text-xs">
               Daily limit for all guests together, $
               <input className={`${INPUT} w-24`} value={cap} onChange={(e) => setCap(e.target.value)} inputMode="decimal" aria-label="Daily limit for all guests together, in dollars" />
             </label>
@@ -445,7 +445,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
                 </ul>
               )}
             </div>
-            <label className="flex items-center gap-2 text-xs">
+            <label className="flex flex-wrap items-center gap-2 text-xs">
               Daily limit for all guests together, $
               <input className={`${INPUT} w-24`} value={cap} onChange={(e) => setCap(e.target.value)} inputMode="decimal" aria-label="Daily limit for all guests together, in dollars" />
               <button type="button" className={SECONDARY} disabled={busy || !capOk || capUsd === share.capUsd} onClick={() => void run(() => api.updateChatShare(chatId, { capUsd }))}>

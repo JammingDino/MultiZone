@@ -4,9 +4,9 @@ Claude keeps this list. You don't need to work through it: say what you think in
 
 **The rule:** something is okayed only when you have said so. Released, tested or not mentioned doesn't count.
 
-## Welcome back (26 Dec)
+## Where things are (27 Dec)
 
-**0.23.13 is out, for Windows, Mac and Android** (0.23.12 was skipped; its work is in 0.23.13). Try it before you read any further.
+**0.23.14 is out, for Windows, Mac and Android.** Try it before you read any further.
 
 - **On the laptop first:** update, and see whether the window comes up straight away.
 - **Nothing is waiting on you.** Section 2 has older questions; "everything as suggested" is a fine answer.
@@ -486,6 +486,7 @@ T113 to T186 are in 0.23.11, released 23 Dec, but for T163 and T181: those two a
 - T402: **outside review of non-search tools: `http_request` stale hint, `forget_important` wildcard escape, and `execute_code` cwd/output cap** (for a version after 0.23.14). Fixed: (1) **`http_request`** description now points to `smart_fetch` instead of the retired `extract_url`. (2) **`forget_important`** (`rolling::delete`) escapes SQL `LIKE` wildcards (`%`, `_`, `\`) so a wildcard id cannot wipe every pin in a chat. (3) **`execute_code`** now sets the working directory to the chat's project directory even when unsandboxed (matching sandboxed runs and `bash`) and spills long `stdout`/`stderr` to a file via `shell::spill` (matching `bash`). Offline unit tests cover each.
 - T403: **follow-up refinements from coordinator review of T398–T402** (for a version after 0.23.14). Fixed: (1) **Mixed inline + nested block extraction** in `web_util::render_html` now walks the DOM in document order, keeping direct inline text before, between and after nested blocks (`<p>`, `<pre>`, `<blockquote>`, nested `<ul>`). (2) **Local/private network guard** in `smart_fetch`: refuses the new structured types (JSON/Markdown/CSV/YAML) from localhost/private/link-local/`.local` addresses (including after redirects) and points to `http_request`. (3) **Character-based budgets** in `web_util` (so CJK/Arabic get the full `max_chars`), omission markers (`[… omitted …]`) between non-contiguous `query`-filtered chunks, and strict publication-date extraction (meta, JSON-LD `datePublished`, `itemprop=datePublished`, `time[pubdate]`, or single-article `<header><time>`, never `<aside>`). (4) **`smart_search`** caches degraded open-source-only fallbacks for 60 s (protecting Stack Exchange's daily quota), drops generic qualifiers (`current`, `price`, `latest`) in `related()`, keeps the first subject term in Stack Overflow's `short_query()`, and allows mixed Latin+CJK queries to match Latin results. (5) **`execute_code`** uses `shell::spill` instead of discarding truncated output.
 - T404: **iterative, non-recursive HTML block walker in `web_util::render_html`** (for a version after 0.23.14). Fixed two faults caught by the coordinator in T403's recursive walker: (1) **Stack overflow on deep DOM nesting** — replaced recursive `collect_blocks`/`has_inner_block`/`collect_inline_text` with a single-pass, explicit-stack iterative DFS (`O(N)`, zero recursion), tested at 1,000 and 8,000 nesting levels on a 2 MB thread for `div`, `li`, `blockquote`, and `span`. (2) **Loose text wrapped in `<div>`/`<span>` inside `<li>`/`<blockquote>` before nested blocks** (e.g. `<li><div>Open the lid first. <p>Then wait.</p></div></li>`) — container frames now accumulate loose inline text through arbitrary inline/div wrappers and flush in document order before any nested block. Plain `<div>`s outside lists/quotes remain unread (except on bare pages) to avoid pulling in menu/UI clutter. Offline unit tests cover both.
+- T403b: an outside reviewer (Antigravity) read and used 0.23.14 before its release. Fixed for it: shared boards are safer, and the Save button beside the guests' daily limit no longer splits on a phone. Its other findings are for the version after.
 
 ## 4. You okayed these
 
