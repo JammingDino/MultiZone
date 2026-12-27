@@ -15,8 +15,8 @@
  *   would leave every imported zone pointing at a provider id this install has
  *   never heard of — a zone with a model but no provider, which fails at send
  *   time with nothing to explain it. `planSettingsImport` builds an id map and
- *   `applySettingsBundle` rewrites `providerId`, `baseZoneId`, `sttProviderId`
- *   and `ttsProviderId` through it.
+ *   `applySettingsBundle` rewrites `providerId`, `baseZoneId` and every provider
+ *   setting (`PROVIDER_SETTINGS` in settings_bundle.rs) through it.
  * - **Machine-local values are left out.** Filesystem paths, the API's settings
  *   (on/off, token, port, address), `openIn` and `restoreWindow` belong to this
  *   machine, so the importing install keeps its own. The list is

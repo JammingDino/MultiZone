@@ -73,6 +73,70 @@ pub const LOCAL_ONLY_SETTINGS: [&str; 27] = [
     "whatsNewSeenVersion",
 ];
 
+/// What an import does with a provider setting whose provider isn't here.
+#[derive(Clone, Copy, PartialEq)]
+enum Missing {
+    /// No provider; the model stays.
+    Clear,
+    /// No provider, and no model chosen for another one.
+    ClearPair,
+    /// This computer's own pair stays: a file must not move notebooks or Second Brain to a provider nobody picked.
+    KeepOwn,
+}
+
+/// Every app setting that holds a provider id: (object it is in, id, model, what the report calls it, when missing).
+/// Export names them, the check resolves them and import rewrites them; `baseZoneId` is the one zone id.
+const PROVIDER_SETTINGS: [(Option<&str>, &str, &str, &str, Missing); 7] = [
+    (None, "sttProviderId", "sttModel", "dictation provider", Missing::Clear),
+    (None, "ttsProviderId", "ttsModel", "speech provider", Missing::Clear),
+    (None, "notebookSttProviderId", "notebookSttModel", "notebook transcription", Missing::KeepOwn),
+    (None, "notebookVisionProviderId", "notebookVisionModel", "notebook photo reading", Missing::KeepOwn),
+    (Some("brain"), "extractProviderId", "extractModel", "Second Brain decisions", Missing::KeepOwn),
+    (Some("brain"), "embedProviderId", "embedModel", "Second Brain search", Missing::KeepOwn),
+    (Some("reviewDefault"), "providerId", "model", "reviewer", Missing::ClearPair),
+];
+
+fn provider_setting<'a>(settings: &'a Value, parent: Option<&str>, key: &str) -> Option<&'a str> {
+    parent.map_or(Some(settings), |p| settings.get(p))?.get(key)?.as_str().filter(|id| !id.is_empty())
+}
+
+/// The file's preferences with each provider id turned into the one here. `own` is this computer's settings.
+fn map_setting_providers(plan: &ImportPlan, live: &HashSet<String>, s: &mut Value, own: &Value, r: &mut ImportResult) {
+    for (parent, key, model, what, missing) in PROVIDER_SETTINGS {
+        let Some(id) = provider_setting(s, parent, key).map(str::to_string) else { continue };
+        let mapped = map_provider(plan, live, Some(&id), what.into(), r);
+        let found = mapped.is_some();
+        let Some(at) = (match parent { Some(p) => s.get_mut(p), None => Some(&mut *s) }).and_then(Value::as_object_mut) else { continue };
+        at.insert(key.into(), json!(mapped));
+        if found {
+            continue;
+        }
+        let here = parent.map_or(Some(own), |p| own.get(p));
+        match missing {
+            Missing::Clear => {}
+            Missing::ClearPair => {
+                at.remove(model);
+            }
+            // Left out of the merge, so this computer's stays.
+            Missing::KeepOwn if parent.is_none() => {
+                at.remove(key);
+                at.remove(model);
+            }
+            // The object is written whole, so this computer's pair is put into it.
+            Missing::KeepOwn => {
+                for k in [key, model] {
+                    at.insert(k.into(), here.and_then(|h| h.get(k)).cloned().unwrap_or(Value::Null));
+                }
+                // With none of its own, reading chats would go to each chat's provider instead: off.
+                if key == "extractProviderId" && provider_setting(own, parent, key).is_none() {
+                    at.insert("extract".into(), false.into());
+                    r.unresolved_providers.push("so reading chats for decisions is off".into());
+                }
+            }
+        }
+    }
+}
+
 /// Whether a file's address or command has a part removed.
 fn lacks_key(v: &Value, k: &str) -> bool {
     str_in(v, k).is_some_and(|t| t.contains(REMOVED))
@@ -281,8 +345,9 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
     };
     let app_settings = if sel.preferences {
         let s = settings.as_ref();
-        note(s.and_then(|s| s.get("sttProviderId")).and_then(Value::as_str));
-        note(s.and_then(|s| s.get("ttsProviderId")).and_then(Value::as_str));
+        for (parent, key, ..) in PROVIDER_SETTINGS {
+            note(s.and_then(|s| provider_setting(s, parent, key)));
+        }
         let mut s = without_local(s);
         if !sel.include_secrets {
             s.remove(GOOGLE_CLIENT);
@@ -551,7 +616,7 @@ pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
     let local_by_name: HashMap<String, String> = local.providers.iter().map(|(id, n)| (norm(n), id.clone())).collect();
     let names = bundle.get("providerNames").cloned().unwrap_or(json!({}));
     let mut resolve = |id: &str| -> bool {
-        if provider_id_map.get(id).is_some_and(|m| known.contains(m)) {
+        if id == crate::local_stt::PROVIDER_ID || provider_id_map.get(id).is_some_and(|m| known.contains(m)) {
             return true;
         }
         match names.get(id).and_then(Value::as_str).and_then(|n| local_by_name.get(&norm(n))) {
@@ -574,8 +639,8 @@ pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
         }
     }
     let settings = bundle.get("appSettings").cloned().unwrap_or(json!({}));
-    for k in ["sttProviderId", "ttsProviderId"] {
-        if let Some(id) = settings.get(k).and_then(Value::as_str) {
+    for (parent, key, ..) in PROVIDER_SETTINGS {
+        if let Some(id) = provider_setting(&settings, parent, key) {
             resolve(id);
         }
     }
@@ -622,6 +687,9 @@ fn str_in<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 /// The provider here that a file's `id` becomes. One that is not here after the provider pass (`live`) is dropped and reported.
 fn map_provider(plan: &ImportPlan, live: &HashSet<String>, id: Option<&str>, what: String, r: &mut ImportResult) -> Option<String> {
     let id = id.filter(|i| !i.is_empty())?;
+    if id == crate::local_stt::PROVIDER_ID {
+        return Some(id.to_string()); // built in: no provider row anywhere
+    }
     let mapped = plan.provider_id_map.get(id).cloned().unwrap_or_else(|| id.to_string());
     if live.contains(&mapped) {
         return Some(mapped);
@@ -874,11 +942,11 @@ async fn write_all(db: &SqlitePool, c: &mut SqliteConnection, app_data_dir: &std
         if let Some(z) = s.get("baseZoneId").and_then(Value::as_str).map(str::to_string) {
             s.insert("baseZoneId".into(), json!(base_zone(&plan, &z)));
         }
-        for (k, what) in [("sttProviderId", "dictation provider"), ("ttsProviderId", "speech provider")] {
-            if let Some(id) = s.get(k).and_then(Value::as_str).map(str::to_string) {
-                s.insert(k.into(), json!(map_provider(&plan, &live, Some(&id), what.into(), &mut r)));
-            }
-        }
+        let own: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'").fetch_optional(&mut *c).await?;
+        let own: Value = own.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+        let mut mapped = Value::Object(s);
+        map_setting_providers(&plan, &live, &mut mapped, &own, &mut r);
+        let Value::Object(s) = mapped else { unreachable!("made from a map above") };
         write_settings(c, "app_settings", "preferences", s, &mut r, &mut after).await?;
         // Files before 0.23.3 carry none: the knowledge base keeps its own.
         if let Some(kb) = bundle.get("knowledge").filter(|k| k.is_object()) {
@@ -1032,6 +1100,36 @@ mod tests {
     }
 
     /// A row that is refused is named and the rest go in; a full disk part-way leaves everything as it was.
+    /// T419: every provider id in the preferences is the one here, or none that sends anything new.
+    #[tokio::test]
+    async fn provider_settings_are_rewritten_or_left_without_one() {
+        let db = db().await;
+        let ids = |p: &str| json!({ "sttProviderId": "__local__", "ttsProviderId": p, "notebookSttProviderId": p, "notebookSttModel": "w",
+            "notebookVisionProviderId": p, "notebookVisionModel": "v", "reviewDefault": { "enabled": true, "providerId": p, "model": "r" },
+            "brain": { "extract": true, "extractProviderId": p, "extractModel": "x", "embedProviderId": p, "embedModel": "e" } });
+        let file = |id: &str| parse(json!({ "kind": BUNDLE_KIND, "version": 2, "appVersion": env!("CARGO_PKG_VERSION"), "appSettings": ids(id), "providerNames": { "theirs": "openai" } })).unwrap();
+        let live = HashSet::from(["p1".to_string()]);
+        let run = |bundle: Value, own: Value| {
+            let (live, db) = (live.clone(), db.clone());
+            async move {
+                let plan = plan_against(&bundle, &read_local(&db).await.unwrap());
+                let (mut s, mut r) = (bundle["appSettings"].clone(), ImportResult::default());
+                map_setting_providers(&plan, &live, &mut s, &own, &mut r);
+                (s, r.unresolved_providers)
+            }
+        };
+        assert_eq!(run(file("theirs"), json!({})).await, (ids("p1"), vec![]), "matched by name; the built-in one stays");
+
+        let (s, said) = run(file("gone"), json!({})).await;
+        assert_eq!(s, json!({ "sttProviderId": "__local__", "ttsProviderId": null, "reviewDefault": { "enabled": true, "providerId": null },
+            "brain": { "extract": false, "extractProviderId": null, "extractModel": null, "embedProviderId": null, "embedModel": null } }));
+        assert_eq!(said, ["speech provider", "notebook transcription", "notebook photo reading", "Second Brain decisions",
+            "so reading chats for decisions is off", "Second Brain search", "reviewer"]);
+
+        let (s, _) = run(file("gone"), json!({ "brain": { "extractProviderId": "p1", "extractModel": "mine" } })).await;
+        assert_eq!((s["brain"]["extract"].clone(), s["brain"]["extractProviderId"].clone(), s["brain"]["extractModel"].clone()), (json!(true), json!("p1"), json!("mine")));
+    }
+
     #[tokio::test]
     async fn an_import_that_breaks_off_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
