@@ -1,6 +1,6 @@
 //! `http_request` — a general HTTP call, so a zone can talk to an API (0.9.3).
 //!
-//! Distinct from `extract_url`, which is the read-a-web-page path (it strips
+//! Distinct from `smart_fetch`, which is the read-a-web-page path (it strips
 //! chrome and returns prose). This one returns the raw response — status,
 //! headers, body — so a model can `GET` a JSON endpoint, `POST` to a webhook,
 //! or drive a local service.
@@ -30,7 +30,7 @@ pub fn definition() -> Tool {
             description:
                 "Call this to hit an API — fetch JSON from an endpoint, POST to a service, drive a \
                  local server. Returns raw status, headers, and body (large ones truncated). To \
-                 *read a web page* as prose, use `extract_url` instead. The user approves every \
+                 *read a web page* as prose, use `smart_fetch` instead. The user approves every \
                  request before it is sent."
                     .into(),
             parameters: json!({
