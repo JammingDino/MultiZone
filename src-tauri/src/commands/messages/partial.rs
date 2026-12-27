@@ -179,7 +179,7 @@ async fn is_old(db: &SqlitePool, (_, chat, turn, zone, _, _, _, at): &Row) -> Ap
 pub async fn keep_stopped(db: &SqlitePool, turn_id: &str) -> AppResult<()> {
     let rows: Vec<Row> = sqlx::query_as("SELECT message_id, chat_id, turn_id, zone_id, active_zone_id, content, reasoning, at FROM partial_answers WHERE turn_id = ?1").bind(turn_id).fetch_all(db).await?;
     for row in rows {
-        insert(db, &row, row.3.as_deref()).await?;
+        insert(db, &row).await?;
     }
     Ok(())
 }
@@ -189,24 +189,19 @@ async fn put_back(db: &SqlitePool, row: Row) -> AppResult<()> {
         done(db, &row.0).await;
         return Ok(());
     }
-    let added = match insert(db, &row, row.3.as_deref()).await {
-        // Its zone was deleted: the words are kept as the chat's own.
-        Err(crate::error::AppError::Db(sqlx::Error::Database(d))) if d.is_foreign_key_violation() => insert(db, &row, None).await?,
-        r => r?,
-    };
-    if added {
+    if insert(db, &row).await? {
         crate::events::record(db, &row.1, Some(&row.2), row.3.as_deref(), super::resume::CUT_OFF, "MultiZone closed part-way through this answer", None).await;
     }
     Ok(())
 }
 
-/// The message in and the kept copy out, both or neither. False: the message was there already.
-async fn insert(db: &SqlitePool, (id, chat, _, _, active, content, reasoning, at): &Row, zone: Option<&str>) -> AppResult<bool> {
+/// The message in and the kept copy out, both or neither. False: the message was there already. A deleted zone's words become the chat's own.
+async fn insert(db: &SqlitePool, (id, chat, _, zone, active, content, reasoning, at): &Row) -> AppResult<bool> {
     let parts = if content.is_empty() { vec![] } else { vec![ContentPart::Text { text: content.clone() }] };
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     let added = sqlx::query(
         "INSERT OR IGNORE INTO messages (id, chat_id, role, content, reasoning, zone_id, active_zone_id, created_at)
-         VALUES (?1, ?2, 'assistant', ?3, ?4, ?5, ?6, ?7)",
+         VALUES (?1, ?2, 'assistant', ?3, ?4, (SELECT id FROM zones WHERE id = ?5), ?6, ?7)",
     )
     .bind(id)
     .bind(chat)
@@ -289,6 +284,15 @@ mod tests {
 
     async fn count(db: &SqlitePool, table: &str) -> i64 {
         sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}")).fetch_one(db).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_stopped_answer_of_a_deleted_zone_is_still_kept() {
+        let db = db().await;
+        save(&db, &half("a", "t1", Some("deleted zone")), "Half", "").await.unwrap();
+        keep_stopped(&db, "t1").await.unwrap();
+        let zone: Option<String> = sqlx::query_scalar("SELECT zone_id FROM messages WHERE id = 'a'").fetch_one(&db).await.unwrap();
+        assert_eq!(zone, None);
     }
 
     #[tokio::test]

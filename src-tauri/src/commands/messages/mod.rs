@@ -3059,7 +3059,7 @@ async fn save_injected_call(
     let active_zone: Option<&str> = if persp.is_some() { None } else { Some(zone_id) };
     sqlx::query(
         "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at, consult_id)
-         VALUES (?1, ?2, 'assistant', '[]', ?3, NULL, NULL, ?4, ?5, ?6, ?7)",
+         VALUES (?1, ?2, 'assistant', '[]', ?3, NULL, NULL, (SELECT id FROM zones WHERE id = ?4), ?5, ?6, ?7)",
     )
     .bind(&asst_id)
     .bind(chat_id)
@@ -3078,7 +3078,7 @@ async fn save_injected_call(
     let (parts, api_content) = parse_tool_result_content(&result);
     sqlx::query(
         "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, created_at, consult_id)
-         VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, ?5, ?6, ?7)",
+         VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, (SELECT id FROM zones WHERE id = ?5), ?6, ?7)",
     )
     .bind(&tool_id)
     .bind(chat_id)
@@ -3524,6 +3524,7 @@ async fn run_participant_turn_inner(
     }
     // A lane is a zone id, or `<zone id>~<consult id>` for a zone answering
     // another's `ask_zone` beside its own reply. Rows store the two apart.
+    // Every insert stores it as `(SELECT id FROM zones ...)`: a zone deleted mid-answer is NULL, as SET NULL leaves saved rows.
     let (store_zone, consult_id) = match persp.map(|l| l.split_once('~')) {
         Some(Some((z, c))) => (Some(z), Some(c)),
         Some(None) => (persp, None),
@@ -4576,7 +4577,7 @@ async fn run_participant_turn_inner(
             let mut tx = ctx.db.begin_with(crate::db::WRITE).await?;
             sqlx::query(
                 "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at, consult_id, recalled_memories)
-                 VALUES (?1, ?2, 'assistant', ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 VALUES (?1, ?2, 'assistant', ?3, ?4, NULL, ?5, (SELECT id FROM zones WHERE id = ?6), ?7, ?8, ?9, ?10)",
             )
             .bind(&assistant_msg_id)
             .bind(chat_id)
@@ -5010,7 +5011,7 @@ async fn run_participant_turn_inner(
                 let msg_id = new_id();
                 sqlx::query(
                     "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, created_at, consult_id)
-                     VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, ?5, ?6, ?7)",
+                     VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, (SELECT id FROM zones WHERE id = ?5), ?6, ?7)",
                 )
                 .bind(&msg_id)
                 .bind(chat_id)
@@ -5163,7 +5164,7 @@ async fn run_participant_turn_inner(
                 let msg_id = new_id();
                 sqlx::query(
                     "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, created_at, consult_id)
-                     VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, ?5, ?6, ?7)",
+                     VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, (SELECT id FROM zones WHERE id = ?5), ?6, ?7)",
                 )
                 .bind(&msg_id)
                 .bind(chat_id)
@@ -5589,7 +5590,7 @@ async fn run_participant_turn_inner(
             // the right participant and stay out of the primary conversation.
             sqlx::query(
                 "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, created_at, consult_id)
-                 VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, ?5, ?6, ?7)",
+                 VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, (SELECT id FROM zones WHERE id = ?5), ?6, ?7)",
             )
             .bind(&tool_msg_id)
             .bind(chat_id)
@@ -5936,7 +5937,7 @@ async fn run_participant_turn_inner(
         let id = new_id();
         sqlx::query(
             "INSERT INTO messages (id, chat_id, role, content, zone_id, active_zone_id, created_at, consult_id)
-             VALUES (?1, ?2, 'assistant', ?3, ?4, ?5, ?6, ?7)",
+             VALUES (?1, ?2, 'assistant', ?3, (SELECT id FROM zones WHERE id = ?4), ?5, ?6, ?7)",
         )
         .bind(&id)
         .bind(chat_id)
@@ -7182,6 +7183,18 @@ mod tests {
         .await
         .unwrap();
         pool
+    }
+
+    #[test]
+    fn a_turn_never_stores_the_id_of_a_deleted_zone() {
+        for (file, code) in [("mod.rs", include_str!("mod.rs")), ("partial.rs", include_str!("partial.rs"))] {
+            let code = code.split("\nmod tests {").next().unwrap();
+            for insert in code.split("INTO messages (").skip(1) {
+                let (columns, values) = insert.split_once("VALUES (").unwrap();
+                let values = values.split('"').next().unwrap();
+                assert!(!columns.split(')').next().unwrap().split(", ").any(|c| c == "zone_id") || values.contains("(SELECT id FROM zones WHERE id = ?"), "{file}: {values}");
+            }
+        }
     }
 
     #[test]
