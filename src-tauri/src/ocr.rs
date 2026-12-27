@@ -135,9 +135,27 @@ pub fn is_vision_capable(model: &str) -> bool {
         }
     }
 
-    // A handful of exact OpenAI reasoning-model ids that are too short to use as
-    // safe substrings (e.g. "o1"/"o3" would match unrelated names).
-    matches!(m.as_str(), "o1" | "o1-mini" | "o1-preview" | "o3" | "o3-mini")
+    // OpenAI o1/o3 accept images (including -pro and dated snapshots), whereas
+    // o1-mini, o1-preview, and o3-mini are text-only (https://platform.openai.com/docs/models/o3-mini).
+    is_vision_o_series(&m)
+}
+
+fn is_vision_o_series(m: &str) -> bool {
+    let leaf = m.rsplit('/').next().unwrap_or(m);
+    for base in ["o1", "o3"] {
+        if leaf == base {
+            return true;
+        }
+        if let Some(rest) = leaf.strip_prefix(base).and_then(|s| s.strip_prefix('-')) {
+            if rest == "pro"
+                || rest.starts_with("pro-")
+                || rest.as_bytes().first().is_some_and(|b| b.is_ascii_digit())
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// True when the (lowercased) name contains "vl" as its own token — delimited by
@@ -363,7 +381,15 @@ mod tests {
             "gpt-4o-mini",
             "gemini-2.0-flash",
             "qwen3-omni-30b",
+            "o1",
+            "o1-2024-12-17",
+            "o1-pro",
+            "openai/o1-pro-2025-03-19",
             "o3",
+            "openai/o3",
+            "o3-2025-04-16",
+            "openai/o3-pro-2025-06-10",
+            "openai/o4-mini-2025-04-16",
         ] {
             assert!(is_vision_capable(name), "{name} should be vision-capable");
         }
@@ -380,6 +406,12 @@ mod tests {
             "mistral-7b-instruct",
             "deepseek-v4-flash",
             "vllm-hosted-model", // "vl" inside a word is not a vl token
+            "o1-mini",
+            "o1-mini-2024-09-12",
+            "openai/o1-preview",
+            "o3-mini",
+            "o3-mini-2025-01-31",
+            "openai/o3-mini-high",
             // Fine-tune names that hide the base family — stay text-only under
             // the heuristic; the visionOverrides setting is the escape hatch.
             "RavenX-CyberAgent-Qwen3.6-35B-A3B-mlx-4bit",
