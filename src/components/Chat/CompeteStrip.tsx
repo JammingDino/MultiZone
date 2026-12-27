@@ -103,7 +103,7 @@ function DiffView({ runId, k }: { runId: string; k: number }) {
 
 function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate; rank: number | null; lead: boolean; now: number }) {
   const setActiveChat = useApp((s) => s.setActiveChat);
-  const time = elapsed(c, now);
+  const time = elapsed(c, run.status === "running" ? now : run.updatedAt); // a stopped run's clock stands still
   const [diff, setDiff] = useState(false);
   const winner = run.winner === c.k;
   // The lead picks while its turn runs; afterwards (or after an apply) the user may.

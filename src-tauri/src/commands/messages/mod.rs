@@ -6782,10 +6782,6 @@ mod tests {
         assert_eq!(n(step_tools(&[], true, false, true)), None);
     }
 
-    /// The bug that made plan mode unreachable for most chats: `enter_plan_mode`
-    /// was offered only to a zone holding a mutating tool, so a Quick chat on a
-    /// search-and-read zone — the exact setup someone asks for a report plan in
-    /// — never saw the tool, and no phrasing could produce a plan.
     /// A plan or a question sent wrong does not end the turn (T421): only a call that worked does.
     #[test]
     fn only_a_call_that_worked_ends_the_turn() {
@@ -6797,6 +6793,10 @@ mod tests {
         assert!(!ran_ok(&[call("read")], &[], "ask_user"));
     }
 
+    /// The bug that made plan mode unreachable for most chats: `enter_plan_mode`
+    /// was offered only to a zone holding a mutating tool, so a Quick chat on a
+    /// search-and-read zone — the exact setup someone asks for a report plan in
+    /// — never saw the tool, and no phrasing could produce a plan.
     #[tokio::test]
     async fn a_read_only_zone_can_still_reach_plan_mode() {
         let pool = pool_with_long_chat().await;
