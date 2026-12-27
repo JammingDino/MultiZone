@@ -524,15 +524,40 @@ pub fn definitions(_project_dir: Option<&str>, vision_capable: bool) -> Vec<Tool
 
 /// Whether a zone is offered `edit` in its flat form only: the zone's
 /// `edit_form` in its tool config, `flat`, `multi` (the default) or `auto`.
-/// Haiku breaks the `edits` array's JSON and never the flat form (5 Dec bench).
+/// Small models break nested `edits` JSON arrays far more often than flat args.
 pub fn edit_is_flat(tool_config: &str, model: &str) -> bool {
     let form = serde_json::from_str::<Value>(tool_config).ok().and_then(|c| c["edit_form"].as_str().map(String::from));
     match form.as_deref() {
         Some("flat") => true,
-        // shortcut: auto knows small models by name, Haiku only; add others when their numbers are in.
-        Some("auto") => model.to_ascii_lowercase().contains("haiku"),
+        Some("auto") => is_small_model(model),
         _ => false,
     }
+}
+
+/// Small by explicit parameter count (`<= 14B` total) or small-tier name token.
+fn is_small_model(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    let leaf = m.rsplit('/').next().unwrap_or(&m);
+    let tokens: Vec<&str> = leaf
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+        .filter(|t| !t.is_empty())
+        .collect();
+    // Explicit total parameter count (e.g. `8b`, `14b`, `3.8b`, `32b`) decides when present.
+    let mut param_sizes = tokens.iter().filter_map(|t| {
+        let num = t.strip_suffix('b')?;
+        if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+            return None;
+        }
+        num.parse::<f32>().ok()
+    });
+    if let Some(first) = param_sizes.next() {
+        let max_b = param_sizes.fold(first, f32::max);
+        return max_b <= 14.0;
+    }
+    const SMALL_TIERS: &[&str] = &[
+        "haiku", "mini", "nano", "micro", "tiny", "lite", "small", "ministral",
+    ];
+    tokens.iter().any(|t| SMALL_TIERS.contains(t))
 }
 
 /// The line-number option: the zone's `file_system.line_numbers` when it sets one, else the app default.
@@ -2995,6 +3020,45 @@ mod edit_form_tests {
         assert!(edit_is_flat(r#"{"edit_form": "flat"}"#, "sonnet"));
         assert!(edit_is_flat(r#"{"edit_form": "auto"}"#, "claude-haiku-4-5"));
         assert!(!edit_is_flat(r#"{"edit_form": "auto"}"#, "sonnet"));
+
+        for small in [
+            "gpt-4o-mini",
+            "openai/gpt-5-mini",
+            "gpt-5-nano",
+            "o4-mini",
+            "gemini-2.5-flash-lite",
+            "grok-3-mini",
+            "mistral-small-latest",
+            "ministral-8b",
+            "qwen3:8b",
+            "qwen2.5-coder:7b",
+            "llama3.2:3b",
+            "gemma3:12b",
+            "deepseek-r1:14b",
+            "phi-4-mini-3.8b",
+        ] {
+            assert!(edit_is_flat(r#"{"edit_form": "auto"}"#, small), "{small} should use flat edit");
+        }
+        for large in [
+            "claude-sonnet-4-6",
+            "claude-opus-4-6",
+            "gpt-4o",
+            "gpt-5",
+            "o3",
+            "gemini-2.5-pro",
+            "gemini-2.5-flash",
+            "deepseek-chat",
+            "deepseek-reasoner",
+            "qwen3-32b",
+            "qwen3-30b-a3b",
+            "qwen3-235b-a22b",
+            "llama-3.3-70b",
+            "gemma-3-27b-it",
+            "mistral-large-latest",
+            "grok-4",
+        ] {
+            assert!(!edit_is_flat(r#"{"edit_form": "auto"}"#, large), "{large} should keep multi edit");
+        }
     }
 }
 
