@@ -28,13 +28,24 @@ fn yes() -> bool {
 trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 
+/// The most one command's answer may weigh.
+const MAX_ANSWER: usize = 50 << 20;
+/// Seconds to wait for a line, or for a message on top of what its size takes.
+const PATIENCE: u64 = if cfg!(test) { 1 } else { 60 };
+
 struct Conn {
     io: BufReader<Box<dyn Stream>>,
     tag: u32,
+    /// What is left of [`MAX_ANSWER`] for the command being answered.
+    left: usize,
 }
 
 fn err(m: impl std::fmt::Display) -> AppError {
     AppError::Other(format!("IMAP: {m}"))
+}
+
+fn too_big() -> AppError {
+    err("a message over 50 MB")
 }
 
 fn quote(s: &str) -> String {
@@ -63,7 +74,7 @@ impl Conn {
         } else {
             Box::new(tcp)
         };
-        let mut c = Conn { io: BufReader::new(stream), tag: 0 };
+        let mut c = Conn { io: BufReader::new(stream), tag: 0, left: MAX_ANSWER };
         let greeting = c.line().await?;
         if !greeting.starts_with("* OK") && !greeting.starts_with("* PREAUTH") {
             return Err(err(format!("unexpected greeting: {}", greeting.trim())));
@@ -73,20 +84,43 @@ impl Conn {
 
     async fn line(&mut self) -> AppResult<String> {
         let mut buf = Vec::new();
-        let n = tokio::time::timeout(std::time::Duration::from_secs(60), self.io.read_until(b'\n', &mut buf))
+        let n = tokio::time::timeout(std::time::Duration::from_secs(PATIENCE), (&mut self.io).take(self.left as u64).read_until(b'\n', &mut buf))
             .await
             .map_err(|_| err("the server stopped answering"))?
             .map_err(err)?;
+        self.left -= n;
+        if self.left == 0 {
+            return Err(too_big());
+        }
         if n == 0 {
             return Err(err("the server closed the connection"));
         }
         Ok(String::from_utf8_lossy(&buf).into_owned())
     }
 
+    /// The `n` bytes the server says come next. Room is made as they arrive, never on its word.
+    async fn literal(&mut self, n: usize, into: &mut Vec<u8>) -> AppResult<()> {
+        if n >= self.left {
+            return Err(too_big());
+        }
+        self.left -= n;
+        // Time for a big message on a slow line: 100 KB a second.
+        let time = std::time::Duration::from_secs(PATIENCE + n as u64 / 100_000);
+        let got = tokio::time::timeout(time, (&mut self.io).take(n as u64).read_to_end(into))
+            .await
+            .map_err(|_| err("the server stopped answering"))?
+            .map_err(err)?;
+        if got < n {
+            return Err(err("the server closed the connection"));
+        }
+        Ok(())
+    }
+
     /// Send a command; the untagged responses it produced, each with any
     /// literal (`{123}` and the bytes after it) read in place.
     async fn cmd(&mut self, command: &str) -> AppResult<Vec<(String, Vec<u8>)>> {
         self.tag += 1;
+        self.left = MAX_ANSWER;
         let tag = format!("a{}", self.tag);
         self.io.get_mut().write_all(format!("{tag} {command}\r\n").as_bytes()).await.map_err(err)?;
         self.io.get_mut().flush().await.map_err(err)?;
@@ -96,13 +130,8 @@ impl Conn {
             let mut literal = Vec::new();
             // A line ending `{n}` is followed by n bytes, then the rest of the line.
             while let Some(n) = text.trim_end().strip_suffix('}').and_then(|t| t.rsplit_once('{')).and_then(|(_, n)| n.parse::<usize>().ok()) {
-                let mut bytes = vec![0; n];
-                self.io.read_exact(&mut bytes).await.map_err(err)?;
-                literal.extend_from_slice(&bytes);
+                self.literal(n, &mut literal).await?;
                 text = format!("{}{}", text.trim_end(), self.line().await?);
-                if literal.len() > 50 << 20 {
-                    return Err(err("a message over 50 MB"));
-                }
             }
             if let Some(rest) = text.strip_prefix(&format!("{tag} ")) {
                 if rest.starts_with("OK") {
@@ -266,6 +295,31 @@ mod tests {
         assert!(bad.contains("bad password"), "{bad}");
         let reset = poll(&cfg(port), "secret", Some((6, 1)), 10).await.unwrap();
         assert!(reset.messages.is_empty(), "a changed UIDVALIDITY re-bookmarks");
+    }
+
+    /// A connection whose server answers any command with `reply`, then says nothing more.
+    async fn answering(reply: &'static str) -> Conn {
+        let (ours, mut theirs) = tokio::io::duplex(4096);
+        tokio::spawn(async move {
+            let _ = theirs.read(&mut [0; 100]).await;
+            let _ = theirs.write_all(reply.as_bytes()).await;
+            std::future::pending::<()>().await;
+        });
+        Conn { io: BufReader::new(Box::new(ours)), tag: 0, left: MAX_ANSWER }
+    }
+
+    #[tokio::test]
+    async fn a_claimed_size_is_checked_first_and_waited_for_only_so_long() {
+        // The most a server can claim, and a bit more than fits: refused on the spot.
+        for claim in ["* 1 FETCH (BODY[] {18446744073709551615}\r\n", "* 1 FETCH (BODY[] {52428801}\r\n"] {
+            let mut c = answering(claim).await;
+            let e = c.cmd("X").await.unwrap_err().to_string();
+            assert!(e.contains("over 50 MB"), "{e}");
+        }
+        // One that fits but never comes: given up, with no room made for it.
+        let (mut c, mut got) = (answering("").await, Vec::new());
+        let e = tokio::time::timeout(std::time::Duration::from_secs(20), c.literal(90_000, &mut got)).await.expect("gives up by itself").unwrap_err();
+        assert!(e.to_string().contains("stopped answering") && got.capacity() < 90_000, "{e}");
     }
 
     #[tokio::test]
