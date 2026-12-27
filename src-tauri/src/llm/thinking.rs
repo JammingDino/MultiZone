@@ -259,7 +259,7 @@ fn guess(model: &str, base_url: &str) -> Profile {
         return p("gpt-oss", Control::Effort, levels3, false,
             "gpt-oss always reasons; the level sets how much (sent as reasoning_effort). Off sends 'low'.".into());
     }
-    if has("gpt-4") || has("gpt-3.5") || has("chatgpt") {
+    if has("gpt-4") || has("gpt-3.5") || has("chatgpt") || leaf.starts_with("gpt-5-chat") {
         return p("GPT-4 class", Control::None, vec![], true,
             "This model has no reasoning mode; nothing is sent and the switch is ignored.".into());
     }
@@ -758,6 +758,8 @@ mod tests {
 
     #[test]
     fn gpt5_off_is_minimal() {
+        // The chat version of GPT-5 cannot think: asking gets the first request refused.
+        assert_eq!(controls("openai/gpt-5-chat-latest", "https://api.openai.com/v1", true, "high").reasoning_effort, None);
         let off = controls("gpt-5", "https://api.openai.com/v1", false, "medium");
         assert_eq!(off.reasoning_effort.as_deref(), Some("minimal"));
         assert!(off.ask.is_some(), "a hosted off-guess can be remembered if refused");
