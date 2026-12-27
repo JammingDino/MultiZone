@@ -1194,9 +1194,9 @@ mod tests {
                     || body.get("thinking").is_some()
                     || body.get("enable_thinking").is_some();
                 let resp = if rejects {
-                    "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: 48\r\n\r\n{\"error\":{\"message\":\"reasoning_effort invalid\"}}"
+                    "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 48\r\n\r\n{\"error\":{\"message\":\"reasoning_effort invalid\"}}"
                 } else {
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 14\r\n\r\ndata: [DONE]\n\n"
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: 14\r\n\r\ndata: [DONE]\n\n"
                 };
                 let _ = sock.write_all(resp.as_bytes()).await;
             }
@@ -1312,7 +1312,7 @@ mod tests {
                     ("200 OK", r#"{"choices":[{"message":{"role":"assistant","content":"ok"}}]}"#)
                 };
                 let resp = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{payload}",
                     payload.len()
                 );
                 let _ = sock.write_all(resp.as_bytes()).await;
