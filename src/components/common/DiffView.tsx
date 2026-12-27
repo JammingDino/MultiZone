@@ -38,16 +38,17 @@ export function DiffView({
 }) {
   const Icon = CHANGE_ICON[diff.change] ?? FilePen;
   const selectable = selected !== undefined && onToggleHunk !== undefined;
-  // A long path is cut in its folders, so the file's name always shows.
+  // Where the file's name starts: its folders are quieter.
   const cut = Math.max(diff.displayPath.lastIndexOf("/"), diff.displayPath.lastIndexOf("\\")) + 1;
 
   return (
     <div className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] text-2xs">
       <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5">
         <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
-        <span className="flex min-w-0 font-mono text-[var(--color-text)]" title={diff.path}>
-          <span className="truncate text-[var(--color-text-muted)]"><Ordered text={diff.displayPath.slice(0, cut)} /></span>
-          <span className="max-w-full shrink-0 [overflow-wrap:anywhere]"><Ordered text={diff.displayPath.slice(cut)} /></span>
+        {/* Whole, never cut: it is the path being approved. */}
+        <span className="min-w-0 font-mono text-[var(--color-text)] [overflow-wrap:anywhere]" title={diff.path}>
+          <span className="text-[var(--color-text-muted)]"><Ordered text={diff.displayPath.slice(0, cut)} /></span>
+          <Ordered text={diff.displayPath.slice(cut)} />
         </span>
         <span className="shrink-0 text-[var(--color-text-muted)]">
           {diff.change === "create" ? "new file" : diff.change}
