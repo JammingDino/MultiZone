@@ -81,9 +81,22 @@ async fn run_git(dir: &Path, off: &programs::Off, args: &[&str], keeps: bool, en
     run(dir, "git", &all, env).await.map_err(|e| off.explain(&e.to_string()).unwrap_or(e))
 }
 
+/// A worktree cut off (the app killed, the power gone) before its files were all written: git writes its index last. It must
+/// not be worked in: every file not written yet reads as deleted, and a commit would delete it.
+pub(crate) fn unfinished_worktree(dir: &Path) -> bool {
+    let link = std::fs::read_to_string(dir.join(".git")).unwrap_or_default();
+    link.strip_prefix("gitdir:").map(|g| dir.join(g.trim())).is_some_and(|g| g.is_dir() && !g.join("index").exists())
+}
+
 /// `git worktree add` in two calls: a setting that holds only in the new folder (`includeIf`) is seen before its files are written.
+/// One that was cut off is finished.
 pub(crate) async fn add_worktree(repo: &Path, dir: &Path, args: &[&str]) -> AppResult<()> {
-    git(repo, &[&["worktree", "add", "--no-checkout", "-q"], args].concat()).await?;
+    if unfinished_worktree(dir) {
+        let lock = git(dir, &["rev-parse", "--git-path", "index.lock"]).await?; // left by the git that was cut off
+        let _ = std::fs::remove_file(dir.join(lock.trim()));
+    } else {
+        git(repo, &[&["worktree", "add", "--no-checkout", "-q"], args].concat()).await?;
+    }
     if let Err(e) = git(dir, &["reset", "-q", "--hard"]).await {
         let _ = git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]).await;
         return Err(e);
