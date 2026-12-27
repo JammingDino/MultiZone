@@ -85,7 +85,7 @@ function ZonePick({ value, same, onChange }: { value: string | null | undefined;
 }
 
 /** Words that may run over lines, in a box that grows with them (`rows` where it can't). Enter does what it did on one line: nothing. Shift+Enter starts a line. */
-const Lines = (p: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) => <textarea rows={p.value.split("\n").length} {...p} className="fe-in fe-grow fe-lines" onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) e.preventDefault(); }} />;
+const Lines = (p: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) => <textarea rows={p.value.split("\n").length} {...p} className="fe-in fe-grow fe-multi" onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) e.preventDefault(); }} />;
 
 function CheckEditor({ s }: { s: Step }) {
   const F = useF(), f = useFlow((x) => x.flow), c = s.check ?? { type: "contains" as const, text: "" }, set = (p: Partial<Check>) => F.setStep(s.id, { check: { ...c, ...p } }, "check");
