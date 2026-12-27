@@ -957,7 +957,7 @@ fn build_router(state: ApiState) -> Router {
         // to work out why nothing answers must not have to authenticate to find
         // out that its token is the thing that is wrong.
         .route("/api/health", get(health).route_layer(middleware::from_fn(own_pages_only)))
-        .route("/api/routes", get(routes::routes))
+        .route("/api/routes", get(routes::routes).route_layer(middleware::from_fn(own_pages_only)))
         // Pairing is the *only* unauthenticated write on the surface, and it
         // has to be: a device with no token is exactly what it is for. What
         // keeps that honest is on the other side — see `remote::pairing`. There
@@ -970,7 +970,10 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/hooks/:id", post(h::webhook))
         .route("/guest", get(crate::remote::share::page))
         .route("/guest/board", get(crate::remote::share::board_page))
-        .route("/api/guest/join", made_once(post(crate::remote::share::join_route).route_layer(middleware::from_fn(crate::remote::funnel::join_limit))))
+        .route(
+            "/api/guest/join",
+            made_once(post(crate::remote::share::join_route).route_layer(middleware::from_fn(crate::remote::funnel::join_limit))).route_layer(middleware::from_fn(own_pages_only)),
+        )
         .merge(guest)
         .layer(middleware::from_fn(never_on_a_dry_run))
         .merge(protected)
@@ -995,11 +998,13 @@ async fn never_on_a_dry_run(req: axum::extract::Request, next: Next) -> Response
 }
 
 /// The routes that ask for no token answer our own pages only: the phone app, a page this address served, and a page
-/// on the same computer (the dev window). A browser names the page in `Origin`; an app or a script sends none.
+/// on the same computer (the dev window). A browser names the page in `Origin`; an app or a script sends none. Behind a
+/// proxy of the user's own that changes `Host`, the browser itself says it is the same address.
 async fn own_pages_only(req: axum::extract::Request, next: Next) -> Response {
     let other_site = {
         let head = |name| req.headers().get(name).map(|v: &axum::http::HeaderValue| v.to_str().unwrap_or("?").to_ascii_lowercase());
-        head(axum::http::header::ORIGIN).is_some_and(|o| !own_page(&o, head(axum::http::header::HOST).as_deref().unwrap_or("")))
+        let same = req.headers().get("sec-fetch-site").is_some_and(|v| v == "same-origin");
+        !same && head(axum::http::header::ORIGIN).is_some_and(|o| !own_page(&o, head(axum::http::header::HOST).as_deref().unwrap_or("")))
     };
     if other_site {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "this address answers MultiZone's own pages and apps, not other websites" }))).into_response();
@@ -2577,7 +2582,11 @@ mod open_route_tests {
             }
             assert_eq!(app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap().status().as_u16(), status, "{origin:?}");
         }
-        assert_eq!(include_str!("mod.rs").matches(".route_layer(middleware::from_fn(own_pages_only))").count(), 5, "health, pair, pair/request, and twice in this test");
+        for (site, status) in [("same-origin", 200), ("cross-site", 403), ("same-site", 403)] {
+            let req = Request::get("/api/health").header("host", "127.0.0.1:8765").header("origin", "https://chats.example").header("sec-fetch-site", site);
+            assert_eq!(app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap().status().as_u16(), status, "{site}");
+        }
+        assert_eq!(include_str!("mod.rs").matches(".route_layer(middleware::from_fn(own_pages_only))").count(), 7, "health, routes, pair, pair/request, guest/join, and twice in this test");
     }
 
     /// A dry run asks what a call would answer and must not make it: every route has `h::dry_run` or this in front of it.
