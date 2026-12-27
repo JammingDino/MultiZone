@@ -206,10 +206,20 @@ pub async fn context_window_tokens(
         .map(|w| w.tokens)
 }
 
-/// Skip the window lookup (a network call the first time per model) when the
-/// prompt is smaller than the lowest threshold any compactable window can hit.
-pub fn worth_checking(context_tokens: i64) -> bool {
-    context_tokens >= MIN_COMPACT_WINDOW - reserve_for(MIN_COMPACT_WINDOW)
+/// Skip the window lookup when the prompt is too small to need compacting.
+/// On hosted providers the lookup is a network call (models.dev) the first time
+/// per model and runs inside the turn's busy window: a slow catalogue left the
+/// chat "still answering" for seconds, refusing a shared chat's next question.
+/// Keep the 16k floor for hosted providers and use the lower 6k floor only on
+/// local/private servers (where 8k–32k windows are common and models.dev is
+/// never fetched).
+pub fn worth_checking(context_tokens: i64, base_url: &str) -> bool {
+    let floor = if crate::llm::context_window::is_private_host(base_url) {
+        MIN_COMPACT_WINDOW - reserve_for(MIN_COMPACT_WINDOW)
+    } else {
+        RESERVE_TOKENS
+    };
+    context_tokens >= floor
 }
 
 /// Whether `context_tokens` — the last request's measured or estimated prompt
@@ -645,15 +655,21 @@ mod tests {
 
     #[test]
     fn compaction_triggers_inside_the_reserve_and_never_with_the_window_off() {
-        // The cheap pre-check never hides a context that should compact.
+        let local = "http://127.0.0.1:11434/v1";
+        let hosted = "https://api.openai.com/v1";
+        // The cheap pre-check never hides a context that should compact on a local server.
         for w in [4_096, 8_192, 16_384, 20_000, 32_768, 128_000, 1_000_000] {
             for c in (0..=w + 5_000).step_by(1_000) {
-                assert!(!should_compact(c, Some(w)) || worth_checking(c), "{c} of {w}");
+                assert!(!should_compact(c, Some(w)) || worth_checking(c, local), "{c} of {w}");
             }
         }
-        assert!(!worth_checking(2_000));
-        assert!(!worth_checking(6_000));
-        assert!(worth_checking(6_144));
+        assert!(!worth_checking(2_000, local));
+        assert!(!worth_checking(6_000, local));
+        assert!(worth_checking(6_144, local));
+        // Hosted providers keep the 16k floor so short chats never trigger a slow catalogue lookup.
+        assert!(!worth_checking(10_000, hosted));
+        assert!(!worth_checking(16_000, hosted));
+        assert!(worth_checking(RESERVE_TOKENS, hosted));
         assert!(!should_compact(200_000, None));
         assert!(!should_compact(100_000, Some(128_000)));
         assert!(should_compact(128_000 - RESERVE_TOKENS, Some(128_000)));

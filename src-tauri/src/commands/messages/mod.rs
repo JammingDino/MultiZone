@@ -5941,7 +5941,7 @@ async fn run_participant_turn_inner(
     // summary sees the whole exchange, and the next turn is the first to send
     // it. Primary conversation only — perspectives and multi-model chats never
     // read the compacted prefix (see `build_message_history`).
-    if !cancelled_turn && persp.is_none() && crate::tools::compact::worth_checking(last_context_tokens) && !is_multi_model(&ctx.db, chat_id).await {
+    if !cancelled_turn && persp.is_none() && crate::tools::compact::worth_checking(last_context_tokens, &provider.base_url) && !is_multi_model(&ctx.db, chat_id).await {
         let window = crate::tools::compact::context_window_tokens(&ctx.http, &provider, &zone.model).await;
         if crate::tools::compact::should_compact(last_context_tokens, window) {
             use crate::tools::compact::Condensed;
