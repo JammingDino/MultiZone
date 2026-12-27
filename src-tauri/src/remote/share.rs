@@ -647,16 +647,16 @@ pub async fn note_steer(db: &SqlitePool, chat_id: &str, message_id: &str) {
     }
 }
 
-async fn record_steer(db: &SqlitePool, chat_id: &str, message_id: &str) {
+async fn record_steer(db: impl sqlx::SqliteExecutor<'_>, chat_id: &str, message_id: &str) {
     crate::events::record(db, chat_id, None, None, "guest_steer", "You added to a guest's question", Some(json!({ "message": message_id }))).await;
 }
 
 /// The notes of [`note_steer`], for a copy of the chat: `ids` maps its messages old to new.
-pub async fn copy_steers(db: &SqlitePool, from: &str, to: &str, ids: &HashMap<String, String>) -> AppResult<()> {
+pub async fn copy_steers(db: &mut sqlx::SqliteConnection, from: &str, to: &str, ids: &HashMap<String, String>) -> AppResult<()> {
     let noted: Vec<Option<String>> =
-        sqlx::query_scalar("SELECT json_extract(detail, '$.message') FROM session_events WHERE chat_id = ?1 AND kind = 'guest_steer' ORDER BY created_at, rowid").bind(from).fetch_all(db).await?;
+        sqlx::query_scalar("SELECT json_extract(detail, '$.message') FROM session_events WHERE chat_id = ?1 AND kind = 'guest_steer' ORDER BY created_at, rowid").bind(from).fetch_all(&mut *db).await?;
     for new in noted.iter().flatten().filter_map(|old| ids.get(old)) {
-        record_steer(db, to, new).await;
+        record_steer(&mut *db, to, new).await;
     }
     Ok(())
 }

@@ -587,6 +587,7 @@ pub async fn save_draft(
     steps: &[PlanStep],
 ) -> AppResult<Plan> {
     let now = now_ts();
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query(
         "UPDATE plans SET status = 'superseded', updated_at = ?1
          WHERE chat_id = ?2 AND status IN ('draft', 'drafting')
@@ -595,7 +596,7 @@ pub async fn save_draft(
     .bind(now)
     .bind(chat_id)
     .bind(zone_id)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
 
     let id = new_id();
@@ -611,8 +612,9 @@ pub async fn save_draft(
     .bind(context.map(|c| clamp_text(c, MAX_CONTEXT_CHARS)))
     .bind(serde_json::to_string(steps).unwrap_or_else(|_| "[]".into()))
     .bind(now)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     let plan = get(db, &id).await?;
     write_doc(db, &plan).await;
@@ -724,6 +726,7 @@ pub async fn put_draft_step(
 pub async fn file_working_draft(db: &SqlitePool, plan_id: &str) -> AppResult<Plan> {
     let plan = get(db, plan_id).await?;
     let now = now_ts();
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     // Any *other* draft waiting on the user in this chat steps aside — the
     // approval card can only ask about one plan at a time.
     sqlx::query(
@@ -735,13 +738,14 @@ pub async fn file_working_draft(db: &SqlitePool, plan_id: &str) -> AppResult<Pla
     .bind(&plan.chat_id)
     .bind(plan_id)
     .bind(plan.zone_id.as_deref())
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE plans SET status = 'draft', updated_at = ?1 WHERE id = ?2")
         .bind(now)
         .bind(plan_id)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     let plan = get(db, plan_id).await?;
     write_doc(db, &plan).await;
     get(db, plan_id).await

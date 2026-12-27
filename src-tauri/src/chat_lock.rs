@@ -693,7 +693,7 @@ pub async fn lock_root(db: &SqlitePool, chat_id: &str) -> Result<Option<String>,
 }
 
 /// [`lock_root`], of a deleted chat too: the lock its rows are under.
-pub async fn own_root(db: &SqlitePool, chat_id: &str) -> Result<Option<String>, sqlx::Error> {
+pub async fn own_root(db: impl sqlx::SqliteExecutor<'_>, chat_id: &str) -> Result<Option<String>, sqlx::Error> {
     // Bounded depth, so a parent cycle (which nothing should create) cannot spin.
     sqlx::query_scalar(
         "WITH RECURSIVE up(id, parent, kind, depth) AS (
@@ -737,8 +737,8 @@ pub async fn hand_down(db: &SqlitePool, chat_id: &str) -> crate::error::AppResul
 
 /// `to` is a copy of `from` that hangs under no chat, so it takes the lock `from` is under as its own,
 /// open for whoever is copying. Before any text is copied into it.
-pub async fn copy_lock(db: &SqlitePool, from: &str, to: &str) -> Result<(), sqlx::Error> {
-    let Some(root) = lock_root(db, from).await? else { return Ok(()) };
+pub async fn copy_lock(db: &mut sqlx::SqliteConnection, from: &str, to: &str) -> Result<(), sqlx::Error> {
+    let Some(root) = own_root(&mut *db, from).await? else { return Ok(()) };
     if is_unlocked(&root) {
         sessions(|s| s.open(&current_holder(), to, Instant::now()));
     }
@@ -1458,13 +1458,13 @@ mod tests {
     async fn a_copy_that_hangs_under_nothing_takes_the_lock_with_it() {
         let db = pool().await;
         sqlx::query("INSERT INTO chats (id, title, parent_chat_id, lock_kind, lock_hash, created_at, updated_at) VALUES ('cp-src', 'x', NULL, 'chat', 'h', 0, 0), ('cp-under', 'x', 'cp-src', NULL, NULL, 0, 0), ('cp-1', 'x', NULL, NULL, NULL, 0, 0), ('cp-2', 'x', NULL, NULL, NULL, 0, 0), ('cp-3', 'x', NULL, NULL, NULL, 0, 0)").execute(&db).await.unwrap();
-        copy_lock(&db, "cp-under", "cp-1").await.unwrap();
+        copy_lock(&mut db.acquire().await.unwrap(), "cp-under", "cp-1").await.unwrap();
         assert_eq!(lock_root(&db, "cp-1").await.unwrap().as_deref(), Some("cp-1"), "even from a chat under the lock");
         assert!(!is_unlocked("cp-1"));
         tests_support::open_session("cp-src");
-        copy_lock(&db, "cp-under", "cp-2").await.unwrap();
+        copy_lock(&mut db.acquire().await.unwrap(), "cp-under", "cp-2").await.unwrap();
         assert!(is_unlocked("cp-2"), "open for whoever had it open");
-        copy_lock(&db, "b", "cp-3").await.unwrap();
+        copy_lock(&mut db.acquire().await.unwrap(), "b", "cp-3").await.unwrap();
         assert_eq!(lock_root(&db, "cp-3").await.unwrap(), None);
     }
 
@@ -2346,7 +2346,7 @@ mod tests {
         set_app_password(&db, None, Some("app-pw".into())).await.unwrap();
         lock_with_app_password(&db, "dup").await.unwrap();
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('dup-copy', 'x', 0, 0)").execute(&db).await.unwrap();
-        copy_lock(&db, "dup", "dup-copy").await.unwrap();
+        copy_lock(&mut db.acquire().await.unwrap(), "dup", "dup-copy").await.unwrap();
         let file = dir.join("notes.txt");
         sqlx::query("INSERT INTO attachments (id, chat_id, file_name, file_type, storage_path, created_at) VALUES ('att-dup', 'dup-copy', 'n', 'text', ?1, 0)")
             .bind(file.to_string_lossy().to_string()).execute(&db).await.unwrap();

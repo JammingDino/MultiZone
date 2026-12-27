@@ -1061,8 +1061,10 @@ pub async fn delete(app: &AppHandle, id: &str) -> AppResult<()> {
     let st = app.state::<AppState>();
     let nb = get(&st.db, id).await?;
     for b in off_boards(&st.db, &nb).await? { boards::announce(app, &b, false, None); }
-    sqlx::query("DELETE FROM reminders WHERE notebook_id = ? AND done = 0").bind(id).execute(&st.db).await?;
-    sqlx::query("DELETE FROM notebooks WHERE id = ?").bind(id).execute(&st.db).await?;
+    let mut tx = st.db.begin_with(crate::db::WRITE).await?;
+    sqlx::query("DELETE FROM reminders WHERE notebook_id = ? AND done = 0").bind(id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM notebooks WHERE id = ?").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
     // Last: a delete that stops before this has lost no recording.
     let _ = std::fs::remove_file(audio_path(&st.app_data_dir, id));
     UNSAVED.lock().unwrap().remove(id);

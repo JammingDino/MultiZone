@@ -146,7 +146,7 @@ pub async fn get(db: &SqlitePool, chat_id: &str, zone_id: Option<String>) -> App
 
 /// A branch carries on the same conversation, so it keeps the source's
 /// snapshots; without them its first turn would snapshot the edited zone.
-pub async fn copy(db: &SqlitePool, from_chat: &str, to_chat: &str) -> AppResult<()> {
+pub async fn copy(db: impl sqlx::SqliteExecutor<'_>, from_chat: &str, to_chat: &str) -> AppResult<()> {
     sqlx::query(
         "INSERT OR IGNORE INTO chat_zone_snapshots (chat_id, zone_id, zone_json, zone_updated_at, taken_at)
          SELECT ?2, zone_id, zone_json, zone_updated_at, taken_at FROM chat_zone_snapshots WHERE chat_id = ?1",
@@ -168,11 +168,13 @@ pub async fn refresh(db: &SqlitePool, chat_id: &str, zone_id: Option<String>) ->
 
 #[tauri::command(root = "crate")]
 pub async fn get_zone_snapshot(state: State<'_, AppState>, chat_id: String, zone_id: Option<String>) -> AppResult<Value> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     get(&state.db, &chat_id, zone_id).await
 }
 
 #[tauri::command(root = "crate")]
 pub async fn refresh_zone_snapshot(state: State<'_, AppState>, chat_id: String, zone_id: Option<String>) -> AppResult<Value> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     refresh(&state.db, &chat_id, zone_id).await
 }
 

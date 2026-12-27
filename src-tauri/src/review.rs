@@ -368,10 +368,11 @@ pub async fn stage(
         // the first, because the proposal was computed on top of it. Keeping both
         // would offer the user a choice between two versions of which only the
         // newest is coherent.
+        let mut tx = db.begin_with(crate::db::WRITE).await?;
         sqlx::query("DELETE FROM staged_edits WHERE chat_id = ?1 AND path = ?2 AND applied_at IS NULL AND discarded_at IS NULL")
             .bind(chat_id)
             .bind(&k)
-            .execute(db)
+            .execute(&mut *tx)
             .await?;
 
         sqlx::query(
@@ -390,8 +391,9 @@ pub async fn stage(
         .bind(&p.after)
         .bind(now_ts())
         .bind(&change_id)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
 
         let diff = diffs::file_diff(&k, &p.display, p.before.as_deref(), &p.after);
         added += diff.added;
