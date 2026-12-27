@@ -424,17 +424,15 @@ impl JoinLimiter {
 
 static JOINS: std::sync::LazyLock<Mutex<JoinLimiter>> = std::sync::LazyLock::new(Default::default);
 
-/// Who is joining: Funnel connects from this computer and names the caller in
+/// Who is joining: Funnel connects from this computer and names the caller last in
 /// `X-Forwarded-For`; only it can reach the loopback listener from outside. On the network that header is anyone's to write.
 fn caller(req: &Request) -> String {
-    req.headers()
-        .get("x-forwarded-for")
-        .filter(|_| req.extensions().get::<PublicListener>().is_some())
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-        .or_else(|| req.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip().to_string()))
+    let named = || req.headers().get_all("x-forwarded-for").iter().next_back()?.to_str().ok()?.rsplit(',').next()?.trim().parse::<std::net::IpAddr>().ok();
+    req.extensions()
+        .get::<PublicListener>()
+        .and_then(|_| named())
+        .or_else(|| req.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip()))
+        .map(|ip| ip.to_string())
         .unwrap_or_default()
 }
 
@@ -559,6 +557,21 @@ mod tests {
         assert_eq!(caller(&req), "10.0.0.7");
         req.extensions_mut().insert(PublicListener);
         assert_eq!(caller(&req), "9.9.9.9", "Funnel names the caller");
+        for (sent, is) in [
+            (&["1.1.1.1, 9.9.9.9"][..], "9.9.9.9"),
+            (&["1.1.1.1", "9.9.9.9"], "9.9.9.9"),
+            (&["2001:db8::1"], "2001:db8::1"),
+            (&["1.1.1.1", ""], "10.0.0.7"),
+            (&["1.1.1.1, "], "10.0.0.7"),
+            (&["1.1.1.1", "\u{e9}"], "10.0.0.7"),
+            (&["someone"], "10.0.0.7"),
+        ] {
+            req.headers_mut().remove("x-forwarded-for");
+            for v in sent {
+                req.headers_mut().append("x-forwarded-for", header::HeaderValue::from_bytes(v.as_bytes()).unwrap());
+            }
+            assert_eq!(caller(&req), is, "{sent:?}");
+        }
     }
 
     #[test]

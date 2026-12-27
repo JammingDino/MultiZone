@@ -1211,6 +1211,22 @@ pub fn oversize_new_picture(current: &Value, incoming: &[Value]) -> bool {
     })
 }
 
+/// Whether a picture given as a file is of a type `board_image` takes, by what it says and by its first bytes.
+fn takes_picture(src: &str) -> bool {
+    use base64::Engine;
+    let Some((mime, data)) = src.strip_prefix("data:").and_then(|s| s.split_once(";base64,")) else { return false };
+    matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp")
+        && base64::engine::general_purpose::STANDARD.decode(data.get(..24).unwrap_or(data)).is_ok_and(|b| image_mime(&b).is_some())
+}
+
+/// A guest's save may carry the pictures the board already shows, whatever their type; a new one is of a type `board_image` takes.
+pub fn odd_new_picture(current: &Value, incoming: &[Value]) -> bool {
+    let held: HashSet<&str> = current.as_array().into_iter().flatten().filter(|i| i["t"] == "image").filter_map(|i| i["src"].as_str()).collect();
+    incoming.iter().filter(|i| i["t"] == "image").filter_map(|i| i["src"].as_str()).any(|src| {
+        !held.contains(src) && !takes_picture(src) && url::Url::parse(src).is_ok_and(|u| u.scheme() == "data")
+    })
+}
+
 /// What a guest saves keeps what of the host's items they were never shown (by `u`: a PDF's path, a frame's rule, a field
 /// this app doesn't know), and none of the guest's own: the host's Everything reads the file a path names, and a guest's
 /// frame never fills with the host's chats.
@@ -1319,12 +1335,23 @@ pub async fn board_save(State(st): State<ApiState>, Extension(ctx): Extension<Gu
         return Ok((StatusCode::FORBIDDEN, Json(json!({ "error": VIEW_ONLY }))).into_response());
     }
     let current = crate::commands::boards::get(&st.db, &id).await?;
+    // A picture the host changed or took off meanwhile is no new one of the guest's: they merge first.
+    if body.base_rev != current.updated_at {
+        return Err(AppError::Conflict(crate::commands::boards::STALE.into()).into());
+    }
     let mut items = body.items;
+    let text = serde_json::to_string(&items).map_err(AppError::from)?;
+    if crate::commands::boards::names_another_boards_picture(&st.db, &id, &text).await? {
+        return refuse(StatusCode::BAD_REQUEST, "a picture in this save is not on this board: send it through the picture route");
+    }
+    if text.contains("\"blob:") {
+        items = serde_json::from_str(&crate::commands::boards::inflate(&st.db, &id, text).await?).map_err(AppError::from)?;
+    }
     if oversize_new_picture(current.items.as_ref().unwrap_or(&Value::Null), &items) {
         return refuse(StatusCode::PAYLOAD_TOO_LARGE, "a picture can be at most 4 MB, and a new one goes through the picture route");
     }
-    if crate::commands::boards::names_another_boards_picture(&st.db, &id, &serde_json::to_string(&items).map_err(AppError::from)?).await? {
-        return refuse(StatusCode::BAD_REQUEST, "a picture in this save is not on this board: send it through the picture route");
+    if odd_new_picture(current.items.as_ref().unwrap_or(&Value::Null), &items) {
+        return refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "a new picture in this save is not a PNG, JPEG, GIF or WebP picture");
     }
     keep_hidden(current.items.as_ref().unwrap_or(&Value::Null), &mut items);
     hold_web_pictures(current.items.as_ref().unwrap_or(&Value::Null), &mut items);
@@ -1475,9 +1502,8 @@ pub async fn join_route(State(st): State<ApiState>, public: Option<Extension<cra
     Ok((StatusCode::CREATED, Json(json!({ "token": token, "guestId": guest.id, "name": guest.name, "icon": guest.icon, "chatId": share.chat_id, "boardId": share.board_id }))).into_response())
 }
 
-/// Every other guest route: a live guest token (a header, or `?token=` for the
-/// event stream, which a browser's EventSource can't give a header), and the
-/// chat not locked since it was shared.
+/// Every other guest route: a live guest token (a header, or `?token=` as guest
+/// pages up to 0.23.14 open the event stream), and the chat not locked since it was shared.
 pub async fn guest_mw(State(db): State<SqlitePool>, mut req: axum::extract::Request, next: Next) -> Response {
     let header_token = req
         .headers()
@@ -2954,6 +2980,21 @@ mod tests {
         assert!(oversize_new_picture(&json!([{ "t": "text", "u": "a", "src": big.clone() }]), &[json!({ "t": "image", "u": "a", "src": big.clone() })]), "saved as another kind first");
         assert!(oversize_new_picture(&json!([]), &[json!({ "t": "image", "src": big })]));
         assert!(!oversize_new_picture(&json!([]), &[json!({ "t": "image", "u": "s", "src": "data:image/png;base64,AAAA" })]));
+    }
+
+    #[test]
+    fn a_guest_save_takes_the_pictures_the_upload_takes_and_leaves_the_hosts_as_they_are() {
+        use base64::Engine;
+        let of = |mime: &str, b: &[u8]| format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(b));
+        let pic = |u: &str, src: &str| json!({ "t": "image", "u": u, "src": src });
+        let (png, svg) = (of("image/png", b"\x89PNG\r\n\x1a\n and the rest of it"), of("image/svg+xml", b"<svg xmlns='http://www.w3.org/2000/svg'/>"));
+        let host = json!([pic("logo", &svg), { "t": "image", "src": "data:image/bmp;base64,Qk0=" }, { "t": "text", "u": "words", "src": "data:image/svg+xml,<svg/>" }]);
+        for ok in [png.as_str(), &of("image/jpeg", b"\xFF\xD8\xFF\xE0 jpeg"), &of("image/gif", b"GIF89a"), &of("image/webp", b"RIFF\0\0\0\0WEBPVP8 "), &svg, "data:image/bmp;base64,Qk0=", "https://a.example/1.svg"] {
+            assert!(!odd_new_picture(&host, &[pic("logo", &svg), pic("new", ok)]), "{ok}");
+        }
+        for odd in [of("image/svg+xml", b"<svg/>"), of("image/png", b"<svg xmlns='http://www.w3.org/2000/svg'/>"), of("image/svg+xml", b"\x89PNG\r\n\x1a\n"), "data:image/svg+xml,<svg/>".into(), svg.replacen("data", "DATA", 1), format!(" {}", of("image/bmp", b"BM"))] {
+            assert!(odd_new_picture(&host, &[pic("logo", &odd)]), "{odd}");
+        }
     }
 
     #[test]

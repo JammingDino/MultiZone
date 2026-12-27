@@ -9,7 +9,7 @@ after(() => vite.close());
 const later = globalThis.setTimeout, waiting = new Set();
 /** A page that is gone does nothing more: one that waits to try its host again (5 s) would find the next page's, and draw on it. */
 const gone = () => { waiting.forEach(clearTimeout); waiting.clear(); };
-afterEach(() => { Stream.all.forEach((s) => s.send("ended")); gone(); });
+afterEach(async () => { Stream.all.forEach((s) => s.send("ended")); await sleep(20); gone(); });
 
 const sleep = (ms) => new Promise((ok) => later(ok, ms));
 const until = async (what, why) => { for (let i = 0; i < 200; i++) { if (what()) return; await sleep(20); } assert.fail(why); };
@@ -28,7 +28,13 @@ class El extends Heard {
   getBoundingClientRect() { return { left: 0, top: 0 }; }
   getContext() { const l = this.painted; return new Proxy({}, { get: (o, k) => o[k] ?? (k === "measureText" ? (s) => ({ width: s.length * 8 }) : k === "getTransform" ? () => ({ a: 1 }) : (...a) => void l.push([k, ...a])), set: (o, k, v) => { o[k] = v; l.push([k, v]); return true; } }); }
 }
-class Stream extends Heard { static CLOSED = 2; static all = []; readyState = 1; constructor() { super(); Stream.all.push(this); } close() { this.readyState = 2; } send(n, d = {}) { this.fire(n, { data: JSON.stringify(d) }); } drop(why) { this.readyState = why; this.onerror?.({ target: this }); } }
+/** The page's event stream, as the host writes it. One that is over takes no more. */
+class Stream {
+  static all = [];
+  constructor(signal) { this.body = new ReadableStream({ start: (c) => { this.to = c; } }); signal.addEventListener("abort", () => this.end()); Stream.all.push(this); }
+  send(n, d = {}) { if (this.to) this.to.enqueue(new TextEncoder().encode(`event: ${n}\ndata: ${JSON.stringify(d)}\n\n`)); }
+  end() { this.to?.close(); this.to = null; }
+}
 
 /** A host with one board, as the guest routes answer. `down`: it can't be reached. `out`: the invite has ended. */
 const host = (board = {}) => ({ board: { id: "b", title: "Plan", paper: "plain", paperColor: "", unit: "px", scale: 1, pages: [], items: [], updatedAt: 1, ...board }, joins: 0, saves: [], down: false, out: false, canEdit: true });
@@ -45,15 +51,16 @@ async function open(h, { local = store(), session = store(), joined = true } = {
   doc.activeElement = doc.body;
   const answer = (status, body) => ({ ok: status < 400, status, json: async () => body });
   Object.assign(globalThis, {
-    document: doc, localStorage: local, sessionStorage: session, EventSource: Stream, devicePixelRatio: 1, location: { search: "", hash: "", pathname: "/guest/board", replace() {}, assign: () => page.fire("pagehide"), reload() {} },
+    document: doc, localStorage: local, sessionStorage: session, devicePixelRatio: 1, location: { search: "", hash: "", pathname: "/guest/board", replace() {}, assign: () => page.fire("pagehide"), reload() {} },
     matchMedia: () => page, addEventListener: (n, f) => page.addEventListener(n, f), removeEventListener() {}, requestAnimationFrame: (f) => setTimeout(f, 0), prompt: () => page.typed,
-    fetch: async (url, { method = "GET", body, headers = {} } = {}) => {
-      h.last = headers.Authorization;
+    fetch: async (url, { method = "GET", body, headers = {}, signal } = {}) => {
+      h.last = headers.Authorization; (h.asked ??= []).push(url);
       await sleep(1);
       if (h.down) throw new TypeError("Failed to fetch");
       const path = url.replace("/api/guest", ""), sent = typeof body === "string" ? JSON.parse(body) : body;
       if (path === "/join") { h.joins++; return answer(201, { token: "t".repeat(32), chatId: "c", boardId: "b" }); }
       if (h.out) return answer(401, { error: "this invite has ended" });
+      if (path === "/events") return { ...answer(200), body: new Stream(signal).body };
       const me = { me: { id: h.id ?? "ana", name: "Ana", canEdit: h.canEdit }, people: [] };
       if (path === "/board" && method === "PUT") { if (sent.baseRev !== h.board.updatedAt) return answer(409, { error: "stale: saved since" }); h.saves.push(sent); Object.assign(h.board, { items: sent.items, pages: sent.pages, updatedAt: h.board.updatedAt + 1 }); return answer(200, { rev: h.board.updatedAt }); }
       if (path === "/board") return answer(200, { ...me, board: structuredClone(h.board) });
@@ -83,21 +90,30 @@ test("a double tap on Join joins once", async () => {
   assert.equal(Stream.all.length, 1);
 });
 
+test("a stream that drops opens again, with the invite sent as every other call sends it", async () => {
+  const h = host(), p = await open(h);
+  p.es().end();
+  for (let i = 0; i < 3 && Stream.all.length < 2; i++) await sleep(1500);
+  assert.equal(Stream.all.length, 2);
+  assert.ok(h.asked.includes("/api/guest/events") && !h.asked.some((u) => u.includes("t".repeat(32))));
+});
+
 test("a page that slept through the end of the share says so by itself", async () => {
   const h = host(), p = await open(h);
   h.out = true;
-  p.es().drop(Stream.CLOSED); // the browser's own retry was answered 401, and it gives up
+  p.es().end();
   await until(() => !p.$("ended").classes.has("hidden") && p.$("room").classes.has("hidden"), "the board stays on the screen, and nothing says it ended");
 });
 
 test("a host that can't be reached is said, and no longer once it answers", async () => {
   const h = host(), p = await open(h);
   h.down = true;
-  p.es().drop(0);
+  p.es().end();
   await until(() => /reach the host/.test(p.$("notice").textContent) && !p.$("notice").classes.has("hidden"), "nothing says the host is away");
   h.down = false;
+  await until(() => Stream.all.length === 2, "never opened again");
   p.es().send("ready");
-  assert.ok(p.$("notice").classes.has("hidden"));
+  await until(() => p.$("notice").classes.has("hidden"), "still says so");
 });
 
 test("what the host changes about the board itself shows: its pages, name and paper, and the page in front stays", async () => {
@@ -187,6 +203,7 @@ test("two tabs on two boards each come back to their own", async () => {
   const h = host(), p = await open(h, { local, session: one });
   assert.equal(h.last, `Bearer ${"A".repeat(32)}`);
   p.es().send("ended");
+  await until(() => !one.getItem("mz-guest-board"), "its own invite is still here");
   assert.equal(local.getItem("mz-guest-board"), kept("B"), "the other tab's invite is kept");
 });
 

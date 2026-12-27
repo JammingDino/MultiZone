@@ -16,6 +16,7 @@ import { emptyAsk, onStream, reread, stripThink, type HostAsk } from "@/lib/host
 import type { GuestCards } from "./cards";
 import { beOn, CHATS, codeIn, draftOf, forgetChat, fromBoard, joinedChats, keepChat, keepDraft, leaveBoard, linkCode } from "./chats";
 import { askOnce } from "./once";
+import { follow } from "./stream";
 import { BOARD_KEY as KEY, keepWho, recall, recallHere, remember, rememberHere, who } from "./who";
 
 // For a dev page served by Vite: ?api=http://127.0.0.1:port. Served by the app, the API is this page's own origin.
@@ -42,7 +43,7 @@ const cursors = new Map<string, SeenCursor>();
 let drag: null | { kind: "pen" | "move" | "erase" | "pan" | "shape"; start: BoardItem[]; from: [number, number]; sx: number; sy: number; v: View; moved?: boolean } = null;
 let saveTimer = 0;
 let sync: LiveSync;
-let es: EventSource | null = null;
+let live: AbortController | null = null; // the event stream
 let open: Record<string, string> = {}; // the boxes whose chats this guest may open, `{u: chat id}`: from the host, for the chat tokens held here
 let cards: GuestCards | null = null;
 let pinch: { v: View; d: number; mx: number; my: number } | null = null;
@@ -66,7 +67,7 @@ async function call(method: string, path: string, body?: unknown, chats?: string
   const r = await (once ? askOnce(API + path, { method, headers, body: JSON.stringify(body) }) : fetch(API + path, { method, headers, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body) })).catch(() => { throw new Error(AWAY); });
   const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
   if (r.status === 401) { ended(); throw new Error("ended"); }
-  if (r.status === 423 && es) { es.close(); location.reload(); } // locked while this page was away: what it shows goes, and the invite is kept
+  if (r.status === 423 && live) { live.abort(); location.reload(); } // locked while this page was away: what it shows goes, and the invite is kept
   if (r.status === 502 || r.status === 504) throw new Error(AWAY); // something in between, answering for a host that is away
   if (!r.ok) throw new Error(j.error ? plainError(j.error) : `HTTP ${r.status}`);
   return j;
@@ -552,7 +553,7 @@ function drawAsk(toEnd = false) {
 }
 
 function ended() {
-  es?.close();
+  live?.abort();
   cards?.drop();
   cards = null;
   open = {};
@@ -566,28 +567,25 @@ function ended() {
 }
 
 function listen() {
-  if (!token) return; // it ended while this waited to try again
-  es = new EventSource(`${API}/api/guest/events?token=${encodeURIComponent(token)}`);
-  es.addEventListener("boards-changed", () => sync.pull());
-  es.addEventListener("board-cursor", (ev) => {
-    const c = JSON.parse((ev as MessageEvent).data) as BoardCursor;
+  const stop = (live = new AbortController()), heard: Record<string, (d: any) => void> = {};
+  heard["boards-changed"] = () => sync.pull();
+  heard["board-cursor"] = (c: BoardCursor) => {
     if (c.id === me.id) return;
     cursors.set(c.id, { ...c, at: Date.now() });
     redraw();
-  });
-  es.addEventListener("share-presence", (ev) => { renderPeople(JSON.parse((ev as MessageEvent).data).people); void refreshMe(); });
-  es.addEventListener("stream", (ev) => {
-    const { perspectiveZoneId, event } = JSON.parse((ev as MessageEvent).data);
+  };
+  heard["share-presence"] = (d) => { renderPeople(d.people); void refreshMe(); };
+  heard.stream = ({ perspectiveZoneId, event }) => {
     if (perspectiveZoneId) return;
     ask = onStream(ask, event);
     if (event?.type === "error") say(ask.notice);
     askTimer ||= window.setTimeout(() => { askTimer = 0; drawAsk(); }, 100);
-  });
+  };
   // On every (re)connect, and when the page fell behind: what was missed may be a whole answer.
-  for (const name of ["ready", "lagged"]) es.addEventListener(name, () => { if ([AWAY, LOST].includes($("notice").textContent!)) renderTools(); void loadMessages(); sync.pull(); });
-  es.addEventListener("ended", ended);
-  // The browser tries again by itself, but gives up when something in between answers for the host, or the share has ended: the host is asked which.
-  es.onerror = (e) => { void refreshMe(); if ((e.target as EventSource).readyState === EventSource.CLOSED && token) window.setTimeout(listen, 5000); };
+  heard.ready = heard.lagged = () => { if ([AWAY, LOST].includes($("notice").textContent!)) renderTools(); void loadMessages(); sync.pull(); };
+  heard.ended = ended;
+  // A stream that dropped may be a share that has ended: the host is asked which.
+  void follow(`${API}/api/guest/events`, token, stop.signal, (name, d) => { if (!stop.signal.aborted) heard[name]?.(d); }, (status) => (status === 401 ? ended() : location.reload()), () => void refreshMe());
 }
 
 async function enter() {

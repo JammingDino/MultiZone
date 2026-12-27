@@ -183,6 +183,29 @@ test("a stream that drops while the chat is still shared opens again", async (t)
   assert.equal(shut, 0);
 });
 
+test("a page that asks to hear of a drop hears of each, and why its stream was refused", async (t) => {
+  const h = await host(), stop = new AbortController(), told = [];
+  let ready = 0;
+  t.after(() => { stop.abort(); h.stop(); });
+  const listen = () => void follow(`${h.url}/events`, T("a"), stop.signal, (n) => n === "ready" && ready++, (status) => told.push(status), () => { told.push("dropped"); });
+  listen();
+  await until(() => ready === 1, "open");
+  h.streams.forEach((r) => r.end());
+  await until(() => told.length === 1, "never told");
+  Object.assign(h, { open: false, why: 423 });
+  listen();
+  await until(() => told.length === 2, "never told why");
+  assert.deepEqual(told, ["dropped", 423]);
+});
+
+test("the chat's page and the board's follow their stream the same way", async () => {
+  const { readFileSync } = await import("node:fs");
+  for (const f of ["chat.tsx", "board.ts"]) {
+    const page = readFileSync(new URL(`../src/guest/${f}`, import.meta.url), "utf8");
+    assert.ok(page.includes("void follow(`${API}/api/guest/events`, token,") && !page.includes("EventSource"), f);
+  }
+});
+
 test("a code opened on the wrong page (a board's on the chat page, or the other way) hands the seat over, so nobody joins twice", async () => {
   const { readFileSync } = await import("node:fs");
   const src = (f) => readFileSync(new URL(`../src/guest/${f}`, import.meta.url), "utf8");
