@@ -390,7 +390,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Clicking a chat",
-    "description": "In the sidebar and command palette. In the sidebar, middle-click opens a new tab and +click opens to the side.",
+    "description": "In the sidebar and command palette. In the sidebar, middle-click opens a new tab and Ctrl+click (⌘+click on Mac) opens to the side.",
     "keywords": [
       "Opens a new tab",
       "Replaces the current tab"
