@@ -61,3 +61,22 @@ test("a highlight is only for where it is used", () => {
   assert.doesNotMatch(css, BARE);
   assert.ok(BARE.test("a { }\n::highlight(x) {") && !BARE.test("a { }\n[data-finding] ::highlight(x) {"));
 });
+
+// Tailwind 4 moves things with `translate`, `scale` and `rotate`, not `transform`: a list of properties with only `transform` in
+// it moved nothing, and the phone's sidebar jumped into place (T395). `width` lays the page out again on every frame.
+test("what moves is named by the property that moves it, and nothing glides by its width", () => {
+  const dir = new URL("../src/", import.meta.url), bad = [];
+  for (const f of readdirSync(dir, { recursive: true })) {
+    if (!f.endsWith(".tsx")) continue;
+    for (const [list] of readFileSync(new URL(f.replaceAll("\\", "/"), dir), "utf8").matchAll(/\btransition-\[[^\]]*\]/g)) if (/\btransform\b|\bwidth\b/.test(list)) bad.push(`${f}: ${list}`);
+  }
+  assert.deepEqual(bad, []);
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  assert.match(css, /transition-property: background-color, border-color, color, opacity, transform, translate, scale, rotate/);
+});
+
+test("a scroll that slides asks first whether movement is wanted", () => {
+  const dir = new URL("../src/", import.meta.url);
+  const bare = readdirSync(dir, { recursive: true }).filter((f) => /\.tsx?$/.test(f) && /behavior:\s*"smooth"/.test(readFileSync(new URL(f.replaceAll("\\", "/"), dir), "utf8")));
+  assert.deepEqual(bare, []);
+});

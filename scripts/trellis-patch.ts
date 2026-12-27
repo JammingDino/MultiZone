@@ -48,6 +48,9 @@
  *    row, so the pane it was dropped on kept more than the new one had (550 to 340 px). It takes half of that pane now
  *    (`mzHalf`), and the rest of the row stays as it is. On the line between two panes it still takes from all of them,
  *    and so does a section dropped beside a chat, or a chat beside a side column: those have widths of their own.
+ * 10. Panes that glide (T395): a split, the sidebar put away, a pane closed. The text in the panes beside it was wrapped again at
+ *    every width on the way, so lines hopped up and down for a third of a second. A chat, the start page and a file wrap once,
+ *    at the width they will end up (`mzGlide`), with the column's left edge gliding, as in 4.
  *
  * Each `from` must be in Trellis exactly once, or the build and scripts/trellis-patch.test.mjs fail: when Trellis moves,
  * read what changed there before updating these.
@@ -464,7 +467,7 @@ var RectSpring = class {`,
   function mzRect(panelId) {\n`,
   ],
   [`    if (float2) return floatScreen(float2.rect, float2.layer);\n`, `    if (float2) return mzFull === panelId ? mzWhole() : floatScreen(float2.rect, float2.layer);\n`],
-  [`  let zooming = false;\n`, `  let zooming = false;\n  let mzZoom = null, mzFull = null;\n`],
+  [`  let zooming = false;\n`, `  let zooming = false;\n  let mzZoom = null, mzFull = null, mzGlide = null;\n`],
   [
     `    if (camera.moving && !gesture) {\n`,
     `    if (mzZoom) {
@@ -496,7 +499,7 @@ var RectSpring = class {`,
     }\n`],
   [
     `      transform = \`scale(\${Math.max(body.w / width, body.h / height)})\`;\n`,
-    `      column = settleAt?.mz && mzZoom.cols.get(controller.id);
+    `      column = settleAt?.mz && (mzZoom ?? mzGlide).cols.get(controller.id);
       if (column) height = Math.round(body.h);
       transform = settleAt?.mz ? "" : \`scale(\${Math.max(body.w / width, body.h / height)})\`;\n`,
   ],
@@ -504,13 +507,32 @@ var RectSpring = class {`,
   [
     `    setStyle(content, "transform", transform);\n`,
     `    if (column) {
-      const { at, el } = column;
-      at[mzZoom.to] ??= mzLeft(controller.id, el);
-      transform = \`translate(\${Math.round(at[0] + (at[1] - at[0]) * mzZoom.s - at[mzZoom.to])}px, 0px)\`;
+      const { at, el } = column, { s, to } = mzZoom ?? mzGlide;
+      at[to] ??= mzLeft(controller.id, el);
+      transform = \`translate(\${Math.round(at[0] + (at[1] - at[0]) * s - at[to])}px, 0px)\`;
     }
     setStyle(content, "transform", transform);\n`,
   ],
   [`    const show = !tween.active && !dragActive() && !gesture;\n`, `    const show = !tween.active && !dragActive() && !gesture && !mzZoom && !mzFull;\n`],
+  // 10. Panes that glide.
+  [
+    `      tween.begin(from, performance.now());\n`,
+    `      const cols = new Map();
+      for (const { selected } of panelsOf(doc.root)) {
+        const { shell, content } = records.get(selected) ?? {}, el = mzOnce.test(selected) && content?.querySelector("[data-mz-column]");
+        if (el) cols.set(selected, { el, at: [el.getBoundingClientRect().left - shell.getBoundingClientRect().left, null] });
+      }
+      mzGlide = { cols, to: 1, get s() { return tween.progress; } };
+      tween.begin(from, performance.now());\n`,
+  ],
+  [
+    `    if (!camera.moving || gesture) return "live";\n`,
+    `    if (tween.active && tween.from.has(panelId) && lifted()?.id !== panelId && mzOnce.test(findPanel(panelId)?.selected)) {
+      const end = mzRect(panelId);
+      if (end) return { ...end, y: end.y + bar, h: Math.max(0, end.h - bar), mz: true };
+    }
+    if (!camera.moving || gesture) return "live";\n`,
+  ],
   // A maximized window is not dragged, as anywhere else; its tabs are still picked.
   [`      if (!panel) return;\n      if (tab) dragger.begin(`, `      if (!panel || mzFull === d.id) return;\n      if (tab) dragger.begin(`],
   [`    raiseIfFloating(viewId);\n    const panel = panelOfView(doc, viewId);\n`, `    raiseIfFloating(viewId);\n    const panel = panelOfView(doc, viewId);\n    if (mzFull && panel && panel.id !== mzFull) mzMaximize(null);\n`],

@@ -27,7 +27,6 @@ import { afterRelease, afterScroll, afterUpIntent, distanceFromBottom, followNew
 import { KeptScope } from "@/lib/kept";
 import { firstTurns, nextRange, rangeIn, spacers, THREAD_PAGE, turnHeight, type Range } from "@/lib/threadWindow";
 import { zoneById } from "@/lib/zoneById";
-import { smoothScroll } from "@/lib/smoothScroll";
 
 const geomOf = (c: HTMLElement): ScrollGeom => ({
   scrollTop: c.scrollTop,
@@ -687,9 +686,9 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
     if (!c) return;
     pinnedRef.current = true;
     setJumpShown(false);
-    // Instant while a reply streams: a smooth scroll chases a moving target.
-    c.scrollTo({ top: c.scrollHeight, behavior: streaming ? "auto" : smoothScroll() });
-  }, [streaming]);
+    // At once: a slide set off, and the pin put the view at the bottom a few frames later.
+    c.scrollTop = c.scrollHeight;
+  }, []);
 
   // A guest can steer what the agent writes here (docs/LIVE_SHARING.md), so no picture is fetched for them.
   const guests = useMemo(() => messages.some((m) => m.author), [messages]);
