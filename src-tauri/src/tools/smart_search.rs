@@ -321,9 +321,17 @@ impl Engines {
             Some(lists) => (lists, Vec::new(), false),
             None => {
                 let found = self.ask_around(query, server).await;
-                if !found.0.is_empty() {
+                // Don't cache open-source-only fallback answers for 30 minutes: web engines
+                // only rest for ~2 minutes, so a later search should try them once they recover.
+                let degraded = found.0.iter().all(|(e, _)| OPEN.contains(e));
+                if !found.0.is_empty() && !degraded {
                     let mut st = self.state();
                     st.answers.retain(|_, (at, _)| at.elapsed() < self.keep);
+                    if st.answers.len() >= 200 {
+                        if let Some(oldest) = st.answers.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
+                            st.answers.remove(&oldest);
+                        }
+                    }
                     st.answers.insert(key, (Instant::now(), found.0.clone()));
                 }
                 found
@@ -454,6 +462,10 @@ impl Engines {
         let mut res = self.fetch(engine, query, server).await;
         if engine == WIKIPEDIA && matches!(res, Err(Miss::Empty)) {
             if let Some(q) = any_word(query) {
+                res = self.fetch(engine, &q, server).await;
+            }
+        } else if engine == STACKOVERFLOW && matches!(res, Err(Miss::Empty)) {
+            if let Some(q) = short_query(query) {
                 res = self.fetch(engine, &q, server).await;
             }
         }
@@ -745,28 +757,59 @@ fn strip_news_words(query: &str) -> String {
     if kept.is_empty() { query.to_string() } else { kept.join(" ") }
 }
 
-/// Written without spaces, or with endings joined to the word (Korean): the pieces between spaces are phrases, not
-/// words to look for in a result.
-fn unspaced(query: &str) -> bool {
-    query.chars().any(|c| matches!(c, '\u{0e00}'..='\u{0eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}'
-        | '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'))
+/// Characters from scripts written without spaces, or with endings joined to the word (Korean).
+fn is_unspaced_char(c: char) -> bool {
+    matches!(c, '\u{0e00}'..='\u{0eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}'
+        | '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}')
+}
+
+/// Extract overlapping 2-char bigrams from runs of unspaced-script characters so
+/// CJK/Korean/Thai queries can still be checked against decoy pages (e.g. English
+/// login pages from Bing) without requiring whole phrases to match verbatim.
+fn unspaced_bigrams(query: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut run: Vec<char> = Vec::new();
+    let flush = |run: &mut Vec<char>, out: &mut Vec<String>| {
+        for w in run.windows(2) {
+            out.push(w.iter().collect::<String>().to_lowercase());
+        }
+        run.clear();
+    };
+    for c in query.chars() {
+        if is_unspaced_char(c) {
+            run.push(c);
+        } else if !run.is_empty() {
+            flush(&mut run, &mut out);
+        }
+    }
+    if !run.is_empty() {
+        flush(&mut run, &mut out);
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// No stems means the query can't be judged by its words.
-fn stem_matcher(query: &str, drop_qualifiers: bool) -> (Vec<String>, usize) {
-    if unspaced(query) {
-        return (Vec::new(), 0);
-    }
+/// Returns `(stems, need, min_stems_to_judge)`.
+fn stem_matcher(query: &str, drop_qualifiers: bool) -> (Vec<String>, usize, usize) {
+    let bigrams = unspaced_bigrams(query);
     let mut terms: Vec<String> = crate::tools::web_util::query_terms(query)
         .into_iter()
+        .filter(|t| !t.chars().any(is_unspaced_char))
         .filter(|t| !drop_qualifiers || !GENERIC_QUALIFIERS.contains(&t.as_str()))
         .collect();
     terms.sort();
     terms.dedup();
     // The start of a word, so "bicycles" finds "bicycle".
-    let stems: Vec<String> = terms.iter().map(|t| t.chars().take(5).collect()).collect();
+    let mut stems: Vec<String> = terms.iter().map(|t| t.chars().take(5).collect()).collect();
+    if !bigrams.is_empty() {
+        stems.extend(bigrams);
+        let need = if stems.len() >= 2 { 2 } else { 1 };
+        return (stems, need, 1);
+    }
     let need = (stems.len() * 2).div_ceil(5).max(2);
-    (stems, need)
+    (stems, need, 2)
 }
 
 fn hit_matches(stems: &[String], need: usize, hit: &Hit) -> bool {
@@ -776,8 +819,8 @@ fn hit_matches(stems: &[String], need: usize, hit: &Hit) -> bool {
 
 /// Drop individual off-topic results from open APIs (Wikipedia, Hacker News, Stack Overflow).
 fn filter_on_topic(query: &str, hits: Vec<Hit>) -> Vec<Hit> {
-    let (stems, need) = stem_matcher(query, true);
-    if stems.len() < 2 {
+    let (stems, need, min_stems) = stem_matcher(query, true);
+    if stems.len() < min_stems {
         return hits;
     }
     hits.into_iter().filter(|h| hit_matches(&stems, need, h)).collect()
@@ -785,11 +828,12 @@ fn filter_on_topic(query: &str, hits: Vec<Hit>) -> Vec<Hit> {
 
 /// Whether a page of results is about the query at all. Bing answers a client it
 /// takes for a program with ten pages matching one word of it ("history of the
-/// bicycle": Google's My Activity, Edge's browser history). Real results carry
-/// several of the words; one page in five is enough.
+/// bicycle": Google's My Activity, Edge's browser history), or unrelated login
+/// pages for non-English queries. Real results carry several of the words (or
+/// CJK bigrams); one page in five is enough.
 fn related(query: &str, hits: &[Hit]) -> bool {
-    let (stems, need) = stem_matcher(query, false);
-    if stems.len() < 2 {
+    let (stems, need, min_stems) = stem_matcher(query, false);
+    if stems.len() < min_stems {
         return true;
     }
     let on_topic = hits.iter().filter(|h| hit_matches(&stems, need, h)).count();
@@ -810,27 +854,33 @@ struct Merged {
 /// records both as `found_by`.
 fn fuse(engine_lists: &[(&str, Vec<Hit>)], n: usize) -> Vec<Merged> {
     const K: f64 = 60.0;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     struct Acc {
         score: f64,
+        first_seen: usize,
         hit: Hit,
         engines: Vec<String>,
     }
     let mut acc: HashMap<String, Acc> = HashMap::new();
-    let mut order: Vec<String> = Vec::new();
+    let mut seq = 0usize;
 
     for (engine, hits) in engine_lists {
+        // Each engine votes at most once per normalized URL so duplicate submissions
+        // (e.g. two Hacker News posts to the same article) don't double-boost a rank.
+        let mut seen_here: HashSet<String> = HashSet::new();
         for (rank, hit) in hits.iter().enumerate() {
             let key = norm_url(&hit.url);
-            if key.is_empty() {
+            if key.is_empty() || !seen_here.insert(key.clone()) {
                 continue;
             }
             let contribution = 1.0 / (K + rank as f64 + 1.0);
-            let entry = acc.entry(key.clone()).or_insert_with(|| {
-                order.push(key.clone());
+            let entry = acc.entry(key).or_insert_with(|| {
+                let first_seen = seq;
+                seq += 1;
                 Acc {
                     score: 0.0,
+                    first_seen,
                     hit: hit.clone(),
                     engines: Vec::new(),
                 }
@@ -847,11 +897,12 @@ fn fuse(engine_lists: &[(&str, Vec<Hit>)], n: usize) -> Vec<Merged> {
         }
     }
 
-    let mut merged: Vec<(f64, Merged)> = acc
+    let mut merged: Vec<(f64, usize, Merged)> = acc
         .into_values()
         .map(|a| {
             (
                 a.score,
+                a.first_seen,
                 Merged {
                     hit: a.hit,
                     engines: a.engines,
@@ -859,9 +910,9 @@ fn fuse(engine_lists: &[(&str, Vec<Hit>)], n: usize) -> Vec<Merged> {
             )
         })
         .collect();
-    // Highest fused score first; stable enough for a search result list.
-    merged.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    merged.into_iter().take(n).map(|(_, m)| m).collect()
+    // Highest fused score first; ties broken deterministically by first-seen order.
+    merged.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    merged.into_iter().take(n).map(|(_, _, m)| m).collect()
 }
 
 /// Normalize a URL for cross-engine dedup: lowercase host, drop scheme, `www.`,
@@ -1150,6 +1201,24 @@ fn any_word(query: &str) -> Option<String> {
     (terms.len() > 1).then(|| terms.join(" OR "))
 }
 
+/// Narrow a long query to its 3 most specific terms for Stack Exchange's strict-AND search.
+fn short_query(query: &str) -> Option<String> {
+    let mut terms: Vec<String> = crate::tools::web_util::query_terms(query)
+        .into_iter()
+        .filter(|t| !GENERIC_QUALIFIERS.contains(&t.as_str()))
+        .collect();
+    terms.dedup();
+    if terms.len() <= 3 {
+        return None;
+    }
+    // Keep the 3 longest (most specific) terms while preserving their original order.
+    let mut ranked: Vec<(usize, usize)> = terms.iter().enumerate().map(|(i, t)| (i, t.chars().count())).collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let mut keep: Vec<usize> = ranked.into_iter().take(3).map(|(i, _)| i).collect();
+    keep.sort_unstable();
+    Some(keep.into_iter().map(|i| terms[i].as_str()).collect::<Vec<_>>().join(" "))
+}
+
 // ── Engine: Bing ──────────────────────────────────────────────────────────────
 // Third independent opinion. Result links are usually direct; some are wrapped
 // in a bing.com/ck/a tracking redirect whose real target is a base64url `u=a1…`
@@ -1330,6 +1399,63 @@ mod tests {
         assert!(related("東京の天気 明日の予報は？", &[hit("東京 明日の天気 - 天気予報")]));
         assert!(related("서울의 날씨는 어떻습니까", &[hit("서울 날씨 예보")]));
         assert_eq!(filter_on_topic("北京今天的天气怎么样？明天呢", vec![hit("北京天气预报")]).len(), 1);
+        // Bing decoy pages (English/Portuguese Canva or Google Chat logins) for CJK or mixed CJK+English queries are rejected.
+        assert!(!related(
+            "東京 京都 新幹線 のぞみ 所要時間 料金",
+            &[hit("Login to your Canva account"), hit("Faça login na sua conta do Canva")]
+        ));
+        assert!(!related(
+            "東京駅 Kyoto Shinkansen Nozomi travel time fare JR",
+            &[hit("Google Chat - Sign In | Google Workspace"), hit("Google Chat")]
+        ));
+        assert!(related("東京", &[hit("東京都の観光ガイド")]));
+        assert!(!related("東京", &[hit("Login to your Canva account")]));
+    }
+
+    #[test]
+    fn fusion_deduplicates_per_engine_and_breaks_ties_deterministically() {
+        let hn = vec![
+            Hit { title: "First".into(), url: "https://nasa.gov/roman".into(), snippet: "".into() },
+            Hit { title: "Second".into(), url: "https://nasa.gov/roman/".into(), snippet: "longer".into() },
+            Hit { title: "Other".into(), url: "https://other.org/a".into(), snippet: "".into() },
+        ];
+        let wiki = vec![
+            Hit { title: "Wiki".into(), url: "https://en.wikipedia.org/wiki/Roman".into(), snippet: "".into() },
+        ];
+        let merged = fuse(&[("hackernews", hn), ("wikipedia", wiki)], 5);
+        assert_eq!(merged[0].hit.url, "https://nasa.gov/roman");
+        assert_eq!(merged[0].engines, vec!["hackernews"], "one engine must not vote twice");
+        // Tie at rank 0 between hackernews #1 and wikipedia #1: first-seen order wins deterministically.
+        assert_eq!(merged[1].hit.url, "https://en.wikipedia.org/wiki/Roman");
+    }
+
+    #[test]
+    fn short_query_narrows_long_queries_for_stackoverflow() {
+        assert_eq!(short_query("rust borrow error"), None);
+        let q = short_query("sqlx SqliteConnectOptions busy_timeout journal_mode WAL rust").unwrap();
+        assert_eq!(q, "sqliteconnectoptions timeout journal");
+    }
+
+    #[tokio::test]
+    async fn degraded_open_source_fallback_is_not_cached_past_web_engine_recovery() {
+        let call = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let c = call.clone();
+        let (mut e, _) = fake(move |engine, _| match engine {
+            WIKIPEDIA => (200, "", wiki_page()),
+            "yandex" if c.load(std::sync::atomic::Ordering::Relaxed) >= 1 => (200, "", yandex_page()),
+            _ => refused(),
+        })
+        .await;
+        e.first_rest = Duration::from_millis(40);
+        let first = e.search(BICYCLE, 5, None).await;
+        assert_eq!(first["engines_used"], json!(["wikipedia"]));
+        assert_eq!(first["web_search"], "unavailable");
+        // Web engine recovers after its rest: repeating the same query should get Yandex, not cached Wikipedia.
+        call.store(1, std::sync::atomic::Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let second = e.search(BICYCLE, 5, None).await;
+        assert_eq!(second["engines_used"], json!(["yandex"]), "{second}");
+        assert!(second.get("web_search").is_none(), "{second}");
     }
 
     #[test]

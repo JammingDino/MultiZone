@@ -115,13 +115,13 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
             Some(p) => {
                 let mut c = crate::util::program::command("/usr/bin/sandbox-exec");
                 c.args(["-p", p.as_str(), candidate]);
-                if let Some(dir) = project {
-                    c.current_dir(dir);
-                }
                 c
             }
             None => crate::util::program::command(candidate),
         };
+        if let Some(dir) = project.filter(|d| std::path::Path::new(d).is_dir()) {
+            cmd.current_dir(dir);
+        }
         crate::util::program::utf8_python(cmd.as_std_mut());
         cmd.args(&prog_args)
             .stdin(Stdio::piped())
@@ -184,12 +184,21 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
     match result {
         Ok(Ok(output)) => {
             group.finished(); // finished: what it left running is its to keep
+            let (stdout, out_cut) = cap_tail(&String::from_utf8_lossy(&output.stdout));
+            let (stderr, err_cut) = cap_tail(&String::from_utf8_lossy(&output.stderr));
             let mut v = json!({
                 "exit_code": output.status.code(),
-                "stdout": String::from_utf8_lossy(&output.stdout),
-                "stderr": String::from_utf8_lossy(&output.stderr),
+                "stdout": stdout,
+                "stderr": stderr,
                 "executable": used_program,
             });
+            if out_cut || err_cut {
+                v["truncated"] = json!(true);
+                v["note"] = json!(format!(
+                    "Output longer than {} characters: only the tail is shown.",
+                    super::shell::MAX_RETURN_CHARS
+                ));
+            }
             crate::sandbox::annotate(&mut v, sandboxed, project);
             Ok(v.to_string())
         }
@@ -205,6 +214,16 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
         })
         .to_string()),
     }
+}
+
+/// Keep at most `MAX_RETURN_CHARS` from the tail of `text`, matching `bash` and `terminal_read`.
+fn cap_tail(text: &str) -> (String, bool) {
+    let limit = super::shell::MAX_RETURN_CHARS;
+    let n = text.chars().count();
+    if n <= limit {
+        return (text.to_string(), false);
+    }
+    (text.chars().skip(n - limit).collect(), true)
 }
 
 /// Is `prog` an executable on PATH.
@@ -275,6 +294,22 @@ mod tests {
         let chatty = run(&args, &cfg, None);
         let v: Value = serde_json::from_str(&timeout(Duration::from_secs(25), chatty).await.expect("stuck: it prints, and we were still sending").unwrap()).unwrap();
         assert_eq!(v["exit_code"], 0, "{v}");
-        assert_eq!(v["stdout"].as_str().unwrap().lines().count(), 8000);
+        assert_eq!(v["truncated"], true, "{v}");
+        assert_eq!(v["stdout"].as_str().unwrap().chars().count(), crate::tools::shell::MAX_RETURN_CHARS);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unsandboxed_code_runs_in_project_dir_and_caps_long_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let v: Value = serde_json::from_str(
+            &run(&json!({ "language": "bash", "code": "pwd" }), &Value::Null, dir.path().to_str()).await.unwrap(),
+        )
+        .unwrap();
+        let got = std::fs::canonicalize(v["stdout"].as_str().unwrap().trim()).unwrap();
+        let want = std::fs::canonicalize(dir.path()).unwrap();
+        assert_eq!(got, want, "{v}");
+        let (tail, cut) = cap_tail(&"a".repeat(crate::tools::shell::MAX_RETURN_CHARS + 50));
+        assert!(cut && tail.len() == crate::tools::shell::MAX_RETURN_CHARS);
     }
 }

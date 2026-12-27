@@ -186,15 +186,19 @@ pub async fn forget(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<S
 
 /// Delete a pin by its full id or the short form. Returns rows removed.
 pub async fn delete(db: &SqlitePool, chat_id: &str, id: &str) -> AppResult<u64> {
-    // An empty prefix would match every pin.
+    // An empty prefix would match every pin, and unescaped SQL LIKE wildcards (`%`, `_`) would too.
     if id.is_empty() {
         return Ok(0);
     }
-    let r = sqlx::query("DELETE FROM context_pins WHERE chat_id = ?1 AND (id = ?2 OR id LIKE ?2 || '%')")
-        .bind(chat_id)
-        .bind(id)
-        .execute(db)
-        .await?;
+    let escaped = id.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    let r = sqlx::query(
+        "DELETE FROM context_pins WHERE chat_id = ?1 AND (id = ?2 OR id LIKE ?3 || '%' ESCAPE '\\')",
+    )
+    .bind(chat_id)
+    .bind(id)
+    .bind(&escaped)
+    .execute(db)
+    .await?;
     Ok(r.rows_affected())
 }
 
@@ -534,5 +538,28 @@ mod tests {
         assert_eq!(advance(&rows, Some(6), 1_000, 4.0), None, "only 3 rows left, 300 tokens");
         let cut = advance(&rows, Some(2), 500, 4.0).unwrap();
         assert!(cut > 2);
+    }
+
+    #[tokio::test]
+    async fn delete_escapes_like_wildcards() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c','t',0,0)")
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO context_pins (id, chat_id, note, created_at) VALUES ('abcd1234-rest','c','keep me',0)")
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(delete(&db, "c", "%").await.unwrap(), 0);
+        assert_eq!(delete(&db, "c", "_").await.unwrap(), 0);
+        assert_eq!(pins(&db, "c").await.len(), 1);
+        assert_eq!(delete(&db, "c", "abcd1234").await.unwrap(), 1);
+        assert!(pins(&db, "c").await.is_empty());
     }
 }
