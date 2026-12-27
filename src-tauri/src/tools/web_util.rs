@@ -270,8 +270,9 @@ pub fn query_terms(query: &str) -> Vec<String> {
 /// Cut a long paragraph into passages of a few sentences, so one fact in a
 /// long paragraph can be kept without the rest of it.
 fn passages(text: &str, target: usize) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+    let mut out = Vec::new();
     let mut cur = String::new();
+    let mut cur_chars = 0usize;
     let mut rest = text;
     while !rest.is_empty() {
         // A sentence ends at ". ", "! " or "? " before a capital or a digit.
@@ -285,13 +286,17 @@ fn passages(text: &str, target: usize) -> Vec<String> {
             .map(|(i, _)| i + 1)
             .unwrap_or(rest.len());
         let sentence = rest[..end].trim();
-        if !cur.is_empty() && cur.len() + sentence.len() + 1 > target {
+        let sent_chars = sentence.chars().count();
+        if !cur.is_empty() && cur_chars + sent_chars + 1 > target {
             out.push(std::mem::take(&mut cur));
+            cur_chars = 0;
         }
         if !cur.is_empty() {
             cur.push(' ');
+            cur_chars += 1;
         }
         cur.push_str(sentence);
+        cur_chars += sent_chars;
         rest = rest[end..].trim_start();
     }
     if !cur.is_empty() {
@@ -398,12 +403,65 @@ struct Para {
 /// them; fetch does not). Parsing uses `scraper`, whose types are not `Send`, so
 /// all parsing happens in the synchronous `render_html` after the last `.await`
 /// — nothing non-`Send` is ever held across an await point.
+/// True when a host is localhost, a private/link-local/ULA IP, or `.local` —
+/// addresses where reading structured API responses (JSON/Markdown/CSV/YAML)
+/// belongs to `http_request` (which prompts the user per call), not `smart_fetch`.
+pub(crate) fn is_local_or_private_host(host: &str) -> bool {
+    let h = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if h.is_empty() || h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") {
+        return true;
+    }
+    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                let [a, b, ..] = v4.octets();
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || (a == 100 && (64..=127).contains(&b))
+            }
+            std::net::IpAddr::V6(v6) => {
+                if let Some(v4) = v6.to_ipv4_mapped() {
+                    return is_local_or_private_host(&v4.to_string());
+                }
+                let seg0 = v6.segments()[0];
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || (seg0 & 0xfe00) == 0xfc00 // fc00::/7 ULA
+                    || (seg0 & 0xffc0) == 0xfe80 // fe80::/10 link-local
+            }
+        };
+    }
+    false
+}
+
+fn is_local_or_private_url(url: &str) -> bool {
+    host_of(url).is_some_and(|h| is_local_or_private_host(&h))
+}
+
 pub async fn fetch_and_render(
     url: &str,
     query: Option<&str>,
     max_chars: usize,
     include_images: bool,
     want_links: bool,
+) -> Result<RenderedPage, String> {
+    fetch_and_render_with_policy(url, query, max_chars, include_images, want_links, false).await
+}
+
+async fn fetch_and_render_with_policy(
+    url: &str,
+    query: Option<&str>,
+    max_chars: usize,
+    include_images: bool,
+    want_links: bool,
+    allow_local_structured: bool,
 ) -> Result<RenderedPage, String> {
     // No User-Agent / Accept overrides: the emulated client supplies a
     // browser-consistent header set (see `client()`).
@@ -455,19 +513,28 @@ pub async fn fetch_and_render(
     }
 
     let is_json = content_type.contains("json");
-    let is_plain = content_type.contains("text/plain")
-        || content_type.contains("text/markdown")
+    let is_plain = content_type.contains("text/plain");
+    let is_structured_text = content_type.contains("text/markdown")
         || content_type.contains("text/csv")
         || content_type.contains("text/yaml")
         || content_type.contains("text/tab-separated-values");
+    let is_new_type = is_json || is_structured_text;
     let is_texty = content_type.is_empty()
         || content_type.contains("html")
         || content_type.contains("xml")
-        || is_json
-        || is_plain;
+        || is_plain
+        || is_new_type;
     if !is_texty {
         return Err(format!(
             "unsupported content-type '{content_type}' — smart_fetch reads HTML, JSON, Markdown, plain text, and PDF"
+        ));
+    }
+    if is_new_type
+        && !allow_local_structured
+        && (is_local_or_private_url(url) || is_local_or_private_url(&final_url))
+    {
+        return Err(format!(
+            "refused '{content_type}' from a local or private network address — use `http_request` instead, which asks the user before calling local/network APIs"
         ));
     }
 
@@ -480,7 +547,7 @@ pub async fn fetch_and_render(
     }
 
     // Plain text, JSON, Markdown, CSV, YAML (not HTML markup): trim or rerank by query.
-    if (is_json || is_plain) && !body.trim_start().starts_with('<') {
+    if (is_plain || is_new_type) && !body.trim_start().starts_with('<') {
         let (content, truncated) = trim_or_rerank(&body, query, max_chars);
         return Ok(RenderedPage {
             title: String::new(),
@@ -733,7 +800,7 @@ fn render_html(
     // `<main>` when it holds meaningful text and `<article>` when there is a
     // single article (multi-article pages like blogs/forums/listings would
     // otherwise lose every article after the first).
-    let has_text = |el: &ElementRef| el.text().map(str::trim).map(str::len).sum::<usize>() >= BARE_PAGE;
+    let has_text = |el: &ElementRef| el.text().map(str::trim).map(|s| s.chars().count()).sum::<usize>() >= BARE_PAGE;
     let main_root = Selector::parse("main").ok().and_then(|sel| doc.select(&sel).find(has_text));
     let single_article = Selector::parse("article").ok().and_then(|sel| {
         let mut iter = doc.select(&sel);
@@ -743,70 +810,12 @@ fn render_html(
     let body_root = Selector::parse("body").ok().and_then(|sel| doc.select(&sel).next());
     let root = main_root.or(single_article).or(body_root).unwrap_or_else(|| doc.root_element());
 
-    let block_sel =
-        Selector::parse("h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, tr, dd").expect("valid selector");
-    // A list item or blockquote that wraps structured child blocks (e.g. `<li><h3>...</h3><p>...</p></li>`)
-    // is skipped as a flat blob so its children are emitted once in their own structure, not twice.
-    let nested_block_sel =
-        Selector::parse("h1, h2, h3, h4, h5, h6, p, table, dl, pre, blockquote").expect("valid selector");
-    // A table row is one passage, its cells kept apart: a fact sheet keeps its
-    // facts in tables ("Launch Date | December 25, 2021"), and the cells' own
-    // paragraphs would only repeat them. A definition list's `dd` is the same,
-    // after the `dt` it answers.
-    let cell_sel = Selector::parse("th, td").expect("valid selector");
-    let in_row = |el: &scraper::ElementRef| {
-        el.ancestors().any(|a| a.value().as_element().is_some_and(|e| e.name() == "tr" || e.name() == "dd"))
-    };
-    let term_of = |el: &scraper::ElementRef| {
-        el.prev_siblings()
-            .filter_map(scraper::ElementRef::wrap)
-            .find(|s| s.value().name() == "dt")
-            .map(|t| collapse_ws(&t.text().collect::<String>()))
-    };
-
     let mut paragraphs: Vec<Para> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for el in root.select(&block_sel) {
-        if std::time::Instant::now() > until {
-            truncated = true;
-            break;
-        }
-        if is_in_chrome(&el) || in_row(&el) {
-            continue;
-        }
-        if matches!(el.value().name(), "li" | "blockquote") && el.select(&nested_block_sel).next().is_some() {
-            continue;
-        }
-        let text = if el.value().name() == "dd" {
-            let def = collapse_ws(&el.text().collect::<String>());
-            match term_of(&el) {
-                Some(t) if !t.is_empty() => format!("{t} | {def}"),
-                _ => def,
-            }
-        } else if el.value().name() == "tr" {
-            el.select(&cell_sel)
-                .map(|c| collapse_ws(&c.text().collect::<String>()))
-                .filter(|c| !c.is_empty())
-                .collect::<Vec<_>>()
-                .join(" | ")
-        } else if el.value().name() == "pre" {
-            // Its lines and their indents are what it says.
-            el.text().collect::<String>().trim_matches(['\r', '\n']).trim_end().to_string()
-        } else {
-            collapse_ws(&el.text().collect::<String>())
-        };
-        if text.len() < 2 {
-            continue;
-        }
-        if !seen.insert(text.clone()) {
-            continue; // nested duplicate (e.g. <p> inside a captured <li>)
-        }
-        let rendered = render_block(el.value().name(), &text);
-        paragraphs.push(Para { text, rendered });
-    }
+    collect_blocks(&root, &mut paragraphs, &mut seen, &mut truncated, until);
 
     // A page laid out in plain `<div>`s has (nearly) all its text outside those blocks.
-    if paragraphs.iter().map(|p| p.text.len()).sum::<usize>() < BARE_PAGE {
+    if paragraphs.iter().map(|p| p.text.chars().count()).sum::<usize>() < BARE_PAGE {
         let mut text = String::new();
         for node in root.descendants().take_while(|_| std::time::Instant::now() < until) {
             if let Some(t) = node.value().as_text().filter(|t| !t.trim().is_empty() && !node.parent().and_then(ElementRef::wrap).is_some_and(|p| is_in_chrome(&p))) {
@@ -816,33 +825,39 @@ fn render_html(
         }
         let text = collapse_ws(&text);
         // Shorter, it is a page's "Loading…".
-        if text.len() >= 4 * BARE_PAGE {
+        if text.chars().count() >= 4 * BARE_PAGE {
             paragraphs = vec![Para { rendered: text.clone(), text }];
         }
     }
 
     // With a query, keep the passages most relevant to it, then show them in
     // the page's own order so they still read as the page. Without one, the
-    // page's opening up to the cap.
+    // page's opening up to the cap. Character-counted so CJK/Arabic get the
+    // same budget as English.
     let terms = query.map(query_terms).unwrap_or_default();
     let mut content = String::new();
     if terms.is_empty() {
+        let mut used = 0usize;
         for p in &paragraphs {
-            if content.len() + p.rendered.len() + 2 > max_chars {
+            let plen = p.rendered.chars().count();
+            let sep = if content.is_empty() { 0 } else { 2 };
+            if used + sep + plen > max_chars {
                 truncated = true;
                 break;
             }
             if !content.is_empty() {
                 content.push_str("\n\n");
+                used += 2;
             }
             content.push_str(&p.rendered);
+            used += plen;
         }
     } else {
         let target = (max_chars / 4).max(200);
         let pieces: Vec<String> = paragraphs
             .iter()
             .flat_map(|p| {
-                if p.rendered.len() > target && p.rendered == p.text {
+                if p.rendered.chars().count() > target && p.rendered == p.text {
                     passages(&p.text, target)
                 } else {
                     vec![p.rendered.clone()]
@@ -852,13 +867,14 @@ fn render_html(
         let mut ranked: Vec<(usize, f64)> = passage_scores(&pieces, &terms, query.is_some_and(asks_number)).into_iter().enumerate().collect();
         ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         let mut kept: Vec<usize> = Vec::new();
-        let mut used = 0;
+        let mut used = 0usize;
         for (i, _) in ranked {
-            if used + pieces[i].len() + 2 > max_chars {
+            let plen = pieces[i].chars().count();
+            if used + plen + 2 > max_chars {
                 truncated = true;
                 continue; // a smaller passage further down may still fit
             }
-            used += pieces[i].len() + 2;
+            used += plen + 2;
             kept.push(i);
         }
         kept.sort_unstable();
@@ -902,7 +918,170 @@ fn render_html(
     }
 }
 
-/// Extract an ISO `YYYY-MM-DD` publication date from standard `<meta>` or `<time>` tags.
+/// Walk `el` in document order, emitting each leaf block once and flushing any
+/// direct inline text inside a container block (`<li>`, `<blockquote>`) before,
+/// between, and after its nested block children so nothing is duplicated or lost.
+fn collect_blocks(
+    el: &ElementRef,
+    paragraphs: &mut Vec<Para>,
+    seen: &mut std::collections::HashSet<String>,
+    truncated: &mut bool,
+    until: std::time::Instant,
+) {
+    if std::time::Instant::now() > until {
+        *truncated = true;
+        return;
+    }
+    if is_chrome_tag(el.value().name()) {
+        return;
+    }
+    let tag = el.value().name();
+    let push_para = |paragraphs: &mut Vec<Para>, seen: &mut std::collections::HashSet<String>, tag: &str, text: String| {
+        if text.chars().count() < 2 {
+            return;
+        }
+        if !seen.insert(text.clone()) {
+            return;
+        }
+        let rendered = render_block(tag, &text);
+        paragraphs.push(Para { text, rendered });
+    };
+
+    match tag {
+        "tr" => {
+            let cell_sel = Selector::parse("th, td").expect("valid selector");
+            let text = el
+                .select(&cell_sel)
+                .map(|c| collapse_ws(&c.text().collect::<String>()))
+                .filter(|c| !c.is_empty())
+                .collect::<Vec<_>>()
+                .join(" | ");
+            push_para(paragraphs, seen, tag, text);
+            return;
+        }
+        "dd" => {
+            let def = collapse_ws(&el.text().collect::<String>());
+            let term = el
+                .prev_siblings()
+                .filter_map(ElementRef::wrap)
+                .find(|s| s.value().name() == "dt")
+                .map(|t| collapse_ws(&t.text().collect::<String>()));
+            let text = match term {
+                Some(t) if !t.is_empty() => format!("{t} | {def}"),
+                _ => def,
+            };
+            push_para(paragraphs, seen, tag, text);
+            return;
+        }
+        "pre" => {
+            let text = el.text().collect::<String>().trim_matches(['\r', '\n']).trim_end().to_string();
+            push_para(paragraphs, seen, tag, text);
+            return;
+        }
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" => {
+            let text = collapse_ws(&el.text().collect::<String>());
+            push_para(paragraphs, seen, tag, text);
+            return;
+        }
+        "li" | "blockquote" => {
+            if !has_inner_block(el) {
+                let text = collapse_ws(&el.text().collect::<String>());
+                push_para(paragraphs, seen, tag, text);
+                return;
+            }
+            // Mixed content (e.g. `<li>Intro<pre>code</pre>after</li>` or `<li>Fruit<ul><li>Apple</li></ul></li>`):
+            // emit inline runs in document order around nested block children.
+            let mut inline_buf = String::new();
+            let mut used_prefix = false;
+            let flush = |buf: &mut String, used_prefix: &mut bool, paragraphs: &mut Vec<Para>, seen: &mut std::collections::HashSet<String>| {
+                let text = collapse_ws(buf);
+                buf.clear();
+                if text.chars().count() >= 2 {
+                    let emit_tag = if !*used_prefix {
+                        *used_prefix = true;
+                        tag
+                    } else {
+                        "p"
+                    };
+                    push_para(paragraphs, seen, emit_tag, text);
+                }
+            };
+            for child in el.children() {
+                if std::time::Instant::now() > until {
+                    *truncated = true;
+                    break;
+                }
+                if let Some(t) = child.value().as_text() {
+                    inline_buf.push_str(t);
+                } else if let Some(child_el) = ElementRef::wrap(child) {
+                    let cname = child_el.value().name();
+                    if is_chrome_tag(cname) {
+                        continue;
+                    }
+                    if is_block_tag(cname) || has_inner_block(&child_el) {
+                        flush(&mut inline_buf, &mut used_prefix, paragraphs, seen);
+                        collect_blocks(&child_el, paragraphs, seen, truncated, until);
+                    } else {
+                        if !inline_buf.is_empty() && !inline_buf.ends_with(char::is_whitespace) {
+                            inline_buf.push(' ');
+                        }
+                        collect_inline_text(&child_el, &mut inline_buf);
+                    }
+                }
+            }
+            flush(&mut inline_buf, &mut used_prefix, paragraphs, seen);
+            return;
+        }
+        _ => {}
+    }
+
+    for child in el.children() {
+        if let Some(child_el) = ElementRef::wrap(child) {
+            collect_blocks(&child_el, paragraphs, seen, truncated, until);
+            if *truncated {
+                break;
+            }
+        }
+    }
+}
+
+fn is_block_tag(name: &str) -> bool {
+    matches!(
+        name,
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "li" | "ul" | "ol" | "blockquote" | "pre" | "table" | "tr" | "dl" | "dd"
+    )
+}
+
+fn has_inner_block(el: &ElementRef) -> bool {
+    for child in el.children() {
+        if let Some(c) = ElementRef::wrap(child) {
+            if is_chrome_tag(c.value().name()) {
+                continue;
+            }
+            if is_block_tag(c.value().name()) || has_inner_block(&c) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn collect_inline_text(el: &ElementRef, out: &mut String) {
+    if is_chrome_tag(el.value().name()) {
+        return;
+    }
+    for child in el.children() {
+        if let Some(t) = child.value().as_text() {
+            out.push_str(t);
+        } else if let Some(c) = ElementRef::wrap(child) {
+            collect_inline_text(&c, out);
+        }
+    }
+}
+
+/// Extract an ISO `YYYY-MM-DD` publication date only from explicit publication-date
+/// signals: standard `<meta>` tags, JSON-LD `datePublished`, `[itemprop="datePublished"]`,
+/// `<time pubdate>`, or a `<time>` inside the `<header>` of a single `<article>`.
 fn extract_published(doc: &Html) -> Option<String> {
     let iso_date = |raw: &str| -> Option<String> {
         let s = raw.trim();
@@ -936,21 +1115,62 @@ fn extract_published(doc: &Html) -> Option<String> {
             }
         }
     }
-    if let Ok(sel) = Selector::parse("time[datetime]") {
-        for t in doc.select(&sel) {
-            if let Some(d) = t.value().attr("datetime").and_then(iso_date) {
+    // JSON-LD `datePublished`
+    if let Ok(sel) = Selector::parse(r#"script[type="application/ld+json"]"#) {
+        fn find_ld_date(v: &serde_json::Value) -> Option<&str> {
+            match v {
+                serde_json::Value::Object(m) => m
+                    .get("datePublished")
+                    .and_then(serde_json::Value::as_str)
+                    .or_else(|| m.get("@graph").and_then(find_ld_date)),
+                serde_json::Value::Array(a) => a.iter().find_map(find_ld_date),
+                _ => None,
+            }
+        }
+        for s in doc.select(&sel) {
+            let raw: String = s.text().collect();
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(d) = find_ld_date(&v).and_then(iso_date) {
+                    return Some(d);
+                }
+            }
+        }
+    }
+    // Microdata `[itemprop="datePublished"]` and `<time pubdate>`
+    if let Ok(sel) = Selector::parse(r#"[itemprop="datePublished"], time[pubdate][datetime]"#) {
+        for el in doc.select(&sel) {
+            let raw = el.value().attr("content").or_else(|| el.value().attr("datetime"));
+            if let Some(d) = raw.and_then(iso_date) {
                 return Some(d);
+            }
+        }
+    }
+    // `<time datetime>` inside the `<header>` of the single `<article>` (never inside `<aside>`/`<nav>`/`<footer>`).
+    if let (Ok(art_sel), Ok(time_sel)) = (Selector::parse("article"), Selector::parse("header time[datetime]")) {
+        let mut arts = doc.select(&art_sel);
+        if let (Some(only_art), None) = (arts.next(), arts.next()) {
+            for t in only_art.select(&time_sel) {
+                let in_non_article_chrome = t
+                    .ancestors()
+                    .filter_map(ElementRef::wrap)
+                    .any(|a| matches!(a.value().name(), "aside" | "nav" | "footer"));
+                if !in_non_article_chrome {
+                    if let Some(d) = t.value().attr("datetime").and_then(iso_date) {
+                        return Some(d);
+                    }
+                }
             }
         }
     }
     None
 }
 
-/// Trim plain text / PDF / JSON to `max_chars`, or rerank its chunks against `query` when
-/// `query` has searchable terms and the text exceeds `max_chars`.
+/// Trim plain text / PDF / JSON to `max_chars` (in characters), or rerank its chunks against `query`
+/// when `query` has searchable terms and the text exceeds `max_chars`. Non-contiguous chunks are
+/// separated by `[… omitted …]` so a model never reads two halves as one object or function.
 fn trim_or_rerank(text: &str, query: Option<&str>, max_chars: usize) -> (String, bool) {
     let trimmed = text.trim();
-    if trimmed.len() <= max_chars {
+    if trimmed.chars().count() <= max_chars {
         return (trimmed.to_string(), false);
     }
     let terms = query.map(query_terms).unwrap_or_default();
@@ -960,19 +1180,24 @@ fn trim_or_rerank(text: &str, query: Option<&str>, max_chars: usize) -> (String,
     let target = (max_chars / 4).max(200);
     let mut pieces: Vec<String> = Vec::new();
     for block in trimmed.split("\n\n").map(str::trim).filter(|b| !b.is_empty()) {
-        if block.len() <= target {
+        if block.chars().count() <= target {
             pieces.push(block.to_string());
         } else {
             // Split long blocks (e.g. source files or JSON without blank lines) by lines into target-sized chunks.
             let mut cur = String::new();
+            let mut cur_chars = 0usize;
             for line in block.lines() {
-                if !cur.is_empty() && cur.len() + line.len() + 1 > target {
+                let lchars = line.chars().count();
+                if !cur.is_empty() && cur_chars + lchars + 1 > target {
                     pieces.push(std::mem::take(&mut cur));
+                    cur_chars = 0;
                 }
                 if !cur.is_empty() {
                     cur.push('\n');
+                    cur_chars += 1;
                 }
                 cur.push_str(line);
+                cur_chars += lchars;
             }
             if !cur.is_empty() {
                 pieces.push(cur);
@@ -988,31 +1213,49 @@ fn trim_or_rerank(text: &str, query: Option<&str>, max_chars: usize) -> (String,
         .collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     let mut kept: Vec<usize> = Vec::new();
-    let mut used = 0;
+    let mut used = 0usize;
     let mut truncated = false;
+    const GAP_COST: usize = 18; // "\n\n[… omitted …]\n\n"
     for (i, _) in ranked {
-        if used + pieces[i].len() + 2 > max_chars {
+        let plen = pieces[i].chars().count();
+        if used + plen + GAP_COST > max_chars {
             truncated = true;
             continue;
         }
-        used += pieces[i].len() + 2;
+        used += plen + GAP_COST;
         kept.push(i);
     }
     if kept.is_empty() {
         return trim_to(trimmed, max_chars);
     }
     kept.sort_unstable();
-    let content = kept.iter().map(|&i| pieces[i].as_str()).collect::<Vec<_>>().join("\n\n");
+    let mut content = String::new();
+    for (pos, &idx) in kept.iter().enumerate() {
+        if pos > 0 {
+            if idx > kept[pos - 1] + 1 {
+                content.push_str("\n\n[… omitted …]\n\n");
+            } else {
+                content.push_str("\n\n");
+            }
+        }
+        content.push_str(&pieces[idx]);
+    }
     (content, truncated)
+}
+
+fn is_chrome_tag(name: &str) -> bool {
+    matches!(
+        name,
+        "nav" | "header" | "footer" | "aside" | "form" | "script" | "style" | "noscript"
+            | "template" | "svg" | "button"
+    )
 }
 
 fn is_in_chrome(el: &ElementRef) -> bool {
     let mut cur = Some(*el);
     while let Some(node) = cur {
-        match node.value().name() {
-            "nav" | "header" | "footer" | "aside" | "form" | "script" | "style" | "noscript"
-            | "template" | "svg" | "button" => return true,
-            _ => {}
+        if is_chrome_tag(node.value().name()) {
+            return true;
         }
         cur = node.parent().and_then(ElementRef::wrap);
     }
@@ -1079,17 +1322,19 @@ fn collect_images(doc: &Html, base_url: &str) -> Vec<String> {
     out
 }
 
-/// Trim a body of text to a character budget, breaking on a whitespace boundary
-/// when possible. Returns (text, truncated?).
+/// Trim a body of text to a character budget (counting Unicode chars, not bytes),
+/// breaking on a whitespace boundary when possible. Returns (text, truncated?).
 fn trim_to(s: &str, max_chars: usize) -> (String, bool) {
-    if s.len() <= max_chars {
-        return (s.trim().to_string(), false);
+    let trimmed = s.trim();
+    if trimmed.chars().count() <= max_chars {
+        return (trimmed.to_string(), false);
     }
-    let mut cut = max_chars;
-    while cut > 0 && !s.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    let slice = &s[..cut];
+    let cut = trimmed
+        .char_indices()
+        .nth(max_chars)
+        .map(|(i, _)| i)
+        .unwrap_or(trimmed.len());
+    let slice = &trimmed[..cut];
     let end = slice.rfind(char::is_whitespace).unwrap_or(cut);
     (slice[..end].trim().to_string(), true)
 }
@@ -1226,19 +1471,33 @@ mod tests {
     }
 
     #[test]
-    fn list_items_with_nested_blocks_are_not_duplicated() {
+    fn list_items_with_nested_blocks_keep_all_inline_text_without_duplication() {
         let html = "<html><body><main><ul>\
             <li><h3>1. Dylan's</h3><p>Specialty coffee on Lambton Quay.</p><dl><dt>Address</dt><dd>330 Lambton Quay</dd></dl></li>\
             <li>Simple item without nested blocks.</li>\
-            </ul></main></body></html>";
-        let p = render_html(html, "https://x.example/", None, 4000, false, false);
+            <li>Install the tool first<pre>cargo install x</pre></li>\
+            <li>Choose a plan before May<p>Plans cost more after that.</p></li>\
+            <li><strong>Price:</strong> $99 a year<blockquote>Billed once.</blockquote></li>\
+            <li><div>Opening hours 9 to 5</div><p>Closed on Sunday.</p></li>\
+            <li>Fruit<ul><li>Apple</li><li>Pear</li></ul></li>\
+            <li>Before<p>Middle</p>Between<pre>code</pre>After</li>\
+            </ul><blockquote>We choose to go<p>John F. Kennedy</p></blockquote></main></body></html>";
+        let p = render_html(html, "https://x.example/", None, 8000, false, false);
         assert_eq!(p.content.matches("Specialty coffee on Lambton Quay.").count(), 1, "{}", p.content);
         assert_eq!(p.content.matches("330 Lambton Quay").count(), 1, "{}", p.content);
         assert!(p.content.contains("- Simple item without nested blocks."), "{}", p.content);
+        assert!(p.content.contains("- Install the tool first\n\n```\ncargo install x\n```"), "{}", p.content);
+        assert!(p.content.contains("- Choose a plan before May\n\nPlans cost more after that."), "{}", p.content);
+        assert!(p.content.contains("- Price: $99 a year\n\n> Billed once."), "{}", p.content);
+        assert!(p.content.contains("- Opening hours 9 to 5\n\nClosed on Sunday."), "{}", p.content);
+        assert!(p.content.contains("- Fruit\n\n- Apple\n\n- Pear"), "{}", p.content);
+        assert!(!p.content.contains("FruitApple"), "nested list must not glue: {}", p.content);
+        assert!(p.content.contains("- Before\n\nMiddle\n\nBetween\n\n```\ncode\n```\n\nAfter"), "{}", p.content);
+        assert!(p.content.contains("> We choose to go\n\nJohn F. Kennedy"), "{}", p.content);
     }
 
     #[test]
-    fn multi_article_page_keeps_all_articles_and_extracts_published_date() {
+    fn multi_article_page_keeps_all_articles_and_extracts_strict_published_date() {
         let html = r#"<html><head>
             <meta property="article:published_time" content="2026-12-18T10:30:00Z">
         </head><body>
@@ -1248,23 +1507,50 @@ mod tests {
         let p = render_html(html, "https://x.example/", None, 4000, false, false);
         assert!(p.content.contains("First article") && p.content.contains("Second article"), "{}", p.content);
         assert_eq!(p.published.as_deref(), Some("2026-12-18"));
+
+        // An unrelated <aside><time> must NOT be reported as the publication date.
+        let aside_time = r#"<html><body><aside><time datetime="2027-03-01">Next event</time></aside><p>Some body text here.</p></body></html>"#;
+        assert_eq!(render_html(aside_time, "https://x.example/", None, 4000, false, false).published, None);
+
+        // JSON-LD datePublished, itemprop=datePublished, and single-article <header><time> all work.
+        let ld = r#"<html><head><script type="application/ld+json">{"@type":"Article","datePublished":"2026-11-05"}</script></head><body><p>Body text.</p></body></html>"#;
+        assert_eq!(render_html(ld, "https://x.example/", None, 4000, false, false).published.as_deref(), Some("2026-11-05"));
+        let art_hdr = r#"<html><body><article><header><h1>Title</h1><time datetime="2026-10-12">Oct 12</time></header><p>Enough article body text to be meaningful on its own for extraction.</p></article></body></html>"#;
+        assert_eq!(render_html(art_hdr, "https://x.example/", None, 4000, false, false).published.as_deref(), Some("2026-10-12"));
     }
 
     #[test]
-    fn plain_text_and_json_rerank_by_query() {
+    fn plain_text_and_json_rerank_by_query_with_omission_markers_and_char_budgets() {
         let filler = "fn unrelated() { println!(\"noise\"); }\n".repeat(40);
-        let text = format!("{filler}\npub fn busy_timeout(mut self, timeout: Duration) -> Self {{ self }}\n\n{filler}");
-        let (out, trunc) = trim_or_rerank(&text, Some("busy_timeout duration"), 400);
+        let text = format!("pub fn alpha_start() {{}}\n\n{filler}\npub fn busy_timeout(mut self, timeout: Duration) -> Self {{ self }}\n\n{filler}");
+        let (out, trunc) = trim_or_rerank(&text, Some("alpha_start busy_timeout duration"), 600);
         assert!(trunc && out.contains("pub fn busy_timeout"), "{out}");
+        assert!(out.contains("[… omitted …]"), "non-contiguous pieces must mark omissions: {out}");
+
+        // Character-based budget: 2,850 Japanese chars (~8,550 UTF-8 bytes) fits inside max_chars = 4000.
+        let jp = "あ".repeat(2_850);
+        let html = format!("<html><body><p>{jp}</p></body></html>");
+        let p = render_html(&html, "https://x.example/", None, 4_000, false, false);
+        assert!(!p.truncated && p.content.chars().count() == 2_850, "chars={}, truncated={}", p.content.chars().count(), p.truncated);
+    }
+
+    #[test]
+    fn local_and_private_hosts_are_detected() {
+        for local in ["localhost", "localhost.", "sub.localhost", "127.0.0.1", "127.0.1.1", "::1", "10.0.0.5", "172.16.0.1", "192.168.1.9", "169.254.1.1", "fc00::1", "fd12::1", "printer.local", "printer.local."] {
+            assert!(is_local_or_private_host(local), "{local} should be local/private");
+        }
+        for pub_host in ["go.dev", "api.github.com", "8.8.8.8", "172.32.0.1"] {
+            assert!(!is_local_or_private_host(pub_host), "{pub_host} should be public");
+        }
     }
 
     #[tokio::test]
-    async fn fetch_accepts_json_and_markdown_content_types() {
+    async fn fetch_refuses_local_json_and_accepts_public_json_and_markdown() {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
-            for stream in listener.incoming().take(2) {
+            for stream in listener.incoming().take(3) {
                 let mut s = stream.unwrap();
                 let mut req = [0u8; 2048];
                 let n = s.read(&mut req).unwrap_or(0);
@@ -1277,10 +1563,14 @@ mod tests {
                 let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
             }
         });
-        let j = fetch_and_render(&format!("http://127.0.0.1:{port}/dl.json"), None, 2000, false, false).await.unwrap();
+        // Public API refuses local JSON and points to http_request.
+        let refused = fetch_and_render(&format!("http://127.0.0.1:{port}/dl.json"), None, 2000, false, false).await;
+        assert!(refused.err().unwrap().contains("http_request"));
+        // With policy override (standing in for a public host), JSON and Markdown parse cleanly.
+        let j = fetch_and_render_with_policy(&format!("http://127.0.0.1:{port}/dl.json"), None, 2000, false, false, true).await.unwrap();
         assert_eq!(j.kind, "json");
         assert!(j.content.contains("go1.27.0"), "{}", j.content);
-        let md = fetch_and_render(&format!("http://127.0.0.1:{port}/llms.txt"), None, 2000, false, false).await.unwrap();
+        let md = fetch_and_render_with_policy(&format!("http://127.0.0.1:{port}/llms.txt"), None, 2000, false, false, true).await.unwrap();
         assert_eq!(md.kind, "text");
         assert!(md.content.contains("llms.txt"), "{}", md.content);
     }

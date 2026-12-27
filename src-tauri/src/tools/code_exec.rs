@@ -181,23 +181,33 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
 
     let result = timeout(Duration::from_secs(timeout_secs), &mut exec).await;
 
+    let keep = super::outputs::own(zone_config);
     match result {
         Ok(Ok(output)) => {
             group.finished(); // finished: what it left running is its to keep
-            let (stdout, out_cut) = cap_tail(&String::from_utf8_lossy(&output.stdout));
-            let (stderr, err_cut) = cap_tail(&String::from_utf8_lossy(&output.stderr));
+            let (stdout, out_file) = super::shell::spill(&String::from_utf8_lossy(&output.stdout), "out", keep);
+            let (stderr, err_file) = super::shell::spill(&String::from_utf8_lossy(&output.stderr), "err", keep);
             let mut v = json!({
                 "exit_code": output.status.code(),
                 "stdout": stdout,
                 "stderr": stderr,
                 "executable": used_program,
             });
-            if out_cut || err_cut {
+            if out_file.is_some() || err_file.is_some() {
                 v["truncated"] = json!(true);
-                v["note"] = json!(format!(
-                    "Output longer than {} characters: only the tail is shown.",
-                    super::shell::MAX_RETURN_CHARS
-                ));
+                let mut lost = None;
+                for (key, file) in [("stdout_file", out_file), ("stderr_file", err_file)] {
+                    match file {
+                        Some(Ok(f)) => v[key] = json!(f),
+                        Some(Err(e)) => lost = Some(e),
+                        None => {}
+                    }
+                }
+                let rest = match lost {
+                    None => "The full text is saved to a file — `read` it (with offset/limit) if the part you need is earlier.".to_string(),
+                    Some(e) => format!("The rest could not be saved to a file ({e})."),
+                };
+                v["note"] = json!(format!("Output longer than {} characters: only the tail is shown. {rest}", super::shell::MAX_RETURN_CHARS));
             }
             crate::sandbox::annotate(&mut v, sandboxed, project);
             Ok(v.to_string())
@@ -214,16 +224,6 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
         })
         .to_string()),
     }
-}
-
-/// Keep at most `MAX_RETURN_CHARS` from the tail of `text`, matching `bash` and `terminal_read`.
-fn cap_tail(text: &str) -> (String, bool) {
-    let limit = super::shell::MAX_RETURN_CHARS;
-    let n = text.chars().count();
-    if n <= limit {
-        return (text.to_string(), false);
-    }
-    (text.chars().skip(n - limit).collect(), true)
 }
 
 /// Is `prog` an executable on PATH.
@@ -300,7 +300,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn unsandboxed_code_runs_in_project_dir_and_caps_long_output() {
+    async fn unsandboxed_code_runs_in_project_dir_and_spills_long_output() {
         let dir = tempfile::tempdir().unwrap();
         let v: Value = serde_json::from_str(
             &run(&json!({ "language": "bash", "code": "pwd" }), &Value::Null, dir.path().to_str()).await.unwrap(),
@@ -309,7 +309,12 @@ mod tests {
         let got = std::fs::canonicalize(v["stdout"].as_str().unwrap().trim()).unwrap();
         let want = std::fs::canonicalize(dir.path()).unwrap();
         assert_eq!(got, want, "{v}");
-        let (tail, cut) = cap_tail(&"a".repeat(crate::tools::shell::MAX_RETURN_CHARS + 50));
-        assert!(cut && tail.len() == crate::tools::shell::MAX_RETURN_CHARS);
+        let cfg = json!({ "code_exec": { "timeout_secs": 30 }, crate::tools::outputs::CHATS_KEY: ["code-exec-t"] });
+        let filler = "echo 0123456789012345678901234567890123456789\n".repeat(1000);
+        let long: Value = serde_json::from_str(&run(&json!({ "language": "bash", "code": filler }), &cfg, None).await.unwrap()).unwrap();
+        assert_eq!(long["truncated"], true, "{long}");
+        let file = long["stdout_file"].as_str().expect("full output spilled to file");
+        assert!(std::fs::read_to_string(file).unwrap().lines().count() == 1000);
+        let _ = std::fs::remove_file(file);
     }
 }
