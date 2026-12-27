@@ -897,6 +897,6 @@ function formatTokenTotal(stats: {
 const SCOPE_LABELS: Record<ForkScope, { title: string; detail: string }> = {
   visible: { title: "This thread", detail: "The conversation up to this message" },
   branches: { title: "With branches", detail: "Also the branches and sub-agent runs hanging off it" },
-  all: { title: "Everything", detail: "The whole chat including later turns, and every branch" },
+  all: { title: "Everything", detail: "The whole chat including later messages, and every branch" },
 };
 

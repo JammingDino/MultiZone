@@ -569,7 +569,7 @@ export function AppearanceTab() {
           <div className="mt-4 flex flex-col gap-3">
             <ToggleRow
               label="Include sub-agents"
-              description="Nested under their turns."
+              description="Nested under their answers."
               checked={appSettings.exportSubchats}
               onChange={(exportSubchats) => setAppSettings({ exportSubchats })}
             />

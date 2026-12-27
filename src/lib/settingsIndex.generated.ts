@@ -320,7 +320,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Dark",
       "For one page: Margins “None”, Background graphics on.",
       "Include sub-agents",
-      "Nested under their turns.",
+      "Nested under their answers.",
       "Add the full log at the end",
       "Everything that happened, with times. PDF only."
     ],

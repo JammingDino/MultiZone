@@ -365,7 +365,7 @@ export function AutomationsTab() {
                 {draft.kind === "schedule" && (
                   <ToggleRow
                     label="Wait while the weekly plan is nearly used up"
-                    description={settings.planUsagePauseAt !== null ? `It waits while weekly use is at ${settings.planUsagePauseAt}% or more (Settings → Runs).` : "Works once Hold runs near the limit is on, in Settings → Runs."}
+                    description={settings.planUsagePauseAt !== null ? `It waits while weekly use is at ${settings.planUsagePauseAt}% or more (Settings → Chat → Usage limits).` : "Works once Hold runs near the limit is on, in Settings → Chat → Usage limits."}
                     checked={!!draft.config.waitForPlan}
                     onChange={(waitForPlan) => setConfig({ waitForPlan })}
                   />
