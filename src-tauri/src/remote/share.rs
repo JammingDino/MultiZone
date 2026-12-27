@@ -322,20 +322,17 @@ pub async fn start(db: &SqlitePool, chat_id: &str, cap_usd: Option<f64>, hours: 
 /// stops working for anyone who has not joined yet.
 pub async fn update(db: &SqlitePool, chat_id: &str, cap_usd: Option<f64>, hours: Option<i64>, new_code_now: bool) -> AppResult<Share> {
     let share = active(db, chat_id).await?.ok_or_else(|| AppError::NotFound("this chat isn't shared".into()))?;
-    if let Some(c) = cap_usd {
-        sqlx::query("UPDATE chat_shares SET daily_cap_micros = ?2 WHERE id = ?1").bind(&share.id).bind(usd_to_micros(c)?).execute(db).await?;
-    }
+    let cap = cap_usd.map(usd_to_micros).transpose()?;
     // A new code for a link whose time is up would be dead as it is made: it gets a new link's time.
-    if let Some(h) = hours.or((new_code_now && share.expires_at <= now_ts()).then_some(DEFAULT_HOURS)) {
-        sqlx::query("UPDATE chat_shares SET expires_at = ?2 WHERE id = ?1")
-            .bind(&share.id)
-            .bind(now_ts() + h.clamp(1, 24 * 30) * 3_600_000)
-            .execute(db)
-            .await?;
-    }
-    if new_code_now {
-        sqlx::query("UPDATE chat_shares SET code = ?2 WHERE id = ?1").bind(&share.id).bind(new_code()).execute(db).await?;
-    }
+    let expires = hours.or((new_code_now && share.expires_at <= now_ts()).then_some(DEFAULT_HOURS)).map(|h| now_ts() + h.clamp(1, 24 * 30) * 3_600_000);
+    // One statement: stopped halfway, a lapsed link would be alive again under its old code.
+    sqlx::query("UPDATE chat_shares SET daily_cap_micros = COALESCE(?2, daily_cap_micros), expires_at = COALESCE(?3, expires_at), code = COALESCE(?4, code) WHERE id = ?1")
+        .bind(&share.id)
+        .bind(cap)
+        .bind(expires)
+        .bind(new_code_now.then(new_code))
+        .execute(db)
+        .await?;
     active(db, chat_id).await?.ok_or_else(|| AppError::NotFound("share".into()))
 }
 

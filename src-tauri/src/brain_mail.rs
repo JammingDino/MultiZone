@@ -136,6 +136,8 @@ pub async fn set_source(db: &SqlitePool, i: &SourceInput) -> AppResult<()> {
     }
     let folder = i.folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
     let old: Option<(Option<String>, Option<i64>, bool)> = sqlx::query_as("SELECT folder, from_date, facts FROM brain_mail_sources WHERE id = ?1").bind(&i.id).fetch_optional(db).await?;
+    // All or nothing: a filter saved without its mail dropped would never be dropped, as saving it again changes nothing.
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query(
         "INSERT INTO brain_mail_sources (id, enabled, folder, from_date, facts) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, folder = excluded.folder, from_date = excluded.from_date, facts = excluded.facts, error = NULL",
@@ -145,18 +147,19 @@ pub async fn set_source(db: &SqlitePool, i: &SourceInput) -> AppResult<()> {
     .bind(folder)
     .bind(i.from_date)
     .bind(i.facts)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
     // Switched on for a mailbox already read: "each new message", not the ones stored before.
     if i.facts && old.as_ref().is_some_and(|o| !o.2) {
-        sqlx::query("UPDATE brain_mail SET facts_read = 1 WHERE source_id = ?1").bind(&i.id).execute(db).await?;
+        sqlx::query("UPDATE brain_mail SET facts_read = 1 WHERE source_id = ?1").bind(&i.id).execute(&mut *tx).await?;
     }
     if !i.enabled || old.is_some_and(|(f, d, _)| f.as_deref() != folder || d != i.from_date) {
-        forget(db, &i.id).await?;
+        forget(&mut tx, &i.id).await?;
     }
     if !i.facts {
-        sqlx::query("DELETE FROM brain_mail_facts WHERE mail_id IN (SELECT id FROM brain_mail WHERE source_id = ?1)").bind(&i.id).execute(db).await?;
+        sqlx::query("DELETE FROM brain_mail_facts WHERE mail_id IN (SELECT id FROM brain_mail WHERE source_id = ?1)").bind(&i.id).execute(&mut *tx).await?;
     }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -169,16 +172,16 @@ pub async fn reads_more(db: &SqlitePool, i: &SourceInput) -> AppResult<bool> {
 }
 
 /// Drop a mailbox's mail from the index and the store, and its bookmark.
-async fn forget(db: &SqlitePool, source: &str) -> AppResult<()> {
-    sqlx::query("DELETE FROM brain_mentions WHERE src_kind = 'email' AND src_id IN (SELECT id FROM brain_mail WHERE source_id = ?1)").bind(source).execute(db).await?;
+async fn forget(db: &mut sqlx::SqliteConnection, source: &str) -> AppResult<()> {
+    sqlx::query("DELETE FROM brain_mentions WHERE src_kind = 'email' AND src_id IN (SELECT id FROM brain_mail WHERE source_id = ?1)").bind(source).execute(&mut *db).await?;
     sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1 AND kind = 'email' AND source_id IN (SELECT id FROM brain_mail WHERE source_id = ?2)")
         .bind(crate::brain::BRAIN_ID)
         .bind(source)
-        .execute(db)
+        .execute(&mut *db)
         .await?;
-    sqlx::query("DELETE FROM brain_queue WHERE key IN (SELECT k.p || m.id FROM brain_mail m, (SELECT 'facts:mail:' AS p UNION SELECT 'index:email:') k WHERE m.source_id = ?1)").bind(source).execute(db).await?;
-    sqlx::query("DELETE FROM brain_mail WHERE source_id = ?1").bind(source).execute(db).await?;
-    sqlx::query("UPDATE brain_mail_sources SET state = '{}' WHERE id = ?1").bind(source).execute(db).await?;
+    sqlx::query("DELETE FROM brain_queue WHERE key IN (SELECT k.p || m.id FROM brain_mail m, (SELECT 'facts:mail:' AS p UNION SELECT 'index:email:') k WHERE m.source_id = ?1)").bind(source).execute(&mut *db).await?;
+    sqlx::query("DELETE FROM brain_mail WHERE source_id = ?1").bind(source).execute(&mut *db).await?;
+    sqlx::query("UPDATE brain_mail_sources SET state = '{}' WHERE id = ?1").bind(source).execute(&mut *db).await?;
     Ok(())
 }
 
@@ -478,6 +481,18 @@ mod tests {
         assert!(store(&db, &s, None, &mail("7:2", "one")).await.unwrap().is_some(), "sent twice");
         assert!(store(&db, &s, None, &mail("8:1", "one")).await.unwrap().is_none());
         assert!(store(&db, &s, None, &mail("8:3", "two")).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_mailbox_is_taken_out_whole_or_not_at_all() {
+        let (db, id) = db_with_imap(1).await;
+        let on = |enabled| SourceInput { id: id.clone(), enabled, ..Default::default() };
+        set_source(&db, &on(true)).await.unwrap();
+        let s = Source { id: id.clone(), folder: None, from_date: None, state: "{}".into() };
+        assert!(store(&db, &s, None, &extract("7:1".into(), b"From: a@b.c\r\nSubject: x\r\n\r\none")).await.unwrap().is_some());
+        sqlx::query("CREATE TRIGGER full BEFORE DELETE ON brain_mail BEGIN SELECT RAISE(ABORT, 'full'); END").execute(&db).await.unwrap();
+        assert!(set_source(&db, &on(false)).await.is_err());
+        assert_eq!(sources(&db).await.unwrap()[0]["enabled"], true);
     }
 
     #[tokio::test]

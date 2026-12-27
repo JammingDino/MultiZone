@@ -32,11 +32,11 @@ static CACHE: OnceLock<Mutex<HashMap<u64, String>>> = OnceLock::new();
 const CACHE_CAP: usize = 256;
 
 thread_local! {
-    /// Per-thread engine: `None` = not yet attempted; `Some(None)` = attempted
-    /// but unavailable (models missing / load failed); `Some(Some(_))` = ready.
+    /// Per-thread engine, once one could be built. Unavailable (models missing, load failed) is not remembered, so
+    /// models put in place later are picked up without a restart.
     /// `ocrs::OcrEngine` is not `Sync`, so a thread-local sidesteps sharing it
     /// across the blocking-thread pool while still reusing it within a thread.
-    static ENGINE: RefCell<Option<Option<ocrs::OcrEngine>>> = const { RefCell::new(None) };
+    static ENGINE: RefCell<Option<ocrs::OcrEngine>> = const { RefCell::new(None) };
 }
 
 /// Record where the OCR model files live. Called once during app startup.
@@ -234,6 +234,7 @@ fn hash_bytes(bytes: &[u8]) -> u64 {
 /// Extract text from a base64 image data URL (e.g. `data:image/png;base64,...`)
 /// or a bare base64 string. Returns `None` when OCR is unavailable or yields no
 /// text. CPU-bound — call from a blocking context (see `ocr_data_url_blocking`).
+/// The language is not used: `ocrs` has one recognition model, for Latin letters.
 fn run_ocr(data_url: &str, _lang: &str) -> Option<String> {
     let b64 = data_url.split(',').next_back().unwrap_or(data_url);
     let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
@@ -249,15 +250,17 @@ fn run_ocr(data_url: &str, _lang: &str) -> Option<String> {
     let text = ENGINE.with(|cell| {
         let mut slot = cell.borrow_mut();
         if slot.is_none() {
-            *slot = Some(init_engine());
+            *slot = init_engine();
         }
-        let engine = slot.as_ref().unwrap().as_ref()?;
-
-        let img = image::load_from_memory(&bytes).ok()?.into_rgb8();
-        let source = ocrs::ImageSource::from_bytes(img.as_raw(), img.dimensions()).ok()?;
-        let input = engine.prepare_input(source).ok()?;
-        engine.get_text(&input).ok()
-    });
+        let engine = slot.as_ref()?;
+        let read = || {
+            let img = image::load_from_memory(&bytes).ok()?.into_rgb8();
+            let source = ocrs::ImageSource::from_bytes(img.as_raw(), img.dimensions()).ok()?;
+            let input = engine.prepare_input(source).ok()?;
+            engine.get_text(&input).ok()
+        };
+        Some(read())
+    })?; // no engine: nothing was read, so nothing to remember
 
     let text = text.map(|t| t.trim().to_string()).unwrap_or_default();
 
@@ -341,7 +344,14 @@ pub fn vision_from_listing(entry: &serde_json::Map<String, serde_json::Value>) -
 
 #[cfg(test)]
 mod tests {
-    use super::{is_vision_capable, vision_from_listing};
+    use super::{hash_bytes, is_vision_capable, run_ocr, vision_from_listing, CACHE};
+
+    #[test]
+    fn a_picture_not_read_for_want_of_a_model_is_tried_again() {
+        // No test sets the models folder, so there is no engine here.
+        assert!(run_ocr("bm8gbW9kZWw=", "eng").is_none());
+        assert!(!CACHE.get().is_some_and(|c| c.lock().unwrap().contains_key(&hash_bytes(b"no model"))));
+    }
 
     fn listing(j: &str) -> serde_json::Map<String, serde_json::Value> {
         serde_json::from_str(j).unwrap()

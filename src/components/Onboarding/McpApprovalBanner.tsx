@@ -9,8 +9,6 @@ import { onMcpStatusChanged } from "@/lib/tauri";
 export function McpApprovalBanner() {
   const servers = useApp((s) => s.mcpServers);
   const refresh = useApp((s) => s.refreshMcpServers);
-  const openSettings = useApp((s) => s.openSettings);
-  const setSettingsTab = useApp((s) => s.setSettingsTab);
 
   useEffect(() => {
     refresh().catch(() => {});

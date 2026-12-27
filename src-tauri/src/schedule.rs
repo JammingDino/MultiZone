@@ -128,6 +128,19 @@ pub fn next_after<Z: TimeZone>(
 
 /// Validate a request and write it. Returns the stored row.
 pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<ScheduledRun> {
+    // A run into a chat is answered by that chat, whatever zone it names.
+    crate::commands::zones::none_of_a_chat(db, input.zone_id.as_deref().filter(|_| input.target.as_deref() != Some("chat")).as_slice()).await?;
+    let made_by = match &input.created_by_chat_id {
+        Some(chat) => crate::triggers::works_for(db, chat).await?,
+        None => None,
+    };
+    let id = upsert_in(&mut *db.acquire().await?, input, made_by).await?;
+    get(db, &id).await?.ok_or_else(|| AppError::NotFound(format!("scheduled run {id}")))
+}
+
+/// [`upsert`]'s write, for a caller saving it with other rows in one transaction; its id. A caller naming a zone or a
+/// creating chat goes through [`upsert`], which checks them.
+pub async fn upsert_in(db: &mut sqlx::SqliteConnection, input: ScheduleInput, made_by: Option<String>) -> AppResult<String> {
     let bad = |m: &str| AppError::Invalid(m.to_string());
     let name = input.name.trim().to_string();
     let prompt = input.prompt.trim().to_string();
@@ -179,23 +192,17 @@ pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<Schedule
         let Some(id) = id else { continue };
         let found: Option<i64> = sqlx::query_scalar(&format!("SELECT 1 FROM {table} WHERE id = ?1"))
             .bind(id)
-            .fetch_optional(db)
+            .fetch_optional(&mut *db)
             .await?;
         if found.is_none() {
             return Err(bad(&format!("There is no {what} {id}.")));
         }
     }
-    // A run into a chat is answered by that chat, whatever zone it names.
-    crate::commands::zones::none_of_a_chat(db, input.zone_id.as_deref().filter(|_| target == "new_chat").as_slice()).await?;
     let name = if name.is_empty() { crate::util::names::cut(&prompt, 40).to_string() } else { name };
     let id = crate::commands::id_or_new(input.id.clone());
     let run_at = input.run_at.filter(|_| matches!(repeat.as_str(), "once" | "interval"));
     // A null takes the key out: what else its settings hold (`waitForPlan`) stays.
     let clock = json!({ "repeat": repeat, "intervalMinutes": input.interval_minutes, "timeOfDay": input.time_of_day, "weekdays": Some(&weekdays).filter(|w| !w.is_empty()), "runAt": run_at });
-    let made_by = match &input.created_by_chat_id {
-        Some(chat) => crate::triggers::works_for(db, chat).await?,
-        None => None,
-    };
     // Only what a schedule has: steps, a cap or retries it was given as an automation stay.
     let saved = sqlx::query(
         "INSERT INTO triggers (id, name, kind, prompt, chat_id, zone_id, project_id, watch_chat_id, config, state, enabled, created_by_chat_id,
@@ -226,7 +233,7 @@ pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<Schedule
     if saved.rows_affected() == 0 {
         return Err(AppError::Conflict(format!("{id} is an automation, not a scheduled run. Nothing was saved.")));
     }
-    get(db, &id).await?.ok_or_else(|| AppError::NotFound(format!("scheduled run {id}")))
+    Ok(id)
 }
 
 pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Option<ScheduledRun>> {
