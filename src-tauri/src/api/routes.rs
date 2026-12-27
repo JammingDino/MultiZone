@@ -5509,18 +5509,18 @@ pub async fn pending_questions(
     State(st): State<ApiState>,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    let rows = commands::messages::pending_questions(q.get("chatId").cloned()).await?;
+    let rows = commands::messages::pending_questions(app_state(&st), q.get("chatId").cloned()).await?;
     Ok(Json(of_open_chats(&st.db, rows, |q| &q.chat_id).await?).into_response())
 }
 
-pub async fn chat_questions(Path(id): Path<String>) -> ApiResult<Response> {
-    Ok(Json(commands::messages::pending_questions(Some(id)).await?).into_response())
+pub async fn chat_questions(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::messages::pending_questions(app_state(&st), Some(id)).await?).into_response())
 }
 
 /// Body: `{ "answers": ["B", ["x","y"]] }` (one per question; an array for a multi-select), or `{ "skip": true }`.
-pub async fn answer_question(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+pub async fn answer_question(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
     let answers = body.get("answers").and_then(Value::as_array).cloned();
-    commands::messages::answer_question(id, answers, b(&body, "skip")).await?;
+    commands::messages::answer_question(app_state(&st), id, answers, b(&body, "skip")).await?;
     Ok(NO_CONTENT)
 }
 

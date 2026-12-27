@@ -188,6 +188,7 @@ pub async fn set_chat_spend_limit(
     chat_id: String,
     limit: Option<i64>,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let root = crate::tools::teamwork::session_root(&state.db, &chat_id).await?;
     sqlx::query("UPDATE chats SET spend_limit = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(limit.map(|n| n.max(0)))
@@ -661,14 +662,20 @@ async fn ask_call(
 
 /// Every question waiting now, or one chat's.
 #[tauri::command(root = "crate")]
-pub async fn pending_questions(chat_id: Option<String>) -> AppResult<Vec<crate::questions::PendingQuestion>> {
+pub async fn pending_questions(state: State<'_, AppState>, chat_id: Option<String>) -> AppResult<Vec<crate::questions::PendingQuestion>> {
+    if let Some(chat) = &chat_id {
+        crate::chat_lock::ensure_open(&state.db, chat).await?;
+    }
     Ok(crate::questions::pending(chat_id.as_deref()))
 }
 
 /// Answer a waiting question: `answers` has one entry per question (a string, or an array of
 /// strings for a multi-select); `skip` is "decide yourself".
 #[tauri::command(root = "crate")]
-pub async fn answer_question(id: String, answers: Option<Vec<Value>>, skip: Option<bool>) -> AppResult<()> {
+pub async fn answer_question(state: State<'_, AppState>, id: String, answers: Option<Vec<Value>>, skip: Option<bool>) -> AppResult<()> {
+    if let Some(q) = crate::questions::pending(None).into_iter().find(|q| q.id == id) {
+        crate::chat_lock::ensure_open(&state.db, &q.chat_id).await?;
+    }
     crate::questions::answer(&id, answers.unwrap_or_default(), skip.unwrap_or(false))
         .map(|_| ())
         .ok_or_else(|| AppError::NotFound("no such question is waiting: it was already answered, or its answer ended (GET /api/questions lists what is)".into()))
@@ -895,6 +902,7 @@ pub async fn respond_tool_approval(
     hunks: Option<Vec<usize>>,
     requested_at: Option<i64>,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     answer_approval(&state.tool_approvals, &chat_id, zone_id.as_deref(), approved, hunks, requested_at).await;
     Ok(())
 }
@@ -925,6 +933,7 @@ pub async fn answer_approval(
 /// The plain words for an `app_control` call (`app_words`), for the step's row: the card's own words, also after it ran.
 #[tauri::command(root = "crate")]
 pub async fn app_call_words(state: State<'_, AppState>, arguments: String, chat_id: String) -> AppResult<Value> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     Ok(crate::tools::app_words::of(&state.db, &arguments, &chat_id).await)
 }
 
@@ -986,6 +995,7 @@ pub async fn update_message(
     message_id: String,
     text: String,
 ) -> AppResult<Message> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     // Confirm the message belongs to this chat before mutating it.
     let role: String = sqlx::query_scalar("SELECT role FROM messages WHERE id = ?1 AND chat_id = ?2")
         .bind(&message_id)
@@ -1506,6 +1516,7 @@ pub async fn run_regenerate_participant_entry(
 /// run to resume, and its loop-guard stops (0.22.0).
 #[tauri::command(root = "crate")]
 pub async fn chat_turn_state(state: State<'_, AppState>, chat_id: String) -> AppResult<resume::TurnState> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     Ok(resume::turn_state(&EngineCtx::from_state(&state), &chat_id).await)
 }
 
@@ -6124,6 +6135,9 @@ pub async fn first_request(
     zone_id: Option<String>,
     draft: Option<crate::commands::zones::ZoneInput>,
 ) -> AppResult<FirstRequest> {
+    if let Some(chat) = &chat_id {
+        crate::chat_lock::ensure_open(&state.db, chat).await?;
+    }
     context::first_request(&state.db, chat_id.as_deref(), zone_id.as_deref(), draft).await
 }
 

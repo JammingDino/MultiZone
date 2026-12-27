@@ -378,7 +378,7 @@ fn ui_csp(page: &[u8]) -> String {
     format!(
         "default-src 'self'; script-src 'self'{hashes}; worker-src 'self' blob:; \
          style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; \
-         img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https:; \
+         img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' data: blob: https:; \
          frame-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     )
 }
@@ -674,6 +674,7 @@ mod tests {
         // sha256 of "var a = 1;" (openssl), as a browser computes it for the inline script.
         assert!(csp.contains("script-src 'self' 'sha256-+dZ6udsWxNVoGfScAq7t5IIF5UJb4F6RhjbN6oe1p4w=';"), "{csp}");
         assert_eq!(csp.matches("'sha256-").count(), 1, "the script with a src needs no hash");
+        assert!(csp.contains("connect-src 'self' data: blob: https:"), "a recording arrives as a data address and is read by fetch: {csp}");
         assert!(csp.contains("object-src 'none'") && csp.contains("frame-ancestors 'none'"));
         // A script or style file needs none; only a page is a document.
         let js = asset_response(b"x".to_vec(), "text/javascript".into(), None, "/assets/x.js", None);

@@ -1414,16 +1414,20 @@ mod tests {
             "rename_chat", "set_chat_project", "add_board_card", "grant_chat_path", "quick_open_in_main", "kept_edits",
             "start_chat_share", "end_chat_share", // refused for a locked chat by itself; stopping is always allowed
             "get_chat_tail", // says it is locked
-            "summarize_for_speech", "setup_new_project",
+            "summarize_for_speech", "setup_new_project", "draw_project_icon", "list_skill_commands", "invoke_skill", // its zone or its project's folder, nothing it says
+            "cancel_stream", // stopping is always allowed
+            "send_message", "regenerate_response", "regenerate_participant", "resume_run", // their turn asks, before it writes anything
         ];
         let mut asks_not = Vec::new();
-        for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/commands")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "rs")) {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let files = ["commands", "commands/messages"].iter().flat_map(|d| std::fs::read_dir(src.join(d)).unwrap().map(|e| e.unwrap().path()));
+        for file in files.filter(|p| p.extension().is_some_and(|e| e == "rs")).chain([src.join("limit_resume.rs")]) {
             let text = std::fs::read_to_string(&file).unwrap();
             for command in text.split("#[tauri::command(root = \"crate\")]").skip(1) {
                 let command = command.split("\n}\n").next().unwrap();
                 let (name, rest) = command.split_once("fn ").unwrap().1.split_once('(').unwrap();
                 let takes = rest.split('{').next().unwrap();
-                let chat = takes.contains("chat_id: String") || (file.ends_with("chats.rs") && takes.contains(" id: String"));
+                let chat = takes.contains("chat_id: String") || takes.contains("chat_id: Option<String>") || (file.ends_with("chats.rs") && takes.contains(" id: String"));
                 if chat && !rest.contains("chat_lock::ensure_") && !left_open.contains(&name) {
                     asks_not.push(name.to_string());
                 }
