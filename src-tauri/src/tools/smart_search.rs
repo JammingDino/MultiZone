@@ -163,6 +163,10 @@ const GRACE: Duration = Duration::from_secs(3);
 /// An engine's rest after it refuses: this, then four times as long each time, up to `MAX_REST`.
 const FIRST_REST: Duration = Duration::from_secs(120);
 const MAX_REST: Duration = Duration::from_secs(3600);
+/// How long an open-source-only fallback answer is reused during an outage: short enough that
+/// web engines take over as soon as their rest expires, long enough to protect Stack Exchange's
+/// daily quota if a model repeats a query mid-outage.
+const DEGRADED_KEEP: Duration = Duration::from_secs(60);
 /// The longest `Retry-After` believed.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(24 * 3600);
 /// Results kept from one engine's page.
@@ -200,7 +204,7 @@ impl Engine {
 #[derive(Default)]
 struct State {
     engines: HashMap<&'static str, Engine>,
-    answers: HashMap<String, (Instant, Lists)>,
+    answers: HashMap<String, (Instant, Duration, Lists)>,
     /// The SearXNG address the last search had.
     server: Option<String>,
 }
@@ -316,23 +320,25 @@ impl Engines {
         }
         // With the address, so a server added or changed answers from the next search.
         let key = format!("{}\n{}", server.unwrap_or_default(), query.to_lowercase());
-        let kept = self.state().answers.get(&key).filter(|(at, _)| at.elapsed() < self.keep).map(|(_, l)| l.clone());
+        let kept = self.state().answers.get(&key).filter(|(at, ttl, _)| at.elapsed() < *ttl).map(|(_, _, l)| l.clone());
         let (lists, failures, empty) = match kept {
             Some(lists) => (lists, Vec::new(), false),
             None => {
                 let found = self.ask_around(query, server).await;
-                // Don't cache open-source-only fallback answers for 30 minutes: web engines
-                // only rest for ~2 minutes, so a later search should try them once they recover.
-                let degraded = found.0.iter().all(|(e, _)| OPEN.contains(e));
-                if !found.0.is_empty() && !degraded {
+                if !found.0.is_empty() {
+                    // Open-source-only fallback answers expire after 60 s (so web engines take
+                    // over once their rest ends, while still protecting Stack Exchange's daily
+                    // quota from repeated identical queries mid-outage).
+                    let degraded = found.0.iter().all(|(e, _)| OPEN.contains(e));
+                    let ttl = if degraded { DEGRADED_KEEP.min(self.keep) } else { self.keep };
                     let mut st = self.state();
-                    st.answers.retain(|_, (at, _)| at.elapsed() < self.keep);
+                    st.answers.retain(|_, (at, t, _)| at.elapsed() < *t);
                     if st.answers.len() >= 200 {
-                        if let Some(oldest) = st.answers.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
+                        if let Some(oldest) = st.answers.iter().min_by_key(|(_, (at, _, _))| *at).map(|(k, _)| k.clone()) {
                             st.answers.remove(&oldest);
                         }
                     }
-                    st.answers.insert(key, (Instant::now(), found.0.clone()));
+                    st.answers.insert(key, (Instant::now(), ttl, found.0.clone()));
                 }
                 found
             }
@@ -735,7 +741,10 @@ fn parse(engine: &str, query: &str, body: &str) -> Result<Vec<Hit>, String> {
 
 /// Generic words that say *how* the user wants results, not *what* the subject is.
 const NEWS_WORDS: &[&str] = &["latest", "recent", "news", "today", "tomorrow", "yesterday", "breaking", "headlines"];
-const GENERIC_QUALIFIERS: &[&str] = &["best", "top", "good", "great", "latest", "recent", "news", "today", "breaking", "headlines"];
+const GENERIC_QUALIFIERS: &[&str] = &[
+    "best", "top", "good", "great", "latest", "recent", "news", "today", "breaking", "headlines",
+    "current", "price", "cost",
+];
 
 fn wants_latest(query: &str) -> bool {
     let this_year = chrono::Local::now().format("%Y").to_string();
@@ -802,14 +811,17 @@ fn stem_matcher(query: &str, drop_qualifiers: bool) -> (Vec<String>, usize, usiz
     terms.sort();
     terms.dedup();
     // The start of a word, so "bicycles" finds "bicycle".
-    let mut stems: Vec<String> = terms.iter().map(|t| t.chars().take(5).collect()).collect();
+    let latin: Vec<String> = terms.iter().map(|t| t.chars().take(5).collect()).collect();
     if !bigrams.is_empty() {
+        let mut stems = latin.clone();
         stems.extend(bigrams);
-        let need = if stems.len() >= 2 { 2 } else { 1 };
+        // Mixed Latin + CJK query (e.g. "MacBook 価格") may return good Latin-only results
+        // matching the product/company name, so 1 match suffices when there is only 1 Latin stem.
+        let need = if latin.len() == 1 || stems.len() < 2 { 1 } else { 2 };
         return (stems, need, 1);
     }
-    let need = (stems.len() * 2).div_ceil(5).max(2);
-    (stems, need, 2)
+    let need = (latin.len() * 2).div_ceil(5).max(2);
+    (latin, need, 2)
 }
 
 fn hit_matches(stems: &[String], need: usize, hit: &Hit) -> bool {
@@ -829,10 +841,12 @@ fn filter_on_topic(query: &str, hits: Vec<Hit>) -> Vec<Hit> {
 /// Whether a page of results is about the query at all. Bing answers a client it
 /// takes for a program with ten pages matching one word of it ("history of the
 /// bicycle": Google's My Activity, Edge's browser history), or unrelated login
-/// pages for non-English queries. Real results carry several of the words (or
-/// CJK bigrams); one page in five is enough.
+/// pages for non-English queries. Generic qualifiers ("latest", "price", "current")
+/// are dropped so queries like "current bitcoin price" don't falsely reject real
+/// results that omit the word "price". Real results carry several subject words
+/// (or CJK bigrams); one page in five is enough.
 fn related(query: &str, hits: &[Hit]) -> bool {
-    let (stems, need, min_stems) = stem_matcher(query, false);
+    let (stems, need, min_stems) = stem_matcher(query, true);
     if stems.len() < min_stems {
         return true;
     }
@@ -1201,20 +1215,23 @@ fn any_word(query: &str) -> Option<String> {
     (terms.len() > 1).then(|| terms.join(" OR "))
 }
 
-/// Narrow a long query to its 3 most specific terms for Stack Exchange's strict-AND search.
+/// Narrow a long query to 3 terms for Stack Exchange's strict-AND search: keep
+/// the first non-generic term (usually the library/language name, e.g. `sqlx`)
+/// plus the 2 longest remaining terms, in their original order.
 fn short_query(query: &str) -> Option<String> {
     let mut terms: Vec<String> = crate::tools::web_util::query_terms(query)
         .into_iter()
         .filter(|t| !GENERIC_QUALIFIERS.contains(&t.as_str()))
         .collect();
-    terms.dedup();
+    let mut seen = std::collections::HashSet::new();
+    terms.retain(|t| seen.insert(t.clone()));
     if terms.len() <= 3 {
         return None;
     }
-    // Keep the 3 longest (most specific) terms while preserving their original order.
-    let mut ranked: Vec<(usize, usize)> = terms.iter().enumerate().map(|(i, t)| (i, t.chars().count())).collect();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let mut keep: Vec<usize> = ranked.into_iter().take(3).map(|(i, _)| i).collect();
+    let mut rest: Vec<(usize, usize)> = terms.iter().enumerate().skip(1).map(|(i, t)| (i, t.chars().count())).collect();
+    rest.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let mut keep: Vec<usize> = vec![0];
+    keep.extend(rest.into_iter().take(2).map(|(i, _)| i));
     keep.sort_unstable();
     Some(keep.into_iter().map(|i| terms[i].as_str()).collect::<Vec<_>>().join(" "))
 }
@@ -1410,6 +1427,12 @@ mod tests {
         ));
         assert!(related("東京", &[hit("東京都の観光ガイド")]));
         assert!(!related("東京", &[hit("Login to your Canva account")]));
+        // Mixed Latin + CJK query returning Latin-only results for the product still passes.
+        assert!(related("MacBook 価格", &[hit("MacBook Air - Apple")]));
+        assert!(!related("MacBook 価格", &[hit("Login to your Canva account")]));
+        // Generic qualifiers ("current", "price", "latest") don't falsely reject real results.
+        assert!(related("current bitcoin price", &[hit("Bitcoin (BTC) live value $95,000 - CoinMarketCap")]));
+        assert!(related("latest rust news", &[hit("Rust 1.101.0 released")]));
     }
 
     #[test]
@@ -1433,26 +1456,32 @@ mod tests {
     fn short_query_narrows_long_queries_for_stackoverflow() {
         assert_eq!(short_query("rust borrow error"), None);
         let q = short_query("sqlx SqliteConnectOptions busy_timeout journal_mode WAL rust").unwrap();
-        assert_eq!(q, "sqliteconnectoptions timeout journal");
+        assert_eq!(q, "sqlx sqliteconnectoptions timeout");
     }
 
     #[tokio::test]
-    async fn degraded_open_source_fallback_is_not_cached_past_web_engine_recovery() {
+    async fn degraded_open_source_fallback_is_cached_briefly_and_yields_to_recovered_web_engine() {
         let call = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let c = call.clone();
-        let (mut e, _) = fake(move |engine, _| match engine {
+        let (mut e, seen) = fake(move |engine, _| match engine {
             WIKIPEDIA => (200, "", wiki_page()),
             "yandex" if c.load(std::sync::atomic::Ordering::Relaxed) >= 1 => (200, "", yandex_page()),
             _ => refused(),
         })
         .await;
         e.first_rest = Duration::from_millis(40);
+        e.keep = Duration::from_millis(50);
         let first = e.search(BICYCLE, 5, None).await;
         assert_eq!(first["engines_used"], json!(["wikipedia"]));
         assert_eq!(first["web_search"], "unavailable");
-        // Web engine recovers after its rest: repeating the same query should get Yandex, not cached Wikipedia.
+        let asked_before = seen.lock().unwrap().len();
+        // Immediate repeat during outage hits the brief degraded cache instead of hammering open APIs.
+        let repeat = e.search(BICYCLE, 5, None).await;
+        assert_eq!(repeat["engines_used"], json!(["wikipedia"]));
+        assert_eq!(seen.lock().unwrap().len(), asked_before, "degraded fallback is cached briefly");
+        // Web engine recovers and brief TTL expires: repeating gets Yandex, not cached Wikipedia.
         call.store(1, std::sync::atomic::Ordering::Relaxed);
-        tokio::time::sleep(Duration::from_millis(60)).await;
+        tokio::time::sleep(Duration::from_millis(70)).await;
         let second = e.search(BICYCLE, 5, None).await;
         assert_eq!(second["engines_used"], json!(["yandex"]), "{second}");
         assert!(second.get("web_search").is_none(), "{second}");
