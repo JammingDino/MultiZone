@@ -48,7 +48,7 @@ pub fn setting(tool_config: &str) -> Option<LeadSetting> {
 }
 
 /// Refuse a zone's `lead` that is the wrong shape or names no provider.
-pub async fn check(db: &SqlitePool, tool_config: &str) -> Result<(), String> {
+pub async fn check(db: impl sqlx::SqliteExecutor<'_>, tool_config: &str) -> Result<(), String> {
     let Some(raw) = serde_json::from_str::<Value>(tool_config).ok().and_then(|v| v.get("lead").cloned()) else {
         return Ok(());
     };

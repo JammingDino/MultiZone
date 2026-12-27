@@ -122,10 +122,17 @@ pub(super) async fn upsert_skill_in(db: &SqlitePool, skill: SkillInput) -> AppRe
 }
 
 async fn save_skill(db: &SqlitePool, skill: SkillInput) -> AppResult<Skill> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let row = save_skill_on(&mut tx, skill).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub(super) async fn save_skill_on(tx: &mut sqlx::SqliteConnection, skill: SkillInput) -> AppResult<Skill> {
     // The editor trims and refuses a blank name; the API does the same, out loud.
     let name = skill_name(&skill.name)?;
     let id = crate::commands::id_or_new(skill.id);
-    if let Some(other) = clashing_name(db, &id, name).await? {
+    if let Some(other) = clashing_name(&mut *tx, &id, name).await? {
         return Err(AppError::Conflict(format!(
             "there is already a skill named \"{other}\"; skill names can't differ only in case"
         )));
@@ -133,8 +140,7 @@ async fn save_skill(db: &SqlitePool, skill: SkillInput) -> AppResult<Skill> {
     let now = now_ts();
     let content = skill.content.unwrap_or_default();
     let enabled = skill.enabled.unwrap_or(true);
-    let mut tx = db.begin_with(crate::db::WRITE).await?;
-    crate::commands::unchanged_since(&mut tx, "skills", "skill", &id, skill.updated_at).await?;
+    crate::commands::unchanged_since(tx, "skills", "skill", &id, skill.updated_at).await?;
     sqlx::query(
         "INSERT INTO skills (id, name, description, content, enabled, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
@@ -153,13 +159,12 @@ async fn save_skill(db: &SqlitePool, skill: SkillInput) -> AppResult<Skill> {
     .bind(now)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
 
     let row = sqlx::query_as::<_, Skill>(&format!(
         "SELECT {SKILL_COLS} FROM skills WHERE id = ?1"
     ))
     .bind(&id)
-    .fetch_one(db)
+    .fetch_one(tx)
     .await?;
     Ok(row)
 }
@@ -190,7 +195,7 @@ async fn set_enabled(db: &sqlx::SqlitePool, id: &str, enabled: bool) -> AppResul
 /// Another skill's name that `name` matches ignoring case, when `name` is new
 /// for skill `id` (a create or a rename). A skill that already carries a name
 /// shared up to case (from before this check) keeps saving under it.
-async fn clashing_name(db: &sqlx::SqlitePool, id: &str, name: &str) -> AppResult<Option<String>> {
+async fn clashing_name(db: impl sqlx::SqliteExecutor<'_>, id: &str, name: &str) -> AppResult<Option<String>> {
     Ok(sqlx::query_scalar(
         "SELECT name FROM skills WHERE lower(name) = lower(?1) AND id != ?2
            AND NOT EXISTS (SELECT 1 FROM skills WHERE id = ?2 AND name = ?1)

@@ -23,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 use tauri::{AppHandle, Manager, State};
 
 use crate::api::credentials::{mask_url, same_address, GOOGLE_CLIENT, HIDDEN};
@@ -633,7 +633,7 @@ fn map_provider(plan: &ImportPlan, live: &HashSet<String>, id: Option<&str>, wha
 }
 
 /// The plan's zones, with the providers, MCP servers and fallback zones they name turned into the ones here.
-async fn write_zones(db: &SqlitePool, plan: &ImportPlan, live: &HashSet<String>, r: &mut ImportResult) -> AppResult<()> {
+async fn write_zones(c: &mut SqliteConnection, plan: &ImportPlan, live: &HashSet<String>, r: &mut ImportResult) -> AppResult<()> {
     // Servers matched by name: a zone's tools and refusals name them by id.
     let short = crate::mcp::short_id;
     let shorts: HashMap<String, String> =
@@ -654,7 +654,7 @@ async fn write_zones(db: &SqlitePool, plan: &ImportPlan, live: &HashSet<String>,
             config = cfg.to_string();
         }
         // Which secrets a zone may use is ticked here, never by a file.
-        z["toolConfig"] = json!(crate::secrets::keep_zone_list(db, &row.target_id, Some(&config)).await?);
+        z["toolConfig"] = json!(crate::secrets::keep_zone_list(&mut *c, &row.target_id, Some(&config)).await?);
         for k in ["toolsEnabled", "toolConfig", "approvals"] {
             if let Some(t) = str_in(&z, k) {
                 let mut t = super::packs::remap_mcp(t, &shorts);
@@ -667,13 +667,14 @@ async fn write_zones(db: &SqlitePool, plan: &ImportPlan, live: &HashSet<String>,
         }
         // A fallback can be a zone further down the file: those are set once all are in.
         let fallback = str_in(&z, "fallbackZoneId").filter(|f| !f.is_empty()).map(|f| plan.zone_id_map.get(f).map_or(f, String::as_str).to_string());
-        let there: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM zones WHERE id = ?1)").bind(&fallback).fetch_one(db).await?;
+        let there: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM zones WHERE id = ?1)").bind(&fallback).fetch_one(&mut *c).await?;
         z["fallbackZoneId"] = json!(fallback.as_ref().filter(|_| there));
+        row_begins(c).await?;
         let out = match from::<crate::commands::zones::ZoneInput>(z) {
-            Ok(input) => crate::commands::zones::upsert_zone_in(db, input).await,
+            Ok(input) => crate::commands::zones::save_zone_on(c, crate::commands::zones::ZoneInput { updated_at: None, ..input }).await,
             Err(e) => Err(e),
         };
-        match out {
+        match row_ends(c, out).await? {
             Ok(zone) => {
                 r.zones += 1;
                 fallbacks.extend(fallback.filter(|_| !there).map(|f| (zone.id, f, label)));
@@ -685,7 +686,7 @@ async fn write_zones(db: &SqlitePool, plan: &ImportPlan, live: &HashSet<String>,
         let set = sqlx::query("UPDATE zones SET fallback_zone_id = ?1, updated_at = updated_at + 1 WHERE id = ?2 AND id <> ?1 AND EXISTS(SELECT 1 FROM zones WHERE id = ?1)")
             .bind(fallback)
             .bind(zone)
-            .execute(db)
+            .execute(&mut *c)
             .await?;
         if set.rows_affected() == 0 {
             r.failures.push(format!("{label}: came in without its fallback zone, which is not here"));
@@ -698,13 +699,61 @@ fn from<T: serde::de::DeserializeOwned>(v: Value) -> AppResult<T> {
     serde_json::from_value(v).map_err(|e| AppError::Invalid(e.to_string()))
 }
 
-/// Write a parsed bundle. Providers first, so zones land on rows that exist;
-/// preferences last, so the base zone resolves. A row that fails is reported
-/// and the rest go on.
+/// Each row in a savepoint of its own: what it wrote goes if it is refused, and the rest go on.
+async fn row_begins(c: &mut SqliteConnection) -> AppResult<()> {
+    sqlx::query("SAVEPOINT import_row").execute(c).await?;
+    Ok(())
+}
+
+/// How the row ended, for the caller to report. An error of the database itself (a full disk) is no row's fault: it ends the import.
+async fn row_ends<T>(c: &mut SqliteConnection, out: AppResult<T>) -> AppResult<AppResult<T>> {
+    match &out {
+        Err(AppError::Db(e)) if !e.as_database_error().is_some_and(|d| !matches!(d.kind(), sqlx::error::ErrorKind::Other)) => return out.map(Ok),
+        Err(_) => { sqlx::query("ROLLBACK TO import_row").execute(&mut *c).await?; }
+        Ok(_) => {}
+    }
+    sqlx::query("RELEASE import_row").execute(c).await?;
+    Ok(out)
+}
+
+/// What to do once the import is in.
+#[derive(Default)]
+struct After {
+    servers: Vec<crate::db::models::McpServer>,
+    settings: Vec<&'static str>,
+    knowledge: bool,
+}
+
+/// Write a parsed bundle, in one transaction: it is all in, or, when it breaks off, nothing is. A row that is refused is
+/// reported and the rest go on.
 pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
     let state = app.state::<AppState>();
-    let db = state.db.clone();
-    let plan = plan_against(bundle, &read_local(&db).await?);
+    let (r, after) = {
+        let _settings = crate::commands::settings::WRITES.lock().await;
+        let mut tx = state.db.begin_with(crate::db::WRITE).await?;
+        let out = write_all(&state.db, &mut tx, &state.app_data_dir, bundle).await?;
+        tx.commit().await?;
+        out
+    };
+    for s in &after.servers {
+        crate::commands::mcp::reconnect(app.clone(), &state.db, s).await;
+    }
+    for key in after.settings {
+        crate::commands::settings::after_write(app, &state, key).await;
+    }
+    if after.knowledge {
+        if let Err(e) = crate::commands::knowledge::rebuild_global(&state).await {
+            tracing::warn!("the knowledge base was not rebuilt after an import: {e}");
+        }
+    }
+    Ok(r)
+}
+
+/// Providers first, so zones land on rows that exist; preferences last, so the base zone resolves. `db` only reads what was
+/// there before: everything is written through `c`.
+async fn write_all(db: &SqlitePool, c: &mut SqliteConnection, app_data_dir: &std::path::Path, bundle: &Value) -> AppResult<(ImportResult, After)> {
+    let mut after = After::default();
+    let plan = plan_against(bundle, &read_local(db).await?);
     let keyless = bundle.get("includesSecrets") != Some(&json!(true));
     let mut r = ImportResult {
         skipped: [&plan.providers, &plan.zones, &plan.skills, &plan.mcp_servers, &plan.memories]
@@ -717,7 +766,7 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
     let label = |kind: &str, v: &Value| format!("{kind} \"{}\"", name_of(v));
 
     // Providers that exist here after the provider pass: the ones zones may point at.
-    let mut live: HashSet<String> = sqlx::query_scalar("SELECT id FROM providers").fetch_all(&db).await?.into_iter().collect();
+    let mut live: HashSet<String> = sqlx::query_scalar("SELECT id FROM providers").fetch_all(&mut *c).await?.into_iter().collect();
     for row in &plan.providers {
         if row.disposition == "skip" {
             continue;
@@ -726,7 +775,7 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
         if keyless && (str_in(&p, "apiKey").unwrap_or("").is_empty() || lacks_key(&p, "baseUrl")) {
             let here: Option<(String, Option<String>)> = sqlx::query_as("SELECT base_url, api_key FROM providers WHERE id = ?1")
                 .bind(id_of(&p))
-                .fetch_optional(&db)
+                .fetch_optional(&mut *c)
                 .await?;
             if here.is_some_and(|(url, key)| keep_local_key(&mut p, &url, key)) {
                 r.failures.push(format!("{}: kept the address here, as the file has another one and no API key for it", label("provider", &p)));
@@ -734,12 +783,13 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
                 r.failures.push(format!("{}: a key was left out of the file. In Settings → Providers, type your key over the word [removed] in its address", label("provider", &p)));
             }
         }
-        let out = match from(p) {
+        row_begins(c).await?;
+        let out = match from::<crate::commands::providers::ProviderInput>(p).and_then(|i| crate::commands::providers::works_here(&i).map(|()| i)) {
             // The file's `updatedAt` says nothing about the one here; nor does a server's, below.
-            Ok(input) => crate::commands::providers::upsert_provider(app.state(), crate::commands::providers::ProviderInput { updated_at: None, ..input }).await,
+            Ok(input) => crate::commands::providers::save_provider_on(c, crate::commands::providers::ProviderInput { updated_at: None, ..input }).await,
             Err(e) => Err(e),
         };
-        match out {
+        match row_ends(c, out).await? {
             Ok(_) => {
                 live.insert(row.target_id.clone());
                 r.providers += 1;
@@ -747,13 +797,14 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
             Err(e) => r.failures.push(format!("{}: {e}", label("provider", &row.item))),
         }
     }
-    write_zones(&db, &plan, &live, &mut r).await?;
+    write_zones(c, &plan, &live, &mut r).await?;
     for row in plan.skills.iter().filter(|r| r.disposition != "skip") {
-        let out = match from(row.item.clone()) {
-            Ok(input) => crate::commands::skills::upsert_skill_in(&db, input).await.map(|_| ()),
+        row_begins(c).await?;
+        let out = match from::<crate::commands::skills::SkillInput>(row.item.clone()) {
+            Ok(input) => crate::commands::skills::save_skill_on(c, crate::commands::skills::SkillInput { updated_at: None, ..input }).await.map(|_| ()),
             Err(e) => Err(e),
         };
-        match out {
+        match row_ends(c, out).await? {
             Ok(()) => r.skills += 1,
             Err(e) => r.failures.push(format!("{}: {e}", label("skill", &row.item))),
         }
@@ -763,18 +814,22 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
         if keyless {
             let here: Option<crate::db::models::McpServer> = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE id = ?1", crate::mcp::SERVER_COLS))
                 .bind(id_of(&s))
-                .fetch_optional(&db)
+                .fetch_optional(&mut *c)
                 .await?;
             if let Some(said) = keyless_server(&mut s, here.as_ref()) {
                 r.failures.push(format!("{}: {said}", label("MCP server", &s)));
             }
         }
-        let out = match from(s) {
-            Ok(input) => crate::commands::mcp::upsert_mcp_server(app.clone(), app.state(), crate::commands::mcp::McpServerInput { updated_at: None, ..input }).await.map(|_| ()),
+        row_begins(c).await?;
+        let out = match from::<crate::commands::mcp::McpServerInput>(s) {
+            Ok(input) => save_server(db, c, app_data_dir, input).await,
             Err(e) => Err(e),
         };
-        match out {
-            Ok(()) => r.mcp_servers += 1,
+        match row_ends(c, out).await? {
+            Ok(server) => {
+                r.mcp_servers += 1;
+                after.servers.push(server);
+            }
             Err(e) => r.failures.push(format!("{}: {e}", label("MCP server", &row.item))),
         }
     }
@@ -791,13 +846,18 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
             title: None,
             label: None,
         };
-        match crate::commands::memory::upsert(&db, input).await {
+        row_begins(c).await?;
+        let out = match crate::commands::memory::checked(db, input).await {
+            Ok(memory) => crate::commands::memory::save_on(c, memory).await,
+            Err(e) => Err(e),
+        };
+        match row_ends(c, out).await? {
             Ok(m) => {
                 r.memories += 1;
                 // As old as it is in the file, so a later file knows which is newer.
                 let at = memory_time(bundle, &row.item);
                 if at > 0 {
-                    sqlx::query("UPDATE memories SET updated_at = MIN(updated_at, ?1) WHERE id = ?2").bind(at).bind(&m.id).execute(&db).await.ok();
+                    sqlx::query("UPDATE memories SET updated_at = MIN(updated_at, ?1) WHERE id = ?2").bind(at).bind(&m.id).execute(&mut *c).await?;
                 }
             }
             Err(e) => r.failures.push(format!("memory: {e}")),
@@ -805,9 +865,7 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
     }
     if plan.include_theme {
         if let Some(t) = bundle.get("theme").and_then(Value::as_object) {
-            if let Err(e) = crate::commands::settings::patch_setting(app.clone(), app.state(), "theme".into(), t.clone()).await {
-                r.failures.push(format!("theme: {e}"));
-            }
+            write_settings(c, "theme", "theme", t.clone(), &mut r, &mut after).await?;
         }
     }
     if plan.include_preferences {
@@ -821,9 +879,7 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
                 s.insert(k.into(), json!(map_provider(&plan, &live, Some(&id), what.into(), &mut r)));
             }
         }
-        if let Err(e) = crate::commands::settings::patch_setting(app.clone(), app.state(), "app_settings".into(), s).await {
-            r.failures.push(format!("preferences: {e}"));
-        }
+        write_settings(c, "app_settings", "preferences", s, &mut r, &mut after).await?;
         // Files before 0.23.3 carry none: the knowledge base keeps its own.
         if let Some(kb) = bundle.get("knowledge").filter(|k| k.is_object()) {
             let model = kb.get("embeddingModel").and_then(Value::as_str).map(str::to_string);
@@ -832,18 +888,34 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
                 let here: Option<(Option<String>, Option<String>)> =
                     sqlx::query_as("SELECT kb_provider_id, kb_embedding_model FROM projects WHERE id = ?1")
                         .bind(crate::knowledge::GLOBAL_KB_ID)
-                        .fetch_optional(&db)
+                        .fetch_optional(&mut *c)
                         .await?;
                 // The same model here already: keep its index rather than rebuild it.
                 if here != Some((provider.clone(), model.clone())) {
-                    if let Err(e) = crate::commands::knowledge::set_global_kb_config(app.state(), provider, model).await {
-                        r.failures.push(format!("knowledge base embedding: {e}"));
-                    }
+                    crate::knowledge::ensure_global_project(&mut *c).await?;
+                    crate::commands::knowledge::kb_config_on(c, crate::knowledge::GLOBAL_KB_ID, provider, model).await?;
+                    after.knowledge = true;
                 }
             }
         }
     }
-    Ok(r)
+    Ok((r, after))
+}
+
+async fn save_server(db: &SqlitePool, c: &mut SqliteConnection, app_data_dir: &std::path::Path, input: crate::commands::mcp::McpServerInput) -> AppResult<crate::db::models::McpServer> {
+    let id = crate::commands::id_or_new(input.id.clone());
+    let catalog_id = crate::commands::mcp::catalog_id(db, app_data_dir, &id, &input).await?;
+    crate::commands::mcp::store_on(c, crate::commands::mcp::McpServerInput { id: Some(id), catalog_id, updated_at: None, ..input }).await
+}
+
+async fn write_settings(c: &mut SqliteConnection, key: &'static str, what: &str, fields: Map<String, Value>, r: &mut ImportResult, after: &mut After) -> AppResult<()> {
+    row_begins(c).await?;
+    let out = crate::commands::settings::merge_row_on(c, key, fields).await;
+    match row_ends(c, out).await? {
+        Ok(_) => after.settings.push(key),
+        Err(e) => r.failures.push(format!("{what}: {e}")),
+    }
+    Ok(())
 }
 
 #[tauri::command(root = "crate")]
@@ -948,7 +1020,7 @@ mod tests {
             ] })).unwrap();
         let plan = plan_against(&bundle, &read_local(&db).await.unwrap());
         let mut r = ImportResult::default();
-        write_zones(&db, &plan, &HashSet::from(["p1".to_string()]), &mut r).await.unwrap();
+        write_zones(&mut *db.acquire().await.unwrap(), &plan, &HashSet::from(["p1".to_string()]), &mut r).await.unwrap();
         assert_eq!((r.zones, r.failures.as_slice()), (4, &["zone \"Gamma\": came in without its fallback zone, which is not here".to_string()][..]));
         assert_eq!(r.unresolved_providers, ["Beta: its lead"]);
         let rows: Vec<(String, Option<String>, String, String, String)> =
@@ -957,6 +1029,38 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&rows[0].2).unwrap(), json!({ "lead": { "providerId": "p1", "model": "big" } }));
         assert_eq!(rows[1].2, r#"{"read_only":true}"#);
         assert_eq!((rows[0].3.as_str(), rows[0].4.as_str()), (r#"["date_time","mcp__m1__find"]"#, r#"{"mcpDeny":["m1"]}"#));
+    }
+
+    /// A row that is refused is named and the rest go in; a full disk part-way leaves everything as it was.
+    #[tokio::test]
+    async fn an_import_that_breaks_off_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        let bundle = |id: &str, words: usize| {
+            parse(json!({ "kind": BUNDLE_KIND, "version": 2, "includesSecrets": true, "theme": { "mode": id },
+                "providers": [{ "id": format!("p-{id}"), "name": format!("P {id}"), "baseUrl": "http://x/v1" }],
+                "zones": [{ "id": format!("z-{id}"), "name": format!("Z {id}"), "model": "m", "providerId": format!("p-{id}") }],
+                "skills": [{ "id": format!("s-{id}"), "name": "  " }, { "id": format!("t-{id}"), "name": format!("T {id}"), "content": "x".repeat(words) }],
+                "memories": [{ "id": format!("m-{id}"), "content": "Tea" }] })).unwrap()
+        };
+        let all = || async {
+            let q = "SELECT id || updated_at FROM providers UNION ALL SELECT id || provider_id FROM zones UNION ALL SELECT id FROM skills UNION ALL SELECT id FROM memories UNION ALL SELECT value FROM settings WHERE key = 'theme'";
+            sqlx::query_scalar::<_, String>(q).fetch_all(&db).await.unwrap()
+        };
+        let mut tx = db.begin_with(crate::db::WRITE).await.unwrap();
+        let (r, _) = write_all(&db, &mut tx, dir.path(), &bundle("a", 5)).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!((r.providers, r.zones, r.skills, r.memories, r.failures.len()), (1, 1, 1, 1, 1), "{:?}", r.failures);
+        let before = all().await;
+        assert!(before.contains(&"z-ap-a".to_string()) && before.contains(&"m-a".to_string()) && !before.contains(&"s-a".to_string()), "{before:?}");
+
+        let mut tx = db.begin_with(crate::db::WRITE).await.unwrap();
+        let pages: i64 = sqlx::query_scalar("PRAGMA page_count").fetch_one(&mut *tx).await.unwrap();
+        sqlx::query(&format!("PRAGMA max_page_count = {}", pages + 20)).execute(&mut *tx).await.unwrap();
+        let e = write_all(&db, &mut tx, dir.path(), &bundle("b", 1_000_000)).await.err().expect("no room for the skill");
+        assert!(e.to_string().contains("disk is full"), "{e}");
+        drop(tx);
+        assert_eq!(all().await, before);
     }
 
     #[tokio::test]

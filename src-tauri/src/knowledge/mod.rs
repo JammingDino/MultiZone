@@ -300,7 +300,7 @@ fn collect_files(root: &Path) -> Vec<PathBuf> {
 pub const GLOBAL_KB_ID: &str = "__global_kb__";
 
 /// Create the hidden global-KB project row if it doesn't exist yet. Idempotent.
-pub async fn ensure_global_project(db: &SqlitePool) -> AppResult<()> {
+pub async fn ensure_global_project(db: impl sqlx::SqliteExecutor<'_>) -> AppResult<()> {
     let now = now_ts();
     sqlx::query(
         "INSERT OR IGNORE INTO projects (id, name, default_context_enabled, created_at, updated_at)

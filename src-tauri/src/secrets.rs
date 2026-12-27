@@ -193,7 +193,7 @@ pub fn keep_list(tool_config: &str, stored: &str) -> String {
 }
 
 /// [`keep_list`] against the zone as it is saved here (none yet: no secrets).
-pub async fn keep_zone_list(db: &SqlitePool, zone_id: &str, tool_config: Option<&str>) -> AppResult<String> {
+pub async fn keep_zone_list(db: impl sqlx::SqliteExecutor<'_>, zone_id: &str, tool_config: Option<&str>) -> AppResult<String> {
     let stored: Option<String> = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(zone_id).fetch_optional(db).await?;
     Ok(keep_list(tool_config.unwrap_or("{}"), stored.as_deref().unwrap_or_default()))
 }

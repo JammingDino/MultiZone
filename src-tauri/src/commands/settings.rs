@@ -131,7 +131,7 @@ pub async fn set_setting(
 
 /// Every settings write takes this, so a write cannot land between a merge's
 /// read and its write and then be overwritten by it.
-static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Merge `entries` into a settings row that holds one JSON object of booleans (what a provider's listing says
 /// about each model), under the same lock as every other write.
@@ -145,7 +145,7 @@ pub(crate) async fn merge_bool_map(db: &SqlitePool, key: &str, entries: &[(Strin
     write_row(db, key, &serde_json::Value::Object(map).to_string()).await
 }
 
-async fn write_row(db: &SqlitePool, key: &str, value: &str) -> AppResult<()> {
+async fn write_row(db: impl sqlx::SqliteExecutor<'_>, key: &str, value: &str) -> AppResult<()> {
     sqlx::query(
         "INSERT INTO settings (key, value) VALUES (?1, ?2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -176,7 +176,7 @@ pub async fn delete_setting(app: AppHandle, state: State<'_, AppState>, key: Str
 }
 
 /// What every change to a settings row sets off, written or deleted.
-async fn after_write(app: &AppHandle, state: &AppState, key: &str) {
+pub(super) async fn after_write(app: &AppHandle, state: &AppState, key: &str) {
     // The default directory + auto-reindex toggle live in app_settings; re-sync
     // the knowledge watcher so a change takes effect immediately.
     if key == "app_settings" {
@@ -335,9 +335,14 @@ async fn merge_row(
     patch: serde_json::Map<String, serde_json::Value>,
 ) -> AppResult<serde_json::Value> {
     let _one_at_a_time = WRITES.lock().await;
+    merge_row_on(&mut *db.acquire().await?, key, patch).await
+}
+
+/// The caller holds [`WRITES`].
+pub(super) async fn merge_row_on(c: &mut sqlx::SqliteConnection, key: &str, patch: serde_json::Map<String, serde_json::Value>) -> AppResult<serde_json::Value> {
     let existing: Option<(String,)> = sqlx::query_as("SELECT value FROM settings WHERE key = ?1")
         .bind(key)
-        .fetch_optional(db)
+        .fetch_optional(&mut *c)
         .await?;
 
     // An absent row starts from `{}` — the app's own defaults are applied on
@@ -366,7 +371,7 @@ async fn merge_row(
         merged.insert(k, v);
     }
     let value = serde_json::Value::Object(merged);
-    write_row(db, key, &value.to_string()).await?;
+    write_row(c, key, &value.to_string()).await?;
     Ok(value)
 }
 

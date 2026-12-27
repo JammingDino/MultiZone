@@ -90,15 +90,22 @@ pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> Ap
 }
 
 async fn save_zone(db: &sqlx::SqlitePool, zone: ZoneInput) -> AppResult<Zone> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let row = save_zone_on(&mut tx, zone).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub(super) async fn save_zone_on(tx: &mut sqlx::SqliteConnection, zone: ZoneInput) -> AppResult<Zone> {
     let id = crate::commands::id_or_new(zone.id);
     crate::commands::plain_id(&id, "zone")?;
     let now = now_ts();
     let tools_enabled = zone.tools_enabled.unwrap_or_else(|| "[]".to_string());
     let tool_config = zone.tool_config.unwrap_or_else(|| "{}".to_string());
     let home = crate::secret_places::home();
-    let stored: String = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(&id).fetch_optional(db).await?.unwrap_or_default();
+    let stored: String = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(&id).fetch_optional(&mut *tx).await?.unwrap_or_default();
     let tool_config = crate::sandbox::clean_config(&tool_config, &stored, &home).map_err(crate::error::AppError::Invalid)?;
-    crate::tools::lead::check(db, &tool_config).await.map_err(crate::error::AppError::Invalid)?;
+    crate::tools::lead::check(&mut *tx, &tool_config).await.map_err(crate::error::AppError::Invalid)?;
     // Thinking is on unless a zone says otherwise (0.18.1): the profile turns
     // it into nothing for a model with no reasoning mode, so on costs nothing
     // there, and off hid the feature from every model that has one.
@@ -111,8 +118,7 @@ async fn save_zone(db: &sqlx::SqlitePool, zone: ZoneInput) -> AppResult<Zone> {
     let include_thinking_in_context = zone.include_thinking_in_context.unwrap_or(false);
     let is_leader = zone.is_leader.unwrap_or(false);
 
-    let mut tx = db.begin_with(crate::db::WRITE).await?;
-    crate::commands::unchanged_since(&mut tx, "zones", "zone", &id, zone.updated_at).await?;
+    crate::commands::unchanged_since(tx, "zones", "zone", &id, zone.updated_at).await?;
     sqlx::query(
         "INSERT INTO zones (id, name, provider_id, model, system_prompt, temperature_override,
                             max_tokens, top_p, tools_enabled, tool_config, thinking_enabled,
@@ -170,13 +176,12 @@ async fn save_zone(db: &sqlx::SqlitePool, zone: ZoneInput) -> AppResult<Zone> {
     .bind(zone.library_entry_id.filter(|e| !e.trim().is_empty()))
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
 
     let row = sqlx::query_as::<_, Zone>(&format!(
         "SELECT {ZONE_COLS} FROM zones WHERE id = ?1"
     ))
     .bind(&id)
-    .fetch_one(db)
+    .fetch_one(tx)
     .await?;
     Ok(row)
 }

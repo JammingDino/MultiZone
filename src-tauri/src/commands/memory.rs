@@ -110,6 +110,14 @@ pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> A
 }
 
 pub(crate) async fn upsert(db: &SqlitePool, memory: MemoryInput) -> AppResult<Memory> {
+    let ready = checked(db, memory).await?;
+    save_on(&mut *db.acquire().await?, ready).await
+}
+
+/// A memory that may be saved, with its id, scope and place settled.
+pub(crate) struct Checked(MemoryInput, String, &'static str, Option<String>);
+
+pub(crate) async fn checked(db: &SqlitePool, mut memory: MemoryInput) -> AppResult<Checked> {
     let source = memory.source.as_deref().unwrap_or("user");
     if !matches!(source, "user" | "model") {
         return Err(crate::error::AppError::Invalid(format!("source must be user or model, not {source}")));
@@ -117,9 +125,8 @@ pub(crate) async fn upsert(db: &SqlitePool, memory: MemoryInput) -> AppResult<Me
     let Some(scope) = stored_scope(&memory.scope) else {
         return Err(AppError::Invalid(format!("scope must be app, project or chat, not {}", memory.scope)));
     };
-    let id = crate::commands::id_or_new(memory.id);
+    let id = crate::commands::id_or_new(memory.id.take());
     ensure_visible(db, &id).await?;
-    let now = now_ts();
     let title = memory.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
     let existing = sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories WHERE id = ?1"))
         .bind(&id)
@@ -156,6 +163,12 @@ pub(crate) async fn upsert(db: &SqlitePool, memory: MemoryInput) -> AppResult<Me
         let topic = title.is_some() || existing.as_ref().is_some_and(is_topic);
         parent_ok(db, (scope, scope_id.as_deref()), &id, topic, p).await?.map_err(AppError::Invalid)?;
     }
+    Ok(Checked(memory, id, scope, scope_id))
+}
+
+pub(crate) async fn save_on(c: &mut sqlx::SqliteConnection, Checked(memory, id, scope, scope_id): Checked) -> AppResult<Memory> {
+    let title = memory.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    let parent = memory.parent_id.as_deref().map(str::trim);
     sqlx::query(
         "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at, pinned, source, origin_chat_id, parent_id, title, label)
          VALUES (?1, ?2, ?3, ?4, ?5, ?5, COALESCE(?6, 0), ?7, ?8, ?10, ?11, ?13)
@@ -176,20 +189,20 @@ pub(crate) async fn upsert(db: &SqlitePool, memory: MemoryInput) -> AppResult<Me
     .bind(scope)
     .bind(&scope_id)
     .bind(&memory.content)
-    .bind(now)
+    .bind(now_ts())
     .bind(memory.pinned)
-    .bind(source)
+    .bind(memory.source.as_deref().unwrap_or("user"))
     .bind(&memory.origin_chat_id)
     .bind(parent.is_some())
     .bind(parent.filter(|p| !p.is_empty()))
     .bind(title)
     .bind(memory.label.is_some())
     .bind(memory.label.as_deref().and_then(crate::tools::memory::clean_label))
-    .execute(db)
+    .execute(&mut *c)
     .await?;
     Ok(sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories WHERE id = ?1"))
         .bind(&id)
-        .fetch_one(db)
+        .fetch_one(c)
         .await?)
 }
 
