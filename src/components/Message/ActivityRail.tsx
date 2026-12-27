@@ -7,29 +7,27 @@ import { analyzeToolStep, askLabel, stepLabel, pastTense, summarizeRun, redoneKe
 import { StepBlock, ToolStepVisual } from "./StepBlock";
 import { useApp, type PendingApproval } from "@/store/app";
 import { useAppWords } from "@/lib/useAppWords";
-import { missingConnection } from "@/lib/connect";
+import { missingConnection, searchFound } from "@/lib/connect";
 import { openConnections } from "@/lib/connections";
 
-/** "Gmail isn't connected. Connect": under a run whose tool failed for want of a connection, folded or not. */
-function ConnectNotice({ steps }: { steps: Step[] }) {
+/** "Gmail isn't connected. Connect": under a run whose tool failed for want of a connection, folded or not.
+ *  `turn`: every step of the answer. A search that found something there, before or after this run, means the engines did answer. */
+function ConnectNotice({ steps, turn }: { steps: Step[]; turn: Step[] }) {
   const servers = useApp((s) => s.mcpServers);
   const missing = useMemo(() => {
     const now = servers.map((s) => ({ id: s.id, name: s.name, state: s.status.state, pending: s.trust?.state === "pending" }));
     let missing: ReturnType<typeof missingConnection> = null;
-    let searchGotResults = false;
     for (const step of steps) {
       if (step.kind !== "tool") continue;
       const { name, parsed } = analyzeToolStep(step);
-      if (name === "smart_search" && Array.isArray(parsed?.results) && parsed.results.length > 0) {
-        searchGotResults = true;
-      }
       const m = missingConnection(name, parsed, now);
       if (!m) continue;
       if (m.target !== "search") return m;
       missing = m;
     }
-    return missing?.target === "search" && searchGotResults ? null : missing;
-  }, [steps, servers]);
+    const found = (s: Step) => { if (s.kind !== "tool" || s.toolCall.function.name !== "smart_search") return false; const { name, parsed } = analyzeToolStep(s); return searchFound(name, parsed); };
+    return missing && turn.some(found) ? null : missing;
+  }, [steps, turn, servers]);
   if (!missing) return null;
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs" data-connect-notice>
@@ -59,8 +57,11 @@ export function ActivityRail({
   chatId,
   asked,
   held,
+  turn,
 }: {
   steps: Step[];
+  /** Every step of the answer this run is part of. */
+  turn: Step[];
   /** Step number of the first step in this run, so numbering spans the turn. */
   startIndex: number;
   chatId: string;
@@ -169,7 +170,7 @@ export function ActivityRail({
         </div>
       )}
 
-      <ConnectNotice steps={steps} />
+      <ConnectNotice steps={steps} turn={turn} />
       {visualSteps.map((step) => (
         <ToolStepVisual key={`visual-${step.key}`} step={step} chatId={chatId} />
       ))}
