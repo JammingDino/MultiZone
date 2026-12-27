@@ -41,6 +41,7 @@ import {
   errorMessage,
   olderVersion,
   isBrowserRemote,
+  isLocalTab,
   normalizeBaseUrl,
   parsePairingLink,
   STREAMING,
@@ -86,6 +87,7 @@ let session: RemoteSession | null = null;
 // wiped from the address bar before anything else runs.
 
 const LOCAL_KEY = "multizone.local.session";
+const LOCAL_TAB_KEY = "multizone.local.tab";
 
 /**
  * GUI-only commands the desktop serves to a browser on the same machine: they
@@ -117,6 +119,14 @@ function loginParams(): URLSearchParams | null {
   return params.has("mzlogin") ? params : null;
 }
 
+function wasLocalTab(): boolean {
+  try {
+    return localStorage.getItem(LOCAL_TAB_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
 function storedLocal(): { baseUrl: string; token: string } | null {
   try {
     const raw = localStorage.getItem(LOCAL_KEY);
@@ -129,8 +139,13 @@ function storedLocal(): { baseUrl: string; token: string } | null {
 /** A page outside the Tauri shell that the desktop signed in (or is signing in). */
 const localBrowser =
   typeof window !== "undefined" &&
-  !("__TAURI_INTERNALS__" in window) &&
-  (loginParams() !== null || storedLocal() !== null);
+  isLocalTab({
+    tauri: "__TAURI_INTERNALS__" in window,
+    link: loginParams() !== null,
+    stored: storedLocal() !== null,
+    was: wasLocalTab(),
+    host: location.hostname,
+  });
 
 /** A plain browser that loaded the UI from the desktop's network address: a
  *  remote like a phone, paired the same way, with its own origin as the desktop. */
@@ -201,6 +216,8 @@ async function signInLocal(): Promise<void> {
     }
   }
   const saved = storedLocal();
+  // Outlives the session, and holds nothing of it: see isLocalTab.
+  if (saved) try { localStorage.setItem(LOCAL_TAB_KEY, "1"); } catch {}
   session = saved
     ? { baseUrl: saved.baseUrl, token: saved.token, deviceId: "local", deviceName: "This computer" }
     : null;

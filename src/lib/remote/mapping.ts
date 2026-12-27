@@ -158,6 +158,15 @@ export function appendQuery(url: URL, args: Record<string, unknown>) {
 export const LOOPBACK_UI_PORT = "8766";
 
 /**
+ * A tab the desktop app opened on itself: it holds the one-time link or the
+ * session, or (F5 after the app restarted, the session dropped) it was one and
+ * still sits on a loopback address. A page from any other address pairs.
+ */
+export function isLocalTab(p: { tauri: boolean; link: boolean; stored: boolean; was: boolean; host: string }): boolean {
+  return !p.tauri && (p.link || p.stored || (p.was && /^(127\.0\.0\.1|localhost|\[::1\])$/.test(p.host)));
+}
+
+/**
  * A plain browser that loaded the UI from the desktop's network address
  * (`apiServeUi`, 0.21): outside the shell, not the desktop's own signed-in tab,
  * not the loopback listener and not a dev server. It pairs with its own origin.
