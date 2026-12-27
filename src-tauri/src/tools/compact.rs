@@ -278,22 +278,37 @@ pub async fn condense(
     if only_trim {
         return Ok(None);
     }
-    // Avoid re-summarising in a loop when no new messages have landed since the last summary.
-    if let Some((_, through)) = compacted_prefix(db, chat_id).await {
-        let newest: Option<i64> = sqlx::query_scalar(
-            "SELECT MAX(created_at) FROM messages
-             WHERE chat_id = ?1 AND zone_id IS NULL
-               AND NOT (role = 'assistant' AND tool_calls IS NOT NULL)",
-        )
-        .bind(chat_id)
-        .fetch_one(db)
-        .await
-        .unwrap_or(None);
-        if newest.is_none_or(|n| n <= through) {
-            return Ok(None);
-        }
+    // Only pay for a summary when the unsummarised conversation itself is large
+    // enough to gain meaningful room; otherwise a big system prompt + tool list
+    // on an 8k–16k window would re-summarise after every single turn.
+    let unsummarised = unsummarised_tokens(db, chat_id, cpt).await;
+    if unsummarised < min_history_to_summarise(window) {
+        return Ok(None);
     }
     Ok(auto_compact_for_window(db, http, chat_id, zone, provider, window).await?.map(Condensed::Summarized))
+}
+
+fn min_history_to_summarise(window: Option<i64>) -> i64 {
+    window.map(|w| reserve_for(w).max(2_048)).unwrap_or(4_096)
+}
+
+async fn unsummarised_tokens(db: &SqlitePool, chat_id: &str, cpt: f64) -> i64 {
+    let through = compacted_prefix(db, chat_id).await.map(|(_, t)| t);
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT content, tool_calls FROM messages
+         WHERE chat_id = ?1 AND zone_id IS NULL
+           AND (?2 IS NULL OR created_at > ?2)",
+    )
+    .bind(chat_id)
+    .bind(through)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    let chars: usize = rows
+        .iter()
+        .map(|(c, tc)| c.chars().count() + tc.as_deref().map_or(0, |s| s.chars().count()))
+        .sum();
+    (chars as f64 / cpt.max(1.0)).round() as i64
 }
 
 /// The summarisation instruction. pi's template: structured, and explicit that
@@ -657,17 +672,44 @@ mod tests {
     #[tokio::test]
     async fn condense_does_not_loop_when_nothing_new_landed_since_last_summary() {
         let pool = pool_with_chat().await;
-        say(&pool, 1, "user", "fact1").await;
-        say(&pool, 2, "assistant", "fact2").await;
+        say(&pool, 1, "user", &format!("fact1 {}", "a".repeat(12_000))).await;
+        say(&pool, 2, "assistant", &format!("fact2 {}", "b".repeat(12_000))).await;
         let provider = small_model(100_000).await;
         let zone = crate::commands::messages::quick_zone(&provider, "m".into());
         let http = reqwest::Client::new();
-        let first = condense(&pool, &http, "c1", &zone, &provider, 25_000, Some(32_768)).await.unwrap();
+        let first = condense(&pool, &http, "c1", &zone, &provider, 13_000, Some(16_384)).await.unwrap();
         assert!(matches!(first, Some(Condensed::Summarized(_))));
-        // Calling condense again with no new messages must not call the model again.
+        // Calling condense again with no new messages (or just one short reply) must not call the model again.
+        say(&pool, 3, "user", "thanks").await;
+        say(&pool, 4, "assistant", "you're welcome").await;
         let dead = crate::db::models::Provider { base_url: "http://127.0.0.1:1/v1".into(), ..provider };
-        let second = condense(&pool, &http, "c1", &zone, &dead, 25_000, Some(32_768)).await.unwrap();
+        let second = condense(&pool, &http, "c1", &zone, &dead, 13_000, Some(16_384)).await.unwrap();
         assert!(second.is_none());
+    }
+
+    #[tokio::test]
+    async fn condense_skips_summary_when_fixed_prompt_dominates_small_window() {
+        let pool = pool_with_chat().await;
+        // Short conversation (~100 tokens), even though context_tokens (12,500) is past the 16k threshold
+        // because of a large fixed system prompt and tool definitions.
+        say(&pool, 1, "user", "hello").await;
+        say(&pool, 2, "assistant", "hi there, how can I help?").await;
+        let dead = crate::db::models::Provider {
+            id: "p".into(),
+            name: "P".into(),
+            base_url: "http://127.0.0.1:1/v1".into(),
+            api_key: None,
+            default_model: None,
+            created_at: 0,
+            max_parallel: None,
+            updated_at: 0,
+        };
+        let zone = crate::commands::messages::quick_zone(&dead, "m".into());
+        let http = reqwest::Client::new();
+        let res_16k = condense(&pool, &http, "c1", &zone, &dead, 12_500, Some(16_384)).await.unwrap();
+        assert!(res_16k.is_none(), "must not summarise a ~100-token chat on a 16k window");
+        let res_8k = condense(&pool, &http, "c1", &zone, &dead, 6_500, Some(8_192)).await.unwrap();
+        assert!(res_8k.is_none(), "must not summarise a ~100-token chat on an 8k window");
     }
 
     #[test]
