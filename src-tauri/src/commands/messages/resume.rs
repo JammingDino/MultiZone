@@ -442,19 +442,22 @@ pub async fn turn_to_resume(db: &SqlitePool, chat_id: &str, retry: bool) -> Opti
     .await
     .ok()?;
     // The half answer was deleted since: what is left of the chat says whether anything is unfinished.
-    if events.iter().any(|(k, _)| k == CUT_OFF) && events_since(db, chat_id, at, "'messages_removed'").await {
+    let removed = events_since(db, chat_id, at, "'messages_removed'").await;
+    if removed {
         events.retain(|(k, _)| k != CUT_OFF);
     }
-    let last: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT role, tool_calls FROM messages WHERE chat_id = ?1 AND zone_id IS NULL
+    // An answer from before this turn began is not its answer: a close cut it off again before it wrote anything.
+    let last: Option<(String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT role, tool_calls, created_at < ?2 FROM messages WHERE chat_id = ?1 AND zone_id IS NULL
          ORDER BY created_at DESC, rowid DESC LIMIT 1",
     )
     .bind(chat_id)
+    .bind(at)
     .fetch_optional(db)
     .await
     .ok()?;
-    let last = last.as_ref().map(|(role, calls)| {
-        (role.as_str(), calls.as_deref().is_some_and(|c| c.trim() != "[]" && !c.trim().is_empty()))
+    let last = last.as_ref().map(|(role, calls, before)| {
+        (role.as_str(), (*before && !removed) || calls.as_deref().is_some_and(|c| c.trim() != "[]" && !c.trim().is_empty()))
     });
     let (reason, error) = match classify(&events, last) {
         Some(c) => c,
@@ -970,6 +973,22 @@ mod tests {
         let (i, sides, _held) = claim(&ctx, "w-cols", &mut TurnOverride::default()).await.unwrap();
         assert_eq!(i.reason, "stopped");
         assert_eq!(sides.iter().map(|l| l.lane.as_deref()).collect::<Vec<_>>(), [None, Some("cut")]);
+    }
+
+    /// Killed again while it was being resumed, before a new word: the half answer from before is not this turn's.
+    #[tokio::test]
+    async fn a_resume_cut_off_at_once_is_offered_again() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('q', 'c', 'user', '[]', 1), ('half', 'c', 'assistant', '[]', 2)").execute(&db).await.unwrap();
+        crate::events::record(&db, "c", Some("again"), None, "turn_start", "", None).await;
+        assert_eq!(interrupted_turn(&db, "c").await.map(|i| i.reason), Some("crash"));
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('rest', 'c', 'assistant', '[]', ?1)").bind(now_ts()).execute(&db).await.unwrap();
+        assert!(interrupted_turn(&db, "c").await.is_none(), "it answered: only the ending line was lost");
+        sqlx::query("DELETE FROM messages WHERE id = 'rest'").execute(&db).await.unwrap();
+        crate::events::record(&db, "c", None, None, "messages_removed", "", None).await;
+        assert!(interrupted_turn(&db, "c").await.is_none(), "deleted on purpose");
     }
 
     /// A kill during a side-by-side answer: Continue takes up every column it cut off or left waiting, no other (T423).

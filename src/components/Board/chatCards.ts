@@ -235,8 +235,8 @@ function stagedOf(chat: string): number {
   restage(chat);
   return 0;
 }
-/** What waits for a yes in chat `chat` but a question: its tool approvals and its changes staged for review. */
 const planOf = (chat: string, row = useApp.getState().chats.find((c) => c.id === chat)) => planWaits(useApp.getState().pendingPlanByChat, row);
+/** What waits for a yes in chat `chat` but a question: its tool approvals and its changes staged for review. */
 const yesOf = (chat: string) => (chat ? (useApp.getState().pendingApprovalByChat[chat]?.length ?? 0) + stagedOf(chat) : 0);
 const stagedAre = (chat: string, l: StagedEdit[]) => { const was = staged.get(chat)?.n ?? 0; staged.set(chat, stagedNow(l)); if (l.length !== was) stagedWatch.forEach((f) => f()); };
 /** Read chat `chat`'s staged changes again (its turn ended, or its review card was answered). One that fails is asked once more, not for ever: a list asks for every chat there is, also while your computer is away. */
