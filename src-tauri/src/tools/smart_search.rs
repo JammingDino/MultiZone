@@ -662,7 +662,7 @@ fn minutes(d: Duration) -> u64 {
 }
 
 /// `Retry-After`: seconds, or a date.
-fn retry_after(v: &str) -> Option<Duration> {
+pub(crate) fn retry_after(v: &str) -> Option<Duration> {
     let v = v.trim();
     v.parse().ok().map(Duration::from_secs).or_else(|| {
         let at = chrono::DateTime::parse_from_rfc2822(v).ok()?;

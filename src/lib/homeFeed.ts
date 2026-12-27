@@ -50,7 +50,7 @@ export interface FeedInput {
   /** Chats with a plan waiting for approval. */
   plans?: string[];
   /** Runs that stopped and wait for you: closed mid-run, provider gone, spending limit. */
-  stopped: Record<string, "closed" | "outage" | "limit">;
+  stopped: Record<string, "closed" | "outage" | "limit" | "rate" | "gave_up">;
   goals: FeedGoal[];
   /** Stopped chats whose last message had nothing back: there is nothing to resume. */
   unanswered?: Set<string>;
@@ -62,6 +62,12 @@ export interface FeedInput {
   projectName: (id: string | null) => string | undefined;
   lastLines: boolean;
 }
+
+const STOPPED = { closed: "Stopped when MultiZone closed", outage: "The model stopped answering", rate: "Stopped at a rate or usage limit", gave_up: "Stopped waiting for the usage limit", limit: "" };
+
+/** How a stopped run is listed: a provider turning requests away is not one that stopped answering. */
+export const stoppedAs = (r: { reason: string; error: string | null }) =>
+  r.reason === "gave_up" ? "gave_up" as const : r.reason !== "outage" ? "closed" as const : /\b429\b|rate.?limit|usage limit|quota/i.test(r.error ?? "") ? "rate" as const : "outage" as const;
 
 const UNTITLED_BOARD = /^untitled( board)?$/i;
 
@@ -101,7 +107,7 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
       ? { what: "plan", text: "A plan is waiting for you", action: "Review" }
       : stop === "limit"
       ? { what: "limit", text: "Stopped at its token limit", action: "Open" }
-      : { what: "stopped", text: stop === "outage" ? "The model stopped answering" : "Stopped when MultiZone closed", action: f.unanswered?.has(id) ? "Try again" : "Resume" };
+      : { what: "stopped", text: STOPPED[stop!], action: stop === "gave_up" || f.unanswered?.has(id) ? "Try again" : "Resume" };
     rows.push(row);
     seen.add(id);
   }

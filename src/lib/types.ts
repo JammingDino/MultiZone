@@ -3501,7 +3501,8 @@ export interface InterruptedRun {
   chatTitle: string;
   turnId: string;
   /** "stopped": the user pressed Stop; offered as Continue in its own chat only (0.23.3). */
-  reason: "crash" | "outage" | "stopped" | "failed";
+  /** "gave_up": MultiZone stopped waiting for a usage limit; `error` is what it said then. */
+  reason: "crash" | "outage" | "stopped" | "failed" | "gave_up";
   error: string | null;
   at: number;
 }

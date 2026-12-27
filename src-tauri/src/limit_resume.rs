@@ -28,7 +28,18 @@ const AFTER_RESET_MS: i64 = 60_000;
 /// When the reset time is unknown (the limit was read from the error's words).
 const UNKNOWN_RESET_MS: i64 = 30 * 60_000;
 
-pub const CONTINUE_TEXT: &str = "Continue from where you stopped — the usage limit has reset.";
+/// The floor under a reset the provider states in words or `Retry-After`: nothing it says brings a try sooner.
+pub const MIN_STATED_MS: i64 = 5 * 60_000;
+const MAX_STATED_MS: i64 = 8 * 24 * 3_600_000;
+
+/// What the app sends into the chat. It says nothing about the limit: nobody knows it has lifted.
+pub const CONTINUE_TEXT: &str = "Continue from where you stopped.";
+/// What it sent until 0.23.15, which may still be queued.
+const OLD_CONTINUE_TEXT: &str = "Continue from where you stopped — the usage limit has reset.";
+
+pub fn is_continue(text: &str) -> bool {
+    text == CONTINUE_TEXT || text == OLD_CONTINUE_TEXT
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -51,7 +62,8 @@ const COLS: &str = "chat_id, zone_id, resets_at, attempts, created_at, for_lead"
 /// was not a usage limit. `info` is the CLI's latest `rate_limit_info` (with
 /// `seenAt`), if the turn ran on one: a recent `rejected` there is the limit,
 /// with its reset. Otherwise the error's own words, as a fallback: one that
-/// mentions a limit and a reset is a limit, reset unknown, so try in 30 min.
+/// mentions a limit and a reset (or a wait of more than [`MIN_STATED_MS`]) is a
+/// limit, lifting when [`stated_reset`] reads it, else try in 30 min.
 pub fn reset_of(error: &str, info: Option<&Value>, now: i64) -> Option<i64> {
     let fresh = |i: &&Value| i["seenAt"].as_i64().is_some_and(|t| now - t < 10 * 60_000);
     if let Some(i) = info.filter(fresh).filter(|i| i["status"] == "rejected") {
@@ -67,11 +79,90 @@ pub fn reset_of(error: &str, info: Option<&Value>, now: i64) -> Option<i64> {
                 .as_i64()
                 .or(window)
                 .map(|s| s * 1000)
-                .unwrap_or(now + UNKNOWN_RESET_MS),
+                .unwrap_or_else(|| stated_reset(&error.to_lowercase(), now).unwrap_or(now + UNKNOWN_RESET_MS)),
         );
     }
     let m = error.to_lowercase();
-    (m.contains("limit") && m.contains("reset")).then_some(now + UNKNOWN_RESET_MS)
+    if !m.contains("limit") {
+        return None;
+    }
+    let stated = stated_reset(&m, now);
+    (m.contains("reset") || stated.is_some_and(|t| t - now > MIN_STATED_MS)).then(|| stated.unwrap_or(now + UNKNOWN_RESET_MS))
+}
+
+/// When the provider's own words (lowercased) say the limit lifts (ms): "try again in 2h13m", "resets at 5pm", an
+/// RFC 3339 time. A time without a zone is this computer's. `None`: not said, in a zone not read here, past, or
+/// more than 8 days off. Never sooner than [`MIN_STATED_MS`] from now.
+fn stated_reset(m: &str, now: i64) -> Option<i64> {
+    let after = |leads: &[&str], read: &dyn Fn(&str) -> Option<i64>| leads.iter().find_map(|l| m.match_indices(l).find_map(|(i, _)| read(m[i + l.len()..].trim_start())));
+    let t = after(&["try again in", "retry in", "retry after", "resets in", "reset in"], &|r| stated_length(r).map(|d| now.saturating_add(d)))
+        .or_else(|| after(&["resets at", "reset at", "try again at", "resets", "reset"], &|r| stated_time(r, now)))?;
+    (t >= now && t - now <= MAX_STATED_MS).then(|| t.max(now + MIN_STATED_MS))
+}
+
+/// "2h13m", "2 hours and 5 minutes", "90s", in ms. A number with no unit is not a length.
+fn stated_length(mut r: &str) -> Option<i64> {
+    let mut total = None;
+    loop {
+        let digits = r.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(r.len());
+        let Ok(n) = r[..digits].parse::<f64>() else { break };
+        let rest = r[digits..].trim_start();
+        let word = rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len());
+        let unit = match &rest[..word] {
+            "d" | "day" | "days" => 86_400_000.0,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3_600_000.0,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60_000.0,
+            "s" | "sec" | "secs" | "second" | "seconds" => 1000.0,
+            _ => break,
+        };
+        total = Some(total.unwrap_or(0i64).saturating_add((n * unit) as i64));
+        r = rest[word..].trim_start_matches([' ', ',']);
+        r = r.strip_prefix("and ").unwrap_or(r);
+    }
+    total
+}
+
+/// "5pm", "5:30 p.m.", "17:00 utc" (the next one there is), or an RFC 3339 time, in ms.
+fn stated_time(r: &str, now: i64) -> Option<i64> {
+    use chrono::{DateTime, Local, TimeZone, Utc};
+    let token = r.split_whitespace().next()?.trim_end_matches(['.', ',', ';', ')', '"', '}']);
+    if let Ok(t) = DateTime::parse_from_rfc3339(token) {
+        return Some(t.timestamp_millis());
+    }
+    let digits = |s: &str| s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let n = digits(r);
+    let mut hour: u32 = r.get(..n).filter(|h| h.len() <= 2)?.parse().ok()?;
+    let (mut rest, mut minute, mut colon) = (&r[n..], 0u32, false);
+    if let Some(mm) = rest.strip_prefix(':') {
+        minute = mm.get(..2).filter(|_| digits(mm) == 2)?.parse().ok()?;
+        (rest, colon) = (&mm[2..], true);
+    }
+    rest = rest.trim_start();
+    let half = [("a.m.", 0), ("p.m.", 12), ("am", 0), ("pm", 12)].iter().find_map(|(w, add)| Some((rest.strip_prefix(w)?, *add)));
+    match half {
+        Some((after, add)) if (1..=12).contains(&hour) => (rest, hour) = (after.trim_start(), hour % 12 + add),
+        None if colon => {}
+        _ => return None,
+    }
+    let word = rest.split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or_default();
+    let utc = matches!(word, "utc" | "gmt" | "z") && !rest[word.len()..].starts_with(['+', '-']);
+    // Another zone's clock can't be read without its rules, so it is left to the guess.
+    const ZONES: [&str; 16] = ["pt", "pst", "pdt", "et", "est", "edt", "ct", "cst", "cdt", "bst", "cet", "cest", "ist", "jst", "nzst", "nzdt"];
+    if !utc && (rest.starts_with(['(', '+', '-']) || ZONES.contains(&word) || matches!(word, "utc" | "gmt")) {
+        return None;
+    }
+    fn next<Z: TimeZone>(zone: Z, now: i64, hour: u32, minute: u32) -> Option<i64> {
+        let day = zone.timestamp_millis_opt(now).single()?.date_naive();
+        let on = |d: chrono::NaiveDate| Some(zone.from_local_datetime(&d.and_hms_opt(hour, minute, 0)?).earliest()?.timestamp_millis());
+        let today = on(day)?;
+        // Just gone by is the reset that has happened, not tomorrow's.
+        match today {
+            t if t > now => Some(t),
+            t if now - t < 10 * 60_000 => None,
+            _ => on(day.succ_opt()?),
+        }
+    }
+    if utc { next(Utc, now, hour, minute) } else { next(Local, now, hour, minute) }
 }
 
 /// When to carry on a chat whose fallback was refused too: at the first of the two resets, so whichever zone is free
@@ -187,16 +278,17 @@ impl Drop for Firing {
     }
 }
 
-/// Count a continue about to be sent and put the wait's next try half an hour off, so nothing else sends one meanwhile.
-/// The wait itself stays until the message is saved (`sent`): a quit or an error before then loses nothing. `None`: no
-/// wait, or all its tries are used.
-async fn claim(db: &SqlitePool, chat_id: &str, now: i64) -> AppResult<Option<LimitResume>> {
+/// Claim a continue about to be sent and put the wait's next try half an hour off, so nothing else sends one meanwhile.
+/// The wait itself stays until the message is saved (`sent`): a quit or an error before then loses nothing. The clock's
+/// send counts as a try; the user's own press (`by_user`) does not. `None`: no wait, or all its tries are used.
+async fn claim(db: &SqlitePool, chat_id: &str, now: i64, by_user: bool) -> AppResult<Option<LimitResume>> {
     Ok(sqlx::query_as(&format!(
-        "UPDATE limit_resumes SET attempts = attempts + 1, resets_at = ?2 WHERE chat_id = ?1 AND attempts < ?3 RETURNING {COLS}"
+        "UPDATE limit_resumes SET attempts = attempts + 1 - ?4, resets_at = ?2 WHERE chat_id = ?1 AND (?4 OR attempts < ?3) RETURNING {COLS}"
     ))
     .bind(chat_id)
     .bind(now + UNKNOWN_RESET_MS)
     .bind(MAX_ATTEMPTS)
+    .bind(by_user)
     .fetch_optional(db)
     .await?)
 }
@@ -346,7 +438,7 @@ pub async fn on_turn_error(
             }
             if let Err(e) = send_continue(&app, &chat_id, attempt + 1, stops, for_lead).await {
                 tracing::warn!("continue on the fallback zone failed for {chat_id}: {e}");
-                gave_up(&app, &chat_id, format!("The other zone could not carry on after the usage limit: {e}")).await;
+                gave_up(&app, &chat_id, format!("The other zone could not carry on after the usage limit, so MultiZone stopped: {e}. {CARRY_ON}")).await;
             }
         }));
         return;
@@ -370,7 +462,7 @@ pub async fn on_turn_error(
         }
         Ok(None) => {
             let msg = format!(
-                "Still at the usage limit after {MAX_ATTEMPTS} continue messages, so MultiZone stopped waiting. Send a message to carry on."
+                "Still at the usage limit after {MAX_ATTEMPTS} continue messages, so MultiZone stopped waiting. {CARRY_ON}"
             );
             gave_up(sink.app(), chat_id, msg).await;
         }
@@ -387,10 +479,10 @@ async fn gave_up(app: &AppHandle, chat_id: &str, msg: String) {
 
 /// Send the continue message now (the clock, or Run now). One that could not be sent is tried again in half an hour,
 /// and the chat says so once the tries are used up.
-async fn fire(app: &AppHandle, firing: Firing) -> AppResult<()> {
+async fn fire(app: &AppHandle, firing: Firing, by_user: bool) -> AppResult<()> {
     let (chat_id, stops) = (firing.0.as_str(), stops_so_far());
     let db = app.state::<AppState>().db.clone();
-    let Some(row) = claim(&db, chat_id, now_ts()).await? else {
+    let Some(row) = claim(&db, chat_id, now_ts(), by_user).await? else {
         // The app was closed during the last try.
         take(&db, chat_id).await?.ok_or_else(|| AppError::NotFound("no usage-limit wait for this chat".into()))?;
         gave_up(app, chat_id, unsent("")).await;
@@ -398,7 +490,11 @@ async fn fire(app: &AppHandle, firing: Firing) -> AppResult<()> {
         return Ok(());
     };
     let attempt = row.attempts;
-    let label = format!("Sending a continue message after the usage limit (try {attempt} of {MAX_ATTEMPTS})");
+    let label = if by_user {
+        "Sending a continue message now, as you asked".to_string()
+    } else {
+        format!("Sending a continue message after the usage limit (try {attempt} of {MAX_ATTEMPTS})")
+    };
     crate::events::record(&db, chat_id, None, None, "limit_resume", label, None).await;
     let sent = send_continue(app, chat_id, attempt, stops, row.for_lead).await;
     if let Err(e) = &sent {
@@ -415,8 +511,11 @@ async fn fire(app: &AppHandle, firing: Firing) -> AppResult<()> {
     sent
 }
 
+/// The end of every "stopped waiting" line: what the user does now.
+const CARRY_ON: &str = "Send a message to carry on, or press Try again.";
+
 fn unsent(why: &str) -> String {
-    format!("The usage limit has reset, but MultiZone could not send its continue message{why}. Send a message to carry on.")
+    format!("MultiZone could not send its continue message after the usage limit{why}, so it stopped waiting. {CARRY_ON}")
 }
 
 /// After the `attempt`-th continue failed: is that the last try (the wait is then dropped)? `None` when the message was
@@ -451,8 +550,7 @@ fn send_continue<'a>(
         let parts = vec![
         InputPart::HiddenText {
             text: "This message was sent by MultiZone, not typed by the user: your previous answer stopped at \
-                   the plan's usage limit, which has now reset or been handed to another zone. Carry on from \
-                   where you stopped; do not redo steps that already succeeded."
+                   the plan's usage limit. Carry on from where you stopped; do not redo steps that already succeeded."
                 .into(),
         },
         InputPart::Text { text: CONTINUE_TEXT.into() },
@@ -500,7 +598,7 @@ pub fn start(app: AppHandle) {
                 let Some(firing) = Firing::start(&chat_id) else { continue };
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) = fire(&app, firing).await {
+                    if let Err(e) = fire(&app, firing, false).await {
                         tracing::warn!("continue after the usage limit failed for {chat_id}: {e}");
                     }
                 });
@@ -633,7 +731,7 @@ pub async fn run_limit_resume_now(
     let firing = Firing::start(&chat_id).ok_or_else(|| AppError::Conflict("The continue message is already being sent.".into()))?;
     // Carried: the caller (a phone, a browser tab) is who has the chat open.
     tauri::async_runtime::spawn(crate::chat_lock::carry(async move {
-        if let Err(e) = fire(&app, firing).await {
+        if let Err(e) = fire(&app, firing, true).await {
             tracing::warn!("continue after the usage limit failed for {chat_id}: {e}");
         }
     }));
@@ -689,7 +787,8 @@ mod tests {
     #[test]
     fn the_words_are_the_fallback() {
         let e = "The connection to Claude dropped part-way through its answer (You've hit your limit · resets 9pm).";
-        assert_eq!(reset_of(e, None, NOW), Some(NOW + UNKNOWN_RESET_MS));
+        assert_eq!(reset_of("You've hit your limit and it will reset later.", None, NOW), Some(NOW + UNKNOWN_RESET_MS));
+        assert!(reset_of(e, None, NOW).is_some());
         assert_eq!(
             reset_of(
                 "chat/completions 429 Too Many Requests: rate limit",
@@ -716,10 +815,45 @@ mod tests {
     #[test]
     fn any_zone_stands_down_for_a_limit_and_for_nothing_else() {
         let on = |e| stand_down("https://api.example.com/v1", e, NOW);
-        assert_eq!(on("429: You've hit your usage limit. It resets at 9pm."), Some(NOW + UNKNOWN_RESET_MS));
+        assert_eq!(on("429: You've hit your usage limit. It resets soon."), Some(NOW + UNKNOWN_RESET_MS));
         for other in ["429 Too Many Requests", "connection refused"] {
             assert_eq!(on(other), None);
         }
+    }
+
+    #[test]
+    fn a_reset_the_provider_states_is_used_when_it_can_be_read() {
+        use chrono::{Local, TimeZone};
+        let at = |words: &str| stated_reset(&words.to_lowercase(), NOW);
+        let min = 60_000;
+        assert_eq!(at("Try again in 2h13m."), Some(NOW + 133 * min));
+        assert_eq!(at("try again in 1 hour and 5 minutes"), Some(NOW + 65 * min));
+        assert_eq!(at("try again in 8.6s"), Some(NOW + MIN_STATED_MS), "never sooner than the app's own floor");
+        for absurd in ["try again in 9 days", "try again in 5", "resets at 2001-01-01T00:00:00Z", "resets at 9pm (Europe/Paris)", "resets at 9pm PST", "resets at 25:00", "resets soon"] {
+            assert_eq!(at(absurd), None, "{absurd}");
+        }
+        assert_eq!(at("resets at 2026-12-03T00:00:00Z"), Some(chrono::DateTime::parse_from_rfc3339("2026-12-03T00:00:00Z").unwrap().timestamp_millis()).filter(|t| *t >= NOW && t - NOW <= MAX_STATED_MS));
+        // A clock time without a zone is this computer's: the next one there is.
+        for (words, hour) in [("resets at 5pm", 17), ("limit · resets 5:00 a.m.", 5), ("reset at 17:00.", 17)] {
+            let t = Local.timestamp_millis_opt(at(words).unwrap()).unwrap();
+            assert_eq!(t.format("%H:%M").to_string(), format!("{hour:02}:00"), "{words}");
+            assert!(t.timestamp_millis() > NOW && t.timestamp_millis() - NOW <= 25 * 3_600_000, "{words}");
+        }
+        let utc = at("resets at 9pm UTC").unwrap();
+        assert_eq!(utc % 86_400_000, 21 * 3_600_000);
+        // A long wait is a usage limit without the word "reset"; a short one is only a busy provider.
+        assert_eq!(reset_of("429 rate limit: try again in 2h13m", None, NOW), Some(NOW + 133 * min));
+        assert_eq!(reset_of("429 rate limit: try again in 20s", None, NOW), None);
+    }
+
+    #[tokio::test]
+    async fn the_users_own_run_now_uses_up_no_try() {
+        let db = db().await;
+        record(&db, "c", None, 1, 0, false).await.unwrap();
+        for _ in 0..5 {
+            assert_eq!(claim(&db, "c", NOW, true).await.unwrap().unwrap().attempts, 0);
+        }
+        assert_eq!(claim(&db, "c", NOW, false).await.unwrap().unwrap().attempts, 1);
     }
 
     #[test]
@@ -809,7 +943,7 @@ mod tests {
             vec!["c".to_string()]
         );
         // Fired and sent, refused again: waits for the new reset.
-        assert_eq!(claim(&db, "c", NOW + AFTER_RESET_MS).await.unwrap().unwrap().attempts, 1);
+        assert_eq!(claim(&db, "c", NOW + AFTER_RESET_MS, false).await.unwrap().unwrap().attempts, 1);
         assert!(due(&db, NOW + AFTER_RESET_MS + 15_000).await.unwrap().is_empty(), "fires once");
         sent(&mut db.acquire().await.unwrap(), "c").await.unwrap();
         assert!(get(&db, "c").await.unwrap().is_none());
@@ -840,12 +974,12 @@ mod tests {
         let mut now = NOW + AFTER_RESET_MS;
         for attempt in 1..=MAX_ATTEMPTS {
             assert_eq!(due(&db, now).await.unwrap(), ["c"], "try {attempt}");
-            assert_eq!(claim(&db, "c", now).await.unwrap().unwrap().attempts, attempt);
+            assert_eq!(claim(&db, "c", now, false).await.unwrap().unwrap().attempts, attempt);
             // A quit here leaves the wait, due again later.
             assert!(get(&db, "c").await.unwrap().is_some());
             now += UNKNOWN_RESET_MS + AFTER_RESET_MS;
             if attempt == MAX_ATTEMPTS {
-                assert!(claim(&db, "c", now).await.unwrap().is_none(), "no fourth try");
+                assert!(claim(&db, "c", now, false).await.unwrap().is_none(), "no fourth try");
             }
             assert_eq!(not_sent(&db, "c", attempt).await.unwrap(), Some(attempt == MAX_ATTEMPTS));
         }

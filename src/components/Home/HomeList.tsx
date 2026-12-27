@@ -18,7 +18,7 @@ import { ContextMenu } from "@/components/Sidebar/rows";
 import { reportError } from "@/lib/reportError";
 import { cardOpen, type GoalSummary } from "@/lib/goals";
 import { keptSteps } from "@/lib/errorCards";
-import { dayLog, homeRows, planWaits, relTime, type DayEvent, type HomeRow, type TryKind } from "@/lib/homeFeed";
+import { dayLog, homeRows, planWaits, relTime, type DayEvent, type HomeRow, type TryKind, stoppedAs } from "@/lib/homeFeed";
 import { useAutomationRuns } from "@/lib/automationRuns";
 import { studyReviewTab } from "@/lib/tabLayout";
 import type { PendingQuestion } from "@/lib/types";
@@ -99,8 +99,8 @@ export function useHomeFeed(on: boolean) {
       if (list?.length) questions[id] = list[0].questions[0]?.question ?? "";
       else delete questions[id];
     }
-    const stopped: Record<string, "closed" | "outage" | "limit"> = {};
-    for (const [id, r] of Object.entries(interrupted)) if (r.reason !== "stopped") stopped[id] = r.reason === "outage" ? "outage" : "closed";
+    const stopped: Parameters<typeof homeRows>[0]["stopped"] = {};
+    for (const [id, r] of Object.entries(interrupted)) if (r.reason !== "stopped") stopped[id] = stoppedAs(r);
     for (const id of Object.keys(spend)) stopped[id] = "limit";
     const names = new Map(projects.map((p) => [p.id, p.name]));
     return homeRows({

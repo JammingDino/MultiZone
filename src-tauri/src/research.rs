@@ -419,7 +419,7 @@ pub async fn arm(db: &SqlitePool, chat_id: &str, text: &mut String, always: bool
             .fetch_optional(db)
             .await?;
     // The continue after a usage limit (`limit_resume`) carries a stopped turn on; it is no question.
-    if !always || text.trim().is_empty() || queued.is_some() || text == crate::limit_resume::CONTINUE_TEXT {
+    if !always || text.trim().is_empty() || queued.is_some() || crate::limit_resume::is_continue(text) {
         return Ok(None);
     }
     // A chat that can't research (a study project) still gets its answer.
