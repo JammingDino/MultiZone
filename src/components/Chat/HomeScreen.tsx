@@ -417,7 +417,8 @@ export function HomeScreen() {
     // A run's zone wins over the project's.
     const projZone = newChatZoneId ?? proj?.defaultZoneId;
     // The store's draft is this box's own text unless a run just staged its prompt there.
-    setText(useApp.getState().homeScreenDraft);
+    // While a send is still leaving, the draft is that message: the new chat starts empty.
+    setText(sending ? "" : useApp.getState().homeScreenDraft);
     setMode(projZone && zones.some((z) => z.id === projZone)
       ? { type: "zone", id: projZone }
       : quickAvailable ? { type: "quick" } : zones[0] ? { type: "zone", id: zones[0].id } : { type: "quick" });
@@ -565,6 +566,9 @@ export function HomeScreen() {
     if (dictated === false) return;
     if (!(dictated ?? text).trim() && pending.length === 0) return; // nothing was said: not worth a chat
     setSending(true);
+    // "New chat" pressed before this one has left: that box is the user's, so nothing below opens or empties it.
+    const askedAt = useApp.getState().newChatTimestamp;
+    const movedOn = () => useApp.getState().newChatTimestamp !== askedAt;
 
     // Build parts before any *further* awaits. This is the safest point: the
     // component is still mounted and all state is current. (The dictation stop
@@ -724,13 +728,15 @@ export function HomeScreen() {
       // Opening the chat (the whole list, then its reads) runs beside the request rather than ahead of it.
       try {
         await refreshChats();
-        await setActiveChat(chat.id);
+        if (!movedOn()) await setActiveChat(chat.id);
       } catch (e) {
         reportError("Couldn't open the chat")(e);
       }
 
-      setText("");
-      setHomeScreenDraft("");
+      if (!movedOn()) {
+        setText("");
+        setHomeScreenDraft("");
+      }
       setResearchArmed(false);
       tray.clear();
       setPendingPaths([]);
@@ -740,6 +746,7 @@ export function HomeScreen() {
       for (const undo of made) await undo().catch(console.error);
       if (made.length) void Promise.all([refreshProjects(), refreshChats()]).catch(console.error);
       if (dictated !== null) setText(dictated);
+      if (movedOn()) setText((cur) => cur || typed); // the box was emptied for the new chat: what didn't leave comes back
     } finally {
       // Also when it was sent and the chat could not be opened: then this page is still the one shown.
       setSending(false);
