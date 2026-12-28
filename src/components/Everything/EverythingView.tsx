@@ -185,7 +185,7 @@ function EverythingBody() {
     const t = setTimeout(() => {
       search(query).catch(reportError("Search failed"));
       loadFacts(query).catch(reportError("Couldn't load them"));
-    }, query ? 250 : 0);
+    }, query ? 100 : 0);
     return () => clearTimeout(t);
   }, [query, search, loadFacts]);
   // While the page is open: the index reads new changes on its own, so look again, and search again when it moved.
