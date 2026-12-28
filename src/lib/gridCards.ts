@@ -602,19 +602,19 @@ export function widgetRows(f: WidgetFilter | undefined, chats: WidgetChat[]): Wi
 }
 
 /** Today's spend from the usage history's days: the total, how many requests, and the zones that spent most (at most 3). */
-export function spendToday(days: UsageDay[], today: string): { total: number; requests: number; priced: boolean; zones: { name: string; cost: number }[] } {
+export function spendToday(days: UsageDay[], today: string): { total: number; requests: number; priced: boolean; part: boolean; zones: { name: string; cost: number }[] } {
   const rows = days.filter((d) => d.day === today);
   const by = new Map<string, number>();
-  let total = 0, requests = 0, priced = false;
+  let total = 0, requests = 0, priced = false, part = false;
   for (const d of rows) {
     requests += d.requests;
-    if (d.cost == null) continue;
+    if (d.cost == null) { part ||= d.requests > 0; continue; }
     priced = true; total += d.cost;
     const k = d.zoneName || "Other";
     by.set(k, (by.get(k) ?? 0) + d.cost);
   }
   const zones = [...by].map(([name, cost]) => ({ name, cost })).filter((z) => z.cost > 0).sort((a, b) => b.cost - a.cost).slice(0, 3);
-  return { total, requests, priced, zones };
+  return { total, requests, priced, part, zones };
 }
 /** What each of the last `n` days cost, today last, for the widget's little line. */
 export function spendDays(days: UsageDay[], today: Date, n = 7): number[] {

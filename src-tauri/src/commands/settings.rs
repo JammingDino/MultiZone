@@ -201,6 +201,7 @@ pub(super) async fn after_write(app: &AppHandle, state: &AppState, key: &str) {
         crate::remote::tailnet::sync(&state.db).await;
         crate::graphics::mirror(&state.db, &state.app_data_dir).await;
         crate::goal_week::ensure_schedule(&state.db).await;
+        crate::goals::prices_changed(app);
     }
     // Mirror user-facing preferences to the installer-safe backup so they survive
     // a version update that clears the per-app data dir. Best-effort — a failed

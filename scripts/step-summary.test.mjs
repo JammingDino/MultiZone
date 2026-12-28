@@ -132,3 +132,12 @@ test("a sub-agent whose turn failed is a failed step, one the user stopped a sto
   assert.equal(at("collect_subagents", { status: "ok", collected: [{ status: "ok" }, { status: "failed", error: "e" }] }), "error");
   assert.equal(at("spawn_subagent", { status: "ok" }), "done");
 });
+
+test("a call Stop came before is not said to have run", async () => {
+  const { askLabel, analyzeToolStep, neverRan } = await import("../src/lib/stepSummary.ts");
+  const step = (result) => ({ kind: "tool", key: "k", toolCall: { id: "1", function: { name: "bash", arguments: '{"command":"echo hello"}' } }, toolResult: { content: JSON.stringify([{ type: "text", text: JSON.stringify(result) }]) } });
+  const waited = step({ error: "…nothing ran.", error_kind: "stopped", ran: false });
+  assert.equal(neverRan(analyzeToolStep(waited)), true);
+  assert.equal(neverRan(analyzeToolStep(step({ error: "ended early", error_kind: "stopped" }))), false);
+  assert.match(askLabel("Wanted", "bash", '{"command":"echo hello"}', []), /^Wanted to .*echo hello/);
+});

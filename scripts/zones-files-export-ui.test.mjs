@@ -96,7 +96,12 @@ test("a chat that could not be started leaves no empty project or chat, and one 
   assert.equal(home.match(/made\.unshift\(\(\) => api\.deleteProject\(project\.id, false\)\);/g)?.length, 2);
   assert.match(home, /made\.unshift\(\(\) => api\.deleteChat\(chat\.id\)\);/);
   // Once the message is going the chat is kept, and it is opened beside the request, not ahead of it (T444); tags go on first.
-  assert.match(home, /await Promise\.all\(\[\.\.\.currentTagIds\][^\n]*\n[^\n]*\n[^\n]*await skillParts\([^\n]*\n[^\n]*\n\s*made\.length = 0;[\s\S]*api\.sendMessage\(chat\.id, parts\)[\s\S]*await refreshChats\(\);\s*await setActiveChat\(chat\.id\);\s*\} catch/);
+  assert.match(home, /await Promise\.all\(\[\.\.\.currentTagIds\][^\n]*\n[^\n]*\n[^\n]*await skillParts\([^\n]*\n[^\n]*\n\s*made\.length = 0;[\s\S]*api\.sendMessage\(chat\.id, parts\)[\s\S]*await refreshChats\(\);\s*if \(!movedOn\(\)\) await setActiveChat\(chat\.id\);\s*\} catch/);
+  // "New chat" pressed while the message is leaving: that box starts empty and is left alone (T456).
+  assert.match(home, /setText\(leaving\.current \? "" : useApp\.getState\(\)\.homeScreenDraft\);\s*if \(leaving\.current\) \{\s*tray\.clear\(\);/);
+  assert.match(home, /if \(!movedOn\(\)\) \{\s*setText\(""\);\s*setHomeScreenDraft\(""\);\s*setResearchArmed\(false\);\s*tray\.clear\(\);\s*setPendingPaths\(\[\]\);/);
+  // Not sent after all: its words, files and folders come back beside what is in the box by then (T458).
+  assert.match(home, /if \(movedOn\(\)\) \{[^}]*\[typed, useApp\.getState\(\)\.homeScreenDraft\][\s\S]*?\[\.\.\.currentPending, \.\.\.now\][\s\S]*?\[\.\.\.currentPendingPaths, /);
   assert.match(home, /!zoneGone && !multizoneSelectedButUnavailable\)/);
   assert.match(home, /\} finally \{[^}]*\n\s*setSending\(false\);\s*\}/, "Send comes back also when the chat was sent and couldn't be opened");
 });

@@ -1219,9 +1219,41 @@ async fn stop_at_cap(app: &AppHandle, goal: &Goal) -> AppResult<()> {
     let why = format!("Stopped at the spending limit: {spent} spent of ${:.2}, and the next step could pass it.", goal.cap_usd.unwrap_or_default());
     set_status(&db, &goal.id, "capped", Some(&format!("{why} Raise the limit with **Resume** to go on."))).await?;
     enable_schedule(app, goal, false).await;
-    add_card(&db, &goal.id, None, "note", "Stopped at the spending limit", &format!("{why} Raise the limit and resume to go on."), None).await?;
+    add_card(&db, &goal.id, None, "note", "Stopped at the spending limit", &format!("{} Raise the limit and resume to go on.", why.trim_start_matches("Stopped at the spending limit: ")), None).await?;
     announce(app, &db, goal, Some((format!("{}: stopped at the spending limit", goal.title), why))).await;
     Ok(())
+}
+
+/// The settings were saved: a new price counts for what was spent before too, so a goal it puts at its limit stops now, not at its next check-in.
+pub(crate) fn prices_changed(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let db = app.state::<AppState>().db.clone();
+        for g in list(&db).await.unwrap_or_default() {
+            if at_cap(&db, &g.id).await.is_none() {
+                continue;
+            }
+            let app = app.clone();
+            // Each by itself: the goal's step may be a long merge.
+            tauri::async_runtime::spawn(async move {
+                let db = app.state::<AppState>().db.clone();
+                let lock = lock_for(&g.id);
+                let _guard = lock.lock().await;
+                let Ok(Some(_held)) = results::hold_goal(&db, &g.id).await else { return };
+                let Some(goal) = at_cap(&db, &g.id).await else { return };
+                if let Err(e) = stop_at_cap(&app, &goal).await {
+                    tracing::warn!("goal {}: not stopped at its limit: {e}", goal.id);
+                }
+            });
+        }
+    });
+}
+
+/// The goal, if it is live and has spent what it may. Not one in a locked chat: no turn runs there.
+async fn at_cap(db: &SqlitePool, id: &str) -> Option<Goal> {
+    let goal = get(db, id).await.ok()?;
+    let live = matches!(goal.status.as_str(), "planning" | "running") && goal.cap_usd.is_some() && !results::goal_shut(db, &goal).await;
+    (live && pace(spend(db, &goal).await.usd(), goal.cap_usd, 0, None, 0) == Pace::Stop).then_some(goal)
 }
 
 /// Why a turn of a goal's, or of a sub-agent of it (`chats_of`), must stop here, between its steps: the goal has spent what
@@ -4281,6 +4313,21 @@ mod tests {
         price(&db).await;
         assert_eq!(view(&db, &get(&db, "g").await.unwrap()).await.unwrap()["spentUsd"], json!(4.5));
         assert!(over_cap(&db, "lead-priced").await.is_some_and(|w| w.contains("$4.50 of $4.00")));
+    }
+
+    #[tokio::test]
+    async fn a_new_price_stops_a_live_goal_it_puts_at_its_limit() {
+        let db = with_goal().await;
+        led_by(&db, "lead-new-price").await;
+        sqlx::query("UPDATE goals SET cap_usd = 4, status = 'planning'").execute(&db).await.unwrap();
+        unreported(&db, "lead-new-price").await;
+        assert!(at_cap(&db, "g").await.is_none(), "nothing has a price yet");
+        price(&db).await;
+        assert!(at_cap(&db, "g").await.is_some());
+        for sql in ["UPDATE goals SET status = 'paused'", "UPDATE goals SET status = 'running', cap_usd = 5", "UPDATE goals SET cap_usd = NULL"] {
+            sqlx::query(sql).execute(&db).await.unwrap();
+            assert!(at_cap(&db, "g").await.is_none(), "{sql}");
+        }
     }
 
     #[tokio::test]

@@ -2958,6 +2958,8 @@ export interface TurnChangeSet {
 export interface Checkpoint {
   id: string;
   chatId: string;
+  /** As in `TurnChangeSet`. */
+  turnId: string;
   /** The assistant message the turn opened with — where the revert hangs. */
   messageId: string | null;
   /** The participant that did the mutating; null in a single-zone chat. */

@@ -50,6 +50,7 @@ test("today's spend adds up today's days only, by zone", () => {
   assert.equal(s.total, 2.25);
   assert.equal(s.requests, 7);
   assert.equal(s.priced, true);
+  assert.equal(s.part, true, "two requests had no price: the total reads with a +");
   assert.deepEqual(s.zones, [{ name: "Coder", cost: 1.75 }, { name: "Writer", cost: 0.5 }]);
   assert.equal(spendToday([d("2026-12-19", "x", null)], "2026-12-19").priced, false, "unpriced requests: no dollar figure to show");
   assert.equal(localDay(new Date(2026, 0, 5)), "2026-01-05");

@@ -643,7 +643,7 @@ pub async fn link_message(
     Ok(done.rows_affected() > 0)
 }
 
-/// A turn that ended before the step that would have linked it (a stop, an error, a crash): its undo hangs on `message_id`.
+/// A turn that ended before the step that would have linked it (a stop, an error): its undo hangs on `message_id`.
 pub async fn link_ended(db: &SqlitePool, chat_id: &str, turn_id: &str, message_id: &str) {
     let done = sqlx::query("UPDATE checkpoints SET message_id = ?1 WHERE chat_id = ?2 AND turn_id = ?3 AND message_id IS NULL")
         .bind(message_id)
@@ -653,6 +653,21 @@ pub async fn link_ended(db: &SqlitePool, chat_id: &str, turn_id: &str, message_i
         .await;
     if let Err(e) = done {
         tracing::warn!("checkpoint message link failed: {e}");
+    }
+}
+
+/// The turns (or `turn_id` alone) the app closed or crashed in before their undo was linked: it hangs on the first message kept
+/// of the answer, if any was. Looks at no words, so a locked chat stays shut.
+pub async fn link_cut_off(db: &SqlitePool, turn_id: Option<&str>) {
+    const ANSWER: &str = "SELECT m.id FROM session_events s JOIN messages m ON m.chat_id = s.chat_id AND m.zone_id IS s.zone_id AND m.created_at >= s.created_at
+         WHERE s.chat_id = checkpoints.chat_id AND s.turn_id = checkpoints.turn_id AND s.kind = 'turn_start'
+           AND m.role = 'assistant' AND m.consult_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM session_events n WHERE n.chat_id = s.chat_id AND n.kind = 'turn_start' AND n.zone_id IS s.zone_id
+                AND (n.created_at, n.rowid) > (s.created_at, s.rowid) AND n.created_at <= m.created_at)
+         ORDER BY m.created_at, m.rowid LIMIT 1";
+    let done = sqlx::query(&format!("UPDATE checkpoints SET message_id = ({ANSWER}) WHERE message_id IS NULL AND (?1 IS NULL OR turn_id = ?1)")).bind(turn_id).execute(db).await;
+    if let Err(e) = done {
+        tracing::warn!("undo of an answer cut off by a close was not linked: {e}");
     }
 }
 
@@ -725,6 +740,8 @@ pub struct CheckpointFile {
 pub struct Checkpoint {
     pub id: String,
     pub chat_id: String,
+    /// The turn it was taken in: an answer carried on after Stop or a close has more than one.
+    pub turn_id: String,
     pub message_id: Option<String>,
     pub zone_id: Option<String>,
     pub created_at: i64,
@@ -741,9 +758,9 @@ pub struct Checkpoint {
 pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Checkpoint>> {
     settled(Some(chat_id)).await;
     let gone = gone_copy(db, chat_id).await?;
-    let heads: Vec<(String, String, Option<String>, Option<String>, i64, Option<String>, Option<i64>)> =
+    let heads: Vec<(String, String, String, Option<String>, Option<String>, i64, Option<String>, Option<i64>)> =
         sqlx::query_as(
-            "SELECT id, chat_id, message_id, zone_id, created_at, label, restored_at
+            "SELECT id, chat_id, turn_id, message_id, zone_id, created_at, label, restored_at
                FROM checkpoints WHERE chat_id = ?1 ORDER BY created_at DESC",
         )
         .bind(chat_id)
@@ -755,20 +772,25 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
     // How each file would stand once the newer turns are undone, as [`restore`] goes about it.
     let mut rewound: std::collections::HashMap<(String, bool), Option<String>> = std::collections::HashMap::new();
     let mut out = Vec::with_capacity(heads.len());
-    for (id, chat_id, message_id, zone_id, created_at, label, restored_at) in heads {
+    for (id, chat_id, turn_id, message_id, zone_id, created_at, label, restored_at) in heads {
         let (mut rows, _) = rows_of(db, &id).await?;
         rows.sort_by(|a, b| a.display_path.cmp(&b.display_path));
 
-        let files = rows
+        let mark = matches!(label.as_deref(), Some(REWIND_MARK | REVERT));
+        let files: Vec<_> = rows
             .into_iter()
-            .map(|r| {
+            .filter_map(|r| {
                 let folder = r.folder();
                 let now = read.entry((r.path.clone(), folder)).or_insert_with(|| state_of(Path::new(&r.path), folder)).clone();
                 let as_left = r.as_left(now.as_deref()) == Some(true);
                 let asks = r.asks(now.as_deref());
                 let at_before = |state: Option<&str>| if r.existed == 0 { state.is_none() } else { r.before_hash.is_some() && state == r.before_hash.as_deref() };
+                // Cut off before it changed anything: no change to list.
+                if !mark && r.after_hash.is_none() && restored_at.is_none() && at_before(now.as_deref()) {
+                    return None;
+                }
                 let mut left_by_rewind = false;
-                if !matches!(label.as_deref(), Some(REWIND_MARK | REVERT)) && !gone.as_ref().is_some_and(|dir| r.path.starts_with(dir)) {
+                if !mark && !gone.as_ref().is_some_and(|dir| r.path.starts_with(dir)) {
                     let state = rewound.entry((r.path.clone(), folder)).or_insert_with(|| now.clone());
                     if !at_before(state.as_deref()) && r.asks(state.as_deref()) {
                         left_by_rewind = !r.undone;
@@ -779,7 +801,7 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                 let FileRow { path, display_path, existed, before_hash, after_hash, unstorable, undone: was_undone, .. } = r;
                 if gone.as_ref().is_some_and(|dir| path.starts_with(dir)) {
                     let change = if existed == 0 { "created" } else if after_hash.is_none() { "deleted" } else { "changed" };
-                    return CheckpointFile { path, display_path, change: change.into(), unstorable: Some(COPY_GONE.into()), undone: false, diverged: false, left_unknown: false, left_by_rewind: false, folder };
+                    return Some(CheckpointFile { path, display_path, change: change.into(), unstorable: Some(COPY_GONE.into()), undone: false, diverged: false, left_unknown: false, left_by_rewind: false, folder });
                 }
                 let change = match (existed == 1, now.is_some()) {
                     (false, _) => "created",
@@ -791,7 +813,7 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                         && after_hash != before_hash
                         && (existed == 0 || before_hash.is_some())
                         && (after_hash.is_some() || restored_at.is_some()));
-                CheckpointFile {
+                Some(CheckpointFile {
                     path,
                     display_path,
                     change: change.to_string(),
@@ -803,13 +825,17 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                     left_unknown: !undone && asks && now != before_hash && after_hash.is_none(),
                     left_by_rewind,
                     folder,
-                }
+                })
             })
             .collect();
+        if files.is_empty() && !mark {
+            continue;
+        }
 
         out.push(Checkpoint {
             id,
             chat_id,
+            turn_id,
             message_id,
             zone_id,
             created_at,
@@ -2190,6 +2216,7 @@ mod tests {
         capture(&db, "c", "t", None, "edit", &json!({ "path": file.to_string_lossy() }), None)
             .await
             .unwrap();
+        std::fs::write(&file, "after").unwrap();
 
         link_message(&db, "c", "t", None, "msg-step-1").await.unwrap();
         link_message(&db, "c", "t", None, "msg-step-2").await.unwrap();
@@ -2798,6 +2825,7 @@ mod tests {
         std::fs::create_dir(at("folder")).unwrap();
 
         let list = list_for_chat(&db, "c").await.unwrap();
+        assert!(list[0].files.len() == 4 && !list[0].files.iter().any(|f| f.display_path.ends_with("same.txt")), "cut off before it was changed: {list:?}");
         for f in &list[0].files {
             let asks = f.display_path.ends_with("changed.txt") || f.display_path.ends_with("new.txt");
             assert_eq!((f.diverged, f.left_unknown, f.left_by_rewind), (asks, asks, asks), "{f:?}");

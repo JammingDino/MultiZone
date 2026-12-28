@@ -213,6 +213,9 @@ function agentsEnd(name: string, body: any): "error" | "stopped" | null {
   return ends.includes("failed") ? "error" : ends.includes("stopped") ? "stopped" : null;
 }
 
+/** A call Stop came before (it was still waiting for an answer): "Ran command" would say it had run. */
+export const neverRan = (a: { parsed: any; name: string }) => a.parsed?.ran === false && a.name !== "ask_user"; // a question was asked all the same
+
 export function analyzeToolStep(step: ToolStep): ToolAnalysis {
   const { toolCall, toolResult, pending } = step;
   // A pending block can open before the provider has named the function (some

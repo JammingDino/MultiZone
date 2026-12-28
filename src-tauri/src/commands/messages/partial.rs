@@ -230,6 +230,7 @@ pub async fn recover(db: &SqlitePool) -> AppResult<()> {
             }
         }
     }
+    crate::checkpoints::link_cut_off(db, None).await;
     Ok(())
 }
 
@@ -352,6 +353,30 @@ mod tests {
 
     fn half(id: &str, turn: &str, zone: Option<&str>) -> Answer {
         Answer { message_id: id.into(), chat_id: "c".into(), turn_id: turn.into(), zone_id: zone.map(String::from), active_zone_id: None }
+    }
+
+    /// As for a stopped answer: what the cut-off one changed can be undone from it, and from no other.
+    #[tokio::test]
+    async fn the_changes_of_an_answer_a_crash_cut_off_can_be_undone_from_it() {
+        let db = db().await;
+        let mut at = 0;
+        let mut next = || { at += 10; at };
+        let start = "INSERT INTO session_events (id, chat_id, turn_id, zone_id, kind, label, created_at) VALUES (?1, 'c', ?1, ?2, 'turn_start', '', ?3)";
+        let step = "INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES (?1, 'c', 'assistant', 'mzenc:v1:locked since', ?2, ?3)";
+        // Nothing kept of `none`; `mid` was cut off in a call, `half` in the words after one; `side` is the zone beside it.
+        for (sql, id, lane) in [(start, "none", None), (start, "mid", None), (step, "mid-1", None), (start, "half", None), (start, "side", Some("z")), (step, "half-1", None)] {
+            sqlx::query(sql).bind(id).bind(lane).bind(next()).execute(&db).await.unwrap();
+        }
+        for (id, lane) in [("half", None), ("side", Some("z"))] {
+            save(&db, &half(&format!("{id}-2"), id, lane), "Half", "").await.unwrap();
+        }
+        for turn in ["none", "mid", "half", "side", "review-1"] {
+            sqlx::query("INSERT INTO checkpoints (id, chat_id, turn_id, zone_id, created_at, label) VALUES (?1, 'c', ?1, 'any', 0, 'write')").bind(turn).execute(&db).await.unwrap();
+        }
+        recover(&db).await.unwrap();
+        let linked: Vec<(String, Option<String>)> = sqlx::query_as("SELECT id, message_id FROM checkpoints ORDER BY rowid").fetch_all(&db).await.unwrap();
+        let linked: Vec<_> = linked.iter().map(|(t, m)| (t.as_str(), m.as_deref())).collect();
+        assert_eq!(linked, [("none", None), ("mid", Some("mid-1")), ("half", Some("half-1")), ("side", Some("side-2")), ("review-1", None)]);
     }
 
     async fn count(db: &SqlitePool, table: &str) -> i64 {
