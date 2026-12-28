@@ -3,7 +3,7 @@ import { useKept } from "@/lib/kept";
 import { Activity, AlertCircle, AlertTriangle, Loader2, ShieldQuestion } from "lucide-react";
 import { Disclosure } from "@/components/common/Disclosure";
 import type { Step } from "@/lib/grouping";
-import { analyzeToolStep, askLabel, stepLabel, pastTense, summarizeRun, redoneKeys, type heldSteps } from "@/lib/stepSummary";
+import { analyzeToolStep, neverRan, askLabel, stepLabel, pastTense, summarizeRun, redoneKeys, type heldSteps } from "@/lib/stepSummary";
 import { StepBlock, ToolStepVisual } from "./StepBlock";
 import { useApp, type PendingApproval } from "@/store/app";
 import { useAppWords } from "@/lib/useAppWords";
@@ -86,7 +86,7 @@ export function ActivityRail({
     : active
     ? words ?? stepLabel(current)
     : steps.length === 1
-      ? words ?? (current.kind === "tool" && (declined || unanswered.length)
+      ? words ?? (current.kind === "tool" && (declined || unanswered.length || neverRan(analyzeToolStep(current)))
         ? askLabel("Wanted", current.toolCall.function.name, current.toolCall.function.arguments, servers)
         : issues ? stepLabel(current) : pastTense(stepLabel(current))) // "Edited file" says it was done
       : `Worked through ${steps.length} steps`;

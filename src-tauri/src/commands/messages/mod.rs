@@ -2947,6 +2947,7 @@ fn stopped_waiting(what: &str) -> String {
     serde_json::json!({
         "error": format!("The user pressed Stop while {what}. They did not answer it, and nothing ran."),
         "error_kind": "stopped",
+        "ran": false,
     })
     .to_string()
 }
