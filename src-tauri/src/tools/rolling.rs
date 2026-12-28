@@ -345,8 +345,9 @@ pub fn outgrown(input: i64, window: i64) -> bool {
 }
 
 /// Take the oldest messages out of a request of `input` tokens that has outgrown `window`, for a server that would leave
-/// them out itself, the question with them, and say nothing. Down to 70% of the room, as [`advance`]. What is kept: the
-/// system prompt, the app's notes, the latest question and the newest step. Returns how many went.
+/// them out itself, the question with them, and say nothing. It goes in steps of 30% of the room, so the same messages stay
+/// out while the chat grows by that much: a server reads again all that follows a change. What is kept: the system prompt,
+/// the app's notes, the latest question and the newest step. Returns how many went.
 pub fn make_room(msgs: &mut Vec<ChatMessage>, input: i64, window: i64, cpt: f64) -> usize {
     if !outgrown(input, window) {
         return 0;
@@ -354,7 +355,8 @@ pub fn make_room(msgs: &mut Vec<ChatMessage>, input: i64, window: i64, cpt: f64)
     let ours = |m: &ChatMessage| m.role != "system" && !crate::llm::cli::is_note(m);
     let question = msgs.iter().rposition(|m| m.role == "user" && ours(m));
     let last = msgs.iter().rposition(ours).unwrap_or(0);
-    let (mut over, mut gone, mut i) = (input - room(window) * 7 / 10, vec![false; msgs.len()], 0);
+    let step = (room(window) * 3 / 10).max(1);
+    let (mut over, mut gone, mut i) = ((input - room(window) + step - 1) / step * step, vec![false; msgs.len()], 0);
     while i < msgs.len() {
         // A call goes with its results.
         let end = i + 1 + msgs[i + 1..].iter().take_while(|m| m.role == "tool").count();
@@ -467,8 +469,8 @@ mod tests {
         let mut v = chat();
         assert_eq!(make_room(&mut v, size(&chat()), 8_192, 4.0), 0);
         assert_eq!(v.len(), 8, "it fits");
-        assert_eq!(make_room(&mut v, size(&chat()), 4_096, 4.0), 4);
-        assert_eq!(names(&v), ["S", "[Older", "QUESTION", "two", "r2"]);
+        assert_eq!(make_room(&mut v, size(&chat()), 4_096, 4.0), 2);
+        assert_eq!(names(&v), ["S", "[Older", "QUESTION", "one", "r1", "two", "r2"], "no more than it takes");
         assert!(size(&v) < 3_072);
         // Too big whatever goes: the question and the newest step stay.
         let mut v = chat();
@@ -558,6 +560,24 @@ mod tests {
         let mut rows = chat();
         assert!(apply(&db, "c", "dense", &mut rows).await.is_some());
         assert!(rows.len() < 5 && rows[0].id == "m0", "the oldest went, the question stays");
+    }
+
+    /// T464: cut anew to 70% of the room every turn, the cut moved with every message, and the user's own server had to read
+    /// all that was left again each time instead of only what was new.
+    #[test]
+    fn a_full_window_is_cut_in_steps_so_a_server_need_not_read_it_all_again() {
+        let word = |role: &str, i: usize| ChatMessage { role: role.into(), content: Some(MessageContent::Text(format!("{i:04}{}", "x".repeat(396)))), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None };
+        let first = |v: &[ChatMessage]| match &v[1].content { Some(MessageContent::Text(t)) => t[..4].to_string(), _ => String::new() };
+        let mut starts: Vec<String> = vec![];
+        for turns in 40..70 {
+            let mut v: Vec<ChatMessage> = (0..turns).flat_map(|i| [word("user", i), word("assistant", i)]).chain([word("user", turns)]).collect();
+            let size = conversation_weight(&v, 4.0);
+            assert!(make_room(&mut v, size, 8_192, 4.0) > 0);
+            assert!(!outgrown(conversation_weight(&v, 4.0), 8_192), "it fits after {turns} turns");
+            starts.push(first(&v));
+        }
+        starts.dedup();
+        assert!(starts.len() <= 5, "30 turns of 200 tokens, the cut moved {} times", starts.len() - 1);
     }
 
     /// T459: a model's rate is mostly learned from English instructions, so a chat in Japanese ran to twice its limit.
