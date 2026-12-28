@@ -618,7 +618,7 @@ pub async fn cancel_stream(
 
 /// `ask_user`, served by the engine: the turn waits here for the answer (a card in the chat, or
 /// `POST /api/questions/:id/answer` from a phone or a script). `nobody` says why not to wait.
-/// Stop, the model's own `timeout_secs`, or the user's "decide yourself" end the wait as skipped.
+/// The model's own `timeout_secs` or the user's "decide yourself" end the wait as skipped; `None`: Stop did.
 async fn ask_call(
     db_for_notify: &SqlitePool,
     sink: &StreamSink,
@@ -627,15 +627,15 @@ async fn ask_call(
     arguments: &str,
     nobody: Option<&str>,
     cancel: &Arc<AtomicBool>,
-) -> String {
+) -> Option<String> {
     use crate::questions::{self, Reply};
     if let Some(why) = nobody {
-        return questions::skipped_result(why);
+        return Some(questions::skipped_result(why));
     }
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
     let qs = match crate::tools::ask_user::normalize(&args) {
         Ok(q) => Value::Array(q),
-        Err(e) => return serde_json::json!({ "error": e }).to_string(),
+        Err(e) => return Some(serde_json::json!({ "error": e }).to_string()),
     };
     let (id, rx) = questions::open(chat_id, persp, qs.clone());
     sink.emit_for(chat_id, persp, StreamPayload::QuestionAsked { id: id.clone(), questions: qs.clone() });
@@ -654,9 +654,10 @@ async fn ask_call(
     };
     questions::close(&id);
     match reply {
-        Some(Reply::Answers(a)) => questions::answered_result(&qs, &a),
-        Some(Reply::Skipped) => questions::skipped_result("The user chose to skip."),
-        None => questions::skipped_result("No answer came."),
+        Some(Reply::Answers(a)) => Some(questions::answered_result(&qs, &a)),
+        _ if cancel.load(Ordering::Relaxed) => None,
+        Some(Reply::Skipped) => Some(questions::skipped_result("The user chose to skip.")),
+        None => Some(questions::skipped_result("No answer came.")),
     }
 }
 
@@ -735,7 +736,6 @@ pub async fn cancel_chat(
         crate::compete::run::announce(app, &run);
     }
 
-    crate::questions::cancel_chats(&targets);
     // Stop means stop: what was queued behind the turn is not sent. It is held
     // *now*, not when the turn finishes unwinding (0.18), as chips the user can
     // send or discard, so it is not lost. A message typed after pressing Stop
@@ -759,6 +759,8 @@ pub async fn cancel_chat(
     // one, so a continue already on its way hears it.
     targets.extend(detached_helpers(Some(app), &db, chat_id).await);
     stop_turns(active_streams, &mut targets).await;
+    // After the turns are told: a question that closes first reads as one the user skipped.
+    crate::questions::cancel_chats(&targets);
     // Deny every pending tool approval for the cancelled chats — the primary
     // (keyed by chat id) and any perspective zones (keyed `chat_id::zone_id`) —
     // so no participant's loop is left blocked waiting on the user.
@@ -2902,6 +2904,15 @@ fn stopped_result(output: Option<Value>) -> String {
     v.to_string()
 }
 
+/// The result of a call Stop came before: it waited for the user's answer, and never ran.
+fn stopped_waiting(what: &str) -> String {
+    serde_json::json!({
+        "error": format!("The user pressed Stop while {what}. They did not answer it, and nothing ran."),
+        "error_kind": "stopped",
+    })
+    .to_string()
+}
+
 /// Why a call did not run, when the reply ran out of output tokens while
 /// writing it (0.23.3): "not valid JSON" alone made the model send the same
 /// over-long call again, to the same cut, until the loop guard stopped it.
@@ -4910,7 +4921,6 @@ async fn run_participant_turn_inner(
         // What failed this step, for the corrective note after it (0.22.0).
         // A declined approval is not in here: the user said no, nothing broke.
         let mut step_failures: Vec<(String, String)> = Vec::new();
-        let mut stopped_mid_call = false;
         // What this step's calls brought up, told once they are all answered: between two results it parts one from its call.
         let mut found_notes: Vec<String> = Vec::new();
         loop_guard.write_offered = tools.iter().any(|t| t.function.name == "write");
@@ -5268,7 +5278,10 @@ async fn run_participant_turn_inner(
             } else {
                 ApprovalAnswer { approved: true, hunks: None, unanswered: false }
             };
-            let approved = answer.approved;
+            // Stop denies what waits for an answer, which is not the user's "no" to this call.
+            let mut unanswered_at_stop = needs_approval && cancel.load(Ordering::Relaxed);
+            let mut stopped_mid_call = unanswered_at_stop;
+            let approved = answer.approved && !unanswered_at_stop;
             if approved && needs_approval && tools::always_asks(&tc.function.name) {
                 tools::approve_call(chat_id, &tc.function.name, &tc.function.arguments);
             }
@@ -5355,7 +5368,10 @@ async fn run_participant_turn_inner(
                     out
                 } else if tc.function.name == "ask_user" && !cli {
                     let nobody = crate::questions::nobody_to_ask(unattended || agent_driven, &zone.tool_config);
-                    ask_call(&ctx.db, sink, chat_id, persp, &call_arguments, nobody, &cancel).await
+                    let out = ask_call(&ctx.db, sink, chat_id, persp, &call_arguments, nobody, &cancel).await;
+                    unanswered_at_stop = out.is_none();
+                    stopped_mid_call = unanswered_at_stop;
+                    out.unwrap_or_else(|| stopped_waiting("this question waited for an answer"))
                 } else if tc.function.name == crate::tools::lead::NAME {
                     // Served here: it reads the turn's messages and counts against the turn's cap.
                     let out = or_stopped(&cancel, lead_call(ctx, chat_id, &zone, project_dir.as_deref(), &api_messages, &call_arguments, None, &mut lead_consults)).await;
@@ -5423,6 +5439,8 @@ async fn run_participant_turn_inner(
                 // tool that doesn't return refs.
                 tools::citations::renumber_refs(out, &mut next_citation_ref)
                 }
+            } else if unanswered_at_stop {
+                stopped_waiting("this call waited for approval")
             } else if answer.unanswered {
                 // Asking again only waits another five minutes for nobody (seen:
                 // enter_plan_mode asked twice, ten minutes, no plan).
@@ -5484,34 +5502,37 @@ async fn run_participant_turn_inner(
                 runaway = loop_guard.observe(&tc.function.name, &call_arguments, &result, failed);
             }
 
-            crate::events::record(
-                &ctx.db,
-                chat_id,
-                Some(&turn_id),
-                persp,
-                if !approved {
-                    "denial"
-                } else if failed {
-                    "tool_error"
-                } else {
-                    "tool_call"
-                },
-                if answer.unanswered {
-                    format!("No answer to `{}` in {} minutes, so it did not run", tc.function.name, APPROVAL_TIMEOUT_SECS / 60)
-                } else if !approved {
-                    format!("You declined `{}`", tc.function.name)
-                } else if failed {
-                    format!("`{}` failed", tc.function.name)
-                } else {
-                    format!("Ran `{}`", tc.function.name)
-                },
-                Some(serde_json::json!({
-                    "tool": tc.function.name,
-                    "arguments": crate::events::summarize_args(&call_arguments),
-                    "approvalRequired": needs_approval,
-                })),
-            )
-            .await;
+            // Nothing ran and nobody declined: the turn's own "You stopped the turn" says it.
+            if !unanswered_at_stop {
+                crate::events::record(
+                    &ctx.db,
+                    chat_id,
+                    Some(&turn_id),
+                    persp,
+                    if !approved {
+                        "denial"
+                    } else if failed {
+                        "tool_error"
+                    } else {
+                        "tool_call"
+                    },
+                    if answer.unanswered {
+                        format!("No answer to `{}` in {} minutes, so it did not run", tc.function.name, APPROVAL_TIMEOUT_SECS / 60)
+                    } else if !approved {
+                        format!("You declined `{}`", tc.function.name)
+                    } else if failed {
+                        format!("`{}` failed", tc.function.name)
+                    } else {
+                        format!("Ran `{}`", tc.function.name)
+                    },
+                    Some(serde_json::json!({
+                        "tool": tc.function.name,
+                        "arguments": crate::events::summarize_args(&call_arguments),
+                        "approvalRequired": needs_approval,
+                    })),
+                )
+                .await;
+            }
             if approved && !failed && crate::events::is_file_mutation(&tc.function.name) {
                 // What makes the project's checks worth running at the end of
                 // this turn (0.14.5) — a turn that only read things has nothing
@@ -5552,7 +5573,7 @@ async fn run_participant_turn_inner(
             // failed counter write never affects the turn. A declined approval
             // is not an error (0.22.0): the tool did nothing wrong, the user
             // said no, and counting it made a careful user's tools look broken.
-            crate::commands::tool_usage::record(&ctx.db, &zone.id, &tc.function.name, approved && failed)
+            crate::commands::tool_usage::record(&ctx.db, &zone.id, &tc.function.name, approved && failed && !unanswered_at_stop)
                 .await;
 
             // The tag tool mutates tags/chat_tags — tell the UI to refresh.
@@ -5916,6 +5937,12 @@ async fn run_participant_turn_inner(
             }
         }
         // Loop for follow-up assistant turn
+    }
+
+    // Stopped as its last step ended: the silence is the user's doing, not the model's.
+    if no_answer && cancel.load(Ordering::Relaxed) {
+        sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
+        return Ok(());
     }
 
     // A turn that produced no text, no reasoning and no tool call writes nothing
