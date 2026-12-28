@@ -484,7 +484,7 @@ export function AutomationsTab() {
                               {r.queuedFor && <span className="block text-amber-500">{r.queuedFor}</span>}
                               {r.error && (isReply(r.error)
                                 ? <ErrorNote error={r.error} said className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`} />
-                                : <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`}>{r.error}</span>)}
+                                : <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`}>{replyWords(r.error)}</span>)}
                             </div>
                             {!r.locked && (r.status === "failed" || (r.status === "skipped" && !r.event.leftOut)) && (
                               <button className="shrink-0 text-[var(--color-accent)] hover:underline" title={r.status === "failed" ? "Goes on from the step that failed" : "Starts it now"} onClick={(e) => e.detail < 2 && api.retryTriggerRun(r.id).catch(reportError("Couldn't start the run"))}>

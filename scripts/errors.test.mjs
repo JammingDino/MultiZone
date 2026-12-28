@@ -123,4 +123,5 @@ test("a one-line place words a provider's reply and leaves the app's own words a
   assert.equal(replyWords('step 2: provider error: chat/completions 400 Bad Request: {"error":{"message":"bad tool"}}'), "The provider said “bad tool”");
   assert.equal(replyWords("provider error: chat/completions 401 Unauthorized: {}"), "The provider rejected your API key");
   assert.equal(replyWords("Skipped: the folder [in] was not there"), "Skipped: the folder [in] was not there");
+  assert.equal(replyWords("invalid input: unlock the chat first"), "Unlock the chat first.");
 });

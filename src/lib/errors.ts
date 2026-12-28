@@ -176,7 +176,7 @@ export const saidFallback = (raw: string): Fallback | undefined => {
 };
 
 /** `t` for a one-line place: a provider's raw reply in the app's words, anything else as it is. */
-export const replyWords = (t: string): string => (isReply(t) ? friendlyError(t, saidFallback(t)).headline : t);
+export const replyWords = (t: string): string => (isReply(t) ? friendlyError(t, saidFallback(t)).headline : PREFIX.test(t) ? plainError(t) : t);
 
 /**
  * The error's own words without `AppError`'s prefix, as a sentence, however

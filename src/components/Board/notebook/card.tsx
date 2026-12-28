@@ -6,7 +6,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExterna
 import { ArrowDownLeft, ArrowUpRight, Camera, Eraser, FileAudio, FileText, Gauge, Mic, MoreHorizontal, NotebookPen, Pause, Pencil, Play, RotateCw, Search, Square, Trash2, UserRound, X } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
-import { isReply, plainError } from "@/lib/errors";
+import { isReply, plainError, replyWords } from "@/lib/errors";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { computerNotebook } from "@/lib/computerNotebook";
 import { setSent, startPageRec, stopRec, usePageRecs } from "@/lib/notebookRec";
@@ -155,15 +155,15 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
     <div role="alert" className="nb-ask"><p>Nothing here can turn speech into words yet: transcription is not set up. A recording is still kept, to transcribe later.</p>
       <div className="nb-acts"><button type="button" className="nb-btn yes" onClick={openVoiceSettings}>Set up transcription</button><button type="button" className="nb-btn" onClick={() => void record(true)}>Record anyway</button></div></div>
   ) : mine?.src || mine?.error ? (
-    <div role="alert" className="nb-ask"><p className="nb-bad">The recording is kept here but not saved yet{mine.error ? `: ${mine.error}` : "."}</p><div className="nb-acts"><button type="button" className="nb-btn" onClick={stop}>Try again</button></div></div>
+    <div role="alert" className="nb-ask"><p className="nb-bad">The recording is kept here but not saved yet{mine.error ? `: ${replyWords(mine.error)}` : "."}</p><div className="nb-acts"><button type="button" className="nb-btn" onClick={stop}>Try again</button></div></div>
   ) : sent ? (
     <p role="status" aria-label="On your computer" className="nb-ask">{sent.nb?.status === "ready" ? "Transcribed and written up on your computer. Notes arrive here on sync."
-      : sent.nb?.status === "failed" ? `Your computer could not finish: ${sent.nb.error ?? "see the notebook there"}` : `Sent to your computer. ${sent.nb ? `${STATUS[sent.nb.status]}${sent.nb.progress ? `: ${sent.nb.progress}` : ""}…` : "Starting…"}`}</p>
+      : sent.nb?.status === "failed" ? `Your computer could not finish: ${sent.nb.error ? replyWords(sent.nb.error) : "see the notebook there"}` : `Sent to your computer. ${sent.nb ? `${STATUS[sent.nb.status]}${sent.nb.progress ? `: ${sent.nb.progress}` : ""}…` : "Starting…"}`}</p>
   ) : nb?.error && !recording ? (
-    <div role="alert" className="nb-ask">{noTranscriber(nb.error) ? <p>The recording is kept. To turn it into words, {recordsHere() ? "choose a provider in Settings (or download a speech model in the app on your computer)" : "download a speech model or choose a provider in Settings"}, then try again.</p> : isReply(nb.error) ? <ErrorNote error={nb.error} said className="nb-bad" /> : <p className="nb-bad">{nb.error}</p>}
+    <div role="alert" className="nb-ask">{noTranscriber(nb.error) ? <p>The recording is kept. To turn it into words, {recordsHere() ? "choose a provider in Settings (or download a speech model in the app on your computer)" : "download a speech model or choose a provider in Settings"}, then try again.</p> : isReply(nb.error) ? <ErrorNote error={nb.error} said className="nb-bad" /> : <p className="nb-bad">{replyWords(nb.error)}</p>}
       <div className="nb-acts">{noTranscriber(nb.error) && <button type="button" className="nb-btn yes" onClick={openVoiceSettings}>Set up transcription</button>}{nb.hasAudio && !working && <button type="button" className="nb-btn" onClick={again}>Try again</button>}</div></div>
   ) : unread && !full && (open || !up) ? (
-    <div role="alert" className="nb-ask"><p className="nb-bad">What was said could not be read: {unread}</p><div className="nb-acts"><button type="button" className="nb-btn" onClick={() => readAgain(id)}>Try again</button></div></div>
+    <div role="alert" className="nb-ask"><p className="nb-bad">What was said could not be read: {replyWords(unread)}</p><div className="nb-acts"><button type="button" className="nb-btn" onClick={() => readAgain(id)}>Try again</button></div></div>
   ) : null;
   const wrong = error ?? broke, line = wrong && <p role="alert" className="nb-wrong"><span>{wrong}</span>{error && <button type="button" className="nb-icon" aria-label="Dismiss" title="Dismiss" onClick={() => setError(null)}><X size={12} /></button>}</p>;
   const strip = <Strip id={id} w={wide} ms={ms} bars={bars} lines={lines ?? []} entries={nb?.entries ?? []} found={found && lines ? found.map((i) => lines[i]!.start) : null} sound={sound} onPick={pick} onToggle={toggle} taken={board.taken} show={open ? null : show} />; // open, its line shows below

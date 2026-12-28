@@ -7,6 +7,7 @@ import * as api from "@/lib/tauri";
 import { competeShown } from "@/lib/competeShown";
 import { usePoll } from "@/lib/usePoll";
 import { useApp } from "@/store/app";
+import { replyWords } from "@/lib/errors";
 
 const open = (r: CompeteRun) => r.status === "armed" || r.status === "running" || r.status === "ranked";
 
@@ -263,7 +264,7 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
               The agent reads the issue, then candidates each fix it in their own copy.
             </p>
           )}
-          {run.error && <p className="text-[var(--color-danger-ink)]">{run.error}</p>}
+          {run.error && <p className="text-[var(--color-danger-ink)]">{replyWords(run.error)}</p>}
           {rows.length > 0 && (
             <ol className="text-sm" data-testid="compete-candidates">
               {rows.map((c) => (
