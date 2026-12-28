@@ -409,8 +409,9 @@ When debugging: reproduce first, hypothesise second, fix third. Always explain *
  *
  * Sampling (temperature, max tokens, top-p), thinking-in-history and the
  * code-exec headless switch left the editor in 0.24: they are the provider's
- * business or have one right answer. Zones keep their values, the request
- * still sends them, and `POST /api/zones` still sets them.
+ * business or have one right answer. Zones keep their values, `POST /api/zones`
+ * still sets them, and the request sends them, but not a temperature or top-p to
+ * a model that has refused it.
  */
 interface Props {
   zone: Zone | null;
