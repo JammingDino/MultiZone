@@ -469,6 +469,10 @@ async fn index_one(db: &SqlitePool, emb: &Embedder<'_>, kind: &str, id: &str) ->
     for &gone in by_text.values().flatten() {
         sqlx::query("DELETE FROM kb_chunks WHERE id = ?1").bind(&old[gone].0).execute(&mut *tx).await?;
     }
+    // A passage that only grew at its end, as the last of a chat does with every answer, took no words with it.
+    if by_text.values().flatten().any(|&gone| !chunks.iter().any(|c| c.text.starts_with(&old[gone].5))) {
+        crate::db::words::note(&mut tx, if kind == "board" { crate::db::words::DAILY } else { crate::db::words::SOON }).await?;
+    }
     sqlx::query(
         "INSERT INTO kb_documents (id, project_id, path, title, hash, chunk_count, status, error, indexed_at, kind, source_id, source_at, scope_project_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'indexed', NULL, ?7, ?8, ?9, ?10, ?11)
@@ -826,10 +830,15 @@ pub async fn set_optout(db: &SqlitePool, kind: &str, id: &str, excluded: bool) -
 pub fn start(db: SqlitePool, http: reqwest::Client) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(20)).await;
-        if let Err(e) = knowledge::drop_words_copy(&db).await {
-            tracing::warn!("brain: the word index still keeps its own copy of the text: {e}");
-        }
+        let mut moved = false;
         loop {
+            // Failed (the database was busy for too long), it goes on where it stopped at the next pass.
+            if !moved {
+                match knowledge::drop_words_copy(&db).await {
+                    Ok(()) => moved = true,
+                    Err(e) => tracing::warn!("brain: the word index is not complete yet: {e}"),
+                }
+            }
             match pass(&db, &http).await {
                 Ok(s) if s.changed > 0 || s.extracted > 0 || !s.errors.is_empty() => {
                     tracing::info!("brain: {} changed, {} chats read for facts, at {}; {:?}", s.changed, s.extracted, s.seq, s.errors)

@@ -1214,7 +1214,6 @@ pub(crate) async fn delete_row(db: &sqlx::SqlitePool, id: &str) -> AppResult<boo
 pub(crate) async fn delete_rows(db: &sqlx::SqlitePool, column: &str, value: &str) -> AppResult<Vec<String>> {
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     let files = crate::commands::attachments::files_of(&mut tx, column, value).await?;
-    crate::db::wipe_search_words(&mut tx, true).await?;
     sqlx::query(&format!("DELETE FROM kb_documents WHERE project_id = ?1 AND kind = 'chat' AND source_id IN (SELECT id FROM chats WHERE {column} = ?2)"))
         .bind(crate::brain::BRAIN_ID)
         .bind(value)
@@ -1222,7 +1221,6 @@ pub(crate) async fn delete_rows(db: &sqlx::SqlitePool, column: &str, value: &str
         .await?;
     // One of the project's deleted by itself a moment ago (`undelete`) ends by its own time, as it was asked.
     let gone: Vec<String> = sqlx::query_scalar(&format!("DELETE FROM chats WHERE {column} = ?1 AND ('{column}' = 'id' OR deleting_at IS NULL) RETURNING id")).bind(value).fetch_all(&mut *tx).await?;
-    crate::db::wipe_search_words(&mut tx, false).await?;
     for id in &gone {
         for (table, column) in LEFT_BEHIND {
             sqlx::query(&format!("DELETE FROM {table} WHERE {column} = ?1")).bind(id).execute(&mut *tx).await?;

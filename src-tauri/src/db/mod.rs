@@ -1,6 +1,7 @@
 pub mod damaged;
 pub mod models;
 pub mod upgrade_copy;
+pub mod words;
 #[cfg(test)]
 mod upgrade_tests;
 
@@ -20,14 +21,6 @@ pub const WRITE: &str = "BEGIN IMMEDIATE";
 /// `pub(crate)` so tests elsewhere can build a migrated in-memory pool against
 /// the real schema rather than a hand-written approximation of it.
 pub(crate) static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
-
-/// Whether text taken out of the two search indexes (messages; the second brain's) is wiped from them or only marked deleted. SQLite remembers it, and
-/// wiping makes each delete slower, so it is on only inside the transaction that deletes a chat.
-pub async fn wipe_search_words(tx: &mut sqlx::SqliteConnection, on: bool) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO messages_fts(messages_fts, rank) VALUES ('secure-delete', ?1)").bind(on).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO kb_chunks_fts(kb_chunks_fts, rank) VALUES ('secure-delete', ?1)").bind(on).execute(tx).await?;
-    Ok(())
-}
 
 /// Quitting: the database as only the caller has it from now on. What others are writing is finished first; whatever they
 /// would write later is refused, or an answer's last step could come in readable after its locked chat was encrypted.
@@ -208,6 +201,7 @@ pub async fn init(app_data_dir: &Path) -> AppResult<SqlitePool> {
     MIGRATOR.run(&pool).await?;
     crate::sandbox::store_real_folders(&pool).await?;
     upgrade_copy::finished(&db_path);
+    words::install(&pool).await?;
 
     Ok(pool)
 }

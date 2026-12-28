@@ -483,6 +483,7 @@ pub fn run() {
                     // Encrypts locked chats nobody has open (0.21), first of all
                     // any a crash left decrypted.
                     chat_lock::start_sealer(handle.clone());
+                    db::words::start(handle.state::<AppState>().db.clone());
                     // A SIGTERM (logout, `kill`, a service manager) ends the process
                     // without Tauri's Exit event, leaving terminals running; quit the
                     // normal way instead so they are stopped.
@@ -685,6 +686,9 @@ fn close_up(app: &tauri::AppHandle) {
         tauri::async_runtime::block_on(undelete::finish_quitting(app));
         let db = tauri::async_runtime::block_on(db::only_ours(&st.db));
         tauri::async_runtime::block_on(chat_lock::seal_on_exit(&db));
+        // In a very large library the rest is done after the next start.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let _ = tauri::async_runtime::block_on(db::words::clear(&db, commands::now_ts() + db::words::SOON, Some(end)));
         // Last, so that a copy of multizone.db alone holds everything. Cut short it is harmless: the next start goes on from the log.
         tauri::async_runtime::block_on(async {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(2), db::empty_log(&db)).await;
