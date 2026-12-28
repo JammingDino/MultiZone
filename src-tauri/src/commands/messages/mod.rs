@@ -3810,6 +3810,8 @@ async fn run_participant_turn_inner(
     let mut nudges_used = 0usize;
     // The "asked instead of acted" re-prompt is sent at most once a turn (14 Dec).
     let mut ask_nudged = false;
+    // So is the one after calls written as text.
+    let mut fake_calls_told = false;
     // A research run's early answers sent back, and its searches + pages at the last.
     let (mut research_nudges, mut research_spent_then) = (0usize, None::<i64>);
     // Did any step of this turn yield something the user can see? Drives the
@@ -4796,6 +4798,21 @@ async fn run_participant_turn_inner(
             // loop-guard stop does: shown, logged, and one more step for the
             // model to say what happened — unless this already was the last.
             if let Some(r) = agg.runaway.take() {
+                // Calls written as text, with real ones to be had: told so once a turn with the tools still there, as small
+                // models often do it only once. Again, and it ends as below.
+                if matches!(r, crate::llm::runaway::Runaway::PseudoCalls { .. })
+                    && !std::mem::replace(&mut fake_calls_told, true)
+                    && !final_step
+                    && !cli
+                    && req.tools.as_ref().is_some_and(|t| !t.is_empty())
+                    && !asked_for_example(&api_messages)
+                {
+                    let note = crate::llm::runaway::FAKE_CALL_NUDGE;
+                    let detail = serde_json::json!({ "kind": r.kind(), "note": note });
+                    crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "nudge", "The model wrote a tool call as text, so nothing ran; asked it to make the call", Some(detail)).await;
+                    push_system_note(&mut api_messages, note.to_string());
+                    continue;
+                }
                 let mut label = r.label();
                 if let crate::llm::runaway::Runaway::PseudoCalls { names } = &r {
                     let offered: Vec<String> =

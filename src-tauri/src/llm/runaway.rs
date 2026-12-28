@@ -168,6 +168,12 @@ impl Runaway {
     }
 }
 
+/// Said once to a reply that wrote tool calls as text, its tools still there. Whether it meant them is the model's to say:
+/// such text may be a page or a file it was quoting.
+pub const FAKE_CALL_NUDGE: &str = "Your last reply wrote a tool call out as text. Text like that is not a tool call: nothing ran, \
+    and any result you wrote after it was imagined. If you meant to use a tool, call it now the proper way, not as text. If you \
+    were only quoting or showing it, finish your answer without it.";
+
 /// One observed call, reduced to what the detector needs.
 #[derive(Debug, Clone)]
 struct Step {
