@@ -464,6 +464,7 @@ pub async fn build_knowledge_block(db: &SqlitePool, project_id: &str) -> Option<
 const WORDS_WITHOUT_COPY: &str = "
 DROP TRIGGER IF EXISTS kb_chunks_fts_ai;
 DROP TRIGGER IF EXISTS kb_chunks_fts_ad;
+DROP TRIGGER IF EXISTS kb_chunks_fts_bd;
 DROP TABLE IF EXISTS kb_chunks_fts;
 CREATE VIRTUAL TABLE kb_chunks_fts USING fts5(text, content='kb_chunks', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2');
 CREATE TRIGGER kb_chunks_fts_ai AFTER INSERT ON kb_chunks
@@ -485,12 +486,34 @@ pub async fn drop_words_copy(db: &SqlitePool) -> AppResult<()> {
     if !sql.contains("content='kb_chunks'") {
         // Read before the write lock is taken: wiping it is then mostly from memory, and others wait less.
         let _: Option<i64> = sqlx::query_scalar("SELECT SUM(length(c0)) FROM kb_chunks_fts_content").fetch_one(db).await?;
-        let mut tx = db.begin_with(crate::db::WRITE).await?;
-        sqlx::query(WORDS_WITHOUT_COPY).execute(&mut *tx).await?;
-        tx.commit().await?;
+        empty_words(db).await?;
     }
     fill_words(db).await
 }
+
+async fn empty_words(db: &SqlitePool) -> AppResult<()> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    sqlx::query(WORDS_WITHOUT_COPY).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// After compacting: the word index goes by the passages' row numbers. SQLite keeps those of a table with an index, but doesn't
+/// promise it. Where it doesn't, it numbers the rows from 1 in the order they had, so either the numbers in use are others
+/// than before or no passage has moved: to compare them is enough. Built again only if they differ; cut off in that, the next
+/// start goes on with it ([`drop_words_copy`]).
+pub(crate) async fn fit_words(db: &SqlitePool) -> AppResult<()> {
+    let fits: bool = sqlx::query_scalar(WORDS_FIT).fetch_one(db).await?;
+    if !fits {
+        tracing::warn!("the word index no longer fits its passages: built again");
+        empty_words(db).await?;
+        fill_words(db).await?;
+    }
+    Ok(())
+}
+
+const WORDS_FIT: &str = "SELECT (SELECT COUNT(*) FROM kb_chunks) = (SELECT COUNT(*) FROM kb_chunks_fts_docsize)
+    AND NOT EXISTS (SELECT 1 FROM kb_chunks WHERE rowid NOT IN (SELECT id FROM kb_chunks_fts_docsize))";
 
 /// Put every passage that is not in the word index into it, a few at a time.
 async fn fill_words(db: &SqlitePool) -> AppResult<()> {
@@ -1182,13 +1205,71 @@ mod fusion_tests {
         let dir = tempfile::tempdir().unwrap();
         let db = library(dir.path()).await;
         drop_words_copy(&db).await.unwrap();
-        let rows = || sqlx::query_as::<_, (i64, String)>("SELECT rowid, id FROM kb_chunks ORDER BY rowid").fetch_all(&db);
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        for i in [1, 2, 3, 5, 9] {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m' || ?1, 'c', 'user', '[]', 0)").bind(i).execute(&db).await.unwrap();
+        }
+        sqlx::query("DELETE FROM messages WHERE id = 'm2'").execute(&db).await.unwrap();
+        // The messages' index goes by their row numbers too.
+        let rows = || sqlx::query_as::<_, (i64, String)>("SELECT rowid, id FROM kb_chunks UNION ALL SELECT rowid, id FROM messages ORDER BY id").fetch_all(&db);
         let was = rows().await.unwrap();
+        // A setting of the index itself: gone if it is built again.
+        sqlx::query("INSERT INTO kb_chunks_fts(kb_chunks_fts, rank) VALUES ('usermerge', 5)").execute(&db).await.unwrap();
+        let same = || sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM kb_chunks_fts_config WHERE k = 'usermerge')").fetch_one(&db);
         crate::commands::settings::vacuum(&db, &dir.path().join("multizone.db")).await.unwrap();
-        assert_eq!(rows().await.unwrap(), was, "SQLite gave the passages new row numbers: the word index must be built again after VACUUM");
+        assert_eq!(rows().await.unwrap(), was, "SQLite gave rows new numbers: the messages' search index must be looked at after VACUUM too");
+        assert!(same().await.unwrap(), "it fits, so it stays");
         sound(&db).await;
         sqlx::query("DELETE FROM kb_chunks WHERE ordinal % 11 = 0").execute(&db).await.unwrap();
         sound(&db).await;
+
+        // Numbered anew from 1 without gaps, as SQLite does with a table that has no index.
+        sqlx::query("UPDATE kb_chunks SET rowid = r.n FROM (SELECT id, row_number() OVER (ORDER BY rowid) AS n FROM kb_chunks) r WHERE r.id = kb_chunks.id").execute(&db).await.unwrap();
+        let hit = || sqlx::query_scalar::<_, String>("SELECT c.id FROM kb_chunks_fts f JOIN kb_chunks c ON c.rowid = f.rowid WHERE kb_chunks_fts MATCH 'word1501'").fetch_optional(&db);
+        assert_ne!(hit().await.unwrap().as_deref(), Some("c1501"));
+        crate::commands::settings::vacuum(&db, &dir.path().join("multizone.db")).await.unwrap();
+        assert!(!same().await.unwrap(), "built again");
+        sound(&db).await;
+        sqlx::query("DELETE FROM kb_chunks WHERE ordinal % 13 = 0").execute(&db).await.unwrap();
+        sound(&db).await;
+    }
+
+    /// `cargo test --lib looking_at_a_big_word_index -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "a measurement"]
+    async fn looking_at_a_big_word_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, file) = (library(dir.path()).await, dir.path().join("multizone.db"));
+        // 200,000 passages of about 900 letters, each with a vector of 768 numbers.
+        sqlx::raw_sql(
+            "WITH RECURSIVE n(i) AS (SELECT 3001 UNION ALL SELECT i + 1 FROM n WHERE i < 200429), w(j) AS (SELECT 1 UNION ALL SELECT j + 1 FROM w WHERE j < 150)
+             INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at)
+               SELECT lower(hex(randomblob(16))), 'p', 'd', i, 'common word' || i || (SELECT group_concat(' w' || (abs(random()) % 50000 + w.j % 3 + n.i % 3), '') FROM w), randomblob(3072), 0 FROM n;",
+        ).execute(&db).await.unwrap();
+        drop_words_copy(&db).await.unwrap();
+        let time = |what: &'static str, from: std::time::Instant| println!("{what}: {:.0} ms", from.elapsed().as_secs_f64() * 1e3);
+        let n: (i64, i64) = sqlx::query_as("SELECT COUNT(*), (SELECT COUNT(*) FROM kb_chunks_fts_docsize) FROM kb_chunks").fetch_one(&db).await.unwrap();
+        println!("{n:?} passages, {} MB", std::fs::metadata(&file).unwrap().len() / 1_000_000);
+        for _ in 0..2 {
+            let t = std::time::Instant::now();
+            crate::commands::settings::vacuum(&db, &file).await.unwrap();
+            time("compact", t);
+            for _ in 0..3 {
+                let t = std::time::Instant::now();
+                assert!(sqlx::query_scalar::<_, bool>(WORDS_FIT).fetch_one(&db).await.unwrap());
+                time("the look", t);
+            }
+        }
+        db.close().await;
+        let db = crate::db::init(dir.path()).await.unwrap();
+        let t = std::time::Instant::now();
+        assert!(sqlx::query_scalar::<_, bool>(WORDS_FIT).fetch_one(&db).await.unwrap());
+        time("the look, just opened", t);
+        sqlx::query("DELETE FROM kb_chunks_fts_docsize WHERE id = 5").execute(&db).await.unwrap();
+        let t = std::time::Instant::now();
+        fit_words(&db).await.unwrap();
+        time("built again", t);
+        assert!(sqlx::query_scalar::<_, bool>(WORDS_FIT).fetch_one(&db).await.unwrap());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1207,7 +1288,6 @@ mod fusion_tests {
 
         // Compact pressed at any moment of the move.
         for ms in [0, 3, 10, 30] {
-            sqlx::raw_sql("DROP TRIGGER kb_chunks_fts_bd").execute(&db).await.unwrap();
             sqlx::raw_sql(WORDS_WITHOUT_COPY).execute(&db).await.unwrap();
             let compact = async {
                 tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
