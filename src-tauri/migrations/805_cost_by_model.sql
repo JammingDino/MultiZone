@@ -14,7 +14,7 @@ CREATE TABLE usage_daily_chat_new (
   cache_write_tokens INTEGER NOT NULL DEFAULT 0,
   cache_write_1h_tokens INTEGER NOT NULL DEFAULT 0,
   reported_cost_micros INTEGER,
-  PRIMARY KEY (chat_id, day, provider_id, model, reported)
+  PRIMARY KEY (chat_id, provider_id, model, reported, day)
 ) WITHOUT ROWID;
 INSERT INTO usage_daily_chat_new
   SELECT chat_id, day, provider_id, model, reported_cost_micros IS NOT NULL, requests, input_tokens, cached_input_tokens, output_tokens,

@@ -621,7 +621,7 @@ async fn what_is_at_work_keeps_its_sum_when_costs_are_counted_by_model() {
         INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_chat_id, status, cap_usd, uncounted_micros, created_at, updated_at) VALUES
           ('g-up', 'u', 'd', '/f', 'main', 'b', 'up', 'running', 2.5, 0, 1, 1), ('g-down', 'd', 'd', '/f', 'main', 'b', 'down', 'running', 20, 1000000, 1, 1),
           ('g-old', 'o', 'd', '/f', 'main', 'b', 'up', 'running', 2.5, NULL, 1, 1);
-        INSERT INTO triggers (id, name, kind, prompt, config, steps, enabled, daily_cap_usd, created_at, updated_at) VALUES ('t', 'T', 'webhook', 'p', '{}', '[]', 1, 3.6, 1, 1);
+        INSERT INTO triggers (id, name, kind, prompt, config, steps, enabled, daily_cap_micros, created_at, updated_at) VALUES ('t', 'T', 'webhook', 'p', '{}', '[]', 1, 3600000, 1, 1);
         INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, step, chat_id, steps_log) VALUES
           ('r', 't', unixepoch() * 1000, 's', 'running', 0, 'own', '[{"type":"run","status":"running","chatId":"own"},{"type":"run","status":"running","chatId":"there","costBefore":500000},{"type":"run","status":"done","chatId":"up","costMicros":7}]');"#,
     )

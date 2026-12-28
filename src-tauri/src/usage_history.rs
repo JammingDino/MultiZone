@@ -134,7 +134,7 @@ pub(crate) async fn record_by_chat(
 
 const BY_CHAT_COLS: &str = "chat_id, day, provider_id, model, reported, requests, input_tokens, cached_input_tokens, output_tokens,
     cache_write_tokens, cache_write_1h_tokens, reported_cost_micros";
-const ADD_BY_CHAT: &str = "ON CONFLICT(chat_id, day, provider_id, model, reported) DO UPDATE SET
+const ADD_BY_CHAT: &str = "ON CONFLICT(chat_id, provider_id, model, reported, day) DO UPDATE SET
     requests = requests + excluded.requests,
     input_tokens = input_tokens + excluded.input_tokens,
     cached_input_tokens = cached_input_tokens + excluded.cached_input_tokens,
@@ -1612,9 +1612,15 @@ mod tests {
         .await
         .unwrap();
         let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_daily_chat").fetch_one(&db).await.unwrap();
-        for n in [1, 10, 50, 200] {
-            let chats: Vec<String> = (0..n).map(|i| format!("c{}", i * 17)).collect();
-            for by_model in [false, true] {
+        // As it was counted before (nothing reported, so each chat's model is looked up), then all in the record, then a part older than it.
+        for (what, by_model, sql) in [
+            ("before", false, "UPDATE chat_usage SET input_tokens = input_tokens - 1000, reported_cost_micros = NULL"),
+            ("recorded", true, "UPDATE chat_usage SET reported_cost_micros = 400"),
+            ("part recorded", true, "UPDATE chat_usage SET input_tokens = input_tokens + 1000"),
+        ] {
+            sqlx::query(sql).execute(&db).await.unwrap();
+            for n in [1, 10, 50, 200] {
+                let chats: Vec<String> = (0..n).map(|i| format!("c{}", i * 17)).collect();
                 let mut took = vec![];
                 for _ in 0..50 {
                     let t = std::time::Instant::now();
@@ -1622,7 +1628,7 @@ mod tests {
                     took.push(t.elapsed().as_secs_f64() * 1e3);
                 }
                 took.sort_by(f64::total_cmp);
-                println!("{rows} rows, {n} chats, by model {by_model}: {:.2} ms, worst {:.2}", took[25], took[49]);
+                println!("{rows} rows, {n} chats, {what}: {:.2} ms, worst {:.2}", took[25], took[49]);
             }
         }
         let t = std::time::Instant::now();
