@@ -3073,6 +3073,42 @@ async fn lead_call(
     crate::tools::lead::consult(&ctx.db, &ctx.http, chat_id, zone, project_dir, api_messages, &args, note).await
 }
 
+/// Saves a call's result as the chat's next message and shows it; returns it as the model reads it.
+#[allow(clippy::too_many_arguments)]
+async fn save_result(
+    ctx: &EngineCtx,
+    sink: &StreamSink,
+    chat_id: &str,
+    persp: Option<&str>,
+    store_zone: Option<&str>,
+    consult_id: Option<&str>,
+    call_id: &str,
+    result: &str,
+    at: i64,
+) -> AppResult<MessageContent> {
+    let id = new_id();
+    let (parts, api_content) = parse_tool_result_content(result);
+    sqlx::query(
+        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, created_at, consult_id)
+         VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, ?5, ?6, ?7)",
+    )
+    .bind(&id)
+    .bind(chat_id)
+    .bind(serde_json::to_string(&parts)?)
+    .bind(call_id)
+    .bind(store_zone)
+    .bind(at)
+    .bind(consult_id)
+    .execute(&ctx.db)
+    .await?;
+    let saved = sqlx::query_as::<_, Message>(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1"))
+        .bind(&id)
+        .fetch_one(&ctx.db)
+        .await?;
+    sink.emit_for(chat_id, persp, StreamPayload::ToolMessageSaved { message: &saved });
+    Ok(api_content)
+}
+
 /// A tool call the turn makes on the model's behalf (the loop guard's consult of
 /// the lead): saved and streamed as an assistant step and its result, as if the
 /// model had made it, so the chat and the transcript show it like any call.
@@ -3089,7 +3125,7 @@ async fn save_injected_call(
     result: String,
     api_messages: &mut Vec<ChatMessage>,
 ) -> AppResult<()> {
-    let (asst_id, tool_id, now) = (new_id(), new_id(), now_ts());
+    let (asst_id, now) = (new_id(), now_ts());
     let active_zone: Option<&str> = if persp.is_some() { None } else { Some(zone_id) };
     sqlx::query(
         "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at, consult_id)
@@ -3109,25 +3145,7 @@ async fn save_injected_call(
         .fetch_one(&ctx.db)
         .await?;
     sink.emit_for(chat_id, persp, StreamPayload::AssistantSaved { message: &saved });
-    let (parts, api_content) = parse_tool_result_content(&result);
-    sqlx::query(
-        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, created_at, consult_id)
-         VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, ?5, ?6, ?7)",
-    )
-    .bind(&tool_id)
-    .bind(chat_id)
-    .bind(serde_json::to_string(&parts)?)
-    .bind(&call.id)
-    .bind(store_zone)
-    .bind(now + 1)
-    .bind(consult_id)
-    .execute(&ctx.db)
-    .await?;
-    let saved = sqlx::query_as::<_, Message>(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1"))
-        .bind(&tool_id)
-        .fetch_one(&ctx.db)
-        .await?;
-    sink.emit_for(chat_id, persp, StreamPayload::ToolMessageSaved { message: &saved });
+    let api_content = save_result(ctx, sink, chat_id, persp, store_zone, consult_id, &call.id, &result, now + 1).await?;
     api_messages.push(ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![call.clone()]), tool_call_id: None, name: None, reasoning_content: None });
     api_messages.push(ChatMessage { role: "tool".into(), content: Some(api_content), tool_call_id: Some(call.id), tool_calls: None, name: None, reasoning_content: None });
     Ok(())
@@ -5757,9 +5775,11 @@ async fn run_participant_turn_inner(
             let answered: Vec<String> =
                 api_messages.iter().rev().take_while(|m| m.role == "tool").filter_map(|m| m.tool_call_id.clone()).collect();
             for tc in agg.tool_calls.iter().filter(|tc| !answered.contains(&tc.id)) {
+                let not_run = r#"{"error":"Not run: this turn was stopped for repeating itself.","error_kind":"interrupted"}"#;
+                let content = save_result(ctx, sink, chat_id, persp, store_zone, consult_id, &tc.id, not_run, now_ts()).await?;
                 api_messages.push(ChatMessage {
                     role: "tool".into(),
-                    content: Some(MessageContent::Text(r#"{"error":"Not run: this turn was stopped for repeating itself.","error_kind":"interrupted"}"#.into())),
+                    content: Some(content),
                     tool_calls: None,
                     tool_call_id: Some(tc.id.clone()),
                     name: None,
