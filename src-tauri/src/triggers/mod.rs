@@ -780,8 +780,8 @@ pub async fn set_enabled(db: &SqlitePool, id: &str, enabled: bool) -> AppResult<
     if enabled && matches!(&row.kind[..], "imap" | "github") && crate::secret_store::get(db, &password_key(id)).await?.is_none() {
         return Err(bad(if row.kind == "imap" { "Not yet: it needs the mail account's app password." } else { "Not yet: it needs a GitHub token." }));
     }
-    // Over the day's limit it would skip its next event and pause again: the switch says so instead.
-    if enabled {
+    // Over the day's limit it would skip its next event and pause again: the switch says so instead. One already on stays on.
+    if enabled && !row.enabled {
         if let Some(c) = used_up(db, id, 0).await {
             let whose = if c.id == row.id { "its".to_string() } else { format!("the \"{}\"", c.name) };
             return Err(bad(format!("Not yet: ${:.2} was spent today, and {whose} daily limit is ${:.2}. Raise the limit, or turn it on tomorrow.", c.spent as f64 / 1e6, c.micros as f64 / 1e6)));

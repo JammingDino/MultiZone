@@ -2995,6 +2995,8 @@ pub struct WriteFileBody {
     content: String,
     #[serde(default)]
     modified_ms: Option<u64>,
+    #[serde(default)]
+    encoding: Option<String>,
 }
 
 pub async fn write_workspace_file(Json(body): Json<WriteFileBody>) -> ApiResult<Response> {
@@ -3002,7 +3004,7 @@ pub async fn write_workspace_file(Json(body): Json<WriteFileBody>) -> ApiResult<
 }
 
 pub async fn create_workspace_file(State(st): State<ApiState>, Json(body): Json<WriteFileBody>) -> ApiResult<Response> {
-    Ok(Json(commands::workspace::create_workspace_file(app_state(&st), body.path, body.content).await?).into_response())
+    Ok(Json(commands::workspace::create_workspace_file(app_state(&st), body.path, body.content, body.encoding).await?).into_response())
 }
 
 pub async fn fix_diagram(

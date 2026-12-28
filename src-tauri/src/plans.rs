@@ -1035,10 +1035,11 @@ pub async fn resume_plan(db: &SqlitePool, id: &str) -> AppResult<Plan> {
     get(db, id).await
 }
 
-/// Continuing a run that was stopped or cut off by a close: the chat's newest plan, if that left it unfinished.
-pub async fn resume_latest_halted(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+/// Continuing a run the user stopped: the chat's newest plan, if that left it unfinished. One a close cut off, `cut` being
+/// when its turn began: only if the plan was at work in it, so the restart paused it since. A plan the user stopped stays stopped.
+pub async fn resume_latest_halted(db: &SqlitePool, chat_id: &str, cut: Option<i64>) -> AppResult<()> {
     if let Some(plan) = list_for_chat(db, chat_id).await?.into_iter().max_by_key(|p| p.created_at) {
-        if matches!(plan.status.as_str(), "stopped" | "paused") {
+        if plan.status == "paused" && cut.is_none_or(|at| plan.updated_at >= at) || plan.status == "stopped" && cut.is_none() {
             resume_plan(db, &plan.id).await?;
         }
     }
@@ -2259,7 +2260,7 @@ mod tests {
         settle_after_turn(&db, "c1", true).await.unwrap();
         assert_eq!(get(&db, &plan.id).await.unwrap().status, "stopped");
         assert!(active_plan(&db, "c1", None).await.is_none(), "Stop keeps it off later turns");
-        resume_latest_halted(&db, "c1").await.unwrap();
+        resume_latest_halted(&db, "c1", None).await.unwrap();
         assert_eq!(get(&db, &plan.id).await.unwrap().status, "executing");
 
         let mut steps = get(&db, &plan.id).await.unwrap().parsed_steps();
@@ -2291,6 +2292,50 @@ mod tests {
             got.push(get(&db, &id).await.unwrap().status);
         }
         assert_eq!(got, ["paused", "approved", "approved"]);
+    }
+
+    /// After a crash only the plan the cut-off turn was working on goes on; after the user's own Stop, the stopped one too.
+    #[tokio::test]
+    async fn after_a_crash_only_the_plan_that_was_at_work_goes_on() {
+        let db = pool().await;
+        let turn = |id: &'static str| {
+            let db = db.clone();
+            async move {
+                tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+                crate::events::record(&db, "c1", Some(id), None, "turn_start", "", None).await;
+                let at = crate::commands::now_ts();
+                tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+                at
+            }
+        };
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa"), step("b", "bb")]).await.unwrap();
+        let status = || async { get(&db, &plan.id).await.unwrap().status };
+        approve(&db, &plan.id, None, false).await.unwrap();
+        turn("t1").await;
+        settle_after_turn(&db, "c1", true).await.unwrap();
+
+        // Stopped on purpose, then another question, then a crash.
+        let at = turn("t2").await;
+        settle_after_restart(&db).await.unwrap();
+        resume_latest_halted(&db, "c1", Some(at)).await.unwrap();
+        assert_eq!(status().await, "stopped");
+        // Continue on the run that was stopped.
+        resume_latest_halted(&db, "c1", None).await.unwrap();
+        assert_eq!(status().await, "executing");
+        // That one crashes, and the one after it.
+        for id in ["t3", "t4"] {
+            let at = turn(id).await;
+            settle_after_restart(&db).await.unwrap();
+            assert_eq!(status().await, "paused");
+            resume_latest_halted(&db, "c1", Some(at)).await.unwrap();
+            assert_eq!(status().await, "executing", "{id}");
+        }
+        // Paused by a restart, then another question, then a crash: it was not that turn's.
+        settle_after_restart(&db).await.unwrap();
+        let at = turn("t5").await;
+        settle_after_restart(&db).await.unwrap();
+        resume_latest_halted(&db, "c1", Some(at)).await.unwrap();
+        assert_eq!(status().await, "paused");
     }
 
     /// Stop-after-step is for a plan that is running: on a waiting one it would

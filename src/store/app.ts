@@ -61,7 +61,7 @@ import { createReads } from "@/lib/readAgain";
 import { startupAnimation } from "@/lib/splash";
 import { SIDE_DEFAULT } from "@/lib/sideWidths";
 import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
-import { joinsFromTurnState, joinsStep, seededTurn, type Timing } from "@/lib/joinTurn";
+import { endedInGap, joinsFromTurnState, joinsStep, seededTurn, type Timing } from "@/lib/joinTurn";
 import { caughtUp, withPiece, type Ahead, type Writing } from "@/lib/catchUp";
 
 // The sidebar and the workspace became panes in the layout in 0.21.0. A
@@ -2856,7 +2856,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         for (const [zone, lane] of Object.entries(beside)) {
           // Its last words are saved: it ended in the gap. One that goes on joins again at its next event.
           const last = msgs.filter((m) => m.zoneId === zone).pop();
-          if (!st.running || (last?.role === "assistant" && !hasToolCalls(last) && (saved(lane) || lane.phase === "joined"))) delete beside[zone];
+          if (endedInGap(st, zone, last?.role === "assistant" && !hasToolCalls(last) && (saved(lane) || lane.phase === "joined"))) delete beside[zone];
           else if (saved(lane)) beside[zone] = joinedStreaming(chatId);
         }
         const turns = Object.fromEntries(Object.entries(s.perspectiveTurnByChat[chatId] ?? {}).filter(([zone]) => beside[zone]));

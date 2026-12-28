@@ -1,7 +1,7 @@
 // A reload mid-step (4 Dec review): the window joins the running turn so the live status line shows for that step.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { joinsFromTurnState, joinsStep, seededTurn } from "../src/lib/joinTurn.ts";
+import { endedInGap, joinsFromTurnState, joinsStep, seededTurn } from "../src/lib/joinTurn.ts";
 
 test("a mid-step event joins the turn; turn boundaries and side events don't", () => {
   for (const t of ["token", "thinking_token", "tool_call_start", "tool_call_executing", "tool_call_result"]) assert.ok(joinsStep(t), t);
@@ -24,4 +24,12 @@ test("a joined turn takes its time and words from the computer", () => {
   assert.equal(s.contentChars + s.reasoningChars + s.toolCallChars, 8000);
   assert.equal(s.prefillMs, 2000); // the running tool's second is counted by its own start
   assert.equal(s.toolMs, 0);
+});
+
+test("after a lost link a side column still at work stays, though its last saved words answer an earlier question", () => {
+  assert.ok(!endedInGap({ running: true, lanes: ["b"] }, "b", true));
+  assert.ok(endedInGap({ running: true, lanes: ["c"] }, "b", true), "its answer came in the gap");
+  assert.ok(endedInGap({ running: true }, "b", true), "an older version doesn't say");
+  assert.ok(!endedInGap({ running: true, lanes: [] }, "b", false), "it may have begun since");
+  assert.ok(endedInGap({ running: false, lanes: [] }, "b", false));
 });

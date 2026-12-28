@@ -7,7 +7,7 @@ test("a call a close cut off reads as stopped, an answered one is left", () => {
   const msgs = [{ id: "a", role: "assistant", toolCalls: JSON.stringify([call("x"), call("y")]) }, { id: "t", role: "tool", toolCallId: "x" }];
   const out = closedCalls(msgs, true);
   assert.deepEqual(out.map((m) => [m.role, m.toolCallId]), [["assistant", undefined], ["tool", "y"], ["tool", "x"]]);
-  assert.match(out[1].content, /stopped/);
+  assert.match(out[1].content, /Stopped before it finished.*stopped/, "Stop does this too, so it says nothing of a close");
   assert.equal(msgs.length, 2, "nothing is written back");
 });
 

@@ -77,6 +77,12 @@ pub fn turn_began(chat_id: &str, lane: Option<&str>) -> Arc<Mutex<Clock>> {
     clock
 }
 
+/// The zones beside the chat's own whose turns run now, also before their first word (when they have no timing yet).
+pub fn lanes(chat_id: &str) -> Vec<String> {
+    let clocks = CLOCKS.lock().unwrap();
+    clocks.iter().filter(|((chat, _), c)| chat == chat_id && c.strong_count() > 0).filter_map(|((_, lane), _)| lane.clone()).collect()
+}
+
 pub fn timings(chat_id: &str) -> Vec<Timing> {
     let now = Instant::now();
     let clocks = CLOCKS.lock().unwrap();

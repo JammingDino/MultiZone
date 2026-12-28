@@ -826,8 +826,8 @@ pub async fn hidden_chats_json_for(db: &SqlitePool, chat_id: &str) -> AppResult<
 /// What a locked chat is called in every list until it is unlocked.
 pub const LOCKED_TITLE: &str = "Locked chat";
 
-/// Blank what a chat row says about its contents (its title and compaction
-/// summary) for every chat under a lock — unless `session` and the user has it
+/// Blank what a chat row says about its contents (its title, compaction summary,
+/// waiting plan and how its agent ended) for every chat under a lock — unless `session` and the user has it
 /// open. Only list reads come through here; a rename writes its own title.
 pub async fn redact(db: &SqlitePool, chats: &mut [crate::db::models::Chat], session: bool) -> AppResult<()> {
     let locked = locked_chats(db).await?;
@@ -836,6 +836,8 @@ pub async fn redact(db: &SqlitePool, chats: &mut [crate::db::models::Chat], sess
             if !(session && is_unlocked(root)) {
                 c.context_summary = None;
                 c.title = LOCKED_TITLE.into();
+                c.plan_waiting = false;
+                c.agent_ended = None;
             }
         }
     }
@@ -1537,6 +1539,12 @@ mod tests {
             ("a-sub".into(), LOCKED_TITLE.into()),
             ("b".into(), "b".to_string()),
         ]);
+        // Nor does the row say how its agent ended, or that a plan waits in it.
+        let mut row: Vec<crate::db::models::Chat> =
+            sqlx::query_as(&format!("SELECT {} FROM chats WHERE id = 'a'", crate::commands::chats::CHAT_COLS)).fetch_all(&db).await.unwrap();
+        (row[0].plan_waiting, row[0].agent_ended) = (true, Some("failed".into()));
+        redact(&db, &mut row, false).await.unwrap();
+        assert_eq!((row[0].plan_waiting, row[0].agent_ended.as_deref()), (false, None));
         // A tab that opened it sees the title; the token, and other tabs, still don't.
         // Its own chat: the session table is shared with tests running alongside.
         sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES ('redact-tab', 'redact-tab', 'app', 0, 0)")

@@ -410,15 +410,72 @@ INSERT INTO session_events (id, chat_id, turn_id, zone_id, kind, label, created_
   ('b1-s', 'c', 'c-b1', 'gone', 'turn_start', '', 201), ('b2-s', 'c', 'c-b2', 'gone2', 'turn_start', '', 201),
   ('b1-e', 'c', 'c-b1', 'gone', 'turn_end', '', 211), ('b2-e', 'c', 'c-b2', 'gone2', 'cancelled', '', 221);
 
+-- Two deleted zones at once, with several steps each; then stopped together; then one that a crash left without an ending.
+INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('two', 'W', 'main', 1, 1);
+INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, zone_id, created_at) VALUES
+  ('two-q1', 'two', 'user', '[]', NULL, NULL, NULL, 100),
+  ('two-b1', 'two', 'assistant', '[]', '[{"id":"t1","type":"function","function":{"name":"read","arguments":"{}"}}]', NULL, 'gone2', 110),
+  ('two-a1', 'two', 'assistant', '[]', '[{"id":"t2","type":"function","function":{"name":"smart_search","arguments":"{}"}}]', NULL, 'gone', 120),
+  ('two-a1-r', 'two', 'tool', '[]', NULL, 't2', 'gone', 151),
+  ('two-b1-r', 'two', 'tool', '[]', NULL, 't1', 'gone2', 161),
+  ('two-b2', 'two', 'assistant', '[]', '[{"id":"t3","type":"function","function":{"name":"read","arguments":"{}"}}]', NULL, 'gone2', 170),
+  ('two-a2', 'two', 'assistant', '[]', '[{"id":"t4","type":"function","function":{"name":"read","arguments":"{}"}}]', NULL, 'gone', 180),
+  ('two-a2-r', 'two', 'tool', '[]', NULL, 't4', 'gone', 191),
+  ('two-b2-r', 'two', 'tool', '[]', NULL, 't3', 'gone2', 201),
+  ('two-a3', 'two', 'assistant', '[]', '[{"id":"t5","type":"function","function":{"name":"bash","arguments":"{}"}}]', NULL, 'gone', 290),
+  ('two-b3', 'two', 'assistant', '[]', NULL, NULL, 'gone2', 300),
+  ('two-a3-r', 'two', 'tool', '[]', NULL, 't5', 'gone', 401),
+  ('two-a4', 'two', 'assistant', '[]', NULL, NULL, 'gone', 500),
+  ('two-q2', 'two', 'user', '[]', NULL, NULL, NULL, 600),
+  ('two-ah', 'two', 'assistant', '[]', NULL, NULL, 'gone', 700),
+  ('two-bh', 'two', 'assistant', '[]', NULL, NULL, 'gone2', 701),
+  ('two-q3', 'two', 'user', '[]', NULL, NULL, NULL, 800),
+  ('two-bc', 'two', 'assistant', '[]', '[{"id":"t6","type":"function","function":{"name":"read","arguments":"{}"}}]', NULL, 'gone2', 810),
+  ('two-bc-r', 'two', 'tool', '[]', NULL, 't6', 'gone2', 821),
+  ('two-al', 'two', 'assistant', '[]', NULL, NULL, 'gone', 830);
+INSERT INTO session_events (id, chat_id, turn_id, zone_id, kind, label, detail, created_at) VALUES
+  ('two-e1', 'two', 'a1', 'gone', 'turn_start', '', NULL, 101),
+  ('two-e2', 'two', 'b1', 'gone2', 'turn_start', '', NULL, 101),
+  ('two-e3', 'two', 'a1', 'gone', 'tool_call', '', '{"tool":"smart_search"}', 150),
+  ('two-e4', 'two', 'b1', 'gone2', 'tool_call', '', '{"tool":"read"}', 160),
+  ('two-e5', 'two', 'a1', 'gone', 'tool_error', '', '{"tool":"read"}', 190),
+  ('two-e6', 'two', 'b1', 'gone2', 'tool_call', '', '{"tool":"read"}', 200),
+  ('two-e7', 'two', 'b1', 'gone2', 'turn_end', '', NULL, 302),
+  ('two-e8', 'two', 'a1', 'gone', 'denial', '', '{"tool":"bash"}', 400),
+  ('two-e9', 'two', 'a1', 'gone', 'turn_end', '', NULL, 503),
+  ('two-e10', 'two', 'a2', 'gone', 'turn_start', '', NULL, 601),
+  ('two-e11', 'two', 'b2', 'gone2', 'turn_start', '', NULL, 601),
+  ('two-e12', 'two', 'a2', 'gone', 'cancelled', '', NULL, 702),
+  ('two-e13', 'two', 'b2', 'gone2', 'cancelled', '', NULL, 703),
+  ('two-e14', 'two', 'a3', 'gone', 'turn_start', '', NULL, 801),
+  ('two-e15', 'two', 'b3', 'gone2', 'turn_start', '', NULL, 801),
+  ('two-e16', 'two', 'b3', 'gone2', 'tool_call', '', '{"tool":"read"}', 820),
+  ('two-e17', 'two', 'a3', 'gone', 'turn_end', '', NULL, 832);
+
+-- Two deleted zones again, in a chat with calls and a log line that can't be read: left as it is.
+INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('odd', 'O', 'main', 1, 1);
+INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, zone_id, created_at) VALUES
+  ('odd-q', 'odd', 'user', '[]', NULL, NULL, NULL, 100),
+  ('odd-a', 'odd', 'assistant', '[]', '["x", 5, null, {"id":"o1","type":"function","function":{"name":"read","arguments":"{}"}}, {"id":"o2","function":"read"}]', NULL, 'gone', 110),
+  ('odd-b', 'odd', 'assistant', '[]', '"x"', NULL, 'gone2', 111),
+  ('odd-a-r', 'odd', 'tool', '[]', NULL, 'o1', 'gone', 151);
+INSERT INTO session_events (id, chat_id, turn_id, zone_id, kind, label, detail, created_at) VALUES
+  ('odd-e1', 'odd', 'oa', 'gone', 'turn_start', '', NULL, 101), ('odd-e2', 'odd', 'ob', 'gone2', 'turn_start', '', NULL, 101),
+  ('odd-e3', 'odd', 'oa', 'gone', 'tool_call', '', 'not JSON', 149), ('odd-e4', 'odd', 'ob', 'gone2', 'tool_call', '', '{"tool":', 150),
+  ('odd-e5', 'odd', 'oa', 'gone', 'turn_end', '', NULL, 160), ('odd-e6', 'odd', 'ob', 'gone2', 'turn_end', '', NULL, 161);
+
 UPDATE sync_meta SET origin = 'phone1';
 INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('synced-main', 'synced', 'assistant', '[]', 105);
 UPDATE sync_meta SET origin = NULL;
 "#;
 
-/// The side answers of `BLANKED` that are certain, and whose.
-const CERTAIN: [(&str, &str); 11] = [
+/// The side answers of `BLANKED` that are certain, and whose (`two-ah` and `two-bh`: one each, in the order they came).
+const CERTAIN: [(&str, &str); 28] = [
     ("after-in", "gone"), ("asked1", "gone2"), ("asked1-r", "gone2"), ("asked2", "gone2"), ("both-gone", "gone"), ("both-gone2", "gone2"),
     ("branch-asked", "gone2"), ("gone1", "gone"), ("gone1-r2", "gone"), ("gone1-r3", "gone"), ("gone2", "gone"),
+    ("two-a1", "gone"), ("two-a1-r", "gone"), ("two-a2", "gone"), ("two-a2-r", "gone"), ("two-a3", "gone"), ("two-a3-r", "gone"),
+    ("two-a4", "gone"), ("two-ah", "gone"), ("two-al", "gone"), ("two-b1", "gone2"), ("two-b1-r", "gone2"), ("two-b2", "gone2"),
+    ("two-b2-r", "gone2"), ("two-b3", "gone2"), ("two-bc", "gone2"), ("two-bc-r", "gone2"), ("two-bh", "gone2"),
 ];
 
 async fn blanked(db: &SqlitePool) {

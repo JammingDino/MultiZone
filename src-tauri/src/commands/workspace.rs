@@ -295,6 +295,15 @@ pub struct FileText {
     /// viewer's default, it does not forbid the editor.
     pub binary: bool,
     pub modified_ms: Option<u64>,
+    /// What its first bytes say it is written in ([`MARKS`]); `None` is plain UTF-8, or an encoding the editor can't write.
+    pub encoding: Option<&'static str>,
+}
+
+/// The encodings a file says it is in with its first bytes, and those bytes.
+const MARKS: [(&str, &[u8]); 3] = [("utf-16le", &[0xFF, 0xFE]), ("utf-16be", &[0xFE, 0xFF]), ("utf-8-bom", &[0xEF, 0xBB, 0xBF])];
+
+fn encoding_of(bytes: &[u8]) -> Option<&'static str> {
+    MARKS.iter().find(|(_, mark)| bytes.starts_with(mark)).map(|(name, _)| *name)
 }
 
 /// The largest file the viewer will load. The editor is for the files an agent
@@ -360,6 +369,7 @@ pub async fn read_workspace_file(path: String) -> AppResult<FileText> {
         content,
         binary,
         modified_ms: saved_at(&meta),
+        encoding: encoding_of(&bytes),
     })
 }
 
@@ -443,17 +453,20 @@ pub async fn write_workspace_file(path: String, content: String, modified_ms: Op
     let modified_ms = tokio::fs::metadata(p).await.ok().and_then(|m| saved_at(&m));
     let now = tokio::fs::read(p).await.map_err(|e| AppError::Other(format!("{path}: {e}")))?;
     let (content, binary) = decode_text(&now);
-    Ok(FileText { name: name(p), size: now.len() as u64, content, binary, modified_ms, path })
+    Ok(FileText { name: name(p), size: now.len() as u64, content, binary, modified_ms, path, encoding: encoding_of(&now) })
 }
 
 /// Write a file again that was deleted while it was open with unsaved words, on the user's own press. Only a new file, in
 /// a folder that is still there and that the app already works in (links resolved), no larger than the viewer opens.
+/// `encoding`: the one it was read in, as [`FileText`] said it.
 #[tauri::command(root = "crate")]
-pub async fn create_workspace_file(state: State<'_, AppState>, path: String, content: String) -> AppResult<FileText> {
-    create_again(&state.db, path, content).await
+pub async fn create_workspace_file(state: State<'_, AppState>, path: String, content: String, encoding: Option<String>) -> AppResult<FileText> {
+    create_again(&state.db, path, content, encoding.as_deref()).await
 }
 
-async fn create_again(db: &sqlx::SqlitePool, path: String, content: String) -> AppResult<FileText> {
+async fn create_again(db: &sqlx::SqlitePool, path: String, content: String, encoding: Option<&str>) -> AppResult<FileText> {
+    let mark = MARKS.iter().find(|(name, _)| Some(*name) == encoding).map_or(&[][..], |(_, mark)| mark);
+    let bytes = encode_as(mark, &content).unwrap_or_else(|| content.clone().into_bytes());
     let p = Path::new(&path);
     let (Some(parent), Some(name)) = (p.parent().filter(|_| p.is_absolute()), p.file_name()) else {
         return Err(AppError::Invalid(format!("{path} is not a file's full path")));
@@ -483,7 +496,7 @@ async fn create_again(db: &sqlx::SqlitePool, path: String, content: String) -> A
         Err(e) => return Err(AppError::Other(format!("{path}: {e}"))),
     };
     use tokio::io::AsyncWriteExt;
-    file.write_all(content.as_bytes()).await.map_err(|e| AppError::Other(format!("{path}: {e}")))?;
+    file.write_all(&bytes).await.map_err(|e| AppError::Other(format!("{path}: {e}")))?;
     file.flush().await.map_err(|e| AppError::Other(format!("{path}: {e}")))?;
     drop(file);
     read_workspace_file(path).await
@@ -505,17 +518,28 @@ mod tests {
         sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p', 'p', ?1, 0, 0)").bind(inside.to_str().unwrap()).execute(&db).await.unwrap();
         let at = |p: &Path| p.to_string_lossy().into_owned();
         let file = inside.join("a.txt");
-        assert_eq!(create_again(&db, at(&file), "mine".into()).await.unwrap().content, "mine");
-        assert!(matches!(create_again(&db, at(&file), "over".into()).await, Err(AppError::Conflict(_))), "never over a file");
-        assert!(create_again(&db, at(&outside.join("a.txt")), "x".into()).await.is_err());
-        assert!(create_again(&db, at(&inside.join("gone/a.txt")), "x".into()).await.unwrap_err().to_string().contains("gone too"));
-        assert!(create_again(&db, at(&inside.join("big")), "x".repeat(MAX_VIEW_BYTES as usize + 1)).await.is_err());
+        assert_eq!(create_again(&db, at(&file), "mine".into(), None).await.unwrap().content, "mine");
+        assert!(matches!(create_again(&db, at(&file), "over".into(), None).await, Err(AppError::Conflict(_))), "never over a file");
+        // In the encoding it was read in, which it is then read in again.
+        for (n, (encoding, mark)) in MARKS.into_iter().enumerate() {
+            let file = inside.join(format!("{n}.txt"));
+            let was = encode_as(mark, "é one\r\ntwo").unwrap();
+            std::fs::write(&file, &was).unwrap();
+            let read = read_workspace_file(at(&file)).await.unwrap();
+            assert_eq!(read.encoding, Some(encoding));
+            std::fs::remove_file(&file).unwrap();
+            assert_eq!(create_again(&db, at(&file), read.content, read.encoding).await.unwrap().encoding, Some(encoding));
+            assert_eq!(std::fs::read(&file).unwrap(), was);
+        }
+        assert!(create_again(&db, at(&outside.join("a.txt")), "x".into(), None).await.is_err());
+        assert!(create_again(&db, at(&inside.join("gone/a.txt")), "x".into(), None).await.unwrap_err().to_string().contains("gone too"));
+        assert!(create_again(&db, at(&inside.join("big")), "x".repeat(MAX_VIEW_BYTES as usize + 1), None).await.is_err());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&outside, inside.join("way")).unwrap();
-            assert!(create_again(&db, at(&inside.join("way/b.txt")), "x".into()).await.is_err(), "a link out");
+            assert!(create_again(&db, at(&inside.join("way/b.txt")), "x".into(), None).await.is_err(), "a link out");
             std::os::unix::fs::symlink(outside.join("c.txt"), inside.join("c.txt")).unwrap();
-            assert!(create_again(&db, at(&inside.join("c.txt")), "x".into()).await.is_err(), "a link to nowhere");
+            assert!(create_again(&db, at(&inside.join("c.txt")), "x".into(), None).await.is_err(), "a link to nowhere");
             assert!(!outside.join("b.txt").exists() && !outside.join("c.txt").exists());
         }
     }

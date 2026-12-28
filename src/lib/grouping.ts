@@ -406,12 +406,13 @@ export function groupMessages(
 
 /** A call with no result that can't be running any more reads as stopped, not as a spinner that never ends: one before a
  * later step of its own column, or, in a chat that isn't running (`idle`), the last one too unless its column is being
- * written (`live`, by lane). For drawing only; nothing is stored, so Resume still sees the call as unanswered. */
+ * written (`live`, by lane). Stop, an error or a close may have done it, before the call began or while it ran: the words
+ * fit them all. For drawing only; nothing is stored, so Resume still sees the call as unanswered. */
 export function closedCalls(messages: Message[], idle = false, live: Record<string, unknown> = {}): Message[] {
   const answered = new Set(messages.filter((m) => m.role === "tool").map((m) => m.toolCallId));
   const lane = (m: Message) => (m.consultId ? `${m.zoneId}~${m.consultId}` : m.zoneId ?? "");
   const lastStep = new Map(messages.filter((m) => m.role === "assistant").map((m) => [lane(m), m.id]));
-  const content = JSON.stringify([{ type: "text", text: JSON.stringify({ error: "MultiZone closed while this ran.", error_kind: "stopped" }) }]);
+  const content = JSON.stringify([{ type: "text", text: JSON.stringify({ error: "Stopped before it finished.", error_kind: "stopped" }) }]);
   let cut = false;
   const out = messages.flatMap((m) => {
     if (m.role !== "assistant" || (lastStep.get(lane(m)) === m.id && (!idle || lane(m) in live))) return [m];

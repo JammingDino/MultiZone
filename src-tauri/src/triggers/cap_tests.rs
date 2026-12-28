@@ -184,6 +184,15 @@ async fn what_a_deleted_schedule_spent_today_still_counts() {
 }
 
 #[tokio::test]
+async fn turning_on_what_is_on_does_not_ask_about_the_cap() {
+    let db = db().await;
+    ran(&db, "night", "done", 2_000_000).await;
+    assert!(set_enabled(&db, "night", true).await.unwrap().enabled);
+    set_enabled(&db, "night", false).await.unwrap();
+    assert!(set_enabled(&db, "night", true).await.unwrap_err().to_string().contains("daily limit"));
+}
+
+#[tokio::test]
 async fn a_schedule_the_cap_stops_says_whose_it_is() {
     let db = db().await;
     made(&db, "a", Some("night")).await;

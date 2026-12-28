@@ -116,6 +116,8 @@ pub struct TurnState {
     pub writing: Vec<super::partial::Writing>,
     /// How long each running lane's turn has been writing: empty like `writing`.
     pub timings: Vec<super::partial::Timing>,
+    /// The zones beside the chat's own whose turns run now: empty like `writing`.
+    pub lanes: Vec<String>,
 }
 
 /// Has this turn written its ending?
@@ -353,7 +355,9 @@ async fn side_cut(db: &SqlitePool, chat_id: &str) -> Option<Interrupted> {
         "SELECT e.turn_id, e.created_at, c.title FROM session_events e JOIN chats c ON c.id = e.chat_id
          WHERE e.chat_id = ?1 AND e.kind = 'turn_start' AND e.zone_id IS NULL AND e.turn_id IS NOT NULL
            AND EXISTS (SELECT 1 FROM chat_zones WHERE chat_id = ?1)
-           AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ?1 AND m.role = 'user' AND m.created_at > e.created_at)
+           -- Unless it was added while the first column worked: that column's next step has answered it.
+           AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ?1 AND m.role = 'user' AND m.created_at > e.created_at AND NOT EXISTS (
+               SELECT 1 FROM messages a WHERE a.chat_id = ?1 AND a.role = 'assistant' AND a.zone_id IS NULL AND a.consult_id IS NULL AND (a.created_at, a.rowid) > (m.created_at, m.rowid)))
            AND NOT EXISTS (SELECT 1 FROM session_events f WHERE f.chat_id = ?1 AND f.turn_id = e.turn_id AND f.kind IN ('turn_error', 'spend_limit'))
          ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1",
     )
@@ -551,8 +555,8 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
     };
     let answering = running && !answered(&ctx.db, chat_id).await;
     let open = running && crate::chat_lock::ensure_open(&ctx.db, chat_id).await.is_ok();
-    let (writing, timings) = if open { (super::partial::writing(chat_id), super::partial::timings(chat_id)) } else { Default::default() };
-    TurnState { running, answering, interrupted, failed, runaway, spend_stop, stop_note, limit_resume, queued_for, asks_first, writing, timings }
+    let (writing, timings, lanes) = if open { (super::partial::writing(chat_id), super::partial::timings(chat_id), super::partial::lanes(chat_id)) } else { Default::default() };
+    TurnState { running, answering, interrupted, failed, runaway, spend_stop, stop_note, limit_resume, queued_for, asks_first, writing, timings, lanes }
 }
 
 /// The chat's own latest answer ended and nothing was sent since.
@@ -672,7 +676,9 @@ async fn note_for(db: &SqlitePool, chat_id: &str, i: &Interrupted, lane: Option<
     }
     let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
         "SELECT role, content, tool_calls FROM messages WHERE chat_id = ?1 AND zone_id IS ?2 AND consult_id IS NULL AND role != 'user'
-            AND created_at >= (SELECT COALESCE(MAX(created_at), 0) FROM messages WHERE chat_id = ?1 AND role = 'user') ORDER BY created_at, rowid",
+            AND created_at >= (SELECT COALESCE(MAX(created_at), 0) FROM messages WHERE chat_id = ?1 AND role = 'user'
+                AND created_at <= COALESCE((SELECT MAX(created_at) FROM session_events WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL), created_at)) -- not one added since
+         ORDER BY created_at, rowid",
     )
     .bind(chat_id)
     .bind(lane)
@@ -813,9 +819,9 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, mut ov: Tu
         Some(_) => Ok(ov.guest.clone()),
         None => crate::remote::share::asked_again(&ctx.db, chat_id).await,
     };
-    // Continuing a run the user stopped, or one a close cut off, takes its plan up again.
+    // Continuing a run the user stopped, or one a close cut off, takes the plan it was working on up again.
     if !i.side_only && matches!(i.reason, "stopped" | "crash") && matches!(asked, Ok(None)) {
-        if let Err(e) = crate::plans::resume_latest_halted(&ctx.db, chat_id).await {
+        if let Err(e) = crate::plans::resume_latest_halted(&ctx.db, chat_id, (i.reason == "crash").then_some(i.at)).await {
             asked = Err(e);
         }
     }
@@ -892,6 +898,10 @@ mod tests {
         crate::events::record(&ctx.db, "c", Some("s1"), Some("z"), "turn_start", "", None).await;
         crate::events::record(&ctx.db, "c", Some("s1"), Some("z"), "turn_end", "", None).await;
         assert!(answering().await, "the other zone was done first");
+        let clock = super::super::partial::turn_began("c", Some("z"));
+        assert!(turn_state(&ctx, "c").await.lanes.contains(&"z".to_string()), "at work before its first word");
+        drop(clock);
+        assert!(!turn_state(&ctx, "c").await.lanes.contains(&"z".to_string()));
         crate::events::record(&ctx.db, "c", Some("t1"), None, "turn_end", "", None).await;
         let st = turn_state(&ctx, "c").await;
         assert!(st.running && !st.answering);
@@ -1083,6 +1093,33 @@ mod tests {
         assert_eq!(classify(&e, Some(("user", false))), Some(("crash", None)));
         // The answer was saved; only the ending line was lost.
         assert_eq!(classify(&e, Some(("assistant", false))), None);
+    }
+
+    /// Stop, or a close, after the first column's answer to a message that was added while it worked.
+    #[tokio::test]
+    async fn a_message_added_meanwhile_leaves_the_cut_off_column_on_offer() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::raw_sql(
+            r#"INSERT INTO chats (id, title, created_at, updated_at) VALUES ('w-added', 't', 0, 0);
+               INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'z', 'm', 0, 0);
+               INSERT INTO chat_zones (chat_id, zone_id) VALUES ('w-added', 'z');
+               INSERT INTO session_events (id, chat_id, turn_id, zone_id, kind, label, created_at) VALUES
+                 ('1', 'w-added', 'own', NULL, 'turn_start', '', 11), ('2', 'w-added', 'side', 'z', 'turn_start', '', 11),
+                 ('3', 'w-added', 'own', NULL, 'turn_end', '', 21), ('4', 'w-added', 'side', 'z', 'cancelled', '', 30);
+               INSERT INTO messages (id, chat_id, role, content, zone_id, active_zone_id, created_at) VALUES
+                 ('q', 'w-added', 'user', '[]', NULL, NULL, 10), ('early', 'w-added', 'assistant', '[{"type":"text","text":"two shelves"}]', 'z', NULL, 14),
+                 ('added', 'w-added', 'user', '[]', NULL, NULL, 15), ('own', 'w-added', 'assistant', '[]', NULL, 'm', 20), ('half', 'w-added', 'assistant', '[]', 'z', NULL, 29);"#,
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let i = offered_turn(&db, "w-added").await.expect("on offer");
+        assert_eq!((i.reason, i.side_only), ("stopped", true));
+        assert!(note_for(&db, "w-added", &i, Some("z")).await.contains("two shelves"), "what it did before the added message is its own too");
+        // A new question, which no answer has come to.
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('q2', 'w-added', 'user', '[]', 40)").execute(&db).await.unwrap();
+        assert!(offered_turn(&db, "w-added").await.is_none());
     }
 
     #[test]
