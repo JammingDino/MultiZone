@@ -2594,7 +2594,8 @@ html.mz-editorial .mz-queue-chip {
 .mz-icon-pick[aria-pressed="true"] { color: #fff; background: var(--mz-deep); }
 /* The guest's page reads on the same pane the app's chat does, so a bright backdrop stays behind the words. */
 .mz-guest-page { background: color-mix(in srgb, var(--color-bg) var(--mz-pane-alpha, 100%), transparent); }
-html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--color-bg) 78%, transparent); }
+/* So does the app on a phone, where no pane is under the words. At 78%, muted text holds 4.5:1 in every theme. */
+html.backdrop:not(.glass) .mz-guest-page, html.backdrop .mz-phone-ground { background: color-mix(in srgb, var(--color-bg) 78%, transparent); }
 .mz-guest-note { border: 1px solid color-mix(in oklab, var(--color-notice) 45%, var(--color-border)); background: color-mix(in oklab, var(--color-notice) 12%, var(--color-panel)); }
 .mz-sent-command {
   padding: 2px 0.4375rem;
