@@ -898,10 +898,10 @@ async fn add_up(db: &SqlitePool, chats: &[String], by_model: bool) -> Cost {
     let (parts, totals): (Vec<Part>, Vec<Part>) = rows.into_iter().partition(|p| p.model.is_some());
     let mut all = Cost::default();
     // What the record doesn't have of each chat, and what is reported in it.
-    let mut rest: std::collections::HashMap<String, (Part, i64)> = Default::default();
+    let mut rest: std::collections::HashMap<String, (Part, Option<i64>)> = Default::default();
     for t in totals {
         all.tokens += t.input + t.output;
-        rest.insert(t.chat_id.clone(), (t, 0));
+        rest.insert(t.chat_id.clone(), (t, None));
     }
     for p in parts {
         let Some((t, reported)) = rest.get_mut(&p.chat_id) else { continue };
@@ -910,7 +910,7 @@ async fn add_up(db: &SqlitePool, chats: &[String], by_model: bool) -> Cost {
         }
         if let Some(r) = p.reported {
             all.micros += r;
-            *reported += r;
+            *reported = Some(reported.unwrap_or(0) + r);
         } else if p.input + p.output > 0 {
             match p.cost_at(&prices, p.model.as_deref().unwrap_or("")) {
                 Some(m) => all.micros += m,
@@ -920,8 +920,8 @@ async fn add_up(db: &SqlitePool, chats: &[String], by_model: bool) -> Cost {
     }
     for (chat, (t, booked)) in rest {
         // Some of the rest was reported: which of its tokens isn't known, so that is taken for all of it.
-        if let Some(r) = t.reported.filter(|r| *r > booked || booked == 0) {
-            all.micros += r - booked;
+        if let Some(r) = t.reported.filter(|r| booked.is_none_or(|b| *r > b)) {
+            all.micros += r - booked.unwrap_or(0);
             continue;
         }
         if t.input + t.output == 0 {
@@ -1589,6 +1589,11 @@ mod tests {
         assert_eq!((on("cheap", db.clone()).await, on("dear", db.clone()).await), ("$2.00".into(), "$11.00".into()));
         ask(&db, "says", 1_000_000, Some(0.5)).await;
         assert_eq!((on("dear", db.clone()).await, on("says", db.clone()).await), ("$11.50".into(), "$1.50+".into()));
+        // A provider that then says $0.00 says it of its own request only.
+        let db = models().await;
+        unrecorded(&db, 1_000_000, None).await;
+        ask(&db, "says", 1_000_000, Some(0.0)).await;
+        assert_eq!((on("dear", db.clone()).await, on("says", db.clone()).await), ("$10.00".into(), "not priced".into()));
         // Some of it was reported: that is taken for all of it, and counted once.
         let db = models().await;
         unrecorded(&db, 1_000_000, Some(3_000_000)).await;
