@@ -30,7 +30,7 @@ import { ToolChanged } from "@/components/Chat/ToolChanged";
 import { askedOf, askTitle, OUTWARD, wantsTo } from "@/components/Message/visuals/families";
 import { PlainWords } from "@/components/Message/visuals/PlainWords";
 import { ScrollBox, WholeText } from "@/components/Message/visuals/WholeText";
-import { approvalsHere, queueForBar, setChatsInBar } from "@/lib/approvalHere";
+import { approvalsHere, dueNow, queueForBar, setChatsInBar } from "@/lib/approvalHere";
 import { formatRemaining, recordDeadlines, useJustShown } from "@/lib/approvalClock";
 import { usePoll } from "@/lib/usePoll";
 import { connection, onConnectionChange } from "@/lib/remote/transport";
@@ -54,10 +54,12 @@ export function ApprovalQueue() {
   // The approvals whose own card in a chat is on the page and not covered: that card answers them, so the bar does not repeat them.
   const [here, setHere] = useState("");
   const waiting = queueForBar(all, new Set(here.split("\n"))), keys = waiting.map((i) => i.key).join("\n");
-  const [due, setDue] = useState("");
+  const [due, setDue] = useState<string[]>([]);
+  const now = useRef(keys);
+  now.current = keys;
   // What was waiting a moment ago. Never cancelled: with agents asking in quick turns, a wait that began again at each change never ended.
-  useEffect(() => { setTimeout(() => setDue(keys), MOMENT_MS); }, [keys]);
-  const queue = waiting.filter((i) => due.split("\n").includes(i.key));
+  useEffect(() => { setTimeout(() => setDue((shown) => dueNow(keys.split("\n"), shown, now.current.split("\n"))), MOMENT_MS); }, [keys]);
+  const queue = waiting.filter((i) => due.includes(i.key));
   const [expanded, setExpanded] = useState(false);
   const [answering, setAnswering] = useState<string | null>(null);
 
