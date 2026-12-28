@@ -164,4 +164,5 @@ test("a cost nobody knows is never shown as nothing", () => {
   assert.equal(limitMisses({ unpriced: true, capUsd: 5 }) + limitMisses({ unpriced: true, capUsd: null }) + limitMisses({ capUsd: 5 }), " · unpriced");
   const week = { finished: 1, failed: 0, open: 0, goalsDone: 0, spentUsd: 0, unpriced: true, activeMs: 600_000, estimate: { scored: 0 }, fixRounds: 0, hitTryLimit: 0, cardsWaiting: 0 };
   assert.deepEqual([weekLines(week)[1], weekLines({ ...week, spentUsd: 2 })[1]], ["10 min of work, not priced", "$2.00+ spent over 10 min of work"]);
+  assert.deepEqual([true, false].map((leadUnpriced) => weekLines({ ...week, spentUsd: 2, leadUsd: 1, leadUnpriced })[1]), ["$2.00+ ($1.00+ of it the lead) spent over 10 min of work", "$2.00+ ($1.00 of it the lead) spent over 10 min of work"]);
 });

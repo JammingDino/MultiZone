@@ -235,7 +235,7 @@ export function ownModel(g: { workerModel: string | null }, it: { model: string 
 export type WeekSummary = {
   week: string; from: number; to: number; prev: string; next: string | null;
   finished: number; failed: number; open: number; goalsDone: number; cardsWaiting: number;
-  spentUsd: number; unpriced?: boolean; leadUsd?: number; activeMs: number; fixRounds: number; hitTryLimit: number;
+  spentUsd: number; unpriced?: boolean; leadUsd?: number; leadUnpriced?: boolean; activeMs: number; fixRounds: number; hitTryLimit: number;
   priciest: { goalId: string; goal: string; itemId: string; title: string; usd: number } | null;
   estimate: { scored: number; inRange: number; timeOverPct: number | null };
   goals: { goalId: string; title: string; spentUsd: number; activeMs: number; finished: number; failed: number }[];
@@ -248,7 +248,7 @@ export function weekLines(s: WeekSummary): string[] {
   out.push(counts.join(", ") || "Nothing finished yet");
   const time = s.activeMs >= 5_400_000 ? `${(s.activeMs / 3_600_000).toFixed(1)} h` : `${Math.max(1, Math.round(s.activeMs / 60_000))} min`;
   if (s.unpriced && !s.spentUsd) out.push(`${time} of work, not priced`);
-  else if (s.spentUsd > 0 || s.activeMs > 0) out.push(`${costText(s.spentUsd, s.unpriced, (n) => `$${n.toFixed(2)}`)}${s.leadUsd ? ` ($${s.leadUsd.toFixed(2)} of it the lead)` : ""} spent over ${time} of work`);
+  else if (s.spentUsd > 0 || s.activeMs > 0) out.push(`${costText(s.spentUsd, s.unpriced, (n) => `$${n.toFixed(2)}`)}${s.leadUsd ? ` ($${s.leadUsd.toFixed(2)}${s.leadUnpriced ? "+" : ""} of it the lead)` : ""} spent over ${time} of work`);
   if (s.estimate.scored > 0) {
     const o = s.estimate.timeOverPct;
     out.push(`${s.estimate.inRange} of ${s.estimate.scored} finished within the estimated time range`);
