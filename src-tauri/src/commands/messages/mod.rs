@@ -3919,7 +3919,7 @@ async fn run_participant_turn_inner(
             let outgrown = rolling_limit > 0
                 && crate::tools::rolling::request_weight(
                     &api_messages,
-                    crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN,
+                    crate::tools::rolling::rate(&ctx.db, &zone.model).await,
                 ) > rolling_limit;
             // Several zones' history is never condensed, and leaves out this turn's own steps: rebuilt here, they were lost.
             if (epoch != context_epoch || outgrown) && !is_multi_model(&ctx.db, chat_id).await {

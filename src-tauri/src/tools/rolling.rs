@@ -270,17 +270,23 @@ fn text_of(content_json: &str) -> String {
         .join("\n")
 }
 
+/// The characters a token of `model` is counted as: what its provider's own counts have shown, for a script or code that
+/// packs more tokens into the same text. Never more than the default, so a limit never lets more through than it did.
+pub async fn rate(db: &SqlitePool, model: &str) -> f64 {
+    crate::llm::tokens::chars_per_token(db, model).await.min(crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN)
+}
+
 /// Apply the chat's rolling limit to `rows` (the primary conversation, already
 /// past any summary and smart-compacted), moving and saving the cutoff when
 /// they have outgrown it. Returns the block to put in front of what is left:
 /// how much was forgotten, and the notes marked important. `None` when rolling
 /// is off, or when nothing is forgotten and nothing is marked.
-pub async fn apply(db: &SqlitePool, chat_id: &str, rows: &mut Vec<Message>) -> Option<String> {
+pub async fn apply(db: &SqlitePool, chat_id: &str, model: &str, rows: &mut Vec<Message>) -> Option<String> {
     let limit = limit(db, chat_id).await;
     if limit <= 0 {
         return None;
     }
-    let cpt = crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN;
+    let cpt = rate(db, model).await;
     let mut through = stored_through(db, chat_id).await;
     if let Some(next) = advance(rows, through, limit, cpt) {
         through = Some(next);
@@ -525,12 +531,34 @@ mod tests {
             .await
             .unwrap();
 
-        let text = apply(&db, "c", &mut rows).await.expect("a notice block");
+        let text = apply(&db, "c", "m", &mut rows).await.expect("a notice block");
         assert!(text.contains("tests pass") && text.contains("THE-PINNED-OUTPUT"), "{text}");
         assert!(text.contains("earlier messages have been forgotten"));
         assert_eq!(rows[0].id, "u", "the task is never forgotten");
         assert!(rows.len() < 9);
         assert!(stored_through(&db, "c").await.is_some(), "the cutoff is saved");
+    }
+
+    /// T446: at a fixed four characters a token, a chat in a script that packs more in ran well past its limit.
+    #[tokio::test]
+    async fn a_denser_script_is_forgotten_by_its_own_count() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at, rolling_context_tokens) VALUES ('c','t',0,0,1000)").execute(&db).await.unwrap();
+        for (model, chars, tokens) in [("dense", 15_000, 10_000), ("loose", 60_000, 10_000)] {
+            sqlx::query("INSERT INTO model_token_calibration (model, payload_chars, prompt_tokens, updated_at) VALUES (?1, ?2, ?3, 0)")
+                .bind(model).bind(chars).bind(tokens).execute(&db).await.unwrap();
+        }
+        // 2,000 characters: 500 tokens at four each, about 1,400 at the 1.5 measured.
+        let chat = || (0..5).map(|i| msg(&format!("m{i}"), if i == 0 { "user" } else { "assistant" }, 400, i)).collect::<Vec<_>>();
+        for model in ["unseen", "loose"] {
+            let mut rows = chat();
+            assert!(apply(&db, "c", model, &mut rows).await.is_none(), "{model}");
+            assert_eq!(rows.len(), 5);
+        }
+        let mut rows = chat();
+        assert!(apply(&db, "c", "dense", &mut rows).await.is_some());
+        assert!(rows.len() < 5 && rows[0].id == "m0", "the oldest went, the question stays");
     }
 
     #[test]
