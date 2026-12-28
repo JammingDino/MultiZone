@@ -15,6 +15,7 @@ import { More } from "@/components/common/ClampText";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText, plainError } from "@/lib/errors";
+import { costText } from "@/lib/goals";
 import { toolLabel } from "@/lib/stepSummary";
 import { emptyAsk, onStream, refused, reread, sent, type HostAsk, HOST_LIMIT } from "@/lib/hostAsk";
 import { currentSession } from "@/lib/remote/transport";
@@ -313,6 +314,7 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
   );
 }
 
+const dollars = (n: number) => `$${n.toFixed(2)}`;
 const CAN_ASK = "When a guest asks, the agent goes only by the messages they can see and the zone's prompt. When you ask, it also goes by your files, attachments, earlier tool results and project notes, and guests see that answer too.";
 
 function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => void }) {
@@ -426,7 +428,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
                       <PersonAvatar id={g.id} icon={g.icon} className="h-5 w-5 rounded" />
                       <span className="flex-1 truncate">{g.name}</span>
                       <span className="text-[var(--color-text-muted)]" title={g.unpriced ? "Some of this guest's use has no price (set one in Settings → Usage), so the limit can't count it" : undefined}>
-                        ${g.spentUsd.toFixed(2)} today{g.unpriced ? " · unpriced" : ""}
+                        {costText(g.spentUsd, g.unpriced, dollars)} today{g.unpriced ? " · unpriced" : ""}
                       </span>
                       {board && (
                         <button type="button" className="mz-tap flex items-center justify-center rounded p-0.5 hover:text-[var(--color-accent)]" disabled={busy} data-guest-access={g.canEdit === false ? "view" : "edit"}
@@ -453,7 +455,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               </button>
             </label>
             <div className={`text-xs ${share.capped ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"}`} data-share-spent>
-              Guests have used ${(share.spentUsd ?? 0).toFixed(2)} of ${(share.capUsd ?? 0).toFixed(2)} today{share.capped ? ": limit reached" : ""}.
+              Guests have used {costText(share.spentUsd, share.unpriced, dollars)} of {dollars(share.capUsd ?? 0)} today{share.capped ? ": limit reached" : ""}.
             </div>
             <div className="text-xs text-[var(--color-text-muted)]" data-share-limits>{CAN_ASK}</div>
             <More className="-mt-2">What the agent may do here: {[...new Set((share.guestTools ?? []).map((t) => toolLabel(t).toLowerCase()))].join(", ") || "only answer"}. The daily limit counts guests you removed too.</More>
