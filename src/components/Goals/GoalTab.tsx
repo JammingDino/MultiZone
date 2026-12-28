@@ -19,7 +19,7 @@ import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
 import { useGoalDraft } from "./goalDraft";
 import { SaveAsTemplate, TemplateList, plainName, TemplateToggle, useTemplatesAsked } from "./GoalTemplates";
-import { capWarning, cardOpen, readyWord, stuckLine, waitWord, finishedItems, fillBlanks, startNeeds, cardsByDay, estimateText, totalNote, goalStatus, ownModel, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
+import { capWarning, cardOpen, readyWord, stuckLine, waitWord, finishedItems, fillBlanks, startNeeds, cardsByDay, estimateText, totalNote, goalStatus, ownModel, goalSpent, limitMisses, NO_PRICE, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
 import { isStale } from "@/lib/boardLive";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { OptionCards } from "@/components/Settings/controls";
@@ -82,7 +82,7 @@ function GoalsHome() {
                 <span className="min-w-0 flex-[1_1_15rem]">
                   <span className="block truncate text-sm font-medium">{g.title}</span>
                   <span className="block text-xs text-[var(--color-text-muted)]">
-                    {!(goalStatus(g).startsWith("Waiting") && stuckLine(g)?.startsWith("Waiting")) && `${goalStatus(g)} · `}{g.itemsMerged}/{g.itemsTotal} {g.kind === "general" ? "done" : "merged"} · {money(g.spentUsd)}{g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}
+                    {!(goalStatus(g).startsWith("Waiting") && stuckLine(g)?.startsWith("Waiting")) && `${goalStatus(g)} · `}{g.itemsMerged}/{g.itemsTotal} {g.kind === "general" ? "done" : "merged"} · <span title={limitMisses(g) ? NO_PRICE : undefined}>{goalSpent(g, money)}{limitMisses(g)}</span>
                   </span>
                   {stuckLine(g) && <span className="mt-0.5 line-clamp-2 text-xs text-[var(--color-text)]">{stuckLine(g)}</span>}
                 </span>
@@ -449,7 +449,7 @@ function GoalView({ id }: { id: string }) {
         <p className="text-xs text-[var(--color-text-muted)]">
           <span className="font-medium text-[var(--color-text)]">{goalStatus(goal)}</span>
           {planned > 0 && <>{" · "}{finishedItems(goal)} of {planned} {goal.kind === "general" ? "done" : "merged"}</>}
-          {!review && <>{" · "}{money(goal.spentUsd)}{goal.capUsd != null ? ` of ${money(goal.capUsd)}` : " (no limit)"}</>}
+          {!review && <>{" · "}<span title={limitMisses(goal) ? NO_PRICE : undefined}>{goalSpent(goal, money)}{goal.capUsd == null && " (no limit)"}{limitMisses(goal)}</span></>}
           {goal.kind === "general" ? <>{" · "}done when: {goal.finishLine || goal.description}</> : <>{" · "}branch <code><Ordered text={goal.goalBranch} /></code></>}
           {goal.testCommand && <> · must pass <code>{goal.testCommand}</code></>}
         </p>

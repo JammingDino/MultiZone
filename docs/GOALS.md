@@ -87,7 +87,7 @@ All routes take the session token like every other route. Changes emit `goals-ch
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/goals` | Every goal, newest first, with `itemsTotal`, `itemsMerged` (merged or done), `openCards`, `openQuestions` (of them, the ones that ask you something), `spentUsd` |
+| `GET /api/goals` | Every goal, newest first, with `itemsTotal`, `itemsMerged` (merged or done), `openCards`, `openQuestions` (of them, the ones that ask you something), `spentUsd`, `unpriced` |
 | `POST /api/goals` | Start one: `{description, kind? ("code" with a folder, else "general"), folder (code), title?, finishLine? (general), baseBranch?, projectId?, leadZoneId?, workerZoneId?, workerModel?, testCommand? (code), capUsd?, deadlineAt?, checkinMinutes? (60, 5 to 10080), maxWorkers? (1-2 for code, 1-3 for general), sandboxed? (true)}` → the goal as below |
 | `GET /api/goals/:id` | The goal: `kind`, `status` (planning, running, paused, done, capped, cancelled), `note`, `goalBranch` (empty for general), `boardId` (general: the results board, `GET /api/boards/:id`), `finishLine`, `finishChecks`, `leadChatId`, `scheduleId`, `spentUsd`, `tokens`; `items` (the plan and its workers: `status` pending, working, merged (code), done (general), failed or skipped, `branch`, `workDir`, `chatId`, `attempts`, `note`); `cards` (newest first: `kind` item, question, checkin or note, `title`, `body`, `question`, `rating`, `ticked`, `comment`, `answeredAt`, `fedBackAt`) |
 | `GET /api/goals/:id/changes` | A copy goal's changes not yet applied: `{folder, files, added, removed, patch, tree}`. A general goal without a folder: the files in its scratch folders (`scratch: true`) |
@@ -98,6 +98,8 @@ All routes take the session token like every other route. Changes emit `goals-ch
 | `POST /api/goals/:id/items` | Replace the items not yet started: `{items: [{title or step, detail?, acceptance?}]}`; merged, failed and working ones stay, and one named again is not added twice. One that waits part-way done keeps its chat and branch when named again, and becomes `skipped` when it isn't |
 | `POST /api/goal-cards/:id` | Answer a card: `{rating? 1-10, ticked?, comment?}` (an empty comment clears it) |
 | `DELETE /api/goals/:id` | Cancel if live, then delete the record, once the workers have stopped and their work is saved. Branches and chats stay. **A general goal's copy or scratch folders are deleted, with changes never applied** (read `GET /api/goals/:id/changes` first). `?deleteBoard=true` also deletes the results board, default keep |
+
+**What the spending limit counts** (`usage_history::cost_of`, the same count as Compete's and an automation's daily limit): each chat of the lead, the workers and their sub-agents at the cost its provider reports, else its tokens at the price of its model in Settings → Usage. A model on your own computer without a price is free. What has no price can't be counted: `unpriced` is then true, and the page shows "$1.20+", or "—" when none of it has one. Before 0.23.16 only reported costs counted; a goal that was going then leaves what it had spent out of its limit, and a card says how much.
 
 The workers' and the lead's chats are ordinary chats: read them with `GET /api/chats/:id/messages`. The check-in clock is `GET /api/schedules` (the run named "Goal check-in: ..."); `POST /api/schedules/:id/run` checks in now, as the clock does.
 

@@ -654,17 +654,10 @@ async fn save(db: &SqlitePool, id: &str, cands: &[Candidate]) {
         .await;
 }
 
-/// What a chat has cost: tokens, and dollars where the provider says.
+/// What a chat has cost: tokens, and dollars where the provider or a price says.
 async fn usage_of(db: &SqlitePool, chat_id: &str) -> (i64, Option<f64>) {
-    sqlx::query_as::<_, (i64, Option<i64>)>(
-        "SELECT input_tokens + output_tokens, reported_cost_micros FROM chat_usage WHERE chat_id = ?1",
-    )
-    .bind(chat_id)
-    .fetch_optional(db)
-    .await
-    .ok()
-    .flatten()
-    .map_or((0, None), |(t, c)| (t, c.map(|m| m as f64 / 1e6)))
+    let c = crate::usage_history::cost_of(db, &[chat_id.to_string()]).await;
+    (c.tokens, c.known().map(|_| c.usd()))
 }
 
 fn clip(s: &str, max: usize) -> String {

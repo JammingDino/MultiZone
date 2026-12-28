@@ -1484,7 +1484,7 @@ async fn at_cap(db: &SqlitePool, run_id: &str) -> bool {
 }
 
 /// What a step's chat cost, with the sub-agents it started (a lead's workers
-/// spend too): each chat at what its provider said, else its tokens at `modelPrices`.
+/// spend too). Unpriced counts as free: the cap can only count what it can price.
 async fn chat_cost_micros(db: &SqlitePool, chat_id: &str) -> i64 {
     let ids: Vec<String> = sqlx::query_scalar(
         "WITH RECURSIVE d(id) AS (
@@ -1497,31 +1497,7 @@ async fn chat_cost_micros(db: &SqlitePool, chat_id: &str) -> i64 {
     .fetch_all(db)
     .await
     .unwrap_or_else(|_| vec![chat_id.to_string()]);
-    let mut total = 0;
-    for id in ids {
-        total += one_chat_cost_micros(db, &id).await;
-    }
-    total
-}
-
-/// One chat's cost (unpriced counts as free: the cap can only count what it can price).
-async fn one_chat_cost_micros(db: &SqlitePool, chat_id: &str) -> i64 {
-    let row: Option<(i64, i64, i64, i64, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT input_tokens, cached_input_tokens, output_tokens, COALESCE(cache_write_tokens, 0), COALESCE(cache_write_1h_tokens, 0), reported_cost_micros
-           FROM chat_usage WHERE chat_id = ?1",
-    )
-    .bind(chat_id)
-    .fetch_optional(db)
-    .await
-    .ok()
-    .flatten();
-    let Some((input, cached, output, writes, writes_1h, reported)) = row else { return 0 };
-    if let Some(r) = reported {
-        return r;
-    }
-    let Ok((zone, _)) = crate::commands::messages::effective_zone_and_provider(db, chat_id).await else { return 0 };
-    let prices = crate::limit_resume::app_setting(db, "modelPrices").await;
-    crate::tools::lead::priced(&prices, &zone.model, input, cached, (writes, writes_1h), output).map_or(0, |d| (d * 1e6).round() as i64)
+    crate::usage_history::cost_of(db, &ids).await.micros
 }
 
 /// Pause a trigger that reached its daily cap, or the one it counts towards, say so, and tell the user.

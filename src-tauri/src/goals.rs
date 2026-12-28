@@ -32,6 +32,7 @@ use crate::error::{AppError, AppResult};
 use crate::goal_wait::{self, Trouble};
 use crate::llm::types::{Tool, ToolFunction};
 use crate::state::AppState;
+use crate::usage_history::{cost_of, Cost};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
@@ -118,6 +119,9 @@ pub struct Goal {
     pub finish_line: Option<String>,
     pub board_id: Option<String>,
     pub finish_checks: i64,
+    /// Spent before the limit counted what has only a price, so it isn't held against the limit. None: not looked at yet.
+    #[serde(skip)]
+    pub uncounted_micros: Option<i64>,
 }
 
 impl Goal {
@@ -409,7 +413,7 @@ pub fn sources(text: &str) -> Vec<String> {
 
 /// What the lead reads at a check-in: the items, the spend, and the user's answers since the last one.
 /// All of it every time: the lead's chat is condensed as it grows, and may no longer hold the goal itself.
-pub fn board_note(goal: &Goal, items: &[GoalItem], feedback: &[GoalCard], decided: &[GoalCard], spent: f64) -> String {
+pub fn board_note(goal: &Goal, items: &[GoalItem], feedback: &[GoalCard], decided: &[GoalCard], spent: Cost) -> String {
     let mut s = format!("This message was sent by the check-in clock of the goal \"{}\", not typed by the user; they may not be watching.\n", goal.title);
     s.push_str(&format!("The goal, in the user's words: {}\n", clip(&goal.description, 2000)));
     s.push_str(&if goal.general() {
@@ -418,8 +422,8 @@ pub fn board_note(goal: &Goal, items: &[GoalItem], feedback: &[GoalCard], decide
         format!("Goal branch: {} (from {}). Status: {}.\n", goal.goal_branch, goal.base_branch, goal.status)
     });
     s.push_str(&match goal.cap_usd {
-        Some(cap) => format!("Spent ${spent:.2} of a ${cap:.2} cap.\n"),
-        None => format!("Spent ${spent:.2} (no cap).\n"),
+        Some(cap) => format!("Spent {} of a ${cap:.2} cap.\n", spent.words()),
+        None => format!("Spent {} (no cap).\n", spent.words()),
     });
     s.push_str("\nItems:\n");
     for i in items {
@@ -487,7 +491,7 @@ const GOAL_COLS: &str = "id, title, description, folder, base_branch, goal_branc
     COALESCE((SELECT CASE repeat WHEN 'interval' THEN interval_minutes WHEN 'daily' THEN 1440 \
         WHEN 'weekly' THEN 10080 / MAX(1, json_array_length(weekdays)) END FROM scheduled_runs WHERE id = goals.schedule_id), checkin_minutes) AS checkin_minutes, \
     schedule_id, max_workers, \
-    sandboxed, status, note, last_checkin_at, created_at, updated_at, kind, finish_line, board_id, finish_checks";
+    sandboxed, status, note, last_checkin_at, created_at, updated_at, kind, finish_line, board_id, finish_checks, uncounted_micros";
 const ITEM_COLS: &str = "id, goal_id, position, title, detail, status, branch, work_dir, chat_id, attempts, note, \
     created_at, updated_at, finished_at, model, started_at, active_ms, cost_micros, tokens, model_used, est_low_ms, \
     est_high_ms, est_cost_micros, backfilled";
@@ -529,18 +533,80 @@ pub async fn cards(db: &SqlitePool, goal_id: &str) -> AppResult<Vec<GoalCard>> {
         .await?)
 }
 
-/// Reported cost (USD) and tokens of the lead and every worker.
-pub async fn spend(db: &SqlitePool, goal: &Goal) -> (f64, i64) {
-    sqlx::query_as::<_, (i64, i64)>(
-        "SELECT COALESCE(SUM(reported_cost_micros), 0), COALESCE(SUM(input_tokens + output_tokens), 0) FROM chat_usage
+/// Its lead and every worker, with the sub-agents they started: also of an item no longer in the plan.
+async fn chats_of(db: &SqlitePool, goal: &Goal) -> Vec<String> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE d(id) AS (
+            SELECT ?1 UNION SELECT chat_id FROM goal_items WHERE goal_id = ?2 AND chat_id IS NOT NULL
+            UNION SELECT c.id FROM chats c JOIN d ON c.parent_chat_id = d.id WHERE c.initiated_by_zone_id IS NOT NULL
+         ) SELECT id FROM d WHERE id <> ''",
+    )
+    .bind(goal.lead_chat_id.as_deref().unwrap_or(""))
+    .bind(&goal.id)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default()
+}
+
+/// What a goal's limit counted before 0.23.16: only what the provider said, of the lead, the workers and the lead's own sub-agents.
+async fn reported_only(db: &SqlitePool, goal: &Goal) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COALESCE(SUM(reported_cost_micros), 0) FROM chat_usage
           WHERE chat_id = ?1 OR chat_id IN (SELECT chat_id FROM goal_items WHERE goal_id = ?2 AND chat_id IS NOT NULL)
-             OR chat_id IN (SELECT id FROM chats WHERE parent_chat_id = ?1 AND initiated_by_zone_id IS NOT NULL)", // of an item no longer in the plan too
+             OR chat_id IN (SELECT id FROM chats WHERE parent_chat_id = ?1 AND initiated_by_zone_id IS NOT NULL)",
     )
     .bind(goal.lead_chat_id.as_deref().unwrap_or(""))
     .bind(&goal.id)
     .fetch_one(db)
     .await
-    .map_or((0.0, 0), |(c, t)| (c as f64 / 1e6, t))
+    .unwrap_or(0)
+}
+
+/// What the goal has spent, as its limit counts it; all of it once it has ended, or without a limit.
+pub async fn spend(db: &SqlitePool, goal: &Goal) -> Cost {
+    let mut all = cost_of(db, &chats_of(db, goal).await).await;
+    if goal.cap_usd.is_some() && !matches!(goal.status.as_str(), "done" | "cancelled") {
+        all.micros = match goal.uncounted_micros {
+            Some(0) => all.micros,
+            // Never less than it counted before the update: a chat whose provider reports costs by now has another sum.
+            Some(before) => (all.micros - before).max(reported_only(db, goal).await),
+            None => reported_only(db, goal).await,
+        };
+    }
+    all
+}
+
+/// Once for each goal from before 0.23.16: what its limit hasn't counted is left out of it from now on too, and a card says so.
+/// Otherwise a goal at work would stop as the update starts. What its ended items cost is worked out again, for the estimates.
+async fn count_from_here(db: &SqlitePool, goal: &Goal) -> AppResult<()> {
+    if goal.uncounted_micros.is_some() {
+        return Ok(());
+    }
+    for it in items(db, &goal.id).await? {
+        if let (Some(chat), true) = (&it.chat_id, it.cost_micros == Some(0) && it.tokens > Some(0)) {
+            let cost = chat_spend(db, chat).await;
+            if cost.tokens > 0 {
+                sqlx::query("UPDATE goal_items SET cost_micros = ?2 WHERE id = ?1").bind(&it.id).bind(cost.known()).execute(db).await?;
+            }
+        }
+    }
+    let limit = goal.cap_usd.filter(|_| !matches!(goal.status.as_str(), "done" | "cancelled"));
+    let before = match limit {
+        Some(_) => (cost_of(db, &chats_of(db, goal).await).await.micros - reported_only(db, goal).await).max(0),
+        None => 0,
+    };
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    sqlx::query("UPDATE goals SET uncounted_micros = ?2 WHERE id = ?1").bind(&goal.id).bind(before).execute(&mut *tx).await?;
+    if let Some(cap) = limit.filter(|_| before >= 5_000) {
+        let body = format!(
+            "Until this update, the limit only counted costs that the provider reports. It now also counts models with a price in Settings → Usage, and sub-agents of the workers. \
+             About ${:.2} spent before was never counted, and still isn't, so the goal goes on. What it spends from here counts towards its limit of ${cap:.2}.",
+            before as f64 / 1e6
+        );
+        add_card(&mut *tx, &goal.id, None, "note", "The spending limit now counts more", &body, None).await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// The goal as the API and the window read it: the row plus its items, cards and spend.
@@ -552,15 +618,17 @@ pub async fn view(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
         }
         return Ok(v);
     }
-    let (spent, tokens) = spend(db, goal).await;
+    let cost = spend(db, goal).await;
+    let spent = cost.usd();
     let mut v = serde_json::to_value(goal)?;
     v["spentUsd"] = json!(spent);
-    v["tokens"] = json!(tokens);
+    v["unpriced"] = json!(cost.unpriced);
+    v["tokens"] = json!(cost.tokens);
     v["folderCopy"] = json!(goal.has_copy());
     let (its, total) = items_and_total(db, goal, spent).await?;
     v["items"] = its;
     v["estimate"] = total;
-    v["leadSpentUsd"] = json!(chat_spend(db, goal.lead_chat_id.as_deref().unwrap_or("")).await);
+    v["leadSpentUsd"] = json!(chat_spend(db, goal.lead_chat_id.as_deref().unwrap_or("")).await.known().map(|m| m as f64 / 1e6));
     let cards = cards(db, &goal.id).await?;
     v["waiting"] = waiting_of(goal, cards.iter().filter(|c| c.kind == "question" && c.answered_at.is_none()).count() as i64, spent);
     v["cards"] = serde_json::to_value(cards)?;
@@ -593,15 +661,15 @@ async fn cannot_merge(goal: &Goal) -> Option<String> {
     Some(format!("{did}{why}"))
 }
 
-/// What one chat has cost so far (USD).
-async fn chat_spend(db: &SqlitePool, chat: &str) -> f64 {
-    sqlx::query_scalar::<_, i64>("SELECT COALESCE(SUM(reported_cost_micros), 0) FROM chat_usage WHERE chat_id = ?1").bind(chat).fetch_one(db).await.map_or(0.0, |c| c as f64 / 1e6)
+/// What one chat has cost so far.
+async fn chat_spend(db: &SqlitePool, chat: &str) -> Cost {
+    cost_of(db, &[chat.to_string()]).await
 }
 
-/// The plan's items, each with what its worker has cost (`spentUsd`): `GET /api/goals/:id/items`, and the goal's view.
+/// The plan's items, each with what its worker has cost (`spentUsd`, null when nothing says): `GET /api/goals/:id/items`, and the goal's view.
 pub async fn items_with_spend(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
     results::ensure_goal_open(db, &goal.id).await?;
-    Ok(items_and_total(db, goal, spend(db, goal).await.0).await?.0)
+    Ok(items_and_total(db, goal, spend(db, goal).await.usd()).await?.0)
 }
 
 /// The items as `items_with_spend` has them, each unfinished one with its `estimate`, and the goal's total estimate (null when no item is unfinished).
@@ -610,7 +678,7 @@ async fn items_and_total(db: &SqlitePool, goal: &Goal, goal_spent: f64) -> AppRe
     let (ests, total) = crate::goal_estimate::for_goal(db, goal, &all, goal_spent).await;
     let mut out = Vec::new();
     for (it, est) in all.iter().zip(&ests) {
-        let spent = match &it.chat_id { Some(c) => chat_spend(db, c).await, None => 0.0 };
+        let spent = match &it.chat_id { Some(c) => chat_spend(db, c).await.known().map(|m| m as f64 / 1e6), None => Some(0.0) };
         let mut v = serde_json::to_value(it)?;
         v["spentUsd"] = json!(spent);
         if let Some(e) = est {
@@ -660,7 +728,7 @@ async fn retry_check(db: &SqlitePool, goal_id: &str, item_id: &str, cap_usd: Opt
         return Err(AppError::Invalid("`capUsd` must be more than 0".into()));
     }
     let cap = cap_usd.or(goal.cap_usd);
-    let (spent, _) = spend(db, &goal).await;
+    let spent = spend(db, &goal).await.usd();
     if pace(spent, cap, 0, None, 0) == Pace::Stop {
         return Err(AppError::Invalid(format!(
             "the goal's spending limit is in the way: ${spent:.2} spent of ${:.2}. Raise it: Try again on the goal's page asks for a new one (`capUsd` here, the user's to give)",
@@ -709,7 +777,8 @@ fn waiting_of(goal: &Goal, questions: i64, spent: f64) -> Value {
 
 /// The list row: the goal plus counts, without every card.
 pub async fn summary(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
-    let (spent, _) = spend(db, goal).await;
+    let cost = spend(db, goal).await;
+    let spent = cost.usd();
     let all = items(db, &goal.id).await?;
     // One read for both counts: the sidebar asks for every goal at each step of one at work.
     let (open_cards, questions): (i64, i64) = sqlx::query_as("SELECT COUNT(*), COUNT(CASE WHEN kind = 'question' THEN 1 END) FROM goal_cards WHERE goal_id = ?1 AND answered_at IS NULL AND kind IN ('item', 'question')")
@@ -731,6 +800,7 @@ pub async fn summary(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
         v["note"] = json!(note);
     }
     v["spentUsd"] = json!(spent);
+    v["unpriced"] = json!(cost.unpriced);
     v["openQuestions"] = json!(questions);
     v["waiting"] = if shut { Value::Null } else { waiting_of(&goal_as_is, questions, spent) };
     v["itemsTotal"] = json!(all.iter().filter(|i| i.status != "skipped").count());
@@ -1121,7 +1191,7 @@ async fn stop_at_cap(app: &AppHandle, goal: &Goal) -> AppResult<()> {
     if !matches!(get(&db, &goal.id).await?.status.as_str(), "planning" | "running") {
         return Ok(());
     }
-    let (spent, _) = spend(&db, goal).await;
+    let spent = spend(&db, goal).await.usd();
     let why = format!("Stopped at the spending limit: ${spent:.2} spent of ${:.2}, and the next step could pass it.", goal.cap_usd.unwrap_or_default());
     set_status(&db, &goal.id, "capped", Some(&format!("{why} Raise the limit with **Resume** to go on."))).await?;
     enable_schedule(app, goal, false).await;
@@ -1137,8 +1207,8 @@ pub(crate) async fn over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
         .fetch_optional(db)
         .await
         .ok()??;
-    let (spent, _) = spend(db, &goal).await;
-    let own: i64 = sqlx::query_scalar("SELECT reported_cost_micros FROM chat_usage WHERE chat_id = ?1").bind(chat_id).fetch_optional(db).await.ok().flatten().unwrap_or(0);
+    let spent = spend(db, &goal).await.usd();
+    let own = chat_spend(db, chat_id).await.micros;
     let next = step_cost(&mut last_steps().lock().unwrap(), chat_id, own) as f64 / 1e6;
     let cap = goal.cap_usd.unwrap_or_default();
     let at_it = pace(spent, goal.cap_usd, 0, None, 0) == Pace::Stop;
@@ -1152,6 +1222,14 @@ pub(crate) async fn over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
 fn last_steps() -> &'static std::sync::Mutex<HashMap<String, (i64, i64)>> {
     static MAP: OnceLock<std::sync::Mutex<HashMap<String, (i64, i64)>>> = OnceLock::new();
     MAP.get_or_init(Default::default)
+}
+
+/// The goal is over: nothing asks for these again.
+fn forget_steps(goal: &Goal, items: &[GoalItem]) {
+    let mut map = last_steps().lock().unwrap();
+    for c in goal.lead_chat_id.iter().chain(items.iter().filter_map(|i| i.chat_id.as_ref())) {
+        map.remove(c);
+    }
 }
 
 /// What the chat's next step is likely to cost: as much as its last. 0: not known yet.
@@ -1649,8 +1727,8 @@ async fn save_new(db: &SqlitePool, input: GoalInput, g: NewGoal<'_>, plan: &[Val
     sqlx::query(
         "INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_zone_id, worker_zone_id, worker_model,
                             lead_chat_id, test_command, cap_usd, deadline_at, checkin_minutes, schedule_id, max_workers, sandboxed,
-                            status, created_at, updated_at, kind, finish_line, board_id, template_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'planning', ?18, ?18, ?19, ?20, ?21, ?22)",
+                            status, created_at, updated_at, kind, finish_line, board_id, template_id, uncounted_micros)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'planning', ?18, ?18, ?19, ?20, ?21, ?22, 0)",
     )
     .bind(g.id)
     .bind(g.title)
@@ -1869,7 +1947,7 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
         }
         return finish_goal(app, &goal, None).await;
     }
-    let (spent, _) = spend(&db, &goal).await;
+    let spent = spend(&db, &goal).await.usd();
     match pace(spent, goal.cap_usd, goal.created_at, goal.deadline_at, now_ts()) {
         Pace::Stop => return stop_at_cap(app, &goal).await,
         Pace::Wait => {
@@ -2163,29 +2241,22 @@ async fn add_active(db: &SqlitePool, item_id: &str, ms: i64) {
     let _ = sqlx::query("UPDATE goal_items SET active_ms = active_ms + ?2 WHERE id = ?1").bind(item_id).bind(ms.max(0)).execute(db).await;
 }
 
-/// An item ended: copy what its worker cost, so a deleted chat doesn't erase the history.
-async fn snapshot(db: impl sqlx::SqliteExecutor<'_>, item_id: &str) {
-    let _ = sqlx::query(
-        "UPDATE goal_items SET
-           cost_micros = COALESCE((SELECT reported_cost_micros FROM chat_usage WHERE chat_id = goal_items.chat_id), 0),
-           tokens = COALESCE((SELECT input_tokens + output_tokens FROM chat_usage WHERE chat_id = goal_items.chat_id), 0)
-         WHERE id = ?1",
-    )
-    .bind(item_id)
-    .execute(db)
-    .await;
+/// An item ended: keep what its worker cost (`chat_spend`), so a deleted chat doesn't erase the history. A cost nobody knows is null.
+async fn snapshot(db: impl sqlx::SqliteExecutor<'_>, item_id: &str, cost: Cost) {
+    let _ = sqlx::query("UPDATE goal_items SET cost_micros = ?2, tokens = ?3 WHERE id = ?1").bind(item_id).bind(cost.known()).bind(cost.tokens).execute(db).await;
 }
 
 /// How an item ended, with its card, in one write: an app closed between the two left the item without its card for good.
 /// Anything slow comes after it. False: the item has moved on since `it` was read.
 async fn settle(db: &SqlitePool, it: &GoalItem, status: &str, note: &str, card: Ending<'_>) -> AppResult<bool> {
+    let cost = chat_spend(db, it.chat_id.as_deref().unwrap_or("")).await;
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     let done = sqlx::query("UPDATE goal_items SET status = ?2, note = ?3, finished_at = ?4, updated_at = ?4 WHERE id = ?1 AND status = ?5")
         .bind(&it.id).bind(status).bind(note).bind(now_ts()).bind(&it.status).execute(&mut *tx).await?;
     if done.rows_affected() == 0 {
         return Ok(false);
     }
-    snapshot(&mut *tx, &it.id).await;
+    snapshot(&mut *tx, &it.id, cost).await;
     let (kind, title, body, question) = card;
     add_card(&mut *tx, &it.goal_id, Some(&it.id), kind, &format!("{title}: {}", it.title), body, question).await?;
     tx.commit().await?;
@@ -2375,7 +2446,7 @@ async fn give_up(db: &SqlitePool, item_id: &str, why: &str) -> AppResult<Option<
 /// Is the spending limit reached or the goal's chat locked, so that a worker isn't sent back? Its item then waits, and goes on in its chat
 /// and on its branch when the goal is resumed with a higher one, or the chat is unlocked.
 async fn held_at_cap(db: &SqlitePool, goal: &Goal, it: &GoalItem, why: &str) -> AppResult<bool> {
-    if goal.status != "capped" && !results::goal_shut(db, goal).await && pace(spend(db, goal).await.0, goal.cap_usd, 0, None, 0) != Pace::Stop {
+    if goal.status != "capped" && !results::goal_shut(db, goal).await && pace(spend(db, goal).await.usd(), goal.cap_usd, 0, None, 0) != Pace::Stop {
         return Ok(false);
     }
     sqlx::query("UPDATE goal_items SET status = 'pending', note = ?2, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(why, 300)).bind(now_ts()).execute(db).await?;
@@ -2629,7 +2700,8 @@ async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> App
     };
     let why = if goal.has_copy() { format!("{why} {}", copy_summary(app, goal).await) } else { why };
     settle_own(&db, &goal.id).await;
-    let account = account(&all, spend(&db, goal).await.0, now_ts() - goal.created_at);
+    let ended = Goal { status: "done".into(), ..goal.clone() }; // all it cost, also what its limit didn't count
+    let account = account(&all, spend(&db, &ended).await, now_ts() - goal.created_at);
     let body = summary.map_or_else(|| format!("{why}\n\n{account}"), |s| format!("{s}\n\n{why}\n\n{account}"));
     let (title, short) = match total - merged {
         0 => ("Goal finished".to_string(), "finished".to_string()),
@@ -2642,6 +2714,7 @@ async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> App
     add_card(&mut *tx, &goal.id, None, "note", &title, &body, None).await?;
     tx.commit().await?;
     goal_wait::over(&goal.id);
+    forget_steps(goal, &all);
     enable_schedule(app, goal, false).await;
     // So the user can check the goal branch out in their own folder.
     if !goal.general() {
@@ -2658,10 +2731,10 @@ async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> App
 }
 
 /// "3 of 4 items done · $4.20 · 2 days 3 h from start to end", then what isn't done and why.
-fn account(all: &[GoalItem], spent: f64, ms: i64) -> String {
+fn account(all: &[GoalItem], spent: Cost, ms: i64) -> String {
     let done = all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "done")).count();
     let total = all.iter().filter(|i| i.status != "skipped").count();
-    let mut s = format!("{done} of {} done · ${spent:.2} · {} from start to end", count(total as i64, "item"), long_time(ms));
+    let mut s = format!("{done} of {} done · {} · {} from start to end", count(total as i64, "item"), spent.words(), long_time(ms));
     let left: Vec<String> = all.iter().filter(|i| matches!(i.status.as_str(), "failed" | "skipped")).map(|i| format!("- {}: {}", i.title, clip(i.note.as_deref().unwrap_or("not done").lines().next().unwrap_or_default().trim_end_matches(':'), 200))).collect();
     if !left.is_empty() {
         s.push_str(&format!("\n\nNot done:\n{}", left.join("\n")));
@@ -2914,9 +2987,9 @@ pub async fn check_in(app: &AppHandle, id: &str, asked: bool) -> AppResult<(Stri
     }
     let (all, feedback) = (items(&db, id).await?, new_feedback(&db, id).await?);
     let start = now_ts();
-    let (spent, _) = spend(&db, &goal).await;
+    let spent = spend(&db, &goal).await;
     let mut note = board_note(&goal, &all, &feedback, &decided(&db, id).await?, spent);
-    note.push_str(&crate::goal_estimate::lead_lines(&all, &crate::goal_estimate::for_goal(&db, &goal, &all, spent).await.0));
+    note.push_str(&crate::goal_estimate::lead_lines(&all, &crate::goal_estimate::for_goal(&db, &goal, &all, spent.usd()).await.0));
     let parts = vec![InputPart::HiddenText { text: note }, InputPart::Text { text: CHECKIN_PROMPT.into() }];
     let reply = match lead_turn(app, &goal, &lead, parts).await? {
         Lead::None(why) => {
@@ -2948,8 +3021,8 @@ pub async fn check_in(app: &AppHandle, id: &str, asked: bool) -> AppResult<(Stri
     let body = if reply.is_empty() { "The lead said nothing this time.".to_string() } else { reply };
     add_card(&db, id, None, "checkin", &check_in_title(), &body, None).await?;
     let first = body.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
-    let (spent, _) = spend(&db, &goal).await;
-    announce(app, &db, &goal, Some((format!("{}: {done} of {} done", goal.title, all.len()), format!("{} (${spent:.2} so far)", clip(&first, 160))))).await;
+    let spent = spend(&db, &goal).await.words();
+    announce(app, &db, &goal, Some((format!("{}: {done} of {} done", goal.title, all.len()), format!("{} ({spent} so far)", clip(&first, 160))))).await;
     drop(_busy);
     kick(app, id);
     Ok((lead, None))
@@ -3110,12 +3183,13 @@ async fn cancel_now(app: &AppHandle, id: &str) -> AppResult<Goal> {
             }
         }
     }
+    forget_steps(&goal, &all);
     let root = goal_root(app, id)?;
     left.extend(cancel_files(goal.general(), Path::new(&goal.folder), &root, &trees).await);
     // Last: until then `to_end` knows that this isn't finished.
     for it in all.iter().filter(|i| i.status == "working") {
         // It spent money before the cancel; the status goes back to pending, so no estimate learns from it.
-        snapshot(&db, &it.id).await;
+        snapshot(&db, &it.id, chat_spend(&db, it.chat_id.as_deref().unwrap_or("")).await).await;
         sqlx::query("UPDATE goal_items SET status = 'pending', updated_at = ?2 WHERE id = ?1").bind(&it.id).bind(now_ts()).execute(&db).await?;
     }
     let mut body = if goal.has_copy() {
@@ -3274,6 +3348,10 @@ async fn wake(app: &AppHandle, db: &SqlitePool, g: Goal) -> bool {
         return false;
     }
     let Ok(Some(held)) = results::hold_goal(db, &g.id).await else { return false };
+    if let Err(e) = count_from_here(db, &g).await {
+        tracing::warn!("goal {}: {e}", g.id);
+    }
+    let Ok(g) = get(db, &g.id).await else { return true };
     // Not one at work: its workers were not left.
     if held.alone() {
         let all = items(db, &g.id).await.unwrap_or_default();
@@ -3846,7 +3924,7 @@ mod tests {
             goal_branch: "goal/t".into(), lead_zone_id: None, worker_zone_id: None, worker_model: None, lead_chat_id: None,
             test_command: None, cap_usd: Some(5.0), deadline_at: None, checkin_minutes: 60, schedule_id: None, max_workers: 1,
             sandboxed: true, status: "running".into(), note: None, last_checkin_at: None, created_at: 0, updated_at: 0,
-            kind: "code".into(), finish_line: None, board_id: None, finish_checks: 0,
+            kind: "code".into(), finish_line: None, board_id: None, finish_checks: 0, uncounted_micros: Some(0),
         }
     }
 
@@ -3892,7 +3970,7 @@ mod tests {
     #[test]
     fn a_general_goals_board_note_names_the_finish_line() {
         let g = Goal { kind: "general".into(), finish_line: Some("A shortlist of 3 cameras with prices".into()), ..goal() };
-        let note = board_note(&g, &[], &[], &[], 0.5);
+        let note = board_note(&g, &[], &[], &[], Cost { micros: 500_000, ..Default::default() });
         assert!(note.contains("Finish line: A shortlist of 3 cameras") && !note.contains("Goal branch"), "{note}");
         assert_eq!(Goal { finish_line: Some(" ".into()), ..g }.finish_text(), "d", "an empty finish line is the description");
     }
@@ -3921,10 +3999,10 @@ mod tests {
             id: "c".into(), goal_id: "g".into(), item_id: None, kind: "item".into(), title: "Done: add".into(), body: String::new(),
             question: None, rating: Some(3), ticked: false, comment: Some("use integers".into()), answered_at: Some(1), fed_back_at: None, created_at: 0,
         };
-        let note = board_note(&goal(), &[], &[card], &[], 1.25);
+        let note = board_note(&goal(), &[], &[card], &[], Cost { micros: 1_250_000, ..Default::default() });
         assert!(note.contains("Spent $1.25 of a $5.00 cap"));
         assert!(note.contains("On \"Done: add\": rated 3/10, said \"use integers\""), "{note}");
-        assert!(board_note(&goal(), &[], &[], &[], 0.0).contains("No new feedback"));
+        assert!(board_note(&goal(), &[], &[], &[], Cost::default()).contains("No new feedback"));
     }
 
     #[tokio::test]
@@ -4067,7 +4145,7 @@ mod tests {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('lead', 'l', 0, 0), ('w', 'w', 0, 0)").execute(&db).await.unwrap();
-        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, lead_chat_id, created_at, updated_at) VALUES ('g', 't', 'd', '/f', 'main', 'goal/t', 'running', 'lead', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, lead_chat_id, created_at, updated_at, uncounted_micros) VALUES ('g', 't', 'd', '/f', 'main', 'goal/t', 'running', 'lead', 0, 0, 0)").execute(&db).await.unwrap();
         db
     }
 
@@ -4121,6 +4199,89 @@ mod tests {
         assert!(over_cap(&db, "lead").await.is_none(), "the lead's own steps are cheaper");
     }
 
+    /// A lead of its own: what a chat's last step cost is kept by its id, for every test at once.
+    async fn led_by(db: &SqlitePool, chat: &str) {
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 'l', 0, 0)").bind(chat).execute(db).await.unwrap();
+        sqlx::query("UPDATE goals SET lead_chat_id = ?1").bind(chat).execute(db).await.unwrap();
+    }
+
+    /// A provider's reply without a cost: 1M tokens in, 100k out, on a zone's model at $3 and $15.
+    async fn unreported(db: &SqlitePool, chat: &str) {
+        sqlx::query("INSERT OR IGNORE INTO providers (id, name, base_url, created_at) VALUES ('p', 'P', 'https://api.example.com/v1', 0)").execute(db).await.unwrap();
+        sqlx::query("INSERT OR IGNORE INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES ('z', 'Z', 'p', 'big-model', 0, 0)").execute(db).await.unwrap();
+        sqlx::query("UPDATE chats SET zone_id = 'z' WHERE id = ?1").bind(chat).execute(db).await.unwrap();
+        sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, updated_at) VALUES (?1, 1000000, 100000, 0)").bind(chat).execute(db).await.unwrap();
+    }
+
+    async fn price(db: &SqlitePool) {
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"modelPrices\":{\"big-model\":{\"input\":3,\"output\":15}}}')").execute(db).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_goals_limit_counts_what_has_only_a_price() {
+        let db = with_goal().await;
+        led_by(&db, "lead-priced").await;
+        sqlx::query("UPDATE goals SET cap_usd = 4").execute(&db).await.unwrap();
+        unreported(&db, "lead-priced").await;
+        price(&db).await;
+        assert_eq!(view(&db, &get(&db, "g").await.unwrap()).await.unwrap()["spentUsd"], json!(4.5));
+        assert!(over_cap(&db, "lead-priced").await.is_some_and(|w| w.contains("$4.50 of $4.00")));
+    }
+
+    #[tokio::test]
+    async fn a_goal_from_before_the_update_goes_on_and_says_why() {
+        let db = with_goal().await;
+        led_by(&db, "lead-before").await;
+        sqlx::query("UPDATE goals SET cap_usd = 4, uncounted_micros = NULL").execute(&db).await.unwrap();
+        apply_plan(&db, "g", &[json!("Add")]).await.unwrap();
+        sqlx::query("UPDATE goal_items SET chat_id = 'w', status = 'merged', cost_micros = 0, tokens = 1100000").execute(&db).await.unwrap();
+        for c in ["lead-before", "w"] {
+            unreported(&db, c).await;
+        }
+        price(&db).await;
+        // Before anything has looked at it, its limit counts as it did.
+        assert_eq!((spend(&db, &get(&db, "g").await.unwrap()).await.micros, over_cap(&db, "lead-before").await), (0, None));
+        for _ in 0..2 {
+            count_from_here(&db, &get(&db, "g").await.unwrap()).await.unwrap();
+        }
+        let g = get(&db, "g").await.unwrap();
+        assert_eq!((g.uncounted_micros, spend(&db, &g).await.micros, over_cap(&db, "lead-before").await), (Some(9_000_000), 0, None));
+        let cards = cards(&db, "g").await.unwrap();
+        assert!(cards.len() == 1 && cards[0].body.contains("About $9.00 spent before") && cards[0].body.contains("limit of $4.00"), "{cards:?}");
+        assert_eq!(items(&db, "g").await.unwrap()[0].cost_micros, Some(4_500_000), "what the estimates learn from");
+        // From here on it counts, and stops there.
+        sqlx::query("UPDATE chat_usage SET input_tokens = 2400000 WHERE chat_id = 'lead-before'").execute(&db).await.unwrap();
+        assert!(over_cap(&db, "lead-before").await.is_some_and(|w| w.contains("$4.20 of $4.00")));
+        // A provider that reports by now is counted as it was before the update.
+        sqlx::query("UPDATE chat_usage SET reported_cost_micros = 4100000 WHERE chat_id = 'lead-before'").execute(&db).await.unwrap();
+        assert_eq!(spend(&db, &get(&db, "g").await.unwrap()).await.micros, 4_100_000);
+        sqlx::query("UPDATE chat_usage SET reported_cost_micros = NULL").execute(&db).await.unwrap();
+        // Over, it says all it cost.
+        sqlx::query("UPDATE goals SET status = 'done'").execute(&db).await.unwrap();
+        assert_eq!(spend(&db, &get(&db, "g").await.unwrap()).await.micros, 13_200_000);
+    }
+
+    #[tokio::test]
+    async fn a_cost_nobody_knows_is_not_nothing() {
+        let db = with_goal().await;
+        apply_plan(&db, "g", &[json!("Add")]).await.unwrap();
+        sqlx::query("UPDATE goal_items SET chat_id = 'w', status = 'working'").execute(&db).await.unwrap();
+        unreported(&db, "w").await;
+        let g = get(&db, "g").await.unwrap();
+        let v = view(&db, &g).await.unwrap();
+        assert_eq!((&v["unpriced"], &v["items"][0]["spentUsd"]), (&json!(true), &Value::Null));
+        assert!(board_note(&g, &[], &[], &[], spend(&db, &g).await).contains("Spent not priced"));
+        let it = items(&db, "g").await.unwrap().remove(0);
+        assert!(settle(&db, &it, "merged", "", ("item", "Done", "", None)).await.unwrap());
+        let now = item(&db, &it.id).await.unwrap();
+        assert_eq!((now.cost_micros, now.tokens), (None, Some(1_100_000)), "no estimate learns that it was free");
+        sqlx::query("INSERT INTO chat_usage (chat_id, reported_cost_micros, updated_at) VALUES ('lead', 1200000, 0)").execute(&db).await.unwrap();
+        assert_eq!(spend(&db, &g).await.words(), "$1.20+");
+        // On the user's own computer it is free.
+        sqlx::query("UPDATE providers SET base_url = 'http://localhost:1234/v1'").execute(&db).await.unwrap();
+        assert_eq!(spend(&db, &g).await.words(), "$1.20");
+    }
+
     #[tokio::test]
     async fn a_check_in_with_nothing_new_is_not_paid_for() {
         let db = with_goal().await;
@@ -4139,7 +4300,7 @@ mod tests {
         // What was decided stays in every later note, with the goal itself: the lead's chat may have been condensed since.
         assert!(decided(&db, "g").await.unwrap().is_empty());
         fed_back(&db, &said).await.unwrap();
-        let note = board_note(&g, &all, &[], &decided(&db, "g").await.unwrap(), 0.0);
+        let note = board_note(&g, &all, &[], &decided(&db, "g").await.unwrap(), Cost::default());
         assert!(note.contains("in the user's words: d") && note.contains("Which colour?") && note.contains("\"blue\""), "{note}");
     }
 
@@ -4178,7 +4339,7 @@ mod tests {
         l[0].status = "merged".into();
         (l[1].status, l[1].note) = ("failed".into(), Some("The check failed:\nlong output".into()));
         (l[2].status, l[2].note) = ("skipped".into(), Some("Left out of the plan".into()));
-        assert_eq!(account(&l, 4.2, 183_600_000), "1 of 2 items done · $4.20 · 2 days 3 h from start to end\n\nNot done:\n- Docs: The check failed\n- Lint: Left out of the plan");
+        assert_eq!(account(&l, Cost { micros: 4_200_000, ..Default::default() }, 183_600_000), "1 of 2 items done · $4.20 · 2 days 3 h from start to end\n\nNot done:\n- Docs: The check failed\n- Lint: Left out of the plan");
         assert_eq!((long_time(20_000), long_time(5_400_000), long_time(86_400_000)), ("1 min".into(), "1 h 30 min".into(), "1 day".into()));
     }
 
@@ -4395,7 +4556,7 @@ mod tests {
         assert!(item_text(&it).contains("wasn't taken: the check failed"), "it hears why once the limit is raised");
         // The plan written anew without it: what it cost is still spent.
         apply_plan(&db, "g", &[json!("B")]).await.unwrap();
-        assert_eq!(spend(&db, &g).await.0, 5.0);
+        assert_eq!(spend(&db, &g).await.usd(), 5.0);
     }
 
     /// Its reason was cleared by the next step of the goal, and it was "working" until the next start.
@@ -4459,7 +4620,7 @@ mod tests {
         assert_eq!(it.started_at, Some(first), "the first turn's start stays");
         assert_eq!((it.active_ms, it.model_used.as_deref(), it.backfilled), (2000, Some("gm"), false));
         sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, reported_cost_micros, updated_at) VALUES ('w', 100, 20, 2500000, 0)").execute(&db).await.unwrap();
-        snapshot(&db, &id).await;
+        snapshot(&db, &id, chat_spend(&db, "w").await).await;
         sqlx::query("DELETE FROM chat_usage").execute(&db).await.unwrap();
         let it = item(&db, &id).await.unwrap();
         assert_eq!((it.cost_micros, it.tokens), (Some(2_500_000), Some(120)), "kept after the usage is gone");
