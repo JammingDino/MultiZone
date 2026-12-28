@@ -22,7 +22,7 @@ Where to find it: the palette ("Everything"), the sidebar search ("Search everyt
 
 ## How it works
 
-- **One index**: the knowledge index (`kb_documents` / `kb_chunks`, migration 019 and 060). The brain's documents live under a hidden project row `__brain__`, one per chat, board or memory, with the place (message or item id) and time of each chunk. Project folders keep their own rows and are searched where they are.
+- **One index**: the knowledge index (`kb_documents` / `kb_chunks`, migration 019 and 060). The brain's documents live under a hidden project row `__brain__`, one per chat, board or memory, with the place (message or item id) and time of each chunk. Project folders keep their own rows and are searched where they are. The word index (`kb_chunks_fts`) reads the passages from `kb_chunks` instead of keeping its own copy; an index made before gives its copy up once, 20 s after the start (`knowledge::drop_words_copy`, not a migration).
 - **Kept fresh by the change log**: the phone-sync `sync_log` (089, 093) logs every write to chats, messages, boards and memories by trigger, deletes included. Every 30 s the brain reads what changed since its cursor and re-indexes only those sources (unchanged text is skipped by hash). An embedding failure keeps the passage searchable by words and retries later.
 - **Search**: keyword ranking (FTS5, bm25) over every index, fused by reciprocal rank with cosine ranking over the brain's own vectors when a local model is set.
 - **Branches and sub-agents** are not indexed separately (they repeat their parent).

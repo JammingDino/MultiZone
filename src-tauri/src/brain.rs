@@ -826,6 +826,9 @@ pub async fn set_optout(db: &SqlitePool, kind: &str, id: &str, excluded: bool) -
 pub fn start(db: SqlitePool, http: reqwest::Client) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        if let Err(e) = knowledge::drop_words_copy(&db).await {
+            tracing::warn!("brain: the word index still keeps its own copy of the text: {e}");
+        }
         loop {
             match pass(&db, &http).await {
                 Ok(s) if s.changed > 0 || s.extracted > 0 || !s.errors.is_empty() => {
@@ -1794,6 +1797,7 @@ mod tests {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         sqlx::query("PRAGMA foreign_keys = ON").execute(&db).await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
+        knowledge::drop_words_copy(&db).await.unwrap();
         db
     }
 

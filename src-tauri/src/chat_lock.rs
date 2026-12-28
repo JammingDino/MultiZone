@@ -2554,7 +2554,12 @@ mod tests {
 
     #[tokio::test]
     async fn locked_chats_leave_the_search_index_whole() {
+        // With the word index as migration 060 made it, and without its copy of the passages.
+        for moved in [false, true] {
         let db = pool().await;
+        if moved {
+            crate::knowledge::drop_words_copy(&db).await.unwrap();
+        }
         sqlx::raw_sql(
             r#"INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m1', 'a', 'user', '[{"type":"text","text":"qzvxmessage"}]', 0),
                  ('m2', 'a', 'user', '[{"type":"text","text":"kept"}]', 1), ('m3', 'b', 'user', '[{"type":"text","text":"delivery"}]', 0);
@@ -2576,5 +2581,6 @@ mod tests {
         seal::seal_root(&db, "a", &[&"a".to_string()], &[]).await.unwrap();
         assert_eq!(count(held).await.unwrap(), 0);
         assert_eq!(count("SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'delivery'").await.unwrap(), 1);
+        }
     }
 }
