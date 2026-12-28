@@ -892,7 +892,7 @@ fn src_sql() -> String {
                   CASE WHEN c.project_id = '{brain}' THEN d.scope_project_id
                        WHEN c.project_id = '{global}' THEN NULL ELSE c.project_id END AS project_id,
                   CASE WHEN d.kind IS NULL THEN COALESCE(p.directory, '') || '/' || d.path END AS path,
-                  c.project_id AS index_id
+                  c.project_id AS index_id, c.document_id AS document
              FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
              LEFT JOIN projects p ON p.id = c.project_id
          ), shown AS (
@@ -943,14 +943,7 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
         sqlx::query_scalar(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).bind(take as i64).fetch_all(db).await?
     } else {
         let keyword: Vec<i64> = match stem_query(words) {
-            Some(m) => {
-                let sql = format!(
-                    "{} SELECT shown.rid FROM kb_chunks_fts JOIN shown ON shown.rid = kb_chunks_fts.rowid
-                       WHERE kb_chunks_fts MATCH ?5 ORDER BY bm25(kb_chunks_fts) LIMIT ?6",
-                    src_sql()
-                );
-                sqlx::query_scalar(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).bind(m).bind(DEPTH).fetch_all(db).await.unwrap_or_default()
-            }
+            Some(m) => keyword_order(db, &m, &kinds, q, &project).await,
             None => Vec::new(),
         };
         let semantic = semantic_order(db, http, words, &kinds, q, &project).await;
@@ -960,10 +953,19 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
         let mut named: Vec<i64> = if stems.is_empty() {
             Vec::new()
         } else {
-            let sql = format!("{} SELECT MIN(rid), title FROM shown WHERE kind = 'chat' GROUP BY source_id ORDER BY MAX(at) DESC", src_sql());
-            let titles: Vec<(i64, String)> = sqlx::query_as(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).fetch_all(db).await?;
             // Matched here, not in SQL: SQLite's lower() leaves É as it is.
-            titles.into_iter().filter(|(_, t)| { let t = t.to_lowercase(); stems.iter().all(|s| spellings(s).iter().any(|w| t.contains(w.as_str()))) }).map(|(rid, _)| rid).take(DEPTH as usize).collect()
+            let holds = |t: &str| { let t = t.to_lowercase(); stems.iter().all(|s| spellings(s).iter().any(|w| t.contains(w.as_str()))) };
+            // The titles first, from their documents alone: grouping every passage of every chat to read them
+            // took longer than the rest of the search.
+            let docs: Vec<(String, String)> = sqlx::query_as("SELECT id, title FROM kb_documents WHERE kind = 'chat'").fetch_all(db).await?;
+            let docs: Vec<String> = docs.into_iter().filter(|(_, t)| holds(t)).map(|(id, _)| id).collect();
+            let sql = format!(
+                "{} SELECT MIN(rid), title FROM shown WHERE document IN (SELECT value FROM json_each(?5)) AND kind = 'chat'
+                   GROUP BY source_id ORDER BY MAX(at) DESC",
+                src_sql()
+            );
+            let titles: Vec<(i64, String)> = sqlx::query_as(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).bind(serde_json::to_string(&docs)?).fetch_all(db).await?;
+            titles.into_iter().filter(|(_, t)| holds(t)).map(|(rid, _)| rid).take(DEPTH as usize).collect()
         };
         let first: std::collections::HashSet<i64> = named.iter().copied().collect();
         named.extend(found.into_iter().filter(|r| !first.contains(r)));
@@ -1005,6 +1007,36 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
     }
     Ok(hits)
 }
+
+/// The best [`DEPTH`] passages for `m` by keyword, among those that may be shown.
+async fn keyword_order(db: &SqlitePool, m: &str, kinds: &str, q: &Query, project: &Option<String>) -> Vec<i64> {
+    let run = |sql: String| async move {
+        sqlx::query_scalar::<_, i64>(&sql).bind(kinds).bind(q.from).bind(q.to).bind(project).bind(m).bind(DEPTH).fetch_all(db).await.unwrap_or_default()
+    };
+    // Unfiltered, nearly every match may be shown: rank first and check only the best, not all of a common word's.
+    // Too few of those left (much of it locked or left out): the whole ranking below.
+    if kinds == "[]" && q.from.is_none() && q.to.is_none() && project.is_none() {
+        let near = run(format!(
+            "{} SELECT shown.rid FROM (SELECT rowid AS r, bm25(kb_chunks_fts) AS s FROM kb_chunks_fts
+                   WHERE kb_chunks_fts MATCH ?5 ORDER BY s LIMIT {NEAR}) f
+               JOIN shown ON shown.rid = f.r ORDER BY f.s LIMIT ?6",
+            src_sql()
+        ))
+        .await;
+        if near.len() == DEPTH as usize {
+            return near;
+        }
+    }
+    run(format!(
+        "{} SELECT shown.rid FROM kb_chunks_fts JOIN shown ON shown.rid = kb_chunks_fts.rowid
+           WHERE kb_chunks_fts MATCH ?5 ORDER BY bm25(kb_chunks_fts) LIMIT ?6",
+        src_sql()
+    ))
+    .await
+}
+
+/// How many of the best matches are checked before all of them are.
+const NEAR: i64 = 1000;
 
 /// A question as an FTS5 query that cannot throw and finds other forms of each
 /// word: every word quoted, cut to a rough stem and prefix-matched ("decide" and
@@ -1678,6 +1710,24 @@ mod tests {
         sqlx::query("DELETE FROM memories WHERE id = 'm'").execute(&db).await.unwrap();
         sqlx::query("UPDATE chats SET lock_kind = NULL WHERE id = 'c'").execute(&db).await.unwrap();
         assert_eq!(found().await, ["c"]);
+    }
+
+    #[tokio::test]
+    async fn a_word_found_mostly_where_it_may_not_be_shown_still_finds_the_rest() {
+        let db = db().await;
+        ensure_project(&db).await.unwrap();
+        // More better-ranked passages than are checked first, all behind a lock.
+        let long = "zeolite ".repeat(130);
+        let many: Vec<(&str, &str)> = (0..NEAR + 50).map(|_| ("user", long.as_str())).collect();
+        chat(&db, "shut", "t", None, &many).await;
+        chat(&db, "open", "t", None, &[("user", "the zeolite order came in this morning")]).await;
+        for id in ["shut", "open"] {
+            index_one(&db, &None, "chat", id).await.unwrap();
+        }
+        sqlx::query("UPDATE chats SET lock_kind = 'app' WHERE id = 'shut'").execute(&db).await.unwrap();
+        let q = Query { q: "zeolite".into(), ..Default::default() };
+        let found: Vec<String> = search(&db, &reqwest::Client::new(), &q).await.unwrap().into_iter().map(|h| h.source_id).collect();
+        assert_eq!(found, ["open"]);
     }
 
     #[test]
