@@ -5495,17 +5495,9 @@ pub async fn close_pairing(
 /// five minutes after you walked away.
 pub async fn pending_approvals(State(st): State<ApiState>) -> ApiResult<Response> {
     let rows = commands::messages::pending_approvals(app_state(&st)).await?;
-    Ok(Json(of_open_chats(&st.db, rows, |a| &a.chat_id).await?).into_response())
+    Ok(Json(crate::chat_lock::of_open_chats(&st.db, rows, |a| &a.chat_id).await?).into_response())
 }
 
-/// `rows` that each tell of a chat, as the caller may read them: none of a chat whose lock they have not opened.
-async fn of_open_chats<T>(db: &sqlx::SqlitePool, mut rows: Vec<T>, chat: impl Fn(&T) -> &String) -> ApiResult<Vec<T>> {
-    if !rows.is_empty() {
-        let locked = crate::chat_lock::locked_chats(db).await.map_err(crate::error::AppError::from)?;
-        rows.retain(|r| locked.get(chat(r)).is_none_or(|root| crate::chat_lock::is_unlocked(root)));
-    }
-    Ok(rows)
-}
 
 pub async fn app_call_words(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
     let s = |k: &str| body[k].as_str().unwrap_or_default().to_string();
@@ -5517,8 +5509,7 @@ pub async fn pending_questions(
     State(st): State<ApiState>,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    let rows = commands::messages::pending_questions(app_state(&st), q.get("chatId").cloned()).await?;
-    Ok(Json(of_open_chats(&st.db, rows, |q| &q.chat_id).await?).into_response())
+    Ok(Json(commands::messages::pending_questions(app_state(&st), q.get("chatId").cloned()).await?).into_response())
 }
 
 pub async fn chat_questions(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
@@ -5885,8 +5876,8 @@ mod tests {
         let (opened, other) = (Holder::Device("wait-opened".into()), Holder::Device("wait-other".into()));
         open_for(&opened, "wait-shut");
         let rows = || ["wait-shut", "wait-sub", "wait-open"].map(String::from).to_vec();
-        assert_eq!(as_holder(opened, super::of_open_chats(&db, rows(), |r| r)).await.ok().unwrap(), rows());
-        assert_eq!(as_holder(other, super::of_open_chats(&db, rows(), |r| r)).await.ok().unwrap(), ["wait-open"]);
+        assert_eq!(as_holder(opened, crate::chat_lock::of_open_chats(&db, rows(), |r| r)).await.ok().unwrap(), rows());
+        assert_eq!(as_holder(other, crate::chat_lock::of_open_chats(&db, rows(), |r| r)).await.ok().unwrap(), ["wait-open"]);
     }
 
     #[test]

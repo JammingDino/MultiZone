@@ -666,7 +666,7 @@ pub async fn pending_questions(state: State<'_, AppState>, chat_id: Option<Strin
     if let Some(chat) = &chat_id {
         crate::chat_lock::ensure_open(&state.db, chat).await?;
     }
-    Ok(crate::questions::pending(chat_id.as_deref()))
+    crate::chat_lock::of_open_chats(&state.db, crate::questions::pending(chat_id.as_deref()), |q| &q.chat_id).await
 }
 
 /// Answer a waiting question: `answers` has one entry per question (a string, or an array of

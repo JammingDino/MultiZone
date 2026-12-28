@@ -770,6 +770,15 @@ pub async fn ensure_open(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
     }
 }
 
+/// `rows` that each tell of a chat, as the caller may read them: none of a chat whose lock they have not opened.
+pub async fn of_open_chats<T>(db: &SqlitePool, mut rows: Vec<T>, chat: impl Fn(&T) -> &String) -> AppResult<Vec<T>> {
+    if !rows.is_empty() {
+        let locked = locked_chats(db).await?;
+        rows.retain(|r| locked.get(chat(r)).is_none_or(|root| is_unlocked(root)));
+    }
+    Ok(rows)
+}
+
 /// The same for a row reached by its own id (a review, a run's candidate, a step's picture): refused while the chat it
 /// belongs to is closed to the caller, as that chat's own routes are. A row that isn't there is its reader's to report.
 pub async fn ensure_row_open(db: &SqlitePool, table: &'static str, id: &str) -> AppResult<()> {
