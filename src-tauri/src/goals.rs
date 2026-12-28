@@ -1251,7 +1251,7 @@ pub(crate) fn prices_changed(app: &AppHandle) {
                 let _guard = lock.lock().await;
                 let Ok(Some(_held)) = results::hold_goal(&db, &g.id).await else { return };
                 let Some(goal) = at_cap(&db, &g.id).await else { return };
-                if let Err(e) = stop_at_cap(&app, &goal).await {
+                if let Err(e) = results::as_goal_holder(&db, &g.id, stop_at_cap(&app, &goal)).await {
                     tracing::warn!("goal {}: not stopped at its limit: {e}", goal.id);
                 }
             });
@@ -1262,7 +1262,7 @@ pub(crate) fn prices_changed(app: &AppHandle) {
 /// The goal, if it is live and has spent what it may. Not one in a locked chat: no turn runs there.
 async fn at_cap(db: &SqlitePool, id: &str) -> Option<Goal> {
     let goal = get(db, id).await.ok()?;
-    let live = matches!(goal.status.as_str(), "planning" | "running") && goal.cap_usd.is_some() && !results::goal_shut(db, &goal).await;
+    let live = matches!(goal.status.as_str(), "planning" | "running") && goal.cap_usd.is_some() && !results::as_goal_holder(db, id, results::goal_shut(db, &goal)).await;
     (live && pace(spend(db, &goal).await.usd(), goal.cap_usd, 0, None, 0) == Pace::Stop).then_some(goal)
 }
 
@@ -1953,9 +1953,9 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
 pub fn kick(app: &AppHandle, id: &str) {
     let (app, id) = (app.clone(), id.to_string());
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = advance(&app, &id).await {
+        let db = app.state::<AppState>().db.clone();
+        if let Err(e) = results::as_goal_holder(&db, &id, advance(&app, &id)).await {
             tracing::warn!("goal {id}: {e}");
-            let db = app.state::<AppState>().db.clone();
             set_note(&db, &id, Some(&format!("Stuck: {e}"))).await;
             changed(&app, &id);
         }
@@ -2356,7 +2356,9 @@ fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, te
     let (app, goal_id, item_id, chat) = (app.clone(), goal.id.clone(), item_id.to_string(), chat.to_string());
     // Until its work is taken in, also when the chat is locked meanwhile.
     let held = results::Held::new(goal.lead_chat_id.as_deref().unwrap_or(&goal.id));
-    tauri::async_runtime::spawn(async move {
+    let db = app.state::<AppState>().db.clone();
+    let id = goal_id.clone();
+    let work = async move {
         let _held = held;
         let state = app.state::<AppState>();
         let (ctx, sink) = (EngineCtx::from_state(&state), StreamSink::tauri(app.clone()));
@@ -2380,7 +2382,8 @@ fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, te
             Ok(_) => crate::events::turn_error_since(&state.db, &worker, since).await.ok().flatten(),
         };
         settle_item(&app, &goal_id, &item_id, failed).await;
-    });
+    };
+    tauri::async_runtime::spawn(async move { results::as_goal_holder(&db, &id, work).await });
 }
 
 /// [`finish_item`], then on with the goal. One that can't be finished says why, or it would be "working" for good.
@@ -3024,6 +3027,11 @@ async fn fed_back(db: &SqlitePool, cards: &[GoalCard]) -> AppResult<()> {
 /// `asked`: the user pressed Check in now, so it runs even when nothing happened, and a wait is cut short.
 pub async fn check_in(app: &AppHandle, id: &str, asked: bool) -> AppResult<(String, Option<String>)> {
     let db = app.state::<AppState>().db.clone();
+    results::as_goal_holder(&db, id, checked_in(app, id, asked)).await
+}
+
+async fn checked_in(app: &AppHandle, id: &str, asked: bool) -> AppResult<(String, Option<String>)> {
+    let db = app.state::<AppState>().db.clone();
     let _held = results::hold_goal(&db, id).await?;
     let goal = get(&db, id).await?;
     let lead = goal.lead_chat_id.clone().ok_or_else(|| AppError::Invalid("the goal has no lead chat".into()))?;
@@ -3407,7 +3415,7 @@ pub fn start(app: AppHandle) {
             for g in list(&db).await.unwrap_or_default() {
                 let id = g.id.clone();
                 if left.contains(&id) || freed.contains(&id) || results::under_lock(&db, g.lead_chat_id.as_deref()).await {
-                    if wake(&app, &db, g).await { left.remove(&id); } else { left.insert(id); }
+                    if results::as_goal_holder(&db, &id, wake(&app, &db, g)).await { left.remove(&id); } else { left.insert(id); }
                 }
             }
             results::OPENED.notified().await; // a chat was unlocked
@@ -3447,7 +3455,8 @@ async fn wake(app: &AppHandle, db: &SqlitePool, g: Goal) -> bool {
                     let (app, goal, item) = (app.clone(), g.id.clone(), it.id.clone());
                     let held = results::Held::new(g.lead_chat_id.as_deref().unwrap_or(&g.id));
                     tauri::async_runtime::spawn(async move {
-                        settle_item(&app, &goal, &item, error).await;
+                        let db = app.state::<AppState>().db.clone();
+                        results::as_goal_holder(&db, &goal, settle_item(&app, &goal, &item, error)).await;
                         drop(held);
                     });
                 }
