@@ -3919,6 +3919,8 @@ export interface ChatShare {
   /** What all guests together may cost in a day, and what they have so far (removed ones too). */
   capUsd?: number;
   spentUsd?: number;
+  /** Some of it has no price, so the limit can't count it. */
+  unpriced?: boolean;
   capped?: boolean;
   guests?: ShareGuest[];
   people: SharePerson[];

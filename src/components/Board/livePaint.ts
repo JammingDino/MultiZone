@@ -1,7 +1,7 @@
 // The other people on a shared board (docs/LIVE_SHARING.md, phase 2): each one's cursor with their name,
 // and a box round what they have selected, in their colour. Used by the board tab and the guest's page.
 import { bounds, type View } from "@/lib/board";
-import { personColour } from "@/lib/boardLive";
+import { personColour, personInk } from "@/lib/boardLive";
 import type { BoardCursor, BoardItem } from "@/lib/types";
 
 /** A cursor not moved for this long is hidden (they may still be here, just not pointing). */
@@ -37,7 +37,7 @@ export function paintCursors(ctx: CanvasRenderingContext2D, dpr: number, v: View
     ctx.textAlign = "start";
     const w = ctx.measureText(c.name).width + 10;
     ctx.fillRect(x + 10, y + 14, w, 18);
-    ctx.fillStyle = "#fff";
+    ctx.fillStyle = personInk(c.id);
     ctx.fillText(c.name, x + 15, y + 27);
   }
 }

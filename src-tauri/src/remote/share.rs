@@ -868,6 +868,7 @@ pub async fn status(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
         "networkLink": network_link,
         "capUsd": share.daily_cap_micros as f64 / 1e6,
         "spentUsd": together as f64 / 1e6,
+        "unpriced": !no_price.is_empty(),
         "capped": over_cap(together, share.daily_cap_micros),
         "guests": list,
         "people": people(chat_id),
@@ -2099,9 +2100,11 @@ mod tests {
         let ctx = authenticate(&db, &token).await.unwrap();
         let v = guest_view(&db, &ctx, "t").await.unwrap();
         assert_eq!((v["unpriced"].as_bool(), v["togetherUnpriced"].as_bool()), (Some(false), Some(false)));
+        assert_eq!(status(&db, "c").await.unwrap()["unpriced"], false);
         note_unpriced(&db, &b.id, &today()).await.unwrap();
         let v = guest_view(&db, &ctx, "t").await.unwrap();
         assert_eq!((v["unpriced"].as_bool(), v["togetherUnpriced"].as_bool()), (Some(false), Some(true)));
+        assert_eq!(status(&db, "c").await.unwrap()["unpriced"], true, "the host's own panel says it of the sum too");
         note_unpriced(&db, &a.id, &today()).await.unwrap();
         assert_eq!(unpriced(&db, &share.id, &today()).await.unwrap().len(), 2, "one guest's note keeps another's");
         // Days gone by are dropped; a note written just after midnight is not, by a request from just before it.

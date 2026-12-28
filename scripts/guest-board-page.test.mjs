@@ -246,3 +246,22 @@ test("the answers already in the Ask panel stay put while a new one is written",
   p.es().send("stream", { event: { type: "done" } });
   await until(() => p.$("log").attrs["aria-busy"] === "false", "still busy");
 });
+
+test("a step without words is no answer of its own in the Ask panel, only the one being worked on (T459)", async () => {
+  const p = await open(host()), send = (event) => p.es().send("stream", { event });
+  const said = () => p.$("log").children.map((d) => d.children[1].textContent);
+  for (const id of ["s1", "s2"]) {
+    send({ type: "assistant_start", messageId: id });
+    send({ type: "tool_call_start", name: "smart_search" });
+    send({ type: "assistant_saved", message: { id, role: "assistant", content: "", steps: ["smart_search"] } });
+  }
+  await until(() => p.$("log").children.length > 0, "never drawn");
+  assert.deepEqual(said(), ["…"]);
+  send({ type: "assistant_start", messageId: "a" });
+  send({ type: "token", delta: "the answer" });
+  await until(() => said().includes("the answer"), "never drawn");
+  assert.deepEqual(said(), ["the answer"]);
+  send({ type: "done" });
+  await until(() => p.$("log").attrs["aria-busy"] === "false", "still busy");
+  assert.deepEqual(said(), ["the answer"]);
+});

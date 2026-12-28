@@ -312,12 +312,19 @@ export const isStale = (e: unknown) => /stale:/i.test(e instanceof Error ? e.mes
 /** The joined board's host could not be reached (the backend's words, `remote/joined.rs`). */
 export const isUnreachable = (e: unknown) => /Couldn't reach the host/.test(e instanceof Error ? e.message : String(e));
 
-/** A colour per person, the same on every screen. Never red: it reads as something gone wrong. */
-export function personColour(id: string): string {
+function personHue(id: string): number {
   let h = 0;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return id === "host" ? "#2f6fde" : `hsl(${(h % 10) * 30 + 45}, 75%, 45%)`;
+  return (h % 10) * 30 + 45;
 }
+
+/** A colour per person, the same on every screen. Never red: it reads as something gone wrong. */
+export function personColour(id: string): string {
+  return id === "host" ? "#2f6fde" : `hsl(${personHue(id)}, 75%, 45%)`;
+}
+
+/** For a name on that colour: white is lost on the light ones (yellow, green, turquoise). */
+export const personInk = (id: string) => (id === "host" || personHue(id) >= 225 ? "#ffffff" : "#111111");
 
 export interface LiveIo {
   get(): Promise<{ items: BoardItem[]; pages: BoardPage[]; rev: number }>;

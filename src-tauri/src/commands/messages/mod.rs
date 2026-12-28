@@ -3921,7 +3921,7 @@ async fn run_participant_turn_inner(
             // too: the builder moves the cutoff, and a long agentic turn is
             // exactly where the limit is reached (0.18).
             let outgrown = rolling_limit > 0
-                && crate::tools::rolling::request_weight(
+                && crate::tools::rolling::conversation_weight(
                     &api_messages,
                     crate::tools::rolling::rate(&ctx.db, &zone.model).await,
                 ) > rolling_limit;

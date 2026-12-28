@@ -684,9 +684,19 @@ async fn cannot_merge(goal: &Goal) -> Option<String> {
     Some(format!("{did}{why}"))
 }
 
-/// What one chat has cost so far.
-async fn chat_spend(db: &SqlitePool, chat: &str) -> Cost {
-    cost_of(db, &[chat.to_string()]).await
+/// What a worker or the lead has cost so far, with the sub-agents it started; another worker of a goal counts for itself.
+pub(crate) async fn chat_spend(db: &SqlitePool, chat: &str) -> Cost {
+    let family: Vec<String> = sqlx::query_scalar(
+        "WITH RECURSIVE d(id) AS (
+            SELECT ?1 UNION SELECT c.id FROM chats c JOIN d ON c.parent_chat_id = d.id
+             WHERE c.initiated_by_zone_id IS NOT NULL AND c.id NOT IN (SELECT chat_id FROM goal_items WHERE chat_id IS NOT NULL)
+         ) SELECT id FROM d WHERE id <> ''",
+    )
+    .bind(chat)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    cost_of(db, &family).await
 }
 
 /// The plan's items, each with what its worker has cost (`spentUsd`, null when nothing says): `GET /api/goals/:id/items`, and the goal's view.
@@ -1270,7 +1280,7 @@ pub(crate) async fn over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
     .ok()??;
     let cost = spend(db, &goal).await;
     let spent = cost.usd();
-    let own = chat_spend(db, chat_id).await.micros;
+    let own = cost_of(db, &[chat_id.to_string()]).await.micros;
     let next = step_cost(&mut last_steps().lock().unwrap(), chat_id, own) as f64 / 1e6;
     let cap = goal.cap_usd.unwrap_or_default();
     let at_it = pace(spent, goal.cap_usd, 0, None, 0) == Pace::Stop;
@@ -4278,6 +4288,11 @@ mod tests {
             assert!(over_cap(&db, c).await.is_some_and(|w| w.contains("$1.10 of $1.00")), "{c}");
         }
         assert_eq!(over_cap(&db, "w-branch").await, None);
+        // The item cost what its sub-agents did, and the lead only what its own did, also when the worker is a chat under it.
+        sqlx::query("INSERT INTO chat_usage (chat_id, reported_cost_micros, updated_at) VALUES ('lead-sub', 200000, 0)").execute(&db).await.unwrap();
+        sqlx::query("UPDATE chats SET parent_chat_id = 'lead', initiated_by_zone_id = 'z' WHERE id = 'w'").execute(&db).await.unwrap();
+        assert_eq!((chat_spend(&db, "w").await.micros, chat_spend(&db, "lead").await.micros), (1_100_000, 200_000));
+        sqlx::query("DELETE FROM chat_usage WHERE chat_id = 'lead-sub'").execute(&db).await.unwrap();
         // Some of it without a price: the least it cost, and it says so.
         unreported(&db, "w-sub").await;
         assert!(over_cap(&db, "w-deep").await.is_some_and(|w| w.contains("$1.10+ of $1.00")));
