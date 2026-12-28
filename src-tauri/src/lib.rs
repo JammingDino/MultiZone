@@ -483,6 +483,16 @@ pub fn run() {
                     // Encrypts locked chats nobody has open (0.21), first of all
                     // any a crash left decrypted.
                     chat_lock::start_sealer(handle.clone());
+                    // Temporary files of an app that ended without removing them.
+                    std::thread::spawn({
+                        let pages = handle.path().app_cache_dir().map(|d| d.join("print"));
+                        move || {
+                            let left = util::temp_file::sweep(&std::env::temp_dir(), false) + pages.map_or(0, |d| util::temp_file::sweep(&d, true));
+                            if left > 0 {
+                                tracing::info!("{left} temporary files left by a crash removed");
+                            }
+                        }
+                    });
                     db::words::start(handle.state::<AppState>().db.clone());
                     // A SIGTERM (logout, `kill`, a service manager) ends the process
                     // without Tauri's Exit event, leaving terminals running; quit the

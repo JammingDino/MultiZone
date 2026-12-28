@@ -3,6 +3,7 @@ pub mod children;
 pub mod folder_read;
 pub mod names;
 pub mod program;
+pub mod temp_file;
 
 /// The time this thread has worked, not the time that passed: a busy machine waits without working.
 /// Where there is no such clock here, it is the time that passed.

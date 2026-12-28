@@ -108,7 +108,7 @@ function Sums({ daily }: { daily: UsageDay[] }) {
         const requests = sum((d) => d.requests), cost = sum((d) => d.cost ?? 0), unpriced = rows.some((d) => d.cost === null);
         return (
           <Headline key={label} label={label} value={formatTokens(sum((d) => d.inputTokens + d.outputTokens))}
-            hint={`tokens · ${requests} request${requests === 1 ? "" : "s"}${cost ? ` · ${usageMoney(cost)}${unpriced ? "+" : ""}` : ""}`} />
+            hint={`tokens · ${requests} request${requests === 1 ? "" : "s"}${cost || (requests && !unpriced) ? ` · ${usageMoney(cost)}${unpriced ? "+" : ""}` : ""}`} />
         );
       })}
     </div>
@@ -628,7 +628,7 @@ export function UsageTab() {
       <section data-search="openrouter|price list">
         <h3 className="mb-1 text-sm font-medium">Tokens and cost</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          The last 30 days by provider, zone and model. Cost is the provider's figure, else your price.
+          The last 30 days by provider, zone and model. Cost is the provider's figure, else your price, else $0.00 for a model on your own computer or network.
         </p>
         {spend && <Sums daily={history.daily} />}
         {spend && <ChartBlock data={spend} height={260} />}

@@ -434,7 +434,12 @@ pub async fn seal_on_exit(db: &SqlitePool) {
 async fn seal_last(db: &SqlitePool) {
     // What is at work ends here, so it holds nothing open. Not on a phone, where the app may live on.
     let busy = if cfg!(desktop) { HashSet::new() } else { at_work().collect() };
-    seal_closed_with(db, async { busy }).await;
+    let sealed = seal_closed_with(db, async { busy });
+    if cfg!(desktop) {
+        results::QUITTING.scope((), sealed).await;
+    } else {
+        sealed.await;
+    }
 }
 
 /// Bumped whenever which chats are locked changes, so a cache of lock roots

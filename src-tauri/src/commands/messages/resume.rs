@@ -1072,7 +1072,7 @@ mod tests {
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('w-limit', 't', 0, 0)").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, author, created_at) VALUES ('m', 'w-limit', 'user', '[]', 'Ana', 1)").execute(&db).await.unwrap();
         crate::events::record(&db, "w-limit", Some("turn"), None, "turn_start", "", None).await;
-        let why = serde_json::json!({ "error": share::cap_message(0) });
+        let why = serde_json::json!({ "error": share::cap_message(0, false) });
         crate::events::record(&db, "w-limit", Some("turn"), None, "spend_limit", "", Some(why)).await;
         share::start(&db, "w-limit", Some(0.0), None).await.unwrap();
         assert!(share::asked_again(&db, "w-limit").await.is_err(), "shared, the limit holds");

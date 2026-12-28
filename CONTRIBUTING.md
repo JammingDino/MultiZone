@@ -7,7 +7,7 @@ Everything you need to build, run, and change MultiZone. If you just want to *us
 | Tool | Version |
 |------|---------|
 | [Node.js](https://nodejs.org/) | 18+ |
-| [Rust](https://rustup.rs/) | 1.85+ |
+| [Rust](https://rustup.rs/) | 1.89+ |
 | [CMake](https://cmake.org/download/) | 3.x |
 | [NASM](https://www.nasm.us/) | 2.15+ |
 | [Tauri CLI prerequisites](https://tauri.app/start/prerequisites/) | — |

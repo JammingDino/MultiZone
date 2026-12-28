@@ -31,6 +31,7 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
+use crate::util::temp_file::TempFile;
 use percent_encoding::percent_decode_str;
 use tauri::http::{header, Request, Response, StatusCode};
 
@@ -172,12 +173,12 @@ pub fn print_html(app: tauri::AppHandle, html: String, title: String) -> crate::
     let id = uuid::Uuid::new_v4().to_string();
     let dir = app.path().app_cache_dir().map_err(|e| crate::error::AppError::Other(e.to_string()))?.join("print");
     std::fs::create_dir_all(&dir)?;
-    let file = dir.join(format!("{id}.html"));
-    std::fs::write(&file, html)?;
-    let link = link(&file.to_string_lossy(), None).ok_or_else(|| crate::error::AppError::Other("print: the page could not be written".into()))?;
+    let file = TempFile::new(&dir, "html", html.as_bytes())?;
+    let link = link(&file.path.to_string_lossy(), None).ok_or_else(|| crate::error::AppError::Other("print: the page could not be written".into()))?;
     let base = if cfg!(any(windows, target_os = "android")) { "http://mzfile.localhost/" } else { "mzfile://localhost/" };
     let url = format!("{base}{link}");
     let url = url.parse().map_err(|e| crate::error::AppError::Other(format!("print: {e}")))?;
+    let file = std::sync::Mutex::new(Some(file));
     WebviewWindowBuilder::new(&app, format!("print-{id}"), WebviewUrl::External(url))
         .title(format!("Print — {title}"))
         .inner_size(820.0, 1000.0)
@@ -185,7 +186,7 @@ pub fn print_html(app: tauri::AppHandle, html: String, title: String) -> crate::
             if load.event() == PageLoadEvent::Finished {
                 let _ = w.print();
                 // Loaded and handed to the print sheet: the copy on disk has done its job.
-                let _ = std::fs::remove_file(&file);
+                drop(file.lock().unwrap_or_else(|p| p.into_inner()).take());
             }
         })
         .build()
@@ -220,11 +221,10 @@ pub async fn print_html(app: tauri::AppHandle, html: String, title: String) -> c
     let printer = PRINTER.get().cloned().ok_or_else(|| AppError::Other("this phone cannot print".into()))?;
     let dir = app.path().app_cache_dir().map_err(|e| AppError::Other(e.to_string()))?.join("print");
     std::fs::create_dir_all(&dir)?;
-    let file = dir.join(format!("{}.html", uuid::Uuid::new_v4()));
-    std::fs::write(&file, html)?;
-    let args = serde_json::json!({ "path": file, "title": title });
+    let file = TempFile::new(&dir, "html", html.as_bytes())?;
+    let args = serde_json::json!({ "path": file.path, "title": title });
     let asked = tauri::async_runtime::spawn_blocking(move || printer.run_mobile_plugin::<serde_json::Value>("print", args)).await;
-    let _ = std::fs::remove_file(&file); // still there only if it was never opened
+    drop(file); // still there only if it was never opened
     asked.map_err(|e| AppError::Other(e.to_string()))?.map_err(|e| AppError::Other(e.to_string()))?;
     Ok(())
 }

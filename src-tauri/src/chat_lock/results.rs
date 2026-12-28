@@ -84,10 +84,22 @@ fn settled() -> String {
     let held: Vec<String> = held_chats().iter().map(|id| format!("'{}'", id.replace('\'', "''"))).collect();
     let log = "CASE WHEN json_valid(steps_log) THEN steps_log ELSE '[]' END";
     format!(
-        "(trigger_runs.id NOT IN ({}) AND NOT EXISTS (SELECT 1 FROM json_each({log}) s WHERE json_extract(s.value, '$.status') IN ('running', 'retrying'))
+        "(({} OR trigger_runs.id NOT IN ({}) AND NOT EXISTS (SELECT 1 FROM json_each({log}) s WHERE json_extract(s.value, '$.status') IN ('running', 'retrying')))
           AND (chat_id IN t OR EXISTS (SELECT 1 FROM json_tree({log}) c WHERE c.key = 'chatId' AND c.atom IN (SELECT id FROM t))))",
+        ended(),
         held.join(", ")
     )
+}
+
+tokio::task_local! {
+    /// Set while the app encrypts for the last time before it goes.
+    pub(super) static QUITTING: ();
+}
+
+/// A run at work that ends with the app: its automation doesn't carry on after a close, so the next start only says it was
+/// cut off (`triggers::close_cut_off`). One that carries on is read by its next step, which has no password to open it with.
+fn ended() -> &'static str {
+    if QUITTING.try_with(|_| ()).is_ok() { "trigger_runs.trigger_id NOT IN (SELECT id FROM triggers WHERE carry_on)" } else { "FALSE" }
 }
 
 /// Runs with something in the clear. One at work is left until it is over or only waits: its next step reads it.
@@ -95,10 +107,10 @@ fn plain_runs() -> String {
     let plain = |c: &str| format!("({c} IS NOT NULL AND substr({c}, 1, {}) != '{PREFIX}' AND instr({c}, '{LOCKED_MESSAGE}') = 0)", PREFIX.len());
     let keys = WORDS.map(|w| format!("'{w}'")).join(", ");
     format!(
-        "status != 'running' AND (status != 'waiting' OR {}) AND {TOUCHES} AND ({} OR {} OR {} OR {} OR {} OR EXISTS (
+        "(status != 'running' OR {}) AND (status != 'waiting' OR {}) AND {TOUCHES} AND ({} OR {} OR {} OR {} OR {} OR EXISTS (
            SELECT 1 FROM json_tree(CASE WHEN json_valid(steps_log) THEN steps_log ELSE '[]' END) j
             WHERE j.type = 'text' AND j.key IN ({keys}) AND {}))",
-        settled(), plain("source"), plain("output"), plain("error"), plain_json("event"), plain_json("in_call"), plain("j.atom")
+        ended(), settled(), plain("source"), plain("output"), plain("error"), plain_json("event"), plain_json("in_call"), plain("j.atom")
     )
 }
 
@@ -541,6 +553,32 @@ mod tests {
         drop(held);
         sqlx::query("UPDATE trigger_runs SET status = 'waiting', steps_log = json_set(steps_log, '$[2].status', 'done') WHERE id IN ('goes', 'path', 'again')").execute(&db).await.unwrap();
         assert_eq!(readable().await, "named out");
+    }
+
+    /// Quitting ends a run that doesn't carry on, so nothing of it is left readable; one that does is read by its next step.
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn quitting_encrypts_a_run_at_work_unless_it_carries_on() {
+        let db = pool("res-quit").await;
+        for on in [false, true] {
+            sqlx::query("INSERT INTO triggers (id, name, kind, prompt, created_at, updated_at, carry_on) VALUES (?1, 'n', 'webhook', 'p', 0, 0, ?1)").bind(on).execute(&db).await.unwrap();
+        }
+        let at_work = json!({ "chatId": "res-quit", "status": "running" });
+        let asks = json!([at_work, { "chatId": "res-quit", "status": "waiting", "message": "colorsteel" }]).to_string();
+        for (id, trigger, status, log) in [("ends", "0", "running", json!([at_work]).to_string()), ("ends-asking", "0", "waiting", asks.clone()), ("goes", "1", "running", json!([at_work]).to_string()), ("goes-asking", "1", "waiting", asks)] {
+            sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, chat_id, event, steps_log) VALUES (?1, ?2, 1, 's', ?3, 'res-quit', '{\"body\":\"colorsteel\"}', ?4)")
+                .bind(id).bind(trigger).bind(status).bind(log).execute(&db).await.unwrap();
+        }
+        let readable = || async {
+            sqlx::query_scalar::<_, String>("SELECT IFNULL(group_concat(id, ' '), '') FROM (SELECT id FROM trigger_runs WHERE trigger_id != 't' AND instr(event || steps_log, 'colorsteel') > 0 ORDER BY id)").fetch_one(&db).await.unwrap()
+        };
+        open_session("res-quit");
+        lock::lock_as_asked(&db, "res-quit", Some("pw".into())).await.unwrap();
+        lock::close_everywhere("res-quit");
+        lock::seal_closed(&db, &HashSet::new()).await;
+        assert_eq!(readable().await, "ends ends-asking goes goes-asking", "the app goes on, and so do they");
+        lock::seal_last(&db).await;
+        assert_eq!(readable().await, "goes goes-asking");
     }
 
     async fn said_shut(db: &SqlitePool) -> String {

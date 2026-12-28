@@ -19,6 +19,7 @@
 
 use crate::error::{AppError, AppResult};
 use crate::llm::types::*;
+use crate::util::temp_file::TempFile;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -167,14 +168,6 @@ fn effort(cli: Cli, e: Option<&str>) -> Option<&str> {
         Cli::Codex => &["minimal", "low", "medium", "high", "xhigh"],
     };
     e.filter(|e| accepted.contains(e))
-}
-
-/// Deletes the system-prompt file once the run is over.
-struct TempFile(std::path::PathBuf);
-impl Drop for TempFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
 }
 
 pub(crate) fn command(cli: Cli) -> tokio::process::Command {
@@ -930,9 +923,7 @@ fn image_files(images: &[Value], dir: &std::path::Path) -> AppResult<(Vec<TempFi
             Some("image/webp") => "webp",
             _ => "png",
         };
-        let file = TempFile(dir.join(format!("multizone-image-{}.{ext}", uuid::Uuid::new_v4())));
-        std::fs::write(&file.0, bytes)?;
-        files.push(file);
+        files.push(TempFile::new(dir, ext, &bytes)?);
     }
     Ok((files, links))
 }
@@ -1140,24 +1131,22 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
                 cmd.args(["--effort", e]);
             }
             if let Some((url, _)) = &server {
-                let path = dir.join(format!("multizone-mcp-{}.json", uuid::Uuid::new_v4()));
                 // `timeout`: without it Claude Code gives up on a call after 300 s
                 // with no progress (MCP_TOOL_TIMEOUT does not lift that), while
                 // the app's own tool still runs (0.23.2: a 600 s `bash`).
                 let config = json!({ "mcpServers": { "multizone": { "type": "http", "url": url, "timeout": BRIDGE_TIMEOUT_MS } } });
-                std::fs::write(&path, config.to_string())?;
-                cmd.arg("--mcp-config").arg(&path);
+                let file = TempFile::new(&dir, "json", config.to_string().as_bytes())?;
+                cmd.arg("--mcp-config").arg(&file.path);
                 // The app asks for approval itself; Claude Code's own check
                 // would refuse every call in print mode.
                 cmd.arg("--allowedTools=mcp__multizone");
-                files.push(TempFile(path));
+                files.push(file);
             }
             // A file, not an argument: system prompts outgrow Windows' 32K
             // command line.
-            let path = dir.join(format!("multizone-cli-{}.txt", uuid::Uuid::new_v4()));
-            std::fs::write(&path, claude_system(system.clone()))?;
-            cmd.arg("--system-prompt-file").arg(&path);
-            files.push(TempFile(path));
+            let file = TempFile::new(&dir, "txt", claude_system(system.clone()).as_bytes())?;
+            cmd.arg("--system-prompt-file").arg(&file.path);
+            files.push(file);
             // A tool call waits on the bridge for as long as an approval takes.
             cmd.env("MCP_TOOL_TIMEOUT", BRIDGE_TIMEOUT_MS.to_string());
         }
@@ -1177,7 +1166,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
             for i in &images {
                 // One word: the bare option takes every word after it as a picture.
                 let mut arg = std::ffi::OsString::from("--image=");
-                arg.push(&i.0);
+                arg.push(&i.path);
                 cmd.arg(arg);
             }
             files.extend(images);
@@ -1659,7 +1648,7 @@ mod tests {
         let shots = [with_image("tool", "", "data:image/jpeg;base64,/9j/"), with_image("user", "", "https://example.com/a.png")];
         let (files, links) = image_files(&all_images(&shots), dir.path()).unwrap();
         assert_eq!((files.len(), links), (1, vec!["https://example.com/a.png".to_string()]));
-        assert!(files[0].0.extension().is_some_and(|e| e == "jpg") && std::fs::read(&files[0].0).unwrap() == [0xff, 0xd8, 0xff]);
+        assert!(files[0].path.extension().is_some_and(|e| e == "jpg") && std::fs::read(&files[0].path).unwrap() == [0xff, 0xd8, 0xff]);
         drop(files);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "gone with the run");
     }

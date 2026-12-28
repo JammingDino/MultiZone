@@ -4,8 +4,8 @@ version = "0.23.15"
 description = "MultiZone — LLM interface"
 authors = ["MultiZone"]
 edition = "2021"
-# Bumped from 1.77 for wreq (browser-impersonating HTTP client) which requires 1.85.
-rust-version = "1.85"
+# 1.89 for `File::lock` (util/temp_file.rs).
+rust-version = "1.89"
 
 [lib]
 name = "multizone_lib"
