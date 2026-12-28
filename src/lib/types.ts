@@ -3592,9 +3592,9 @@ export interface UsageDay {
   cacheWriteTokens: number;
   cacheWrite1hTokens: number;
   outputTokens: number;
-  /** Dollars: what the provider reported, else priced from `modelPrices`; null when neither. */
+  /** Dollars: what the provider reported, else priced from `modelPrices`, else 0 for a model on your own computer or network; null when none is known. */
   cost: number | null;
-  costSource: "reported" | "price" | null;
+  costSource: "reported" | "price" | "free" | null;
 }
 
 /** Dollars per million tokens; cached input falls back to the input price. */

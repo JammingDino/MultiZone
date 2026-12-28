@@ -161,6 +161,7 @@ struct ProjectRow {
     project_id: Option<String>,
     name: Option<String>,
     model: String,
+    base_url: Option<String>,
     input_tokens: i64,
     cached_input_tokens: i64,
     output_tokens: i64,
@@ -177,26 +178,27 @@ pub async fn by_project(db: &SqlitePool, days: Option<i64>) -> AppResult<Value> 
     // Reported and unreported rows apart: a reported sum stands for its own requests only.
     let rows: Vec<ProjectRow> = sqlx::query_as(
         "WITH kept AS (
-           SELECT chat_id, model, SUM(input_tokens) AS input_tokens, SUM(cached_input_tokens) AS cached_input_tokens, SUM(output_tokens) AS output_tokens,
+           SELECT chat_id, provider_id, model, SUM(input_tokens) AS input_tokens, SUM(cached_input_tokens) AS cached_input_tokens, SUM(output_tokens) AS output_tokens,
                   SUM(cache_write_tokens) AS cache_write_tokens, SUM(cache_write_1h_tokens) AS cache_write_1h_tokens, SUM(reported_cost_micros) AS reported_cost_micros
              FROM usage_daily_chat WHERE ?1 IS NULL OR day >= ?1
             GROUP BY chat_id, provider_id, model, reported),
          used AS (
            SELECT * FROM kept
            UNION ALL
-           SELECT t.chat_id, '', MAX(t.input_tokens - COALESCE(k.input, 0), 0), 0, MAX(t.output_tokens - COALESCE(k.output, 0), 0), 0, 0,
+           SELECT t.chat_id, '', '', MAX(t.input_tokens - COALESCE(k.input, 0), 0), 0, MAX(t.output_tokens - COALESCE(k.output, 0), 0), 0, 0,
                   CASE WHEN k.reported IS NULL OR t.reported_cost_micros > k.reported THEN t.reported_cost_micros - COALESCE(k.reported, 0) END
              FROM chat_usage t
              LEFT JOIN (SELECT chat_id, SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(reported_cost_micros) AS reported FROM kept GROUP BY chat_id) k ON k.chat_id = t.chat_id
             WHERE ?1 IS NULL AND (t.input_tokens > COALESCE(k.input, 0) OR t.output_tokens > COALESCE(k.output, 0) OR t.reported_cost_micros > COALESCE(k.reported, 0)))
-         SELECT p.id AS project_id, p.name, u.model, SUM(u.input_tokens) AS input_tokens,
+         SELECT p.id AS project_id, p.name, u.model, v.base_url, SUM(u.input_tokens) AS input_tokens,
                 SUM(u.cached_input_tokens) AS cached_input_tokens, SUM(u.output_tokens) AS output_tokens,
                 SUM(u.cache_write_tokens) AS cache_write_tokens, SUM(u.cache_write_1h_tokens) AS cache_write_1h_tokens,
                 SUM(u.reported_cost_micros) AS reported_cost_micros
            FROM used u
            LEFT JOIN chats c ON c.id = u.chat_id
            LEFT JOIN projects p ON p.id = c.project_id
-          GROUP BY p.id, u.model, u.reported_cost_micros IS NULL",
+           LEFT JOIN providers v ON v.id = u.provider_id
+          GROUP BY p.id, u.provider_id, u.model, u.reported_cost_micros IS NULL",
     )
     .bind(from)
     .fetch_all(db)
@@ -206,6 +208,7 @@ pub async fn by_project(db: &SqlitePool, days: Option<i64>) -> AppResult<Value> 
     for r in rows {
         let row = DailyRow {
             model: r.model,
+            base_url: r.base_url,
             input_tokens: r.input_tokens,
             cached_input_tokens: r.cached_input_tokens,
             output_tokens: r.output_tokens,
@@ -778,19 +781,26 @@ pub struct DailyRow {
     pub cache_write_1h_tokens: i64,
     #[serde(skip)]
     pub reported_cost_micros: Option<i64>,
-    /// Dollars: what the provider reported, else priced from `modelPrices`.
+    #[serde(skip)]
+    pub base_url: Option<String>,
+    /// Dollars: what the provider reported, else priced from `modelPrices`, else nothing for a model of the user's own.
     #[sqlx(default)]
     pub cost: Option<f64>,
-    /// `reported`, `price`, or null when neither is known.
+    /// `reported`, `price`, `free` ([`free`]), or null when none is known.
     #[sqlx(default)]
     pub cost_source: Option<String>,
+}
+
+/// A model on the user's own computer or network costs nothing, unless it has a price.
+fn free(base_url: Option<&str>) -> bool {
+    base_url.is_some_and(crate::llm::context_window::is_private_host)
 }
 
 /// A row's cost: the provider's own figure wins; else `modelPrices[model]`
 /// (dollars per million tokens: input, cachedInput, cacheWrite, cacheWrite1h,
 /// output) prices the tokens, so fixing a price re-prices history. Cached reads
 /// and cache writes are part of the input. A write without its own price costs
-/// what Anthropic charges: 1.25× input for 5 minutes, 2× for an hour.
+/// what Anthropic charges: 1.25× input for 5 minutes, 2× for an hour. With no price, [`free`] or not known.
 fn priced(row: &DailyRow, prices: &Value) -> (Option<f64>, Option<&'static str>) {
     if let Some(m) = row.reported_cost_micros {
         return (Some(m as f64 / 1e6), Some("reported"));
@@ -798,7 +808,9 @@ fn priced(row: &DailyRow, prices: &Value) -> (Option<f64>, Option<&'static str>)
     let p = &prices[&row.model];
     // `modelPrices` is written as a whole by the API, unchecked: a negative price is no price.
     let num = |k: &str| p[k].as_f64().filter(|n| *n >= 0.0);
-    let (Some(input), Some(output)) = (num("input"), num("output")) else { return (None, None) };
+    let (Some(input), Some(output)) = (num("input"), num("output")) else {
+        return if free(row.base_url.as_deref()) { (Some(0.0), Some("free")) } else { (None, None) };
+    };
     let cached_price = num("cachedInput").unwrap_or(input);
     let write = num("cacheWrite").unwrap_or(input * 1.25);
     let write_1h = num("cacheWrite1h").unwrap_or(input * 2.0);
@@ -891,7 +903,6 @@ async fn add_up(db: &SqlitePool, chats: &[String], by_model: bool) -> Cost {
     .await
     .unwrap_or_default();
     let prices = crate::limit_resume::app_setting(db, "modelPrices").await;
-    let free = |url: Option<&str>| url.is_some_and(crate::llm::context_window::is_private_host);
     let (parts, totals): (Vec<Part>, Vec<Part>) = rows.into_iter().partition(|p| p.model.is_some());
     let mut all = Cost::default();
     // What the record doesn't have of each chat, and what is reported in it.
@@ -966,7 +977,7 @@ pub async fn history(db: &SqlitePool, days: i64) -> AppResult<Value> {
     let mut daily: Vec<DailyRow> = sqlx::query_as(
         "SELECT d.day, d.provider_id, p.name AS provider_name, d.zone_id, z.name AS zone_name, d.model,
                 d.requests, d.input_tokens, d.cached_input_tokens, d.output_tokens, d.reported_cost_micros,
-                d.cache_write_tokens, d.cache_write_1h_tokens
+                d.cache_write_tokens, d.cache_write_1h_tokens, p.base_url
            FROM usage_daily d
            LEFT JOIN providers p ON p.id = d.provider_id
            LEFT JOIN zones z ON z.id = d.zone_id
@@ -1050,6 +1061,31 @@ mod tests {
         let total: i64 = sqlx::query_scalar("SELECT SUM(input_tokens + output_tokens) FROM usage_daily").fetch_one(&db).await.unwrap();
         assert_eq!(rows.iter().map(|r| r["tokens"].as_i64().unwrap()).sum::<i64>(), total);
 
+    }
+
+    /// As goals and shared chats count it: nothing for a model of one's own, unless it has a price or says what it cost.
+    #[tokio::test]
+    async fn a_model_of_ones_own_without_a_price_is_free() {
+        let db = db().await;
+        for (id, url) in [("home", "http://127.0.0.1:1234/v1"), ("lan", "http://192.168.1.20:11434/v1"), ("cloud", "https://api.example.com/v1")] {
+            sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES (?1, ?1, ?2, 0)").bind(id).bind(url).execute(&db).await.unwrap();
+        }
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"modelPrices\":{\"dear\":{\"input\":2,\"output\":2}}}') ON CONFLICT(key) DO UPDATE SET value = excluded.value").execute(&db).await.unwrap();
+        for (i, (on, model, cost)) in [("home", "m", None), ("lan", "m", None), ("cloud", "m", None), ("gone", "m", None), ("home", "dear", None), ("home", "says", Some(0.5))].into_iter().enumerate() {
+            let (chat, project) = (format!("c{i}"), format!("p{i}"));
+            sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES (?1, ?1, 0, 0)").bind(&project).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES (?1, 't', ?2, 0, 0)").bind(&chat).bind(&project).execute(&db).await.unwrap();
+            record_daily(&db, &chat, None, on, model, 500_000, 0, (0, 0), 500_000, cost).await;
+            record_by_chat(&mut db.acquire().await.unwrap(), &day_kept(&db).await, &chat, on, model, 500_000, 0, (0, 0), 500_000, cost).await.unwrap();
+        }
+        let h = history(&db, 30).await.unwrap();
+        let row = |on: &str, model: &str| h["daily"].as_array().unwrap().iter().find(|d| d["providerId"] == on && d["model"] == model).map(|d| (d["cost"].as_f64(), d["costSource"].as_str())).unwrap();
+        assert_eq!([row("home", "m"), row("lan", "m")], [(Some(0.0), Some("free")); 2]);
+        assert_eq!([row("cloud", "m"), row("gone", "m")], [(None, None); 2]);
+        assert_eq!([row("home", "dear"), row("home", "says")], [(Some(2.0), Some("price")), (Some(0.5), Some("reported"))]);
+        let all = by_project(&db, Some(30)).await.unwrap();
+        let project = |id: &str| all["projects"].as_array().unwrap().iter().find(|p| p["projectId"] == id).map(|p| (p["cost"].as_f64(), p["unpriced"] == true)).unwrap();
+        assert_eq!(["p0", "p1", "p2", "p3", "p4", "p5"].map(project), [(Some(0.0), false), (Some(0.0), false), (None, true), (None, true), (Some(2.0), false), (Some(0.5), false)]);
     }
 
     #[tokio::test]

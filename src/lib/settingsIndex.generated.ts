@@ -2097,7 +2097,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "usage",
     "tabLabel": "Usage",
     "heading": "Tokens and cost",
-    "description": "The last 30 days by provider, zone and model. Cost is the provider's figure, else your price.",
+    "description": "The last 30 days by provider, zone and model. Cost is the provider's figure, else your price, else $0.00 for a model on your own computer or network.",
     "keywords": [
       "openrouter",
       "price list",
