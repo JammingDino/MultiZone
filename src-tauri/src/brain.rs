@@ -912,7 +912,7 @@ fn src_sql() -> String {
             WHERE (?1 = '[]' OR kind IN (SELECT value FROM json_each(?1)))
               AND (?2 IS NULL OR at >= ?2) AND (?3 IS NULL OR at < ?3)
               AND (?4 IS NULL OR project_id = ?4)
-              -- The index follows a change up to half a minute later (never, with indexing off).
+              -- The index follows a change up to half a minute later (never, with indexing off). Words that are gone: [`gone`].
               AND NOT (kind = 'board' AND source_id NOT IN (SELECT id FROM boards))
               AND NOT (kind = 'memory' AND source_id NOT IN (
                     SELECT m.id FROM memories m LEFT JOIN chats oc ON oc.id = m.origin_chat_id
@@ -950,7 +950,7 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
     let filter = crate::brain_people::EntityFilter::load(db, &q.entities).await?;
     // A filter drops passages after ranking, so rank deeper and cut to the limit afterwards.
     let take = if filter.is_empty() { limit } else { DEPTH as usize };
-    let order: Vec<i64> = if words.is_empty() {
+    let mut order: Vec<i64> = if words.is_empty() {
         let sql = format!("{} SELECT rid FROM shown ORDER BY at DESC LIMIT ?5", src_sql());
         sqlx::query_scalar(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).bind(take as i64).fetch_all(db).await?
     } else {
@@ -983,19 +983,27 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
         named.extend(found.into_iter().filter(|r| !first.contains(r)));
         named
     };
-    let top: Vec<i64> = order.into_iter().take(take).collect();
-    if top.is_empty() {
-        return Ok(Vec::new());
-    }
     let sql = format!("{} SELECT {cols} FROM shown WHERE rid IN (SELECT value FROM json_each(?5))", src_sql());
-    let rows: Vec<(i64, String, String, String, Option<String>, i64, String, Option<String>, Option<String>)> = sqlx::query_as(&sql)
-        .bind(&kinds)
-        .bind(q.from)
-        .bind(q.to)
-        .bind(&project)
-        .bind(serde_json::to_string(&top).unwrap_or_default())
-        .fetch_all(db)
-        .await?;
+    let (top, rows) = loop {
+        let top: Vec<i64> = order.iter().copied().take(take).collect();
+        if top.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<(i64, String, String, String, Option<String>, i64, String, Option<String>, Option<String>)> = sqlx::query_as(&sql)
+            .bind(&kinds)
+            .bind(q.from)
+            .bind(q.to)
+            .bind(&project)
+            .bind(serde_json::to_string(&top).unwrap_or_default())
+            .fetch_all(db)
+            .await?;
+        // Those that are gone make room for the next best.
+        let gone = gone(db, rows.iter().map(|r| (r.0, r.1.as_str(), r.2.as_str(), r.4.as_deref(), r.6.as_str())).collect()).await?;
+        if gone.is_empty() {
+            break (top, rows);
+        }
+        order.retain(|r| !gone.contains(r));
+    };
     let stems = stems(words);
     let mut by_id: std::collections::HashMap<i64, Hit> = rows
         .into_iter()
@@ -1018,6 +1026,36 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
         hits.sort_by(|a, b| b.at.cmp(&a.at));
     }
     Ok(hits)
+}
+
+/// The passages (rid, kind, source, ref, text) whose words were deleted or edited since the index read their source. Only a source
+/// with a change still to be read is looked at.
+async fn gone(db: &SqlitePool, found: Vec<(i64, &str, &str, Option<&str>, &str)>) -> AppResult<std::collections::HashSet<i64>> {
+    let ids: std::collections::HashSet<&str> = found.iter().map(|f| f.2).collect();
+    let changed: std::collections::HashSet<String> = sqlx::query_scalar(
+        "SELECT value FROM json_each(?1), (SELECT seq AS read FROM brain_cursor WHERE id = 1)
+          WHERE EXISTS (SELECT 1 FROM sync_log WHERE chat_id = value AND seq > read)
+             OR EXISTS (SELECT 1 FROM sync_log WHERE tbl IN ('boards', 'memories') AND row_id = value AND seq > read)",
+    )
+    .bind(serde_json::to_string(&ids)?)
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .collect();
+    let mut now: HashMap<(&str, &str), (std::collections::HashSet<String>, String)> = HashMap::new();
+    let mut out = std::collections::HashSet::new();
+    for (rid, kind, id, reference, text) in found.into_iter().filter(|f| changed.contains(f.2)) {
+        if !now.contains_key(&(kind, id)) {
+            let pieces = load(db, kind, id).await?.map(|d| d.pieces).unwrap_or_default();
+            let words = pieces.iter().map(|p| p.text.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"); // as `chunk_pieces` puts them together
+            now.insert((kind, id), (pieces.into_iter().map(|p| p.reference).collect(), words));
+        }
+        let (refs, words) = &now[&(kind, id)];
+        if !words.contains(text) || reference.is_some_and(|r| !refs.contains(r)) {
+            out.insert(rid);
+        }
+    }
+    Ok(out)
 }
 
 /// The best [`DEPTH`] passages for `m` by keyword, among those that may be shown.
@@ -1722,6 +1760,36 @@ mod tests {
         sqlx::query("DELETE FROM memories WHERE id = 'm'").execute(&db).await.unwrap();
         sqlx::query("UPDATE chats SET lock_kind = NULL WHERE id = 'c'").execute(&db).await.unwrap();
         assert_eq!(found().await, ["c"]);
+    }
+
+    #[tokio::test]
+    async fn deleted_and_edited_words_are_not_found_before_the_next_pass() {
+        let db = db().await;
+        let http = reqwest::Client::new();
+        let long = "long filler ".repeat(200);
+        chat(&db, "c", "t", None, &[("user", "the zeolite order"), ("assistant", &long), ("user", "a zeolite invoice"), ("assistant", "the pumice stays")]).await;
+        chat(&db, "d", "t", None, &[("user", "one zeolite sample")]).await;
+        sqlx::query("INSERT INTO boards (id, title, items, created_at, updated_at) VALUES ('b', 'Site', '[{\"t\":\"note\",\"id\":\"n\",\"s\":\"zeolite on a note\"}]', 0, 0)").execute(&db).await.unwrap();
+        pass(&db, &http).await.unwrap();
+        let found = |q: &'static str, limit: usize| {
+            let (db, http) = (db.clone(), http.clone());
+            async move {
+                let mut v: Vec<String> = search(&db, &http, &Query { q: q.into(), limit: Some(limit), ..Default::default() }).await.unwrap().into_iter().map(|h| h.reference.unwrap()).collect();
+                v.sort();
+                v
+            }
+        };
+        assert_eq!(found("zeolite", 20).await, ["c-m0", "c-m2", "d-m0", "n"]);
+        // A chat that only grew keeps what was found in it.
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('new', 'c', 'user', '[{\"type\":\"text\",\"text\":\"later\"}]', 9000)").execute(&db).await.unwrap();
+        assert_eq!(found("zeolite", 20).await, ["c-m0", "c-m2", "d-m0", "n"]);
+        sqlx::query("DELETE FROM messages WHERE id = 'c-m2'").execute(&db).await.unwrap();
+        assert_eq!(found("zeolite", 20).await, ["c-m0", "d-m0", "n"]);
+        sqlx::query("UPDATE boards SET items = '[]' WHERE id = 'b'").execute(&db).await.unwrap();
+        sqlx::query("UPDATE messages SET content = '[{\"type\":\"text\",\"text\":\"one basalt sample\"}]' WHERE id = 'd-m0'").execute(&db).await.unwrap();
+        assert_eq!(found("zeolite", 1).await, ["c-m0"], "the next best takes the place of what is gone");
+        pass(&db, &http).await.unwrap();
+        assert_eq!((found("zeolite", 20).await, found("pumice", 20).await), (vec!["c-m0".to_string()], vec!["c-m3".to_string()]));
     }
 
     #[tokio::test]
