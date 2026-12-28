@@ -318,11 +318,8 @@ async fn unsummarised_tokens(db: &SqlitePool, chat_id: &str, cpt: f64) -> i64 {
     .fetch_all(db)
     .await
     .unwrap_or_default();
-    let chars: usize = rows
-        .iter()
-        .map(|(c, tc)| c.chars().count() + tc.as_deref().map_or(0, |s| s.chars().count()))
-        .sum();
-    (chars as f64 / cpt.max(1.0)).round() as i64
+    let chars: crate::llm::tokens::Chars = rows.iter().flat_map(|(c, tc)| [Some(c.as_str()), tc.as_deref()]).flatten().map(crate::llm::tokens::Chars::of).sum();
+    chars.tokens(cpt)
 }
 
 /// The summarisation instruction. pi's template: structured, and explicit that
@@ -705,6 +702,18 @@ mod tests {
         let dead = crate::db::models::Provider { base_url: "http://127.0.0.1:1/v1".into(), ..provider };
         let second = condense(&pool, &http, "c1", &zone, &dead, 13_000, Some(16_384)).await.unwrap();
         assert!(second.is_none());
+    }
+
+    /// T462: 6,000 characters of Japanese are about 6,000 tokens, not 1,500: worth summing up before the chat is too long.
+    #[tokio::test]
+    async fn a_japanese_chat_is_summed_up_before_it_is_too_long() {
+        let pool = pool_with_chat().await;
+        say(&pool, 1, "user", &"会議の決定事項".repeat(430)).await;
+        say(&pool, 2, "assistant", &"会議の決定事項".repeat(430)).await;
+        let provider = small_model(100_000).await;
+        let zone = crate::commands::messages::quick_zone(&provider, "m".into());
+        let done = condense(&pool, &reqwest::Client::new(), "c1", &zone, &provider, 13_000, Some(16_384)).await.unwrap();
+        assert!(matches!(done, Some(Condensed::Summarized(_))));
     }
 
     #[tokio::test]

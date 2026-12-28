@@ -45,6 +45,44 @@ pub const IMAGE_TOKENS: i64 = 1000;
 const MIN_CHARS_PER_TOKEN: f64 = 1.5;
 const MAX_CHARS_PER_TOKEN: f64 = 8.0;
 
+/// How long a text is, as every count here and in the meter takes it: its characters, and those of them in Chinese,
+/// Japanese or Korean. These are about a token each whatever the model's rate, which is an average with the English of its
+/// instructions and tools. `src/lib/tokens.ts` counts the same.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Chars {
+    pub all: i64,
+    pub dense: i64,
+}
+
+impl Chars {
+    pub fn of(text: &str) -> Self {
+        let dense = |c: &char| matches!(c, '\u{1100}'..='\u{11FF}' | '\u{2E80}'..='\u{D7AF}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FFEF}' | '\u{20000}'..='\u{3FFFF}');
+        Self { all: text.chars().count() as i64, dense: text.chars().filter(dense).count() as i64 }
+    }
+
+    fn weigh(self, chars_per_token: f64) -> f64 {
+        let cpt = chars_per_token.max(1.0);
+        self.all as f64 / cpt + self.dense as f64 * (1.0 - 1.0 / cpt)
+    }
+
+    pub fn tokens(self, chars_per_token: f64) -> i64 {
+        self.weigh(chars_per_token).round() as i64
+    }
+}
+
+impl std::ops::AddAssign for Chars {
+    fn add_assign(&mut self, o: Self) {
+        self.all += o.all;
+        self.dense += o.dense;
+    }
+}
+
+impl std::iter::Sum for Chars {
+    fn sum<I: Iterator<Item = Self>>(it: I) -> Self {
+        it.fold(Self::default(), |mut a, b| { a += b; a })
+    }
+}
+
 /// What one outgoing request carries, split by where it came from.
 ///
 /// `input_tokens` is the whole prompt — system, history and schemas together —
@@ -74,17 +112,17 @@ pub struct RequestMeasure {
 }
 
 /// Characters of text in one message, plus how many images it carries.
-fn message_chars(m: &ChatMessage) -> (i64, i64) {
-    let mut chars = 0i64;
+fn message_chars(m: &ChatMessage) -> (Chars, i64) {
+    let mut chars = Chars::default();
     let mut images = 0i64;
 
     match &m.content {
-        Some(MessageContent::Text(t)) => chars += t.chars().count() as i64,
+        Some(MessageContent::Text(t)) => chars += Chars::of(t),
         Some(MessageContent::Parts(parts)) => {
             for p in parts {
                 match p {
                     ContentPart::Text { text } | ContentPart::HiddenText { text } => {
-                        chars += text.chars().count() as i64;
+                        chars += Chars::of(text);
                     }
                     ContentPart::ImageUrl { .. } | ContentPart::HiddenImage { .. } => images += 1,
                     // ponytail: a recording or clip is costed like one image;
@@ -99,14 +137,14 @@ fn message_chars(m: &ChatMessage) -> (i64, i64) {
     // A tool call the model made earlier is replayed to it as part of the
     // history, so on the way *out* it is prompt, not completion.
     for c in m.tool_calls.iter().flatten() {
-        chars += c.function.name.chars().count() as i64;
-        chars += c.function.arguments.chars().count() as i64;
+        chars += Chars::of(&c.function.name);
+        chars += Chars::of(&c.function.arguments);
     }
     if let Some(id) = &m.tool_call_id {
-        chars += id.chars().count() as i64;
+        chars += Chars::of(id);
     }
     if let Some(name) = &m.name {
-        chars += name.chars().count() as i64;
+        chars += Chars::of(name);
     }
 
     (chars, images)
@@ -117,15 +155,10 @@ fn message_chars(m: &ChatMessage) -> (i64, i64) {
 /// a description of it.
 pub fn measure_request(req: &ChatRequest, chars_per_token: f64) -> RequestMeasure {
     let cpt = chars_per_token.clamp(MIN_CHARS_PER_TOKEN, MAX_CHARS_PER_TOKEN);
-    let to_tokens = |chars: i64| -> i64 {
-        if chars <= 0 {
-            return 0;
-        }
-        std::cmp::max(1, (chars as f64 / cpt).round() as i64)
-    };
+    let to_tokens = |chars: Chars| chars.tokens(cpt).max(i64::from(chars.all > 0));
 
-    let mut system_chars = 0i64;
-    let mut history_chars = 0i64;
+    let mut system_chars = Chars::default();
+    let mut history_chars = Chars::default();
     let mut images = 0i64;
 
     let count_reasoning = req.tools.as_ref().is_some_and(|t| !t.is_empty())
@@ -138,7 +171,7 @@ pub fn measure_request(req: &ChatRequest, chars_per_token: f64) -> RequestMeasur
         } else {
             history_chars += chars;
             if count_reasoning && m.role == "assistant" {
-                history_chars += m.reasoning_content.as_deref().map_or(0, |s| s.chars().count() as i64);
+                history_chars += m.reasoning_content.as_deref().map(Chars::of).unwrap_or_default();
             }
         }
     }
@@ -148,10 +181,10 @@ pub fn measure_request(req: &ChatRequest, chars_per_token: f64) -> RequestMeasur
     // this way because nothing else is sent verbatim as JSON.
     let (tools_chars, tool_count) = match &req.tools {
         Some(tools) if !tools.is_empty() => (
-            serde_json::to_string(tools).map_or(0, |s| s.chars().count() as i64),
+            serde_json::to_string(tools).map(|s| Chars::of(&s)).unwrap_or_default(),
             tools.len() as i64,
         ),
-        _ => (0, 0),
+        _ => (Chars::default(), 0),
     };
 
     let message_count = req.messages.len() as i64;
@@ -170,16 +203,16 @@ pub fn measure_request(req: &ChatRequest, chars_per_token: f64) -> RequestMeasur
         tools_tokens,
         tool_count,
         message_count,
-        payload_chars: system_chars + history_chars + tools_chars,
+        payload_chars: system_chars.all + history_chars.all + tools_chars.all,
         image_tokens,
     }
 }
 
-/// A reply's tokens, estimated the way a request's are: by characters, not bytes, whatever the language.
+/// A reply's tokens, estimated the way a request's are.
 pub fn reply_tokens(reply: &crate::llm::streaming::StreamAggregate, chars_per_token: f64) -> i64 {
     let calls = reply.tool_calls.iter().map(|c| c.function.arguments.as_str());
-    let chars: usize = [reply.content.as_str(), &reply.reasoning].into_iter().chain(calls).map(|t| t.chars().count()).sum();
-    (chars as f64 / chars_per_token).ceil() as i64
+    let chars: Chars = [reply.content.as_str(), &reply.reasoning].into_iter().chain(calls).map(Chars::of).sum();
+    chars.weigh(chars_per_token).ceil() as i64
 }
 
 /// The chars-per-token ratio learned for `model`, or the default if it has never
@@ -572,6 +605,39 @@ mod tests {
         let wild = Usage { prompt_tokens: 1, ..Default::default() };
         record_calibration(&db, "wild", &RequestMeasure { payload_chars: 100_000, ..Default::default() }, &wild).await;
         assert_eq!(chars_per_token(&db, "wild").await, MAX_CHARS_PER_TOKEN);
+    }
+
+    /// T462: Chinese, Japanese and Korean are about a token a character, whatever the model's rate, and that rate goes on
+    /// being learned from the plain characters. The same text and number as in scripts/context-estimate.test.mjs.
+    #[tokio::test]
+    async fn dense_scripts_count_for_what_they_are_and_teach_the_rate_nothing_new() {
+        let count = |t: &str, cpt| measure_request(&request(vec![msg("user", t)], None), cpt).history_tokens;
+        for (text, tokens) in [("会議の決定事項", 7), ("회의 결정 사항", 7), ("昨天的会议决定", 7), ("Fix 会議.rs now", 5)] {
+            assert_eq!(count(text, 4.0), tokens, "{text}");
+        }
+        let (system, japanese) = ("You are helpful. ".repeat(400), "会議の決定事項。".repeat(500));
+        let req = request(vec![msg("system", &system), msg("user", &japanese)], None);
+        for cpt in [1.5, 3.0, 4.0] {
+            assert_eq!(measure_request(&req, cpt).history_tokens, 4_000);
+        }
+        let m = measure_request(&req, 4.0);
+        assert_eq!((m.system_tokens, m.input_tokens, m.payload_chars), (1_700, 5_708, 10_800));
+        let db = pool().await;
+        record_calibration(&db, "m", &m, &Usage { prompt_tokens: 5_400, ..Default::default() }).await;
+        assert_eq!(chars_per_token(&db, "m").await, 2.0, "10,800 characters over 5,400 tokens, as before");
+        let reply = crate::llm::streaming::StreamAggregate { content: japanese, ..Default::default() };
+        assert_eq!(reply_tokens(&reply, 4.0), 4_000);
+    }
+
+    /// T462: English and code count to the token as they did.
+    #[test]
+    fn english_and_code_count_as_before() {
+        let code = "fn main() { println!(\"héllo, wörld – “quoted” … привет 🙂\"); }\n".repeat(37);
+        for cpt in [1.5, 2.7, 4.0, 8.0] {
+            let m = measure_request(&request(vec![msg("user", &code)], Some(vec![tool("read")])), cpt);
+            let old = |chars: usize| (chars as f64 / cpt).round() as i64;
+            assert_eq!((m.history_tokens, m.tools_tokens), (old(code.chars().count()), old(serde_json::to_string(&[tool("read")]).unwrap().chars().count())));
+        }
     }
 
     /// The regression this whole change exists for. The meter reported the size

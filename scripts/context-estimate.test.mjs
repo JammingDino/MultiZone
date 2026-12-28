@@ -114,3 +114,12 @@ test("a cutoff with no summary leaves the estimate alone", () => {
   assert.equal(est.compacted, null);
   assert.equal(est.totalTokens, 4000);
 });
+
+// T462. The same texts and numbers as `dense_scripts_count_for_what_they_are…` in src-tauri/src/llm/tokens.rs.
+test("Chinese, Japanese and Korean count about a token a character, the rest as before", () => {
+  for (const [text, tokens] of [["会議の決定事項", 7], ["회의 결정 사항", 7], ["昨天的会议决定", 7], ["Fix 会議.rs now", 5], ["héllo – “x” привет 🙂", 5]])
+    assert.equal(chatContextEstimate([msg("m", "user", text, 1)]).totalTokens, tokens, text);
+  const est = chatContextEstimate([msg("a", "user", "会議の決定事項。".repeat(500), 1), msg("b", "assistant", "会議の決定事項。".repeat(500), 2)], { contextSummary: "会議".repeat(100), contextSummaryThrough: 1 });
+  assert.equal(est.outputTokens, 4000);
+  assert.equal(est.compacted.summaryTokens, 283, "200 for its words, the rest for what stands before it");
+});
