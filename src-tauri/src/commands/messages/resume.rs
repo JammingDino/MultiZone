@@ -1108,7 +1108,7 @@ mod tests {
                  ('1', 'w-added', 'own', NULL, 'turn_start', '', 11), ('2', 'w-added', 'side', 'z', 'turn_start', '', 11),
                  ('3', 'w-added', 'own', NULL, 'turn_end', '', 21), ('4', 'w-added', 'side', 'z', 'cancelled', '', 30);
                INSERT INTO messages (id, chat_id, role, content, zone_id, active_zone_id, created_at) VALUES
-                 ('q', 'w-added', 'user', '[]', NULL, NULL, 10), ('early', 'w-added', 'assistant', '[{"type":"text","text":"before it"}]', 'z', NULL, 14),
+                 ('q', 'w-added', 'user', '[]', NULL, NULL, 10), ('early', 'w-added', 'assistant', '[{"type":"text","text":"two shelves"}]', 'z', NULL, 14),
                  ('added', 'w-added', 'user', '[]', NULL, NULL, 15), ('own', 'w-added', 'assistant', '[]', NULL, 'm', 20), ('half', 'w-added', 'assistant', '[]', 'z', NULL, 29);"#,
         )
         .execute(&db)
@@ -1116,7 +1116,7 @@ mod tests {
         .unwrap();
         let i = offered_turn(&db, "w-added").await.expect("on offer");
         assert_eq!((i.reason, i.side_only), ("stopped", true));
-        assert!(note_for(&db, "w-added", &i, Some("z")).await.contains("before it"), "what it did before the added message is its own too");
+        assert!(note_for(&db, "w-added", &i, Some("z")).await.contains("two shelves"), "what it did before the added message is its own too");
         // A new question, which no answer has come to.
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('q2', 'w-added', 'user', '[]', 40)").execute(&db).await.unwrap();
         assert!(offered_turn(&db, "w-added").await.is_none());
