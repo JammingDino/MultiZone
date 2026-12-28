@@ -702,26 +702,16 @@ export function HomeScreen() {
           }
         }
       }
-      // Assign selected tags (fire-and-forget; non-critical).
-      for (const tagId of currentTagIds) {
-        addChatTag(chat.id, tagId).catch(reportError("Couldn't tag the chat"));
-      }
-      await refreshChats();
-      await setActiveChat(chat.id);
+      // A tag's context goes into the first request, so the tags are on before it leaves.
+      await Promise.all([...currentTagIds].map((tagId) => addChatTag(chat.id, tagId).catch(reportError("Couldn't tag the chat"))));
+      // From here the message is going: nothing below takes the chat back.
       made.length = 0;
 
       for (const { fileName, pages } of pdfSaves) {
         api.savePdfAttachment(chat.id, fileName, pages).catch(console.error);
       }
 
-      setText("");
-      setHomeScreenDraft("");
-      setResearchArmed(false);
-      tray.clear();
-      setPendingPaths([]);
-      pasteOffers.clear();
-      // The home screen is gone by the time this settles. A failed turn shows
-      // its reason in the new chat's error card; the text and files go into that chat's
+      // A failed turn shows its reason in the new chat's error card; the text and files go into that chat's
       // composer so it can be sent again, rather than vanishing with the page.
       const sentText = currentText;
       // Each `/skill` hands the model its instructions, unseen (0.20.1).
@@ -730,6 +720,21 @@ export function HomeScreen() {
         console.error("first message failed:", e);
         if (sentText.trim() || currentPending.length) setComposerDraft(sentText, "append", chat.id, currentPending);
       });
+
+      // Opening the chat (the whole list, then its reads) runs beside the request rather than ahead of it.
+      try {
+        await refreshChats();
+        await setActiveChat(chat.id);
+      } catch (e) {
+        reportError("Couldn't open the chat")(e);
+      }
+
+      setText("");
+      setHomeScreenDraft("");
+      setResearchArmed(false);
+      tray.clear();
+      setPendingPaths([]);
+      pasteOffers.clear();
     } catch (e) {
       reportError("Couldn't start the chat")(e);
       for (const undo of made) await undo().catch(console.error);
