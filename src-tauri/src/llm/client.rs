@@ -432,7 +432,9 @@ impl<'a> LlmClient<'a> {
                             obj.insert("max_completion_tokens".into(), limit);
                         }
                     }
-                    if is_openai_reasoning_model(&req.model) {
+                    // GPT-5.2 and 5.4 take it with thinking off, and only then
+                    // (https://developers.openai.com/api/docs/guides/latest-model?model=gpt-5.4).
+                    if is_openai_reasoning_model(&req.model) && thinking_in(req) != Some(false) {
                         obj.remove("temperature");
                     }
                 }
@@ -1003,6 +1005,22 @@ mod tests {
                 assert_eq!(sent.trim(), format!("data: {}", !on), "{style:?}, thinking {on}");
             }
         }
+    }
+
+    /// OpenAI: temperature is "only supported" with effort `none` on GPT-5.2 and 5.4
+    /// (https://developers.openai.com/api/docs/guides/latest-model?model=gpt-5.4).
+    #[test]
+    fn gpt_5_keeps_its_temperature_only_with_thinking_off() {
+        let http = Client::new();
+        let sent = |effort: Option<&str>| {
+            let req = ChatRequest {
+                model: "gpt-5.4".into(), messages: vec![], temperature: Some(0.3), max_tokens: None, top_p: None, tools: None, tool_choice: None,
+                reasoning_effort: effort.map(Into::into), chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: true,
+            };
+            let (_, v) = LlmClient::new(&http, "https://api.openai.com/v1", None).wire_with(&req, Dialect::ChatCompletions, TokenLimitField::MaxTokens, false);
+            v.get("temperature").is_some()
+        };
+        assert_eq!([sent(Some("none")), sent(Some("low")), sent(None)], [true, false, false]);
     }
 
     /// A refusal that doesn't say what it refuses costs the token counts only where they were at fault.
