@@ -4119,41 +4119,37 @@ async fn run_participant_turn_inner(
         let too_long = persp.is_none()
             && matches!(&sent, Err(e) if crate::tools::compact::is_context_overflow(&e.to_string()))
             && !is_multi_model(&ctx.db, chat_id).await;
-        let response = match sent {
-            Ok(res) => res,
-            Err(e)
-                if !trimmed_for_overflow && too_long =>
-            {
-                // Overflow, first time this turn: try the free rewrite before
-                // paying for a summary (0.18). If that was not enough, the retry
-                // overflows again and lands in the arm below.
-                trimmed_for_overflow = true;
-                let keep = crate::tools::smart_compact::DEFAULT_KEEP_RECENT;
-                let cpt = crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN;
-                let saved = crate::tools::smart_compact::saved_tokens(&ctx.db, chat_id, cpt).await;
-                match crate::tools::smart_compact::compact(&ctx.db, chat_id, keep).await {
-                    Ok(Some(n)) => {
-                        // Freed nothing: no event; the retry overflows again and condenses below.
-                        if crate::tools::smart_compact::saved_tokens(&ctx.db, chat_id, cpt).await > saved {
-                            crate::events::record(
-                                &ctx.db,
-                                chat_id,
-                                Some(&turn_id),
-                                persp,
-                                "compacted",
-                                format!("The model's context window overflowed; trimmed old tool output across {n} messages and retried"),
-                                None,
-                            )
-                            .await;
-                        }
-                        sink.notify_chats_changed();
-                        api_messages = rebuild_history(&ctx.db, chat_id, &zone, &beside).await?;
-                        context_epoch = compaction_epoch(&ctx.db, chat_id).await;
-                        continue;
-                    }
-                    _ => return Err(e),
+        if !trimmed_for_overflow && too_long {
+            // Overflow, first time this turn: try the free rewrite before
+            // paying for a summary (0.18). It keeps the newest messages whole, so on
+            // a short chat it may free nothing: then straight on to the summary.
+            trimmed_for_overflow = true;
+            let keep = crate::tools::smart_compact::DEFAULT_KEEP_RECENT;
+            let cpt = crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN;
+            let saved = crate::tools::smart_compact::saved_tokens(&ctx.db, chat_id, cpt).await;
+            let trimmed = crate::tools::smart_compact::compact(&ctx.db, chat_id, keep).await.ok().flatten();
+            if let Some(n) = trimmed {
+                if crate::tools::smart_compact::saved_tokens(&ctx.db, chat_id, cpt).await > saved {
+                    crate::events::record(
+                        &ctx.db,
+                        chat_id,
+                        Some(&turn_id),
+                        persp,
+                        "compacted",
+                        format!("The model's context window overflowed; trimmed old tool output across {n} messages and retried"),
+                        None,
+                    )
+                    .await;
+                    sink.notify_chats_changed();
+                    api_messages = rebuild_history(&ctx.db, chat_id, &zone, &beside).await?;
+                    context_epoch = compaction_epoch(&ctx.db, chat_id).await;
+                    steps.start = step;
+                    continue;
                 }
             }
+        }
+        let response = match sent {
+            Ok(res) => res,
             Err(e)
                 if !compacted_for_overflow
                     && too_long
