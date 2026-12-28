@@ -108,8 +108,12 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
     byKey.delete(key(file.path));
     return { file, checkpoint: cp };
   });
+  // A folder made on the way to a listed file is named as the file is: from the working folder.
+  const listed = changeSet?.files.find((f) => f.displayPath && f.path.endsWith(`/${f.displayPath}`));
+  const root = listed ? listed.path.slice(0, -listed.displayPath.length) : "";
   for (const cp of byKey.values()) {
-    rows.push({ file: { path: cp.path, displayPath: cp.displayPath, change: cp.change }, checkpoint: cp });
+    const displayPath = root && cp.displayPath.startsWith(root) && cp.displayPath !== root ? cp.displayPath.slice(root.length) : cp.displayPath;
+    rows.push({ file: { path: cp.path, displayPath, change: cp.change }, checkpoint: cp });
   }
   const shown = underTools ? rows.filter((r) => !r.file.toolCallId) : rows;
 

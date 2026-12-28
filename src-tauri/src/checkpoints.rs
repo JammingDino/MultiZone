@@ -624,6 +624,19 @@ pub async fn link_message(
     Ok(done.rows_affected() > 0)
 }
 
+/// A turn that ended before the step that would have linked it (a stop, an error, a crash): its undo hangs on `message_id`.
+pub async fn link_ended(db: &SqlitePool, chat_id: &str, turn_id: &str, message_id: &str) {
+    let done = sqlx::query("UPDATE checkpoints SET message_id = ?1 WHERE chat_id = ?2 AND turn_id = ?3 AND message_id IS NULL")
+        .bind(message_id)
+        .bind(chat_id)
+        .bind(turn_id)
+        .execute(db)
+        .await;
+    if let Err(e) = done {
+        tracing::warn!("checkpoint message link failed: {e}");
+    }
+}
+
 /// What `path` held before `turn_id` first changed it, from the turn's
 /// checkpoint (0.22.1, for changed-file diffs): `None` when the checkpoint
 /// doesn't cover it or its bytes weren't stored, `Some(None)` when nothing was there.
