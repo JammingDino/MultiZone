@@ -7,7 +7,6 @@ export const cut = (s: string, max: number): string => s.length <= max ? s : s.s
 const RTL = "[\\u0590-\\u08FF\\uFB1D-\\uFDFF\\uFE70-\\uFEFC\\u{10800}-\\u{10FFF}\\u{1E800}-\\u{1EFFF}]";
 const runs = new RegExp(`(${RTL}+)`, "u"), anyRtl = new RegExp(RTL, "u");
 
-export const hasRtl = (s: string): boolean => anyRtl.test(s);
 /** Does `s` read right to left, going by its first letter, as `dir="auto"` does? */
 export const startsRtl = (s: string): boolean => anyRtl.test(/\p{L}/u.exec(s)?.[0] ?? "");
 
