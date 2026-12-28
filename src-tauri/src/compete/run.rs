@@ -3,9 +3,9 @@
 //!
 //! While a run is open the lead's file-writing tools are held back (as
 //! `agent_gate` holds the spawn tools): the benchmark's teams failed because
-//! the lead wrote the fix itself. The lead chooses how many candidates; no
-//! cap beyond the session's spend limit, which counts every candidate (they
-//! are its sub-agents), and Stop.
+//! the lead wrote the fix itself. The lead chooses how many candidates, up to
+//! [`MAX_CANDIDATES`]; the session's spend limit counts every one of them (they
+//! are its sub-agents), and Stop ends them.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -26,6 +26,9 @@ pub const TOOL: &str = "compete";
 
 /// The lead's tools that change files, held back while a run is open.
 pub const HELD: [&str; 5] = ["write", "edit", "move_file", "copy_file", "delete_file"];
+
+/// The most candidates of one run: each is a copy of the project with a model and its tests at work, all at once.
+const MAX_CANDIDATES: usize = 8;
 
 /// A test command's time limit when the lead gives none.
 const DEFAULT_TEST_SECS: u64 = 900;
@@ -534,7 +537,7 @@ pub fn definition() -> Tool {
                 first, then its fix. The app runs `test_command` in every copy and in an untouched one (the \
                 baseline), runs each candidate's repro test against every other copy, and ranks them: no new \
                 failures, then the most repro tests passed, then the smaller change. You choose how many \
-                candidates; `n` above the number of diagnoses adds candidates that look for a cause you didn't \
+                candidates, 2 to 8; `n` above the number of diagnoses adds candidates that look for a cause you didn't \
                 list. Your own file-writing tools are held until you pick."
                 .into(),
             parameters: json!({
@@ -543,6 +546,7 @@ pub fn definition() -> Tool {
                     "diagnoses": {
                         "type": "array",
                         "minItems": 1,
+                        "maxItems": MAX_CANDIDATES,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -557,7 +561,7 @@ pub fn definition() -> Tool {
                         "type": "string",
                         "description": "The shell command, run from the project root, whose tests the fix must keep passing (and make pass), e.g. `python -m pytest tests/test_x.py`."
                     },
-                    "n": { "type": "integer", "description": "How many candidates, when more than the diagnoses." },
+                    "n": { "type": "integer", "maximum": MAX_CANDIDATES, "description": "How many candidates, when more than the diagnoses. At most 8." },
                     "test_timeout_secs": { "type": "integer", "description": "The test command's time limit. Default 900." }
                 },
                 "required": ["diagnoses", "test_command"]
@@ -668,6 +672,15 @@ fn clip(s: &str, max: usize) -> String {
     format!("{}…", s.chars().take(max).collect::<String>())
 }
 
+/// How many candidates the call asks for, or why not that many.
+fn count(args: &Value, diagnoses: usize) -> Result<usize, String> {
+    match (args.get("n").and_then(Value::as_u64).unwrap_or(0) as usize).max(diagnoses) {
+        0 | 1 => Err("A compete run needs at least 2 candidates: give 2 or more diagnoses, or set `n`.".into()),
+        n if n > MAX_CANDIDATES => Err(format!("A compete run has at most {MAX_CANDIDATES} candidates, and this asks for {n}. Nothing was started. Call `compete` again with your {MAX_CANDIDATES} likeliest diagnoses or fewer.")),
+        n => Ok(n),
+    }
+}
+
 fn refuse(why: &str) -> AppResult<String> {
     Ok(json!({ "error": why }).to_string())
 }
@@ -684,10 +697,10 @@ pub async fn run_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, caller_z
     if test_command.is_empty() {
         return refuse("Give `test_command`: the tests are what choose between the candidates.");
     }
-    let n = (args.get("n").and_then(Value::as_u64).unwrap_or(0) as usize).max(ds.len());
-    if n < 2 {
-        return refuse("A compete run needs at least 2 candidates: give 2 or more diagnoses, or set `n`.");
-    }
+    let n = match count(args, ds.len()) {
+        Ok(n) => n,
+        Err(why) => return refuse(&why),
+    };
     let limit = Duration::from_secs(args.get("test_timeout_secs").and_then(Value::as_u64).unwrap_or(DEFAULT_TEST_SECS).max(10));
     let Some(project) = crate::commands::messages::resolve_working_dir(db, chat_id).await?.filter(|d| Path::new(d).is_dir()) else {
         return refuse("This chat has no project folder to copy. Open the chat on a folder or project first.");
@@ -695,6 +708,9 @@ pub async fn run_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, caller_z
     let all = crate::util::data_dir(sink.app()).map_err(|e| AppError::Other(e.to_string()))?.join("compete");
     sweep_orphans(db, &all).await;
     let root = all.join(&run.id);
+    if let Some(why) = crate::goals::no_room(db, &root).await {
+        return refuse(&format!("Not started: {why}, and each candidate needs its own copy of the project. Nothing was copied. Tell the user: they can free some space, or lower the floor in Settings, Chat, and then start the run again."));
+    }
     sqlx::query("UPDATE compete_runs SET status = 'running', test_command = ?2, n = ?3, project_dir = ?4, root = ?5, updated_at = ?6, test_timeout_secs = ?7 WHERE id = ?1")
         .bind(&run.id)
         .bind(&test_command)
@@ -709,6 +725,7 @@ pub async fn run_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, caller_z
     announce_id(sink.app(), db, &run.id).await;
     // The run goes on by itself, so the lead can hear about stragglers while it does (BZ 6).
     let (tx, rx) = tokio::sync::watch::channel(None);
+    forget_waiters(db).await;
     waiters().lock().unwrap().insert(run.id.clone(), rx);
     let (ctx, sink, zone, id) = (ctx.clone(), sink.clone(), caller_zone_id.map(String::from), run.id.clone());
     tokio::spawn(async move {
@@ -753,11 +770,17 @@ const TICK: Duration = Duration::from_secs(10);
 
 type Waiter = tokio::sync::watch::Receiver<Option<String>>;
 
-/// Each running run's result, once it has one. shortcut: an entry stays when nobody collects it
-/// (the lead's turn stopped); one short string per run until the app restarts.
+/// Each running run's result, once it has one.
 fn waiters() -> &'static std::sync::Mutex<std::collections::HashMap<String, Waiter>> {
     static W: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Waiter>>> = std::sync::OnceLock::new();
     W.get_or_init(Default::default)
+}
+
+/// Drop the results nobody collected and nobody can any more: `compete_wait` reads only those of a running or ranked run.
+async fn forget_waiters(db: &SqlitePool) {
+    if let Ok(open) = sqlx::query_scalar::<_, String>("SELECT id FROM compete_runs WHERE status IN ('running', 'ranked')").fetch_all(db).await {
+        waiters().lock().unwrap().retain(|id, _| open.contains(id));
+    }
 }
 
 /// Seconds between straggler reports, from app setting `competeStragglerReportSecs`
@@ -968,6 +991,10 @@ async fn compete(
         // A big project takes a while to copy: Stop in that time makes no more, and starts nobody.
         if !is(db, &run.id, "running").await {
             return stopped();
+        }
+        // The copies before it, or other work, may have filled the disk meanwhile.
+        if let Some(why) = crate::goals::no_room(db, root).await {
+            return Err(AppError::Other(format!("{why}, so the copy for candidate {k} wasn't made")));
         }
         copies.push(super::isolate(project, &root.join(k.to_string())).await?);
     }
@@ -1602,6 +1629,30 @@ mod tests {
         assert!(repro_line("no line").is_none());
         let stat = DiffStat { files: vec!["calc.py".into(), "tests/test_add.py".into(), "Calc_TEST.go".into(), "src/latest.py".into()], ..Default::default() };
         assert_eq!(test_files(&stat), ["tests/test_add.py", "Calc_TEST.go"]);
+    }
+
+    #[test]
+    fn a_run_has_two_to_eight_candidates() {
+        let ask = |n: u64, diagnoses: usize| count(&json!({ "n": n }), diagnoses);
+        assert_eq!((ask(0, 2), ask(5, 2), ask(8, 1), ask(3, 8)), (Ok(2), Ok(5), Ok(8), Ok(8)));
+        assert!(ask(0, 1).unwrap_err().contains("at least 2"));
+        for (n, diagnoses) in [(9, 2), (0, 9), (u64::MAX, 2)] {
+            assert!(ask(n, diagnoses).unwrap_err().contains("at most 8"), "{n}, {diagnoses}");
+        }
+        let tool = definition().function;
+        assert!(tool.description.contains("2 to 8") && tool.parameters["properties"]["n"]["maximum"] == 8 && tool.parameters["properties"]["diagnoses"]["maxItems"] == 8);
+    }
+
+    #[tokio::test]
+    async fn results_nobody_can_collect_are_dropped() {
+        let db = pool().await;
+        for (id, status) in [("w-run", "running"), ("w-rank", "ranked"), ("w-stop", "stopped"), ("w-pick", "picked")] {
+            sqlx::query("INSERT INTO compete_runs (id, chat_id, status, task, created_at, updated_at) VALUES (?1, 'lead', ?2, 't', 0, 0)").bind(id).bind(status).execute(&db).await.unwrap();
+            waiters().lock().unwrap().insert(id.into(), tokio::sync::watch::channel(Some("x".into())).1);
+        }
+        forget_waiters(&db).await;
+        let left = |id: &str| waiters().lock().unwrap().contains_key(id);
+        assert_eq!(["w-run", "w-rank", "w-stop", "w-pick", "w-gone"].map(left), [true, true, false, false, false]);
     }
 
     #[test]

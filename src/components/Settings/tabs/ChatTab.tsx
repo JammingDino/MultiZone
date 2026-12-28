@@ -218,7 +218,7 @@ export function ChatTab() {
       <section data-search="keep free|no guard">
         <h3 className="mb-1 text-sm font-medium">Goals</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Workers at once in a goal that isn't code (a code goal has two). With less disk space free than this, no new worker starts.
+          Workers at once in a goal that isn't code (a code goal has two). With less disk space free than this, no new worker starts, and no copies are made to try several fixes.
         </p>
         <div className="flex flex-wrap items-start gap-6">
           <label className="flex flex-col gap-1">

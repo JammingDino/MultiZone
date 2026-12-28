@@ -459,7 +459,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Goals",
-    "description": "Workers at once in a goal that isn't code (a code goal has two). With less disk space free than this, no new worker starts.",
+    "description": "Workers at once in a goal that isn't code (a code goal has two). With less disk space free than this, no new worker starts, and no copies are made to try several fixes.",
     "keywords": [
       "keep free",
       "no guard",

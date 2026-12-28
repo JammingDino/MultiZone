@@ -284,6 +284,11 @@ pub fn disk_low(free: Option<u64>, floor_gb: i64) -> Option<String> {
     (floor > 0 && free < floor).then(|| format!("the disk has {:.1} GB free, below the {floor_gb} GB floor", free as f64 / (1u64 << 30) as f64))
 }
 
+/// [`disk_low`] for the disk that holds `dir`: before a copy of a project is made there.
+pub(crate) async fn no_room(db: &SqlitePool, dir: &Path) -> Option<String> {
+    disk_low(free_bytes(dir).await, setting_n(db, "goalMinFreeGb", 5).await)
+}
+
 /// What a goal's note says while that holds new workers back.
 pub fn disk_hold(free: Option<u64>, floor_gb: i64) -> Option<String> {
     disk_low(free, floor_gb).map(|why| format!("Waiting: {why}. No new worker starts until there is room (free some space, or lower the floor in Settings, Chat); work in hand carries on."))
@@ -1848,7 +1853,7 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
         if folder.as_os_str().is_empty() {
             std::fs::create_dir_all(&dir)?;
         } else {
-            if let Some(why) = disk_low(free_bytes(&dir).await, setting_n(db, "goalMinFreeGb", 5).await) {
+            if let Some(why) = no_room(db, &dir).await {
                 return Err(bad(&format!("not started: {why}, and a copy of the folder needs room (free some space, or lower the floor in Settings, Chat)")));
             }
             let copy = crate::compete::isolate(&folder, &dir).await?;
