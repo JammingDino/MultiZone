@@ -1,4 +1,5 @@
 import { pastedPictures } from "@/lib/stagedFiles";
+import { isolated } from "@/lib/scripts";
 import { liveProjects } from "@/lib/archive";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool } from "lucide-react";
@@ -1660,7 +1661,7 @@ function RecentFolders({ onPick }: { onPick: (path: string) => void }) {
         <button key={f} type="button" title={`Give this chat ${f}`} onClick={() => onPick(f)}
           className="flex items-center gap-1 rounded-full border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] hover:text-[var(--color-text)]">
           <Folder size={11} className="shrink-0" />
-          <span className="max-w-[10rem] truncate">{baseName(f)}</span>
+          <span className="max-w-[10rem] truncate">{isolated(baseName(f), true)}</span>
         </button>
       ))}
     </div>

@@ -1,4 +1,5 @@
 import { openConnections } from "@/lib/connections";
+import { isolated } from "@/lib/scripts";
 import { openFind } from "@/lib/chatFind";
 import "@danfessler/trellis/style.css";
 import { memo, startTransition, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -104,7 +105,7 @@ export function nameOf(tab: string, s: ReturnType<typeof useApp.getState>): stri
   if (board) return s.boards.find((b) => b.id === board)?.title || "Board";
   const goal = goalOf(tab);
   if (goal) return goal === "all" ? "Goals" : s.studyTabTitles[tab] || "Goal";
-  return tab.slice(Math.max(tab.lastIndexOf("/"), tab.lastIndexOf("\\")) + 1);
+  return isolated(tab.slice(Math.max(tab.lastIndexOf("/"), tab.lastIndexOf("\\")) + 1), true);
 }
 
 const SECTION_NAMES: Record<Section, string> = {

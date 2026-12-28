@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isolated } from "@/lib/scripts";
 import { useKept } from "@/lib/kept";
 import {
   FilePlus2,
@@ -298,8 +299,8 @@ function FileRow({
           title={turnId ? `${file.path} : show what changed` : file.path}
         >
           {turnId && <Disclosure open={showDiff} size={12} className="-mr-1 text-[var(--color-text-muted)]" />}
-          <span className="truncate font-mono group-hover:underline group-disabled:no-underline @max-[26rem]:hidden">{file.displayPath || basename(file.path)}</span>
-          <span className="hidden truncate font-mono @max-[26rem]:inline">{basename(file.path)}</span>
+          <span className="truncate font-mono group-hover:underline group-disabled:no-underline @max-[26rem]:hidden">{isolated(file.displayPath || basename(file.path), true)}</span>
+          <span className="hidden truncate font-mono @max-[26rem]:inline">{isolated(basename(file.path), true)}</span>
           {/* The counts and the icon say it too: on a phone the name needs the room. */}
           <span className={`shrink-0 text-[var(--color-text-muted)] ${file.added !== undefined ? "narrow:sr-only @max-[26rem]:sr-only" : ""}`}>{CHANGE_LABEL[file.change]}</span>
           {file.added !== undefined && (
