@@ -1466,7 +1466,7 @@ pub async fn apply_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: 
     }
     let files = super::diff_stat(patch).files;
     // To the letter: a name may begin or end with a space.
-    let targets: Vec<_> = files.iter().map(|f| (f.clone(), crate::checkpoints::key(&Path::new(project).join(f)))).collect();
+    let targets: Vec<_> = files.iter().flat_map(|f| crate::checkpoints::recorded("write", f.clone(), &Path::new(project).join(f))).collect();
     // Also when it doesn't go in: a file that is as it was leaves the turn's record, and one git had written stays in it.
     let (applied, _) = crate::checkpoints::around(db, chat_id, turn_id, zone_id, "write", targets, git_apply(project, patch, reverse)).await;
     applied.map(|()| files)
@@ -1917,7 +1917,7 @@ mod tests {
                 hand("mine");
             }
             if case == "later turn" {
-                let t = [("calc.py".to_string(), crate::checkpoints::key(&at("calc.py")))];
+                let t = [("calc.py".to_string(), crate::checkpoints::key(&at("calc.py")), false)];
                 crate::checkpoints::capture_files(&db, "lead", "turn2", None, "write", &t).await.unwrap();
                 hand("later");
                 crate::checkpoints::record_files(&db, "lead", "turn2", None, &t).await.unwrap();

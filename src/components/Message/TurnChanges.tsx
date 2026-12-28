@@ -135,7 +135,9 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
 
   const diverged = (checkpoint?.files ?? []).filter((f) => f.diverged);
   const restorable = (checkpoint?.files ?? []).filter((f) => !f.unstorable);
-  const allUndone = restorable.length > 0 && restorable.every((f) => f.undone);
+  // A folder that was left, as something else is in it, doesn't keep an undone answer from saying so.
+  const files = restorable.filter((f) => !f.displayPath.endsWith("/"));
+  const allUndone = restorable.length > 0 && (files.length ? files : restorable).every((f) => f.undone);
   const total = counts(shown.map((r) => r.file));
 
   return (

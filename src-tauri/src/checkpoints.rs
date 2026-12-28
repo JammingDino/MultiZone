@@ -19,7 +19,7 @@
 //!   [`MAX_BLOB_BYTES`], is recorded as unstorable with the reason. A restore
 //!   reports it rather than silently leaving that path as it found it.
 //!
-//! A folder `create_folder` made is recorded as one ([`FOLDER`]): undo removes it only while it is empty.
+//! A folder a tool made, itself or on the way to a file, is recorded as one ([`FOLDER`]): undo removes it only while it is empty.
 
 use crate::commands::{new_id, now_ts};
 use crate::error::{AppError, AppResult};
@@ -122,8 +122,8 @@ fn spelled(path: &str, missing: usize, display: &str) -> String {
     parts.join("\\")
 }
 
-/// A file a call is about to change: how it is shown, and the key it is recorded under.
-pub type Target = (String, String);
+/// A file a call is about to change: how it is shown, the key it is recorded under, and whether it is a folder the call makes.
+pub type Target = (String, String, bool);
 
 /// The files a tool call will change, by the tool's own reading of its paths. Worked out once, before it runs: what `~/x` or
 /// `project-name/x` stands for depends on what is on disk, which the call changes. A path the tool will refuse is left out.
@@ -133,16 +133,14 @@ pub fn targets(name: &str, args: &Value, zone_config: &Value, project_dir: Optio
     mutating_paths(name, args).into_iter().filter_map(read).flat_map(|(display, p)| recorded(name, display, &p)).collect()
 }
 
-/// What a call's path is recorded under: itself. For `create_folder`, each folder on the way that isn't there yet, which the call makes too.
-fn recorded(name: &str, display: String, path: &Path) -> Vec<Target> {
-    if name != "create_folder" {
-        return vec![(display, key(path))];
-    }
+/// What a call's path is recorded under: itself, and each folder on the way that isn't there yet, which the call makes too.
+pub(crate) fn recorded(name: &str, display: String, path: &Path) -> Vec<Target> {
+    let file = (name != "create_folder").then(|| (display.clone(), key(path), false));
     let (path, shown): (PathBuf, PathBuf) = (path.components().collect(), Path::new(&display).components().collect());
-    let missing = path.ancestors().take_while(|a| matches!(a.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound));
+    let missing = path.ancestors().enumerate().skip(file.iter().len()).take_while(|(_, a)| matches!(a.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound));
     // Past the first name as it is shown, a folder is shown by its whole path.
     let called = |i: usize, a: &Path| shown.ancestors().nth(i).filter(|s| s.file_name().is_some()).unwrap_or(a).to_string_lossy().into_owned();
-    missing.enumerate().map(|(i, a)| (called(i, a) + "/", key(a))).collect()
+    file.into_iter().chain(missing.map(|(i, a)| (called(i, a) + "/", key(a), true))).collect()
 }
 
 /// The same for paths that mean exactly what they say: the app's own, not a model's.
@@ -463,7 +461,7 @@ pub async fn capture_files(
     }
     let checkpoint_id = open_checkpoint(db, chat_id, turn_id, zone_id, name).await?;
 
-    for (display, key) in paths {
+    for (display, key, folder) in paths {
         let already: Option<(Option<String>, Option<String>, Option<u32>, Option<String>)> = sqlx::query_as(
             "SELECT unstorable, after_hash, mode, IIF(existed = 0, '-', before_hash) FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2",
         )
@@ -485,9 +483,9 @@ pub async fn capture_files(
             continue;
         }
 
-        let unstorable = store_state(db, "INSERT", &checkpoint_id, key, display, name == "create_folder").await?;
+        let unstorable = store_state(db, "INSERT", &checkpoint_id, key, display, *folder).await?;
         // A folder that is there already is left as it is.
-        lost = lost.or(unstorable.filter(|_| name != "create_folder"));
+        lost = lost.or(unstorable.filter(|_| !folder));
     }
     Ok(lost)
 }
@@ -518,7 +516,7 @@ pub async fn record_files(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id
     let Some(checkpoint_id) = find_checkpoint(db, chat_id, turn_id, zone_id).await? else {
         return Ok(());
     };
-    for (_, key) in paths {
+    for (_, key, _) in paths {
         let mode: Option<Option<u32>> = sqlx::query_scalar("SELECT mode FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2").bind(&checkpoint_id).bind(key).fetch_optional(db).await?;
         let after = after_of(Path::new(key), mode.flatten() == Some(FOLDER));
         sqlx::query(&format!("UPDATE checkpoint_files SET after_hash = ?1, {LED_TO} WHERE checkpoint_id = ?2 AND path = ?3 AND after_hash IS NOT ?5"))
@@ -1426,8 +1424,10 @@ pub async fn rewind_status(db: &SqlitePool, chat_id: &str) -> AppResult<RewindSt
         return Ok(RewindStatus::default());
     };
     let (files,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM checkpoint_files WHERE checkpoint_id = ?1")
+        // Folders only where there is nothing else.
+        sqlx::query_as("SELECT COALESCE(NULLIF(SUM(mode IS NOT ?2), 0), COUNT(*)) FROM checkpoint_files WHERE checkpoint_id = ?1")
             .bind(&mark_id)
+            .bind(FOLDER)
             .fetch_one(db)
             .await?;
     Ok(RewindStatus {
@@ -2932,6 +2932,46 @@ mod tests {
         std::fs::remove_dir(&brief).unwrap();
         record_after(&db, "c", "t5", None, "delete_file", &args, None).await.unwrap();
         assert_eq!(find_checkpoint(&db, "c", "t5", None).await.unwrap(), None);
+    }
+
+    /// `write new/deep/a.txt`: the folders on the way go with the file, and stay with whatever else is in them.
+    #[tokio::test]
+    async fn the_folders_made_for_a_file_go_with_it_when_nothing_else_is_in_them() {
+        let (db, dir) = (pool().await, workspace("on-the-way"));
+        let file = dir.join("new/deep/a.txt");
+        let write = |turn: &'static str, to: PathBuf, lands: bool| {
+            let db = db.clone();
+            async move {
+                let made = targets("write", &json!({ "path": to.to_string_lossy() }), &json!({ "file_system": { "allowed_roots": [std::env::temp_dir()] } }), None);
+                let n = made.len();
+                around(&db, "c", turn, None, "write", made, async {
+                    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                    if lands { std::fs::write(&to, "x").unwrap() }
+                })
+                .await;
+                (n, find_checkpoint(&db, "c", turn, None).await.unwrap().unwrap())
+            }
+        };
+        let (n, first) = write("t1", file.clone(), true).await;
+        assert_eq!(n, 3, "the file, deep and new");
+        let done = restore(&db, &first, None, false).await.unwrap();
+        assert!(!dir.join("new").exists() && dir.exists(), "{done:?}");
+        let again = restore(&db, &done.undo_checkpoint_id.unwrap(), None, false).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "x", "{again:?}");
+
+        // Something of the user's in one of them: that one stays, whatever is asked, and so does what is in it.
+        std::fs::write(dir.join("new/mine.txt"), "mine").unwrap();
+        let (n, _) = write("t2", dir.join("new/b.txt"), true).await;
+        assert_eq!(n, 1, "the folder is there");
+        let done = restore(&db, &again.undo_checkpoint_id.unwrap(), None, true).await.unwrap();
+        assert!(!dir.join("new/deep").exists() && dir.join("new/mine.txt").exists() && dir.join("new/b.txt").exists(), "{done:?}");
+        assert!(done.files.iter().any(|f| f.outcome == "skipped" && f.detail.as_deref().unwrap().contains("isn't empty")), "{done:?}");
+
+        // A write that failed after its folders were made: they are what there is to undo.
+        let (_, id) = write("t3", dir.join("half/a.txt"), false).await;
+        assert_eq!(list_for_chat(&db, "c").await.unwrap().iter().find(|c| c.id == id).unwrap().files.len(), 1);
+        restore(&db, &id, None, false).await.unwrap();
+        assert!(!dir.join("half").exists());
     }
 
     /// Not one the assistant made: an empty folder it moved would be lost.

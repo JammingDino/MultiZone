@@ -453,7 +453,7 @@ function TurnHistory({
   }, [checkpoints, messages, messageId]);
 
   const canForward = Boolean(status?.canForward) && status?.forwardMessageId === messageId;
-  const paths = new Set(later.flatMap((c) => c.files.map((f) => f.path)));
+  const changed = filesAndFolders([...new Map(later.flatMap((c) => c.files.map((f) => [f.path, f]))).values()]);
   const diverged = leftByRewind(later);
 
   async function run(fn: () => Promise<string>) {
@@ -495,7 +495,7 @@ function TurnHistory({
           busy
             ? "Rewinding…"
             : later.length > 0
-              ? `History — put ${paths.size} file${paths.size === 1 ? "" : "s"} back to how they stood here`
+              ? `History — put ${changed} back to how they stood here`
               : "History — the files at this point, and what a branch from here carries"
         }
         disabled={disabled || busy}
@@ -538,8 +538,7 @@ function TurnHistory({
           {later.length > 0 ? (
             <>
               <p className="text-[var(--color-text)]">
-                {later.length} later turn{later.length === 1 ? "" : "s"} changed {paths.size} file
-                {paths.size === 1 ? "" : "s"}.
+                {later.length} later turn{later.length === 1 ? "" : "s"} changed {changed}.
               </p>
               <p className="mt-1 text-[var(--color-text-muted)]">
                 Put the files back as they were here. The conversation is untouched.
