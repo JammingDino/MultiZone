@@ -66,6 +66,7 @@ import { caughtUp, withPiece, type Ahead, type Writing } from "@/lib/catchUp";
 
 // The sidebar and the workspace became panes in the layout in 0.21.0. A
 import { cut, isolated } from "@/lib/scripts";
+import { textChars } from "@/lib/tokens";
 // layout saved before that has neither, so they are docked once, open or not
 // as the old switches had them; after that the layout alone says.
 const PANELS_KEY = "ui.layoutPanels";
@@ -228,6 +229,7 @@ export interface MessageStats {
   durationMs: number;
   /** Latency from request kickoff to the first streamed token. */
   timeToFirstTokenMs: number | null;
+  /** This and the next two as `textChars` counts, for `estimateTokens`. */
   contentChars: number;
   reasoningChars: number;
   /** Chars the model generated as tool-call arguments this turn. These are
@@ -407,16 +409,16 @@ function applyTurnEvent(
       return {
         ...turn,
         firstTokenAt: turn.firstTokenAt ?? now,
-        contentChars: turn.contentChars + event.delta.length,
-        recentChars: pushSample(turn.recentChars, now, event.delta.length),
+        contentChars: turn.contentChars + textChars(event.delta),
+        recentChars: pushSample(turn.recentChars, now, textChars(event.delta)),
         ...closePrefill(turn, now),
       };
     case "thinking_token":
       return {
         ...turn,
         firstTokenAt: turn.firstTokenAt ?? now,
-        reasoningChars: turn.reasoningChars + event.delta.length,
-        recentChars: pushSample(turn.recentChars, now, event.delta.length),
+        reasoningChars: turn.reasoningChars + textChars(event.delta),
+        recentChars: pushSample(turn.recentChars, now, textChars(event.delta)),
         ...closePrefill(turn, now),
       };
     case "tool_call_start":
@@ -430,8 +432,8 @@ function applyTurnEvent(
       return {
         ...turn,
         firstTokenAt: turn.firstTokenAt ?? now,
-        toolCallChars: turn.toolCallChars + event.delta.length,
-        recentChars: pushSample(turn.recentChars, now, event.delta.length),
+        toolCallChars: turn.toolCallChars + textChars(event.delta),
+        recentChars: pushSample(turn.recentChars, now, textChars(event.delta)),
         ...closePrefill(turn, now),
       };
     case "tool_call_executing":
@@ -511,11 +513,11 @@ function statsFromTurn(
   return {
     durationMs: now - start,
     timeToFirstTokenMs: firstTokenAt !== null ? firstTokenAt - turnStart : null,
-    contentChars: turn ? turn.contentChars : fallback.content.length,
-    reasoningChars: turn ? turn.reasoningChars : fallback.reasoning.length,
+    contentChars: turn ? turn.contentChars : textChars(fallback.content),
+    reasoningChars: turn ? turn.reasoningChars : textChars(fallback.reasoning),
     toolCallChars: turn
       ? turn.toolCallChars
-      : fallback.pendingTools.reduce((n, t) => n + t.args.length, 0),
+      : fallback.pendingTools.reduce((n, t) => n + textChars(t.args), 0),
     // Any tool still marked running shouldn't normally happen at save time,
     // but count it rather than under-reporting tool time.
     toolMs: (turn?.toolMs ?? 0) + (turn?.toolStartedAt != null ? now - turn.toolStartedAt : 0),

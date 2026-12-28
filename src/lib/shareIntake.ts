@@ -45,3 +45,10 @@ export function planIntake(p: ShareIntake | null | undefined): IntakePlan {
 
 /** What was shared, under the words already in the box. */
 export const withShared = (written: string, shared: string) => (written.trim() && shared ? `${written.trimEnd()}\n\n${shared}` : shared || written);
+
+/** Of the words staged for the box, those a new chat starts with while `leaving` is still on its way out of it. */
+export function besides(staged: string, leaving: string): string {
+  if (staged === leaving) return "";
+  const head = `${leaving.trimEnd()}\n\n`; // as `withShared` puts them together
+  return staged.startsWith(head) ? staged.slice(head.length) : staged;
+}

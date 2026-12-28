@@ -6,6 +6,7 @@
 //! here runs a model; everything here decides what a model is shown.
 
 use super::*;
+use crate::llm::tokens::Chars;
 
 /// A labelled piece of the system prompt.
 ///
@@ -630,7 +631,7 @@ pub struct TurnOverhead {
     /// actually switch off. On a fifty-tool zone the schemas are five times
     /// the prompt, and a total says nothing about where to trim (0.18.1).
     /// `(group, function name, chars)`.
-    pub tool_parts: Vec<(String, String, usize)>,
+    pub tool_parts: Vec<(String, String, Chars)>,
     /// What memory the latest message brought in: the pinned entries (in the
     /// snippets above) and the recalled ones (a note after the message, so in
     /// no snippet). `None` with the memory section switched off.
@@ -687,7 +688,7 @@ pub async fn turn_overhead(db: &SqlitePool, chat_id: &str) -> AppResult<TurnOver
 /// id that offered it; anything else came from elsewhere — `mcp__<server>__…`
 /// names its server, and knowledge, rolling, study, ask_zone and plan-mode
 /// tools are added by the turn.
-fn tool_groups(zone: &Zone, ctx: &ToolContext, tools: &[Tool]) -> Vec<(String, String, usize)> {
+fn tool_groups(zone: &Zone, ctx: &ToolContext, tools: &[Tool]) -> Vec<(String, String, Chars)> {
     let ids: Vec<String> = serde_json::from_str(&zone.tools_enabled).unwrap_or_default();
     let mut group_of: HashMap<String, String> = HashMap::new();
     for id in &ids {
@@ -715,7 +716,7 @@ fn tool_groups(zone: &Zone, ctx: &ToolContext, tools: &[Tool]) -> Vec<(String, S
                         _ => "plan mode".to_string(),
                     })
             });
-            let chars = serde_json::to_string(t).map(|s| s.chars().count()).unwrap_or(0);
+            let chars = serde_json::to_string(t).map(|s| Chars::of(&s)).unwrap_or_default();
             (group, name.clone(), chars)
         })
         .collect()
@@ -999,7 +1000,7 @@ pub async fn first_request(
 
     let cpt = crate::llm::tokens::chars_per_token(db, &zone.model).await;
     let measure = crate::llm::tokens::measure_request(&req, cpt);
-    let tokens = |chars: usize| (chars as f64 / cpt).round() as i64;
+    let tokens = |chars: Chars| chars.tokens(cpt);
 
     // No key on this client: the preview never needs one, so none can leak.
     let http = reqwest::Client::new();
@@ -1021,7 +1022,7 @@ pub async fn first_request(
             .map(|(k, text)| PromptSection {
                 id: k.id(),
                 title: k.label(),
-                tokens: tokens(text.chars().count()),
+                tokens: tokens(Chars::of(&text)),
                 text,
             })
             .collect(),

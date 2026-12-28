@@ -22,6 +22,12 @@ export function estimateTokens(chars: number): number {
   return Math.max(1, Math.round(chars / 4));
 }
 
+/** A text's length for `estimateTokens`: a character of Chinese, Japanese or Korean is about a token by itself, so it
+ *  counts as four. The backend counts the same (`Chars` in `llm::tokens`). */
+export function textChars(text: string): number {
+  return text.length + 3 * (text.match(/[\u1100-\u11FF\u2E80-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF\u{20000}-\u{3FFFF}]/gu)?.length ?? 0);
+}
+
 /** Flat per-image token estimate — an image part carries no text to measure,
  *  but it still occupies context. A conservative mid-range tile cost. */
 const IMAGE_TOKEN_ESTIMATE = 1000;
@@ -31,18 +37,18 @@ const IMAGE_TOKEN_ESTIMATE = 1000;
 function contentChars(json: string): { chars: number; images: number } {
   try {
     const parts = JSON.parse(json) as ContentPart[];
-    if (!Array.isArray(parts)) return { chars: json.length, images: 0 };
+    if (!Array.isArray(parts)) return { chars: textChars(json), images: 0 };
     let chars = 0;
     let images = 0;
     for (const p of parts) {
-      if (p.type === "text" || p.type === "hidden_text") chars += p.text.length;
+      if (p.type === "text" || p.type === "hidden_text") chars += textChars(p.text);
       else if (p.type === "image_url" || p.type === "hidden_image") images += 1;
       // Costed like an image, as the backend does (see `message_chars`).
       else if (p.type === "input_audio" || p.type === "video_url") images += 1;
     }
     return { chars, images };
   } catch {
-    return { chars: json.length, images: 0 };
+    return { chars: textChars(json), images: 0 };
   }
 }
 
@@ -50,13 +56,13 @@ function toolCallChars(json: string | null): number {
   if (!json) return 0;
   try {
     const calls = JSON.parse(json) as ToolCall[];
-    if (!Array.isArray(calls)) return json.length;
+    if (!Array.isArray(calls)) return textChars(json);
     return calls.reduce(
-      (n, c) => n + (c.function?.name?.length ?? 0) + (c.function?.arguments?.length ?? 0),
+      (n, c) => n + textChars(c.function?.name ?? "") + textChars(c.function?.arguments ?? ""),
       0,
     );
   } catch {
-    return json.length;
+    return textChars(json);
   }
 }
 
@@ -116,7 +122,7 @@ const SUMMARY_PREAMBLE_CHARS = 330;
 const sizes = new WeakMap<Message, { chars: number; images: number; written: number }>();
 function sizeOf(m: Message) {
   let s = sizes.get(m);
-  if (!s) sizes.set(m, (s = { ...contentChars(m.content), written: m.role === "assistant" ? (m.reasoning?.length ?? 0) + toolCallChars(m.toolCalls) : 0 }));
+  if (!s) sizes.set(m, (s = { ...contentChars(m.content), written: m.role === "assistant" ? textChars(m.reasoning ?? "") + toolCallChars(m.toolCalls) : 0 }));
   return s;
 }
 
@@ -181,7 +187,7 @@ export function chatContextEstimate(
     };
   }
 
-  const summaryTokens = estimateTokens(summary.length + SUMMARY_PREAMBLE_CHARS);
+  const summaryTokens = estimateTokens(textChars(summary) + SUMMARY_PREAMBLE_CHARS);
   const live = tally(kept);
   const inputTokens = live.inputTokens + summaryTokens;
   const outputTokens = live.outputTokens;

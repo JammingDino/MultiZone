@@ -16,9 +16,10 @@
 //! Safe: it reads the app's own bookkeeping about this chat and changes nothing.
 
 use crate::commands::usage::{
-    content_chars, estimate_tokens, session_usage, tool_call_chars, IMAGE_TOKEN_ESTIMATE,
+    content_chars, estimate_chars, session_usage, tool_call_chars, IMAGE_TOKEN_ESTIMATE,
 };
 use crate::error::AppResult;
+use crate::llm::tokens::Chars;
 use crate::llm::types::{Tool, ToolFunction};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
@@ -172,7 +173,7 @@ pub async fn run(args: &Value, db: &SqlitePool, chat_id: &str, http: &reqwest::C
         "session_limit": session_limit,
         "team": team,
         "notes": [
-            "Sizes marked _est are estimated from text length at ~4 characters per token; the provider's tokenizer will differ by some percent.",
+            "Sizes marked _est are estimated from text length at ~4 characters per token (1 for Chinese, Japanese and Korean); the provider's tokenizer will differ by some percent.",
             "Spend is what the provider was actually sent and returned, summed over every request. A turn with N tool-call steps sends the whole context N times.",
             "The tool schemas and system prompt are re-sent on every request and are the fixed cost of this zone; the conversation grows with the chat.",
         ],
@@ -218,8 +219,8 @@ fn schema_sizes(tools_json: &str) -> Vec<Value> {
                 .and_then(|v| v.as_str())
                 .unwrap_or("?")
                 .to_string();
-            let bytes = serde_json::to_string(d).map(|s| s.chars().count()).unwrap_or(0) as i64;
-            (name, estimate_tokens(bytes))
+            let chars = serde_json::to_string(d).map(|s| Chars::of(&s)).unwrap_or_default();
+            (name, estimate_chars(chars))
         })
         .collect();
     rows.sort_by(|a, b| b.1.cmp(&a.1));
@@ -283,13 +284,9 @@ async fn conversation(db: &SqlitePool, chat_id: &str, want_largest: usize) -> Ap
         let (chars, images) = content_chars(content);
         let is_output = role == "assistant";
         let tokens = if is_output {
-            estimate_tokens(
-                chars
-                    + reasoning.as_deref().map_or(0, |r| r.chars().count() as i64)
-                    + tool_call_chars(tool_calls.as_deref()),
-            )
+            estimate_chars([chars, reasoning.as_deref().map(Chars::of).unwrap_or_default(), tool_call_chars(tool_calls.as_deref())].into_iter().sum())
         } else {
-            estimate_tokens(chars) + images * IMAGE_TOKEN_ESTIMATE
+            estimate_chars(chars) + images * IMAGE_TOKEN_ESTIMATE
         };
 
         let compacted_away = matches!(cutoff, Some(c) if zone_id.is_none() && *created_at <= c && Some(id) != asked.as_ref());
@@ -323,7 +320,7 @@ async fn conversation(db: &SqlitePool, chat_id: &str, want_largest: usize) -> Ap
 
     let compacted = match prefix {
         Some((summary, _)) => {
-            let summary_tokens = estimate_tokens(summary.chars().count() as i64);
+            let summary_tokens = estimate_chars(Chars::of(&summary));
             input += summary_tokens;
             json!({
                 "messages": compacted_count,

@@ -30,7 +30,7 @@ use crate::llm::client::LlmClient;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The hidden project row the brain's documents live under.
 pub const BRAIN_ID: &str = "__brain__";
@@ -951,6 +951,8 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
     let stems = stems(words);
     // A filter drops passages after ranking, so rank deeper and cut to the limit afterwards.
     let take = if filter.is_empty() { limit } else { DEPTH as usize };
+    // Found by the title of its chat, which is in no passage.
+    let mut by_title: HashSet<i64> = HashSet::new();
     let mut order: Vec<i64> = if words.is_empty() {
         let sql = format!("{} SELECT rid FROM shown ORDER BY at DESC LIMIT ?5", src_sql());
         sqlx::query_scalar(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).bind(take as i64).fetch_all(db).await?
@@ -965,22 +967,20 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
         let mut named: Vec<i64> = if stems.is_empty() {
             Vec::new()
         } else {
-            // Matched here, not in SQL: SQLite's lower() leaves É as it is.
-            let holds = |t: &str| { let t = t.to_lowercase(); stems.iter().all(|s| spellings(s).iter().any(|w| t.contains(w.as_str()))) };
             // The titles first, from their documents alone: grouping every passage of every chat to read them
             // took longer than the rest of the search.
             let docs: Vec<(String, String)> = sqlx::query_as("SELECT id, title FROM kb_documents WHERE kind = 'chat'").fetch_all(db).await?;
-            let docs: Vec<String> = docs.into_iter().filter(|(_, t)| holds(t)).map(|(id, _)| id).collect();
+            let docs: Vec<String> = docs.into_iter().filter(|(_, t)| titled(t, &stems)).map(|(id, _)| id).collect();
             let sql = format!(
                 "{} SELECT MIN(rid), title FROM shown WHERE document IN (SELECT value FROM json_each(?5)) AND kind = 'chat'
                    GROUP BY source_id ORDER BY MAX(at) DESC",
                 src_sql()
             );
             let titles: Vec<(i64, String)> = sqlx::query_as(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).bind(serde_json::to_string(&docs)?).fetch_all(db).await?;
-            titles.into_iter().filter(|(_, t)| holds(t)).map(|(rid, _)| rid).take(DEPTH as usize).collect()
+            titles.into_iter().filter(|(_, t)| titled(t, &stems)).map(|(rid, _)| rid).take(DEPTH as usize).collect()
         };
-        let first: std::collections::HashSet<i64> = named.iter().copied().collect();
-        named.extend(found.into_iter().filter(|r| !first.contains(r)));
+        by_title = named.iter().copied().collect();
+        named.extend(found.into_iter().filter(|r| !by_title.contains(r)));
         named
     };
     let sql = format!("{} SELECT {cols} FROM shown WHERE rid IN (SELECT value FROM json_each(?5))", src_sql());
@@ -998,7 +998,8 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
             .fetch_all(db)
             .await?;
         // Those that are gone make room for the next best.
-        let gone = follow(db, &mut rows, &stems).await?;
+        rows.sort_by_key(|r| top.iter().position(|t| *t == r.0));
+        let gone = follow(db, &mut rows, &stems, &by_title, q).await?;
         if gone.is_empty() {
             break (top, rows);
         }
@@ -1030,41 +1031,120 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
 /// A passage found: rid, kind, source, title, ref, at, text, project, path.
 type Row = (i64, String, String, String, Option<String>, i64, String, Option<String>, Option<String>);
 
-/// Takes out of `rows` the words deleted or edited since the index read their source, and answers which are gone: with nothing
-/// left that was looked for. Only a source with a change still to be read is looked at.
-async fn follow(db: &SqlitePool, rows: &mut [Row], stems: &[String]) -> AppResult<std::collections::HashSet<i64>> {
-    let ids: std::collections::HashSet<&str> = rows.iter().map(|r| r.2.as_str()).collect();
-    let changed: std::collections::HashSet<String> = sqlx::query_scalar(
+/// Whether lower-case `text` holds a word that was looked for.
+fn holds(text: &str, stem: &str) -> bool {
+    spellings(stem).iter().any(|w| text.contains(w.as_str()))
+}
+
+fn titled(title: &str, stems: &[String]) -> bool {
+    // Matched here, not in SQL: SQLite's lower() leaves É as it is.
+    let title = title.to_lowercase();
+    !stems.is_empty() && stems.iter().all(|s| holds(&title, s))
+}
+
+/// Brings `rows`, best first, to what their sources say now, where these changed since the index read them, and answers which
+/// are gone. A passage keeps what still stands of it, and what an edit made of the rest if that holds a word looked for; one
+/// in `named` was found by its chat's title.
+async fn follow(db: &SqlitePool, rows: &mut [Row], stems: &[String], named: &HashSet<i64>, q: &Query) -> AppResult<HashSet<i64>> {
+    let ids: HashSet<&str> = rows.iter().map(|r| r.2.as_str()).collect();
+    let changed: Vec<String> = sqlx::query_scalar(
         "SELECT value FROM json_each(?1), (SELECT seq AS read FROM brain_cursor WHERE id = 1)
           WHERE EXISTS (SELECT 1 FROM sync_log WHERE chat_id = value AND seq > read)
              OR EXISTS (SELECT 1 FROM sync_log WHERE tbl IN ('boards', 'memories') AND row_id = value AND seq > read)",
     )
     .bind(serde_json::to_string(&ids)?)
     .fetch_all(db)
-    .await?
-    .into_iter()
-    .collect();
-    let mut now: HashMap<String, (Vec<Piece>, String)> = HashMap::new();
-    let mut gone = std::collections::HashSet::new();
-    for (rid, kind, id, _, reference, at, text, ..) in rows.iter_mut().filter(|r| changed.contains(&r.2)) {
-        if !now.contains_key(id) {
-            let mut pieces = load(db, kind, id).await?.map(|d| d.pieces).unwrap_or_default();
-            pieces.retain(|p| !p.text.trim().is_empty());
-            let words = pieces.iter().map(|p| p.text.trim()).collect::<Vec<_>>().join("\n"); // as `chunk_pieces` puts them together
-            now.insert(id.clone(), (pieces, words));
+    .await?;
+    let found = |t: &str| { let t = t.to_lowercase(); stems.is_empty() || stems.iter().any(|s| holds(&t, s)) };
+    let vocabulary = |t: &str| -> HashSet<String> { t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect() };
+    let shared = |new: &HashSet<String>, old: &HashSet<String>| new.intersection(old).count() as f64 / new.len().max(1) as f64;
+    const MOSTLY: f64 = 2.0 / 3.0;
+    let mut gone = HashSet::new();
+    for id in changed {
+        let mine: Vec<&mut Row> = rows.iter_mut().filter(|r| r.2 == id).collect();
+        let kind = mine[0].1.clone();
+        let (title, mut pieces) = load(db, &kind, &id).await?.map(|d| (d.title, d.pieces)).unwrap_or_default();
+        pieces.retain(|p| !p.text.trim().is_empty());
+        let words = pieces.iter().map(|p| p.text.trim()).collect::<Vec<_>>().join("\n"); // as `chunk_pieces` puts them together
+        let named = |r: &Row| named.contains(&r.0) && titled(&title, stems);
+        let (mut stay, mut edited) = (Vec::new(), Vec::new());
+        for r in mine {
+            // Found by a title it no longer has.
+            let renamed = r.3 != title && titled(&r.3, stems) && !titled(&title, stems) && !found(&r.6);
+            r.3 = title.clone();
+            if !renamed && words.contains(&r.6) && r.4.as_ref().is_none_or(|x| pieces.iter().any(|p| p.reference == *x)) {
+                stay.push(r);
+            } else {
+                edited.push(r);
+            }
         }
-        let (pieces, words) = &now[id];
-        if words.contains(text.as_str()) && reference.as_ref().is_none_or(|r| pieces.iter().any(|p| p.reference == *r)) {
+        if edited.is_empty() {
             continue;
         }
-        let left: Vec<&Piece> = pieces.iter().filter(|p| text.contains(p.text.trim())).collect();
-        let words = left.iter().map(|p| p.text.trim()).collect::<Vec<_>>().join("\n");
-        let lower = words.to_lowercase();
-        match left.first() {
-            Some(p) if stems.is_empty() || stems.iter().any(|s| spellings(s).iter().any(|w| lower.contains(w.as_str()))) => {
-                (*reference, *at, *text) = (Some(p.reference.clone()).filter(|r| !r.is_empty()), p.at, words);
+        let mut stay: Vec<(Option<String>, HashSet<String>)> = stay.iter().map(|r| (r.4.clone(), vocabulary(&r.6))).collect();
+        // As the index would split them, and which of those it has not read yet: found by the first line, a long chat has thousands.
+        let parts: Vec<Piece> = pieces
+            .into_iter()
+            .flat_map(|p| if p.text.chars().count() > knowledge::CHUNK_CHARS { knowledge::chunk_text(&p.text).into_iter().map(|t| Piece { text: t, ..p.clone() }).collect() } else { vec![Piece { text: p.text.trim().to_string(), ..p }] })
+            .collect();
+        let read: Vec<(String, Option<i64>)> = sqlx::query_as("SELECT c.text, c.at FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE d.project_id = ?1 AND d.path = ?2")
+            .bind(BRAIN_ID)
+            .bind(format!("{kind}:{id}"))
+            .fetch_all(db)
+            .await?;
+        let mut by_line: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (t, _) in &read {
+            for line in t.lines() {
+                by_line.entry(line).or_default().push(t);
             }
-            _ => _ = gone.insert(*rid),
+        }
+        let known = |t: &str| t.lines().next().and_then(|l| by_line.get(l)).is_some_and(|v| v.iter().any(|c| c.contains(t)));
+        let mut fresh: Vec<(usize, HashSet<String>)> = (0..parts.len()).filter(|&i| found(&parts[i].text) && !known(&parts[i].text)).map(|i| (i, vocabulary(&parts[i].text))).collect();
+        let put = |r: &mut Row, at: &[usize]| {
+            let text = at.iter().map(|&i| parts[i].text.as_str()).collect::<Vec<_>>().join("\n");
+            let keep = !at.is_empty() && (found(&text) || named(r));
+            if keep {
+                let first = &parts[at[0]];
+                (r.4, r.5, r.6) = (Some(first.reference.clone()).filter(|x| !x.is_empty()), first.at, text);
+            }
+            keep
+        };
+        let mut lost = Vec::new();
+        for r in edited {
+            let was = vocabulary(&r.6);
+            // A chat's messages stand by their time. A board's items may have moved, and are known by most of their words.
+            let chat = kind == "chat";
+            let until = read.iter().filter_map(|c| c.1).filter(|at| *at > r.5).min().unwrap_or(i64::MAX);
+            let mut now: Vec<usize> = (0..parts.len()).filter(|&i| (!chat || (r.5..=until).contains(&parts[i].at)) && r.6.contains(parts[i].text.as_str())).collect();
+            let mut own: Vec<(usize, f64)> = fresh.iter().map(|(i, v)| (*i, shared(v, &was))).filter(|&(i, s)| if chat { (r.5..until).contains(&parts[i].at) } else { s >= MOSTLY }).collect();
+            // Of a long one in several passages, the one most like this.
+            own.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let mut seen = HashSet::new();
+            own.retain(|(i, _)| seen.insert(parts[*i].reference.as_str()));
+            now.extend(own.iter().map(|o| o.0));
+            now.sort();
+            if put(r, &now) {
+                fresh.retain(|(i, _)| !now.contains(i));
+                stay.push((r.4.clone(), vocabulary(&r.6)));
+            } else {
+                lost.push((r, was));
+            }
+        }
+        // Moved further than that, or rewritten: the one of its own id, or else the one most like it.
+        let dated = |i: usize| q.from.is_none_or(|f| parts[i].at >= f) && q.to.is_none_or(|t| parts[i].at < t);
+        for (r, was) in lost {
+            let score = |(i, v): &(usize, HashSet<String>)| f64::from(u8::from(r.4.as_deref() == Some(&parts[*i].reference))) + shared(v, &was);
+            let next = fresh
+                .iter()
+                .enumerate()
+                .rev() // of equals the first
+                .filter(|(_, (i, v))| !stems.is_empty() && dated(*i) && !stay.iter().any(|(x, s)| x.as_deref() == Some(&parts[*i].reference) && shared(v, s) >= MOSTLY))
+                .max_by(|a, b| score(a.1).total_cmp(&score(b.1)))
+                .map(|(n, _)| n);
+            let one = next.map(|n| fresh.remove(n).0).or_else(|| (0..parts.len()).find(|&i| named(r) && dated(i)));
+            if !put(r, one.as_slice()) {
+                gone.insert(r.0);
+            }
         }
     }
     Ok(gone)
@@ -1803,6 +1883,98 @@ mod tests {
         assert_eq!(found("zeolite", 1).await, ["c-m0"], "the next best takes the place of what is gone");
         pass(&db, &http).await.unwrap();
         assert_eq!((found("zeolite", 20).await, found("pumice", 20).await), (vec!["c-m0".to_string()], vec!["c-m3".to_string()]));
+    }
+
+    /// T462: what an edit leaves unchanged is found at once, not at the next pass (never, with indexing off); what it took out is not, nor shown.
+    #[tokio::test]
+    async fn words_an_edit_leaves_are_still_found_before_the_next_pass() {
+        let db = db().await;
+        let http = reqwest::Client::new();
+        let para = |w: &str| format!("{w} {}", "plain filler words about nothing much ".repeat(30));
+        let long = |third: &str| format!("{}\n\n{}\n\n{}\n\n{}", para("first"), para("second"), para(third), para("fourth basalt"));
+        chat(&db, "c", "t", None, &[("user", "hello there"), ("assistant", "the zeolite order is 5 tons"), ("user", "pumice too")]).await;
+        chat(&db, "s", "t", None, &[("user", "a secret feldspar"), ("assistant", "the gypsum order is 7 tons"), ("user", "bye")]).await;
+        chat(&db, "l", "t", None, &[("user", &long("obsidian swordfish"))]).await;
+        let mut items = vec![json!({"t":"note","id":"n1","s":"kaolin arrives monday with swordfish"}), json!({"t":"note","id":"n2","s":"nothing here"})];
+        sqlx::query("INSERT INTO boards (id, title, items, created_at, updated_at) VALUES ('b', 'Site', ?1, 0, 0)").bind(json!(items).to_string()).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO memories (id, scope, title, content, created_at, updated_at) VALUES ('m', 'global', 'Supplier', 'bauxite comes from Acme swordfish', 0, 0)").execute(&db).await.unwrap();
+        pass(&db, &http).await.unwrap();
+        let text = |t: &str| json!([{ "type": "text", "text": t }]).to_string();
+        let edit = |id: &'static str, t: String| sqlx::query("UPDATE messages SET content = ?1 WHERE id = ?2").bind(text(&t)).bind(id).execute(&db);
+        edit("c-m1", "the zeolite order is 6 tons".into()).await.unwrap();
+        // The first of a passage deleted, the second edited.
+        sqlx::query("DELETE FROM messages WHERE id = 's-m0'").execute(&db).await.unwrap();
+        edit("s-m1", "the gypsum order is 8 tons".into()).await.unwrap();
+        edit("l-m0", long("obsidian tuna")).await.unwrap();
+        // Edited and brought to the front of the others.
+        items[0]["s"] = json!("kaolin arrives tuesday");
+        items.reverse();
+        sqlx::query("UPDATE boards SET items = ?1 WHERE id = 'b'").bind(json!(items).to_string()).execute(&db).await.unwrap();
+        sqlx::query("UPDATE memories SET content = 'bauxite comes from Bolt' WHERE id = 'm'").execute(&db).await.unwrap();
+        let check = |when: &'static str| {
+            let db = db.clone();
+            async move {
+                for (q, id, now) in [("zeolite", "c", "6 tons"), ("gypsum", "s", "8 tons"), ("obsidian", "l", "tuna"), ("basalt", "l", "basalt"), ("kaolin", "b", "tuesday"), ("bauxite", "m", "Bolt")] {
+                    let hits = find(&db, q).await;
+                    assert_eq!(hits.iter().map(|h| h.source_id.as_str()).collect::<Vec<_>>(), [id], "{q} {when}: {hits:?}");
+                    assert!(hits[0].raw.contains(now) && hits[0].marks.iter().any(|m| m == q), "{q} {when}: {hits:?}");
+                    for old in ["swordfish", "5 tons", "7 tons", "monday", "Acme", "feldspar"] {
+                        assert!(!hits[0].raw.contains(old) && !hits[0].text.contains(old), "{q} shows {old} {when}: {hits:?}");
+                    }
+                }
+                for q in ["swordfish", "feldspar", "monday", "acme"] {
+                    assert!(find(&db, q).await.is_empty(), "{q} {when}");
+                }
+            }
+        };
+        check("before the pass").await;
+        pass(&db, &http).await.unwrap();
+        check("after it").await;
+    }
+
+    /// T462: each changed passage shows its own words, one that is new takes no other's place, and the dates asked for hold.
+    #[tokio::test]
+    async fn edited_words_stand_in_their_own_passage_once() {
+        let db = db().await;
+        let http = reqwest::Client::new();
+        let pad = |w: &str| format!("{w} {}", "plain filler words about nothing much ".repeat(30));
+        chat(&db, "c", "t", None, &[("user", "zeolite one"), ("assistant", &pad("A")), ("user", "zeolite two is 5 tons of it"), ("assistant", &pad("B"))]).await;
+        pass(&db, &http).await.unwrap();
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM kb_chunks").fetch_one(&db).await.unwrap(), 2, "two messages in each");
+        sqlx::query("DELETE FROM messages WHERE id = 'c-m0'").execute(&db).await.unwrap();
+        sqlx::query("UPDATE messages SET content = '[{\"type\":\"text\",\"text\":\"zeolite two is 6 tons of it\"}]' WHERE id = 'c-m2'").execute(&db).await.unwrap();
+        let refs = |q: Query| { let (db, http) = (db.clone(), http.clone()); async move { search(&db, &http, &q).await.unwrap().into_iter().map(|h| h.reference.unwrap()).collect::<Vec<_>>() } };
+        let q = || Query { q: "zeolite".into(), ..Default::default() };
+        assert_eq!(refs(q()).await, ["c-m2"]);
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('new', 'c', 'user', '[{\"type\":\"text\",\"text\":\"zeolite three\"}]', 9000)").execute(&db).await.unwrap();
+        assert_eq!(refs(Query { to: Some(5000), ..q() }).await, ["c-m2"], "nothing from after the dates asked for");
+        assert!(refs(q()).await.contains(&"c-m2".to_string()));
+    }
+
+    /// T462: a chat found by its title stays when its first message is edited or deleted; not by a title it no longer has.
+    #[tokio::test]
+    async fn a_chat_found_by_its_title_stays_when_its_first_message_changes() {
+        let db = db().await;
+        for id in ["a", "b", "r"] {
+            chat(&db, id, "Orchard irrigation", None, &[("user", &format!("{id} {}", "when should the pumps run ".repeat(60))), ("assistant", "at dawn")]).await;
+        }
+        chat(&db, "e", "Orchard irrigation", None, &[("user", "short")]).await;
+        pass(&db, &reqwest::Client::new()).await.unwrap();
+        sqlx::query("DELETE FROM messages WHERE id = 'a-m0'").execute(&db).await.unwrap();
+        sqlx::query("UPDATE messages SET content = '[{\"type\":\"text\",\"text\":\"quite other words\"}]' WHERE id IN ('b-m0', 'e-m0')").execute(&db).await.unwrap();
+        sqlx::query("UPDATE chats SET title = 'Plans' WHERE id = 'r'").execute(&db).await.unwrap();
+        let check = || async {
+            let hits = find(&db, "orchard irrigation").await;
+            let mut ids: Vec<&str> = hits.iter().map(|h| h.source_id.as_str()).collect();
+            ids.sort();
+            assert_eq!(ids, ["a", "b", "e"], "{hits:?}");
+            for h in &hits {
+                assert!(!h.raw.contains("pumps") && !h.text.contains("pumps") && !h.raw.is_empty(), "{h:?}");
+            }
+        };
+        check().await;
+        pass(&db, &reqwest::Client::new()).await.unwrap();
+        check().await;
     }
 
     #[tokio::test]

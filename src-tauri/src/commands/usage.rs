@@ -46,6 +46,7 @@ use std::sync::{LazyLock, Mutex};
 use tauri::State;
 
 use crate::error::AppResult;
+use crate::llm::tokens::Chars;
 use crate::state::AppState;
 
 /// Flat per-image cost, matching `IMAGE_TOKEN_ESTIMATE` in the frontend.
@@ -53,10 +54,12 @@ pub(crate) const IMAGE_TOKEN_ESTIMATE: i64 = 1000;
 
 /// Chars → tokens, matching `estimateTokens` in the frontend.
 pub(crate) fn estimate_tokens(chars: i64) -> i64 {
-    if chars <= 0 {
-        return 0;
-    }
-    std::cmp::max(1, (chars as f64 / 4.0).round() as i64)
+    estimate_chars(Chars { all: chars.max(0), dense: 0 })
+}
+
+/// The same for text whose script is known.
+pub(crate) fn estimate_chars(chars: Chars) -> i64 {
+    chars.tokens(crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN).max(i64::from(chars.all > 0))
 }
 
 /// One labelled component of a chat's fixed per-turn cost.
@@ -213,18 +216,18 @@ pub struct SessionUsage {
 }
 
 /// Text and image content of one stored message, split the way the meter
-/// reports it. `chars` counts characters rather than bytes so the number tracks
+/// reports it. Characters rather than bytes so the number tracks
 /// the frontend's UTF-16 `String.length` on ordinary prose.
-pub(crate) fn content_chars(json: &str) -> (i64, i64) {
+pub(crate) fn content_chars(json: &str) -> (Chars, i64) {
     let Ok(Value::Array(parts)) = serde_json::from_str::<Value>(json) else {
-        return (json.chars().count() as i64, 0);
+        return (Chars::of(json), 0);
     };
-    let mut chars = 0i64;
+    let mut chars = Chars::default();
     let mut images = 0i64;
     for p in &parts {
         match p.get("type").and_then(|t| t.as_str()) {
             Some("text") | Some("hidden_text") => {
-                chars += p.get("text").and_then(|t| t.as_str()).map_or(0, |t| t.chars().count() as i64);
+                chars += p.get("text").and_then(|t| t.as_str()).map(Chars::of).unwrap_or_default();
             }
             Some("image_url") | Some("hidden_image") => images += 1,
             _ => {}
@@ -235,26 +238,22 @@ pub(crate) fn content_chars(json: &str) -> (i64, i64) {
 
 /// Name + argument characters of a message's tool calls — what the model
 /// generated to make them, which is output, not input.
-pub(crate) fn tool_call_chars(json: Option<&str>) -> i64 {
-    let Some(json) = json else { return 0 };
+pub(crate) fn tool_call_chars(json: Option<&str>) -> Chars {
+    let Some(json) = json else { return Chars::default() };
     let Ok(Value::Array(calls)) = serde_json::from_str::<Value>(json) else {
-        return json.chars().count() as i64;
+        return Chars::of(json);
     };
     calls
         .iter()
-        .map(|c| {
-            let f = c.get("function");
-            let name = f.and_then(|f| f.get("name")).and_then(|v| v.as_str());
-            let args = f.and_then(|f| f.get("arguments")).and_then(|v| v.as_str());
-            name.map_or(0, |s| s.chars().count() as i64) + args.map_or(0, |s| s.chars().count() as i64)
-        })
+        .filter_map(|c| c.get("function"))
+        .flat_map(|f| ["name", "arguments"].map(|k| f.get(k).and_then(|v| v.as_str()).map(Chars::of).unwrap_or_default()))
         .sum()
 }
 
 /// What each message came to when it was last read, by its id: (stored bytes, characters,
 /// characters of thinking and tool calls, images). The meter asks every
 /// few seconds while agents work, and reading a long chat with pictures in it takes most of a second.
-static MEASURED: LazyLock<Mutex<HashMap<String, (i64, i64, i64, i64)>>> = LazyLock::new(Default::default);
+static MEASURED: LazyLock<Mutex<HashMap<String, (i64, Chars, Chars, i64)>>> = LazyLock::new(Default::default);
 
 /// Of these messages (id, role, stored bytes), the ones that are new or have changed since they were measured.
 fn unmeasured(messages: &[(String, String, i64)]) -> Vec<&str> {
@@ -284,7 +283,7 @@ async fn chat_usage(db: &SqlitePool, chat_id: &str) -> AppResult<(i64, i64, i64)
         .fetch(db);
         while let Some((id, content, reasoning, tool_calls)) = read.try_next().await? {
             let (chars, images) = content_chars(&content);
-            let own = reasoning.as_deref().map_or(0, |r| r.chars().count() as i64) + tool_call_chars(tool_calls.as_deref());
+            let own = [reasoning.as_deref().map(Chars::of).unwrap_or_default(), tool_call_chars(tool_calls.as_deref())].into_iter().sum();
             let bytes = sizes.get(id.as_str()).copied().unwrap_or(-1);
             let mut known = MEASURED.lock().unwrap_or_else(|e| e.into_inner());
             if known.len() >= 200_000 {
@@ -295,8 +294,8 @@ async fn chat_usage(db: &SqlitePool, chat_id: &str) -> AppResult<(i64, i64, i64)
     }
 
     let messages = rows.len() as i64;
-    let mut input_chars = 0i64;
-    let mut output_chars = 0i64;
+    let mut input_chars = Chars::default();
+    let mut output_chars = Chars::default();
     let mut images = 0i64;
 
     let known = MEASURED.lock().unwrap_or_else(|e| e.into_inner());
@@ -304,16 +303,17 @@ async fn chat_usage(db: &SqlitePool, chat_id: &str) -> AppResult<(i64, i64, i64)
         let Some((_, chars, own, imgs)) = known.get(id) else { continue };
         images += imgs;
         if role == "assistant" {
-            output_chars += chars + own;
+            output_chars += *chars;
+            output_chars += *own;
         } else {
             // user, tool results and system are all read by the model as input.
-            input_chars += chars;
+            input_chars += *chars;
         }
     }
     drop(known);
 
-    let input = estimate_tokens(input_chars) + images * IMAGE_TOKEN_ESTIMATE;
-    let output = estimate_tokens(output_chars);
+    let input = estimate_chars(input_chars) + images * IMAGE_TOKEN_ESTIMATE;
+    let output = estimate_chars(output_chars);
     Ok((input, output, messages))
 }
 
@@ -331,7 +331,7 @@ async fn chat_overhead(
     let mut parts: Vec<OverheadPart> = Vec::new();
     let mut system_tokens = 0i64;
     for (kind, text) in &overhead.snippets {
-        let tokens = estimate_tokens(text.chars().count() as i64);
+        let tokens = estimate_chars(Chars::of(text));
         if tokens == 0 {
             continue;
         }
@@ -370,7 +370,7 @@ async fn chat_overhead(
 
     let mut tool_parts: Vec<OverheadPart> = Vec::new();
     for (group, name, chars) in &overhead.tool_parts {
-        let tokens = estimate_tokens(*chars as i64);
+        let tokens = estimate_chars(*chars);
         let tool = OverheadPart { label: name.clone(), tokens, parts: Vec::new() };
         match tool_parts.iter_mut().find(|p| &p.label == group) {
             Some(existing) => {
@@ -385,7 +385,7 @@ async fn chat_overhead(
         group.parts.sort_by(|a, b| b.tokens.cmp(&a.tokens));
     }
 
-    let tools_tokens = estimate_tokens(overhead.tools_json.chars().count() as i64);
+    let tools_tokens = estimate_chars(Chars::of(&overhead.tools_json));
     Ok((system_tokens, tools_tokens, overhead.tool_count as i64, parts, tool_parts))
 }
 
@@ -1021,7 +1021,7 @@ mod tests {
             { "type": "hidden_image", "image_url": { "url": "data:image/png;base64,BBBB" } },
         ])
         .to_string();
-        assert_eq!(content_chars(&content), (11, 2));
+        assert_eq!(content_chars(&content), (Chars { all: 11, dense: 0 }, 2));
     }
 
     #[test]
@@ -1031,8 +1031,8 @@ mod tests {
               "function": { "name": "read", "arguments": "{\"path\":\"a.rs\"}" } },
         ])
         .to_string();
-        assert_eq!(tool_call_chars(Some(&calls)), 4 + 15);
-        assert_eq!(tool_call_chars(None), 0);
+        assert_eq!(tool_call_chars(Some(&calls)).all, 4 + 15);
+        assert_eq!(tool_call_chars(None).all, 0);
     }
 
     /// Content that isn't the expected parts array still has to produce a
@@ -1040,8 +1040,21 @@ mod tests {
     /// report zero for the whole session.
     #[test]
     fn unparseable_content_falls_back_to_its_length() {
-        assert_eq!(content_chars("not json at all"), (15, 0));
-        assert_eq!(tool_call_chars(Some("not json")), 8);
+        assert_eq!(content_chars("not json at all").0.all, 15);
+        assert_eq!(tool_call_chars(Some("not json")).all, 8);
+    }
+
+    /// T462: the meter's count of Japanese, and of what the rewrites take out of it, is the request's.
+    #[tokio::test]
+    async fn the_meter_counts_japanese_as_the_request_does() {
+        let db = fixture().await;
+        let text = "会議の決定事項。".repeat(50);
+        for (id, role) in [("jp-1", "user"), ("jp-2", "assistant")] {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'c1', ?2, ?3, 1)").bind(id).bind(role)
+                .bind(json!([{ "type": "text", "text": text }]).to_string()).execute(&db).await.unwrap();
+        }
+        assert_eq!(chat_usage(&db, "c1").await.unwrap(), (400, 400, 2));
+        assert_eq!(crate::tools::smart_compact::weight(&crate::tools::smart_compact::primary_rows(&db, "c1").await, 4.0), 800);
     }
 
     #[tokio::test]

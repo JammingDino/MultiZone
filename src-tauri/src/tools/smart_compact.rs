@@ -174,14 +174,14 @@ pub(crate) async fn primary_rows(db: &SqlitePool, chat_id: &str) -> Vec<Message>
 
 /// Rough token weight of some rows, the way the meter counts them.
 pub(crate) fn weight(rows: &[Message], chars_per_token: f64) -> i64 {
-    let (mut chars, mut images) = (0i64, 0i64);
+    let (mut chars, mut images) = (crate::llm::tokens::Chars::default(), 0i64);
     for m in rows {
         let (c, i) = crate::commands::usage::content_chars(&m.content);
-        chars += c + crate::commands::usage::tool_call_chars(m.tool_calls.as_deref());
+        chars += c;
+        chars += crate::commands::usage::tool_call_chars(m.tool_calls.as_deref());
         images += i;
     }
-    (chars as f64 / chars_per_token.max(1.0)).round() as i64
-        + images * crate::llm::tokens::IMAGE_TOKENS
+    chars.tokens(chars_per_token) + images * crate::llm::tokens::IMAGE_TOKENS
 }
 
 /// Tokens the chat's current cutoff takes out of the next request.
