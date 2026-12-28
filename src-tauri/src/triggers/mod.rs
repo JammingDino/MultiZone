@@ -33,7 +33,8 @@ pub mod restart;
 #[cfg(test)]
 pub mod fakes;
 
-use crate::chat_lock::results::{ensure_run_readable, run_sealed, Held};
+use crate::chat_lock::results::{self, ensure_run_readable, run_sealed, Held};
+use crate::chat_lock::{as_holder, current_holder};
 use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
 use crate::commands::now_ts;
 use crate::error::{AppError, AppResult};
@@ -895,7 +896,8 @@ pub struct TriggerRun {
     pub waiting: Vec<Value>,
     /// Some of what it used has no price, so `costMicros` is the least it cost. So on each step and try too.
     pub unpriced: bool,
-    /// A running run's chat is queued behind its provider's other runs ("Waiting for <provider>").
+    /// A running run's chat is queued behind its provider's other runs ("Waiting for <provider>"), or it waits for its
+    /// locked chat ([`results::WAITS`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub queued_for: Option<String>,
     /// Background jobs started during an ended run and still going now, by the chat whose terminals hold them.
@@ -967,8 +969,12 @@ pub async fn runs(db: &SqlitePool, trigger_id: Option<&str>, status: Option<&str
             r.queued_for = r.queued_for.take().or(last.filter(|(k, _)| k == "queued").map(|(_, l)| l));
         }
     }
+    let parked = results::parked_runs();
     for r in out.iter_mut() {
         r.background = background(db, r).await;
+        if parked.contains(&r.row.id) {
+            r.queued_for = Some(results::WAITS.into());
+        }
     }
     crate::chat_lock::results::hide_runs(db, &mut out).await?;
     Ok(out)
@@ -984,7 +990,7 @@ fn as_run(row: RunRow, trigger_name: String) -> TriggerRun {
     TriggerRun { unpriced, event: serde_json::from_str(&row.event).unwrap_or_default(), steps, waiting_for, waiting, queued_for: None, background: vec![], locked: false, trigger_name, row }
 }
 
-async fn run_row(db: &SqlitePool, id: &str) -> AppResult<RunRow> {
+pub(crate) async fn run_row(db: &SqlitePool, id: &str) -> AppResult<RunRow> {
     sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE id = ?1"))
         .bind(id)
         .fetch_optional(db)
@@ -1767,12 +1773,21 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
                 return Ok(false);
             }
         }
+        // While a chat of this run is closed to everyone, its words go into no other: it waits, as after a close.
+        let who = match into {
+            Some(_) => Some(current_holder()),
+            None => results::run_holder(&db, &run.id).await?,
+        };
+        let Some(who) = who else {
+            results::park(&run.id, Some(at));
+            return Ok(false);
+        };
         let (chat, answer, failed) = match cannot {
             Some(why) => (None, String::new(), Some(why.to_string())),
             None => {
                 let ran = match carry.take() {
-                    Some(chat) => carry_on(app, t, &run, chat, zone.clone(), &prompt, &event, at, nth).await,
-                    None => run_step(app, t, &run, zone.clone(), &prompt, &event, at, nth).await,
+                    Some(chat) => as_holder(who, carry_on(app, t, &run, chat, zone.clone(), &prompt, &event, at, nth)).await,
+                    None => as_holder(who, run_step(app, t, &run, zone.clone(), &prompt, &event, at, nth)).await,
                 };
                 match ran {
                     Ok((c, a, f)) => (Some(c).filter(|c| !c.is_empty()), a, f),
@@ -2037,6 +2052,9 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
             .ok_or_else(|| AppError::NotFound("the chat this run adds to was deleted. Edit the run and pick another.".into()))?,
         None => crate::commands::chats::insert_chat(&state.db, zone, t.project_id.clone()).await?.id,
     };
+    if into.is_none() {
+        results::lock_like_run(&state.db, &run.id, &chat_id).await?;
+    }
     if run.source == ONCE && into.is_none() {
         restart::ask_always(&state.db, &chat_id).await?;
     }
@@ -2288,13 +2306,35 @@ async fn wait_for_try(db: &SqlitePool, run_id: &str, at: usize, ms: i64) -> bool
 /// still does.
 pub async fn stop(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
     let state = app.state::<AppState>();
-    for chat in end_tries(&state.db, run_id).await? {
-        crate::commands::messages::cancel_chat(app, &state.active_streams, &state.tool_approvals, &chat).await;
+    if stop_parked(&state.db, run_id).await? {
+        changed(app, json!({ "id": run_row(&state.db, run_id).await?.trigger_id, "runId": run_id }));
+    } else {
+        for chat in end_tries(&state.db, run_id).await? {
+            crate::commands::messages::cancel_chat(app, &state.active_streams, &state.tool_approvals, &chat).await;
+        }
+        go(app, run_id, false).await; // with nothing at work any more, this writes its end
     }
-    go(app, run_id, false).await; // with nothing at work any more, this writes its end
     let run = run_row(&state.db, run_id).await?;
     let name: Option<String> = sqlx::query_scalar("SELECT name FROM triggers WHERE id = ?1").bind(&run.trigger_id).fetch_optional(&state.db).await?;
     Ok(as_run(run, name.unwrap_or_default()))
+}
+
+/// End what of a run waits for its locked chat, which has no turn to stop. True: that was all of it.
+async fn stop_parked(db: &SqlitePool, run_id: &str) -> AppResult<bool> {
+    let Some(steps) = results::unpark(run_id) else { return Ok(false) };
+    let run = run_row(db, run_id).await?;
+    let Some(steps) = steps else {
+        end_left(db, &run, "stopped", None).await?;
+        return Ok(true);
+    };
+    for at in steps {
+        let mut e = run.log()[at].clone();
+        restart::charge(db, &run, at, &mut e).await;
+        e["status"] = json!("stopped");
+        e["error"] = json!(STOPPED);
+        put_entry(db, run_id, at, &e).await?;
+    }
+    Ok(false)
 }
 
 fn unpriced_tries(attempts: &[Value]) -> bool {
@@ -2412,23 +2452,41 @@ fn alive_file(app: &AppHandle) -> std::path::PathBuf {
 /// another was). `before` is when this app started; one that began later than now is from before the clock was put back.
 async fn cut_off(db: &SqlitePool, before: i64) -> AppResult<Vec<RunRow>> {
     let runs: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE status IN ('running', 'waiting') AND (fired_at < ?1 OR fired_at > ?2) ORDER BY fired_at")).bind(before).bind(now_ts() + 60_000).fetch_all(db).await?;
-    Ok(runs.into_iter().filter(|r| r.status == "running" || { let log = r.log(); log.iter().any(flow::asking) && log.iter().any(flow::working) }).collect())
+    Ok(runs.into_iter().filter(unfinished).collect())
+}
+
+/// Not only waiting on the user: a step was at work, or was to come next.
+fn unfinished(r: &RunRow) -> bool {
+    r.status == "running" || r.status == "waiting" && { let log = r.log(); log.iter().any(flow::asking) && log.iter().any(flow::working) }
 }
 
 /// A cut-off run that doesn't carry on won't finish: say so, and count what the steps it was on had spent. A path that
 /// waits for the user can still be answered.
 async fn close_cut_off(db: &SqlitePool, run: &RunRow, as_schedule: bool) -> AppResult<()> {
+    end_left(db, run, "failed", Some(if as_schedule { CUT_OFF } else { "The app closed during this run." })).await
+}
+
+/// The locked chat of a run that isn't at work was deleted, and with it what the run did there.
+pub(crate) async fn chat_gone(db: &SqlitePool, run_id: &str) -> AppResult<()> {
+    let run = run_row(db, run_id).await?;
+    match unfinished(&run) {
+        true => end_left(db, &run, "failed", Some("Its locked chat was deleted, so it can't go on.")).await,
+        false => Ok(()),
+    }
+}
+
+/// End a run no step of which is at work any more, with the steps it was on.
+async fn end_left(db: &SqlitePool, run: &RunRow, status: &str, why: Option<&str>) -> AppResult<()> {
     let mut log = run.log();
-    let why = if as_schedule { CUT_OFF } else { "The app closed during this run." };
     for at in 0..log.len() {
         if flow::working(&log[at]) {
             restart::charge(db, run, at, &mut log[at]).await;
-            log[at]["status"] = json!("failed");
+            log[at]["status"] = json!(status);
         }
     }
     let waits = log.iter().any(flow::asking);
-    sqlx::query("UPDATE trigger_runs SET status = ?1, error = ?5, finished_at = ?2, steps_log = ?3 WHERE id = ?4")
-        .bind(if waits { "waiting" } else { "failed" })
+    sqlx::query("UPDATE trigger_runs SET status = ?1, error = COALESCE(?5, error), finished_at = ?2, steps_log = ?3 WHERE id = ?4")
+        .bind(if waits { "waiting" } else { status })
         .bind((!waits).then(now_ts))
         .bind(Value::Array(log).to_string())
         .bind(&run.id)
@@ -2440,6 +2498,67 @@ async fn close_cut_off(db: &SqlitePool, run: &RunRow, as_schedule: bool) -> AppR
 
 /// A run in a chat that nothing carries on by itself.
 pub(crate) const CUT_OFF: &str = "The app closed during this run. Open its chat to carry on.";
+
+/// Go on with a run the last close cut off, or end it; while a chat of it is locked and closed, it waits for that.
+async fn go_on(app: &AppHandle, run: RunRow) -> AppResult<()> {
+    let db = &app.state::<AppState>().db;
+    let t = get_row(db, &run.trigger_id).await.ok().flatten();
+    let Some(t) = t.as_ref().filter(|t| t.carry_on) else {
+        return close_cut_off(db, &run, t.is_some_and(|t| t.as_schedule)).await;
+    };
+    // One in a chat that was there before isn't carried on, so has nothing to wait for (`restart::pick_up`).
+    let in_a_chat = run.log().iter().any(|e| flow::working(e) && !e["costBefore"].is_null());
+    let _held = match results::hold_run(db, &run.id).await? {
+        Some(held) => held,
+        None if in_a_chat => Held::new(&run.id),
+        None => {
+            results::park(&run.id, None);
+            changed(app, json!({ "id": t.id, "runId": run.id }));
+            return Ok(());
+        }
+    };
+    let p = restart::pick_up(db, &run_row(db, &run.id).await?).await?;
+    for at in &p.on {
+        step_on(app, &run.id, *at, Going::new(&t.id));
+    }
+    if p.asks {
+        restart::tell(app, t, &run.id).await;
+    }
+    if p.on.is_empty() {
+        go(app, &run.id, false).await; // closed between two steps, or another path has something to start
+    }
+    Ok(())
+}
+
+/// A chat was unlocked: the runs that waited for it go on.
+async fn wake(app: &AppHandle) {
+    let db = &app.state::<AppState>().db;
+    for id in results::parked_runs() {
+        let held = match results::hold_run(db, &id).await {
+            Ok(Some(held)) => held,
+            Ok(None) => continue,
+            Err(AppError::NotFound(_)) => {
+                results::unpark(&id); // deleted
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!("a run that waits for its chat: {e}");
+                continue;
+            }
+        };
+        // None: stopped a moment ago.
+        let (Some(steps), Ok(run)) = (results::unpark(&id), run_row(db, &id).await) else { continue };
+        match steps {
+            Some(steps) => steps.into_iter().for_each(|at| step_on(app, &id, at, Going::new(&run.trigger_id))),
+            None => {
+                if let Err(e) = go_on(app, run).await {
+                    tracing::warn!("a run that waited for its chat: {e}");
+                }
+            }
+        }
+        drop(held);
+    }
+}
 
 /// Start watching folders and polling. One task for the life of the app.
 pub fn start(app: AppHandle) {
@@ -2469,30 +2588,17 @@ pub fn start(app: AppHandle) {
         let folders = app.clone();
         tauri::async_runtime::spawn(async move { folder::keep_trying(&folders).await });
         for run in runs {
-            let _held = Held::new(&run.id);
-            let t = get_row(&db, &run.trigger_id).await.ok().flatten();
-            let done = match &t {
-                Some(t) if t.carry_on => match restart::pick_up(&db, &run).await {
-                    Ok(p) => {
-                        for at in &p.on {
-                            step_on(&app, &run.id, *at, Going::new(&t.id));
-                        }
-                        if p.asks {
-                            restart::tell(&app, t, &run.id).await;
-                        }
-                        if p.on.is_empty() {
-                            go(&app, &run.id, false).await; // closed between two steps, or another path has something to start
-                        }
-                        Ok(())
-                    }
-                    Err(e) => Err(e),
-                },
-                _ => close_cut_off(&db, &run, t.is_some_and(|t| t.as_schedule)).await,
-            };
-            if let Err(e) = done {
+            if let Err(e) = go_on(&app, run).await {
                 tracing::warn!("a run cut off by the last close: {e}");
             }
         }
+        let waits = app.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                results::RUNS.notified().await;
+                wake(&waits).await;
+            }
+        });
         loop {
             crate::usage_history::sample(&db).await;
             if let Err(e) = tick(&app).await {
@@ -2561,8 +2667,9 @@ const STILL_GOES: &str = "Skipped: the run before it was still going.";
 /// that run began, so one that comes round every minute doesn't fill it. `asking`: the chats that wait for the user.
 async fn skipped_for(db: &SqlitePool, trigger_id: &str, asking: &[String]) -> AppResult<Option<&'static str>> {
     let open: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE trigger_id = ?1 AND status IN ('running', 'waiting')")).bind(trigger_id).fetch_all(db).await?;
-    // One that only waits at an approval step holds nothing up.
-    let going: Vec<&RunRow> = open.iter().filter(|r| r.status == "running" || r.log().iter().any(flow::working)).collect();
+    // One that only waits at an approval step, or for its locked chat, holds nothing up.
+    let parked = results::parked_runs();
+    let going: Vec<&RunRow> = open.iter().filter(|r| (r.status == "running" || r.log().iter().any(flow::working)) && !parked.contains(&r.id)).collect();
     let Some(since) = going.iter().map(|r| r.fired_at).min() else { return Ok(None) };
     let said: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM trigger_runs WHERE trigger_id = ?1 AND status = 'skipped' AND fired_at >= ?2 AND error IN (?3, ?4))")
         .bind(trigger_id).bind(since).bind(STILL_ASKS).bind(STILL_GOES).fetch_one(db).await?;
@@ -2870,7 +2977,8 @@ pub fn private_address(ip: std::net::IpAddr) -> bool {
 type Calls = std::collections::HashMap<(String, String, u64), (String, i64)>;
 
 /// A locked chat seals its run's copy of the body, and nothing readable of it may be stored to compare instead, so this is
-/// kept in memory only. shortcut: gone when the app closes, so a sealed run's call made again after that runs again.
+/// kept in memory only. One that waits for its chat after that is known by the id alone. shortcut: a sealed run that is
+/// over isn't, so its call made again after the app closed runs again.
 fn calls() -> std::sync::MutexGuard<'static, Calls> {
     static MAP: std::sync::LazyLock<std::sync::Mutex<Calls>> = std::sync::LazyLock::new(Default::default);
     MAP.lock().unwrap_or_else(|p| p.into_inner())
@@ -2889,8 +2997,8 @@ async fn delivered(db: impl sqlx::SqliteExecutor<'_>, id: &str, delivery: &str, 
         return Ok(None);
     }
     let kept = calls().get(&call_key(id, delivery, body)).map(|(run, _)| run.clone());
-    Ok(sqlx::query_scalar("SELECT id FROM trigger_runs WHERE trigger_id = ?1 AND fired_at > ?2 AND status NOT IN ('failed', 'skipped') AND (id = ?5 OR (json_extract(event, '$.deliveryId') = ?3 AND json_extract(event, '$.body') = ?4)) LIMIT 1")
-        .bind(id).bind(now_ts() - 86_400_000).bind(delivery).bind(body).bind(kept).fetch_optional(db).await?)
+    Ok(sqlx::query_scalar("SELECT id FROM trigger_runs WHERE trigger_id = ?1 AND fired_at > ?2 AND status NOT IN ('failed', 'skipped') AND (id = ?5 OR (json_extract(event, '$.deliveryId') = ?3 AND (json_extract(event, '$.body') = ?4 OR json_extract(event, '$.sealed') IS NOT NULL AND id IN (SELECT value FROM json_each(?6))))) LIMIT 1")
+        .bind(id).bind(now_ts() - 86_400_000).bind(delivery).bind(body).bind(kept).bind(json!(results::parked_runs()).to_string()).fetch_optional(db).await?)
 }
 
 /// A webhook arrived. Checks the token and where it came from, then fires.

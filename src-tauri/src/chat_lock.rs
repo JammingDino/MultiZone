@@ -318,6 +318,14 @@ pub fn is_unlocked(root: &str) -> bool {
     is_unlocked_for(&current_holder(), root)
 }
 
+/// Someone who has all of `roots` open: whoever is running now, else anyone.
+fn holder_of(roots: &[String]) -> Option<Holder> {
+    sessions(|s| {
+        let all: Vec<Holder> = std::iter::once(current_holder()).chain(s.by.keys().cloned()).collect();
+        all.into_iter().find(|h| roots.iter().all(|r| s.is_open(h, r, Instant::now(), backstop())))
+    })
+}
+
 /// Close `root` everywhere: locking, "Lock now" and removing a lock are about
 /// the chat, not one screen.
 pub fn close_everywhere(root: &str) {
@@ -1180,7 +1188,7 @@ pub async fn unlock_as(db: &SqlitePool, holder: &Holder, chat_id: &str, password
         unseal(db, &root, &key).await?;
     }
     sessions(|s| s.open(holder, &root, Instant::now()));
-    results::OPENED.notify_one();
+    results::opened();
     Ok(true)
 }
 
@@ -1337,7 +1345,7 @@ async fn remove_lock(db: &SqlitePool, chat_id: &str, password: &str) -> AppResul
     tx.commit().await?;
     results::freed().extend(goals);
     close_everywhere(chat_id);
-    results::OPENED.notify_one();
+    results::opened();
     Ok(Some(left.unreadable))
 }
 
