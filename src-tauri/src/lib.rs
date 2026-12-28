@@ -673,6 +673,8 @@ fn close_up(app: &tauri::AppHandle) {
     // ⌘Q and the Dock's Quit come straight here.
     tauri::async_runtime::block_on(unsaved::settled());
     util::children::quitting();
+    // A file that is being changed is changed whole, and how it was left noted.
+    tauri::async_runtime::block_on(checkpoints::settled(None));
     tauri::async_runtime::block_on(tools::terminal::shutdown_all());
     // The agent's browsers go too, and their throwaway profiles with them.
     tauri::async_runtime::block_on(browser::close_all());

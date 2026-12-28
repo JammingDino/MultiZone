@@ -650,28 +650,15 @@ async fn apply_row(
     // the user applied by hand deserves the same way back.
     let turn = format!("review-{id}");
     let to = crate::checkpoints::named(&path, &display_path);
-    let args = json!({ "path": to.to_string_lossy() });
-    if let Err(e) = crate::checkpoints::capture(
-        db, &chat_id, &turn, zone_id.as_deref(), "write", &args, None,
-    )
-    .await
-    {
-        tracing::warn!("checkpoint before applying staged edit failed: {e}");
-    }
-
-    if let Some(parent) = to.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let written = crate::util::atomic::write(&to, final_content.as_bytes());
-
-    // Also when it wasn't written: a file that is as it was is no change to undo.
-    if let Err(e) = crate::checkpoints::record_after(
-        db, &chat_id, &turn, zone_id.as_deref(), "write", &args, None,
-    )
-    .await
-    {
-        tracing::warn!("checkpoint after applying staged edit failed: {e}");
-    }
+    let changes = crate::checkpoints::literal("write", &json!({ "path": to.to_string_lossy() }), None);
+    // Also when it can't be written: a file that is as it was is no change to undo.
+    let (written, _) = crate::checkpoints::around(db, &chat_id, &turn, zone_id.as_deref(), "write", changes, async {
+        if let Some(parent) = to.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        crate::util::atomic::write(&to, final_content.as_bytes())
+    })
+    .await;
     if let Err(e) = written {
         return Ok(ApplyOutcome {
             id: id.to_string(),

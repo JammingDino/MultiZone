@@ -315,10 +315,12 @@ function FileRow({
         {checkpoint?.diverged && (
           <span
             className="flex shrink-0 items-center gap-1 text-amber-500"
-            title="Changed since the assistant wrote it, by you or by a command it ran. Undoing would lose that change."
+            title={checkpoint.leftUnknown
+              ? "The answer was cut off before MultiZone noted how it left this file. If you changed it since, undoing would lose that change."
+              : "Changed since the assistant wrote it, by you or by a command it ran. Undoing would lose that change."}
           >
             <TriangleAlert size={12} />
-            <span className="narrow:sr-only @max-[26rem]:sr-only">changed since</span>
+            <span className="narrow:sr-only @max-[26rem]:sr-only">{checkpoint.leftUnknown ? "may have changed since" : "changed since"}</span>
           </span>
         )}
 

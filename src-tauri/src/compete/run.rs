@@ -1467,18 +1467,8 @@ pub async fn apply_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: 
     let files = super::diff_stat(patch).files;
     // To the letter: a name may begin or end with a space.
     let targets: Vec<_> = files.iter().map(|f| (f.clone(), crate::checkpoints::key(&Path::new(project).join(f)))).collect();
-    for t in &targets {
-        if let Err(e) = crate::checkpoints::capture_files(db, chat_id, turn_id, zone_id, "write", std::slice::from_ref(t)).await {
-            tracing::warn!("checkpoint before applying {}: {e}", t.0);
-        }
-    }
-    let applied = git_apply(project, patch, reverse).await;
-    // Also when it didn't go in: a file that is as it was leaves the turn's record, and one git had written stays in it.
-    for t in &targets {
-        if let Err(e) = crate::checkpoints::record_files(db, chat_id, turn_id, zone_id, std::slice::from_ref(t)).await {
-            tracing::warn!("checkpoint after applying {}: {e}", t.0);
-        }
-    }
+    // Also when it doesn't go in: a file that is as it was leaves the turn's record, and one git had written stays in it.
+    let (applied, _) = crate::checkpoints::around(db, chat_id, turn_id, zone_id, "write", targets, git_apply(project, patch, reverse)).await;
     applied.map(|()| files)
 }
 
@@ -1492,7 +1482,7 @@ async fn git_apply(project: &str, patch: &str, reverse: bool) -> AppResult<()> {
     let apply = |ends: &[&str]| {
         let mut cmd = crate::util::program::quiet("git");
         cmd.args(ends).args(off.args(&call, true)).args(reverse.then_some("-R")).arg(&file).current_dir(project).env("GIT_CEILING_DIRECTORIES", &ceiling);
-        cmd.output()
+        crate::checkpoints::step(move || cmd.as_std_mut().output())
     };
     // Outside git the files go in as they were written, without the line ends Git for Windows would give them.
     let outside = !super::is_repo(Path::new(project)).await;

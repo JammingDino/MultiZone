@@ -97,9 +97,7 @@ pub fn copy(src: &Path, dst: &Path) -> io::Result<u64> {
 
 /// [`write`] off the async runtime.
 pub async fn write_async(path: PathBuf, bytes: Vec<u8>) -> io::Result<()> {
-    tokio::task::spawn_blocking(move || write(&path, &bytes))
-        .await
-        .map_err(|e| io::Error::other(e.to_string()))?
+    crate::checkpoints::step(move || write(&path, &bytes)).await
 }
 
 #[cfg(test)]
