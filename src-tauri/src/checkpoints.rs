@@ -643,7 +643,7 @@ pub async fn link_message(
     Ok(done.rows_affected() > 0)
 }
 
-/// A turn that ended before the step that would have linked it (a stop, an error, a crash): its undo hangs on `message_id`.
+/// A turn that ended before the step that would have linked it (a stop, an error): its undo hangs on `message_id`.
 pub async fn link_ended(db: &SqlitePool, chat_id: &str, turn_id: &str, message_id: &str) {
     let done = sqlx::query("UPDATE checkpoints SET message_id = ?1 WHERE chat_id = ?2 AND turn_id = ?3 AND message_id IS NULL")
         .bind(message_id)
@@ -653,6 +653,21 @@ pub async fn link_ended(db: &SqlitePool, chat_id: &str, turn_id: &str, message_i
         .await;
     if let Err(e) = done {
         tracing::warn!("checkpoint message link failed: {e}");
+    }
+}
+
+/// The turns (or `turn_id` alone) the app closed or crashed in before their undo was linked: it hangs on the first message kept
+/// of the answer, if any was. Looks at no words, so a locked chat stays shut.
+pub async fn link_cut_off(db: &SqlitePool, turn_id: Option<&str>) {
+    const ANSWER: &str = "SELECT m.id FROM session_events s JOIN messages m ON m.chat_id = s.chat_id AND m.zone_id IS s.zone_id AND m.created_at >= s.created_at
+         WHERE s.chat_id = checkpoints.chat_id AND s.turn_id = checkpoints.turn_id AND s.kind = 'turn_start'
+           AND m.role = 'assistant' AND m.consult_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM session_events n WHERE n.chat_id = s.chat_id AND n.kind = 'turn_start' AND n.zone_id IS s.zone_id
+                AND (n.created_at, n.rowid) > (s.created_at, s.rowid) AND n.created_at <= m.created_at)
+         ORDER BY m.created_at, m.rowid LIMIT 1";
+    let done = sqlx::query(&format!("UPDATE checkpoints SET message_id = ({ANSWER}) WHERE message_id IS NULL AND (?1 IS NULL OR turn_id = ?1)")).bind(turn_id).execute(db).await;
+    if let Err(e) = done {
+        tracing::warn!("undo of an answer cut off by a close was not linked: {e}");
     }
 }
 

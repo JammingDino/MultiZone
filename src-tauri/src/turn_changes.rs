@@ -561,6 +561,7 @@ pub async fn record_from_checkpoint(db: &SqlitePool, chat_id: &str, turn_id: &st
     if already > 0 {
         return Vec::new();
     }
+    crate::checkpoints::link_cut_off(db, Some(turn_id)).await;
     let rows: Vec<(String, String, i64, Option<String>)> = sqlx::query_as(
         "SELECT f.path, f.display_path, f.existed, c.message_id FROM checkpoint_files f
            JOIN checkpoints c ON c.id = f.checkpoint_id
@@ -572,25 +573,7 @@ pub async fn record_from_checkpoint(db: &SqlitePool, chat_id: &str, turn_id: &st
     .fetch_all(db)
     .await
     .unwrap_or_default();
-    let mut message_id = rows.iter().find_map(|r| r.3.clone());
-    if message_id.is_none() && !rows.is_empty() {
-        // The checkpoint links at the step after its tool ran, which the crash cut off:
-        // anchor it (and so the list and its revert) to the turn's first assistant message.
-        message_id = sqlx::query_scalar(
-            "SELECT id FROM messages WHERE chat_id = ?1 AND role = 'assistant' AND created_at >=
-               (SELECT MIN(created_at) FROM session_events WHERE turn_id = ?2 AND kind = 'turn_start')
-             ORDER BY created_at, rowid LIMIT 1",
-        )
-        .bind(chat_id)
-        .bind(turn_id)
-        .fetch_optional(db)
-        .await
-        .ok()
-        .flatten();
-        if let Some(m) = &message_id {
-            crate::checkpoints::link_ended(db, chat_id, turn_id, m).await;
-        }
-    }
+    let message_id = rows.iter().find_map(|r| r.3.clone());
     let mut files = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for (path, display_path, existed, _) in rows {
