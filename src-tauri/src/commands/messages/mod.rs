@@ -3866,7 +3866,10 @@ async fn run_participant_turn_inner(
     .await;
 
     let clock = partial::turn_began(chat_id, persp);
-    for step in 0..max_steps {
+    // Asking the same step again (condensed, on the fallback, after a silence) sets the start back: each such ask is made
+    // once a turn, or once a step for a silence and `MAX_NUDGES_PER_TURN` times for an empty last step, so it ends.
+    let mut steps = 0..max_steps;
+    while let Some(step) = steps.next() {
         if cancel.load(Ordering::Relaxed) {
             sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
             return Ok(());
@@ -3986,6 +3989,7 @@ async fn run_participant_turn_inner(
         // prevent. `stop_after_step` is excluded — that one is the user asking
         // for the work to end, and it should.
         let plan_endgame = final_step && planning && !stop_after_step;
+        let nudges_from = api_messages.len();
         if plan_endgame {
             push_system_note(&mut api_messages, continuity::final_step_plan_nudge(max_steps));
         } else if final_step && !stop_after_step {
@@ -4001,6 +4005,8 @@ async fn run_participant_turn_inner(
                 continuity::wrapup_nudge(max_steps - step, max_steps),
             );
         }
+
+        let nudges = api_messages.len() - nudges_from;
 
         let replaying = replay.take();
         let assistant_msg_id = replaying.as_ref().map_or_else(new_id, |(id, _)| id.clone());
@@ -4155,7 +4161,7 @@ async fn run_participant_turn_inner(
             {
                 // The window setting was too generous for this model (or unset
                 // for a small one): the provider has just told us the real
-                // limit. Condense and retry with the same step budget — what
+                // limit. Condense and ask the same step again — what
                 // opencode does on overflow, and the reason the window never
                 // has to be typed in for compaction to happen at all.
                 compacted_for_overflow = true;
@@ -4175,6 +4181,7 @@ async fn run_participant_turn_inner(
                         sink.notify_chats_changed();
                         api_messages = rebuild_history(&ctx.db, chat_id, &zone, &beside).await?;
                         context_epoch = compaction_epoch(&ctx.db, chat_id).await;
+                        steps.start = step;
                         continue;
                     }
                     Ok(None) => return Err(e),
@@ -4248,6 +4255,8 @@ async fn run_participant_turn_inner(
                     LlmClient::new(&ctx.http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider)?.as_deref())
                         .for_chat(chat_id)
                         .in_dir(project_dir.as_deref());
+                // The same step again, with what it adds to the chat added afresh.
+                api_messages.truncate(api_messages.len() - nudges);
                 context::Takes::of(&ctx.db, &zone.model).await.fit(&mut api_messages).await;
                 if let Err(e) = context::refresh_system_prompt(&ctx.db, chat_id, &zone, persp.is_some(), &mut api_messages).await {
                     tracing::warn!("system prompt refresh after fallback failed for {chat_id}: {e}");
@@ -4256,6 +4265,7 @@ async fn run_participant_turn_inner(
                     "chat-zone-updated",
                     serde_json::json!({ "chatId": chat_id, "zoneId": zone.id }),
                 );
+                steps.start = step;
                 continue;
             }
         };
@@ -4316,20 +4326,24 @@ async fn run_participant_turn_inner(
         })
         .await?;
         drop(slot);
-        // Silent after it had begun: the same, and the half that came is dropped. The last step has no turn of the loop left.
-        if !asked_again && step + 1 < max_steps && agg.error.as_ref() == Some(&quiet.message()) {
+        // Silent after it had begun: the same, and the half that came is dropped.
+        if !asked_again && agg.error.as_ref() == Some(&quiet.message()) {
             asked_again = true;
             // Its half must not come back as a message of its own.
             drop(keeper);
             partial::done(&ctx.db, &assistant_msg_id).await;
+            api_messages.truncate(api_messages.len() - nudges);
+            steps.start = step;
             continue;
         }
         asked_again = false;
-        if let Some(e) = agg.error.as_ref().filter(|_| agg.error_reported && !agg.cancelled && step + 1 < max_steps) {
+        if let Some(e) = agg.error.as_ref().filter(|_| agg.error_reported && !agg.cancelled) {
             let nothing = agg.content.is_empty() && agg.reasoning.is_empty() && agg.tool_calls.is_empty();
             let another_way = crate::tools::compact::is_context_overflow(e) || (!cli && fallback_of(chat_id, &zone, used_fallback).is_some());
             if nothing && another_way {
                 refused = Some(stream_failure(&zone.name, e, true, false));
+                api_messages.truncate(api_messages.len() - nudges);
+                steps.start = step;
                 continue;
             }
         }
@@ -4890,6 +4904,11 @@ async fn run_participant_turn_inner(
                 Some(serde_json::json!({ "stall": format!("{stall:?}"), "note": nudge })),
             )
             .await;
+            if final_step {
+                // The last step: asked again in its own place, or it would never be.
+                api_messages.truncate(api_messages.len() - nudges);
+                steps.start = step;
+            }
             push_system_note(&mut api_messages, nudge.to_string());
             continue;
         }
