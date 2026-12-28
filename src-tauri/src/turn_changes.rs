@@ -578,7 +578,8 @@ pub async fn record_from_checkpoint(db: &SqlitePool, chat_id: &str, turn_id: &st
     let mut seen = std::collections::HashSet::new();
     for (path, display_path, existed, _) in rows {
         // Each zone of a multi-zone turn has its own checkpoint; the first holds the pre-turn state.
-        if !seen.insert(path.clone()) {
+        // One that is encrypted still (it doesn't open any more) names no file.
+        if crate::chat_lock::seal::is_sealed(&path) || !seen.insert(path.clone()) {
             continue;
         }
         let exists = Path::new(&path).exists();

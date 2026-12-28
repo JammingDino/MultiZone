@@ -83,7 +83,7 @@ pub async fn status_value(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
     let now = now_ts();
 
     // Who changed what, from the checkpoints every write already records.
-    let edits: Vec<(String, String, i64)> = sqlx::query_as(
+    let edits: Vec<(String, String, i64)> = sqlx::query_as(&format!(
         "SELECT f.display_path, COALESCE(json_extract(ch.agent_spec, '$.name'), z.name, cz.name, 'Quick chat'), MAX(c.created_at)
            FROM checkpoint_files f
            JOIN checkpoints c ON c.id = f.checkpoint_id
@@ -92,9 +92,11 @@ pub async fn status_value(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
            LEFT JOIN zones cz ON cz.id = ch.zone_id
           WHERE (ch.id = ?1 OR (ch.parent_chat_id = ?1 AND ch.initiated_by_zone_id IS NOT NULL))
             AND f.mode IS NOT 16384 -- the folders it made (`checkpoints::FOLDER`)
+            AND NOT {} -- a sub-agent's with a lock of its own
           GROUP BY f.path, c.chat_id, c.zone_id
           ORDER BY 3 DESC LIMIT ?2",
-    )
+        crate::chat_lock::seal::sealed_sql("f.display_path"),
+    ))
     .bind(&session)
     .bind(NOTE_PAGE)
     .fetch_all(db)

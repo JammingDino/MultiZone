@@ -358,12 +358,12 @@ fn held() -> &'static Mutex<HashMap<String, usize>> {
     H.get_or_init(Default::default)
 }
 
-/// The lead chats of goals with a step or a worker under way, and the runs with one: they are encrypted once that is over.
+/// The lead chats of goals with a step or a worker under way, the runs with one, and the chats an undo is at work in: they are encrypted once that is over.
 pub(super) fn held_chats() -> Vec<String> {
     held().lock().unwrap_or_else(|p| p.into_inner()).keys().cloned().collect()
 }
 
-/// Keeps a goal's text (by its lead chat), or an automation run's (by its id), readable for the step that reads and writes it.
+/// Keeps a goal's text (by its lead chat), an automation run's (by its id), or a chat's rows readable for the step that reads and writes them.
 pub struct Held(String);
 
 impl Held {

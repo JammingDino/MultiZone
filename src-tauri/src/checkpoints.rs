@@ -21,6 +21,7 @@
 //!
 //! A folder a tool made, itself or on the way to a file, is recorded as one ([`FOLDER`]): undo removes it only while it is empty.
 
+use crate::chat_lock::seal::is_sealed;
 use crate::commands::{new_id, now_ts};
 use crate::error::{AppError, AppResult};
 use serde::Serialize;
@@ -328,6 +329,11 @@ fn hex(bytes: &[u8]) -> String {
 
 /// The chat of each call that is changing files now.
 static CHANGING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The rows of these chats are being written: they are encrypted once that is over.
+pub fn changing() -> Vec<String> {
+    CHANGING.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
 
 tokio::task_local! {
     /// Held by each [`step`] of a change until it is over.
@@ -781,6 +787,10 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
             .into_iter()
             .filter_map(|r| {
                 let folder = r.folder();
+                if r.sealed() {
+                    let change = if r.existed == 0 { "created" } else { "changed" };
+                    return Some(CheckpointFile { path: r.path, display_path: NO_NAME.into(), change: change.into(), unstorable: Some(NAME_LOST.into()), undone: false, diverged: false, left_unknown: false, left_by_rewind: false, folder });
+                }
                 let now = read.entry((r.path.clone(), folder)).or_insert_with(|| state_of(Path::new(&r.path), folder)).clone();
                 let as_left = r.as_left(now.as_deref()) == Some(true);
                 let asks = r.asks(now.as_deref());
@@ -891,6 +901,11 @@ impl FileRow {
         self.mode == Some(FOLDER)
     }
 
+    /// Whether its names are encrypted still: they don't open any more, or the chat was closed just now. They name no file then.
+    fn sealed(&self) -> bool {
+        [Some(&self.path), Some(&self.display_path), self.link.as_ref(), self.led_to.as_ref()].into_iter().flatten().any(|v| is_sealed(v))
+    }
+
     /// Whether the path leads to another file than the turn changed: a link on the way, or in its place, is new or points elsewhere.
     fn elsewhere(&self) -> bool {
         let p = Path::new(&self.path);
@@ -984,7 +999,7 @@ pub async fn restore(
         return Err(AppError::NotFound(format!("checkpoint {checkpoint_id}")));
     }
 
-    let mut chosen: Vec<_> = rows
+    let chosen: Vec<_> = rows
         .into_iter()
         .filter(|r| only.is_none_or(|list| list.contains(&r.path)))
         .collect();
@@ -992,6 +1007,7 @@ pub async fn restore(
     if chosen.is_empty() {
         return Err(AppError::Invalid(format!("none of those paths are in checkpoint {checkpoint_id}")));
     }
+    let (lost, mut chosen): (Vec<_>, Vec<_>) = chosen.into_iter().partition(FileRow::sealed);
     // A folder is made before what goes in it, and removed after it, the inner one first (they come by path).
     chosen.sort_by_key(|r| if !r.folder() { 1 } else if r.existed == 0 { 2 } else { 0 });
     let last = chosen.iter().take_while(|r| !r.folder() || r.existed != 0).count();
@@ -1009,7 +1025,8 @@ pub async fn restore(
         store_state(db, "INSERT OR REPLACE", &undo_id, &r.path, &r.display_path, r.folder()).await?;
     }
 
-    let mut files = Vec::new();
+    let mut files: Vec<_> =
+        lost.into_iter().map(|r| RestoredFile { path: r.path, display_path: NO_NAME.into(), outcome: "skipped".into(), detail: Some(NAME_LOST.into()) }).collect();
     for r in chosen {
         let folder = r.folder();
         // An agent's edit between the look and the write would be lost. One at a time: nothing else is held.
@@ -1208,6 +1225,7 @@ pub async fn restore(
             sqlx::query(sql).bind(id).bind(&f.path).bind(&undo_id).execute(db).await?;
         }
         // A removed folder is gone for every turn that made it: one that is there later is somebody else's.
+        // shortcut: not for a chat that is locked now, whose undo could then remove an empty folder made there since. Note it when that chat is opened if it matters.
         if f.outcome == "deleted" {
             sqlx::query("UPDATE checkpoint_files SET undone_by = ?1 WHERE path = ?2 AND mode = ?3 AND existed = 0 AND undone_by IS NULL")
                 .bind(&undo_id)
@@ -1383,7 +1401,7 @@ async fn mark_current(
         .execute(db)
         .await?;
     for cp in later {
-        for file in &cp.files {
+        for file in cp.files.iter().filter(|f| !is_sealed(&f.path)) {
             store_state(db, "INSERT OR IGNORE", &mark_id, &file.path, &file.display_path, file.folder).await?;
         }
     }
@@ -1725,6 +1743,10 @@ pub async fn prune_to_settings(db: &SqlitePool) -> AppResult<PruneOutcome> {
     let (max_bytes, max_age_days) = configured_limits(db).await;
     prune(db, max_bytes, max_age_days).await
 }
+
+/// A file of a locked chat whose name is encrypted and doesn't open: how it is called, and why it can't be put back.
+const NO_NAME: &str = "a file whose name can't be decrypted";
+const NAME_LOST: &str = "its name is still encrypted: lock the chat and unlock it again. If that doesn't help, it can't be decrypted any more, and the file was left as it is";
 
 /// Why nothing in a finished goal item's (or a compete candidate's) copy can be put back.
 const COPY_GONE: &str = "these files were in this chat's own copy of the project, and that copy is gone";
@@ -3242,5 +3264,100 @@ mod tests {
         READS.set(0);
         assert_eq!(list_for_chat(&db, "c").await.unwrap().len(), 40);
         assert_eq!(READS.get(), 1);
+    }
+
+    use crate::chat_lock::{as_holder, close_everywhere, seal_closed, tests_support::lock_and_seal, unlock_as, Holder};
+
+    /// A chat with a lock ("pw") that `me` has open, and its turn `t` that ended in the middle: `kept.txt` changed and noted, `cut.txt` changed and not noted.
+    async fn locked_and_cut_off(db: &SqlitePool, dir: &Path, chat: &str, me: &Holder) -> String {
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 't', 0, 0)").bind(chat).execute(db).await.unwrap();
+        lock_and_seal(db, chat, "pw").await;
+        assert!(unlock_as(db, me, chat, "pw").await.unwrap());
+        message(db, chat, &format!("{chat}-m0"), 1_000).await;
+        for (n, noted) in [("kept.txt", true), ("cut.txt", false)] {
+            let (file, turn) = (dir.join(format!("{chat}-{n}")), format!("{chat}-t"));
+            let args = json!({ "path": file.to_string_lossy() });
+            std::fs::write(&file, "before").unwrap();
+            capture(db, chat, &turn, None, "write", &args, None).await.unwrap();
+            std::fs::write(&file, "after").unwrap();
+            if noted {
+                record_after(db, chat, &turn, None, "write", &args, None).await.unwrap();
+            }
+        }
+        find_checkpoint(db, chat, &format!("{chat}-t"), None).await.unwrap().unwrap()
+    }
+
+    /// Closed, or found readable after a crash, a locked chat's list of changed files is encrypted with it. Opened again it is
+    /// as it was: what is asked, undo, the way back from it, and a rewind.
+    #[tokio::test]
+    async fn a_locked_chats_undo_is_encrypted_with_it_and_works_once_it_is_open() {
+        let me = Holder::Device("cp-lock".into());
+        as_holder(me.clone(), async move {
+            let (dir, data) = (workspace("cplock"), tempfile::tempdir().unwrap());
+            let db = crate::db::init(data.path()).await.unwrap();
+            let id = locked_and_cut_off(&db, &dir, "cplockword", &me).await;
+            let read = |n: &str| std::fs::read_to_string(dir.join(format!("cplockword-{n}"))).unwrap();
+            let shown = |l: Vec<Checkpoint>| serde_json::to_string(&l).unwrap();
+            let before = shown(list_for_chat(&db, "cplockword").await.unwrap());
+            assert!(before.contains("cplockword-cut.txt"));
+            let on_disk = || ["multizone.db", "multizone.db-wal"].iter().map(|f| String::from_utf8_lossy(&std::fs::read(data.path().join(f)).unwrap_or_default()).matches("cplockword-kept").count()).sum::<usize>();
+            let again = || async {
+                close_everywhere("cplockword");
+                seal_closed(&db, &Default::default()).await;
+                link_cut_off(&db, None).await; // the next start
+                assert_eq!(on_disk(), 0);
+                assert!(unlock_as(&db, &me, "cplockword", "pw").await.unwrap());
+            };
+            assert!(on_disk() > 0);
+            again().await;
+            assert_eq!(shown(list_for_chat(&db, "cplockword").await.unwrap()), before);
+            let done = restore(&db, &id, None, false).await.unwrap();
+            assert_eq!((read("kept.txt").as_str(), read("cut.txt").as_str()), ("before", "after"), "one is asked about: {done:?}");
+            again().await;
+            restore(&db, &done.undo_checkpoint_id.unwrap(), None, false).await.unwrap();
+            assert_eq!(read("kept.txt"), "after");
+            again().await;
+            rewind_to_message(&db, "cplockword", "cplockword-m0", true).await.unwrap();
+            assert_eq!((read("kept.txt").as_str(), read("cut.txt").as_str()), ("before", "before"));
+            again().await;
+            rewind_forward(&db, "cplockword", false).await.unwrap().unwrap();
+            assert_eq!((read("kept.txt").as_str(), read("cut.txt").as_str()), ("after", "after"));
+            close_everywhere("cplockword");
+        })
+        .await;
+    }
+
+    /// A name that doesn't open any more, or that was written again meanwhile, keeps neither the chat shut nor the other files from undo.
+    #[tokio::test]
+    async fn a_name_that_does_not_open_is_said_and_nothing_is_written_for_it() {
+        let me = Holder::Device("cp-lost".into());
+        as_holder(me.clone(), async move {
+            let (db, dir) = (pool().await, workspace("cplost"));
+            let id = locked_and_cut_off(&db, &dir, "cplost", &me).await;
+            close_everywhere("cplost");
+            seal_closed(&db, &Default::default()).await;
+            let sealed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM checkpoint_files WHERE path LIKE 'mzenc:v1:%' AND led_to LIKE 'mzenc:v1:%'").fetch_one(&db).await.unwrap();
+            assert_eq!(sealed, 2);
+            sqlx::query("UPDATE checkpoint_files SET path = 'mzenc:v1:AAAA' WHERE after_hash IS NULL").execute(&db).await.unwrap();
+            let kept = key(&dir.join("cplost-kept.txt"));
+            sqlx::query("INSERT INTO checkpoint_files (checkpoint_id, path, display_path, existed) VALUES (?1, ?2, 'again', 0)").bind(&id).bind(&kept).execute(&db).await.unwrap();
+            assert!(unlock_as(&db, &me, "cplost", "pw").await.unwrap());
+            let open: bool = sqlx::query_scalar("SELECT title = 't' FROM chats WHERE id = 'cplost'").fetch_one(&db).await.unwrap();
+            assert!(open, "the rest of the chat is");
+            sqlx::query("DELETE FROM checkpoint_files WHERE display_path = 'again'").execute(&db).await.unwrap();
+            close_everywhere("cplost");
+            seal_closed(&db, &Default::default()).await;
+            assert!(unlock_as(&db, &me, "cplost", "pw").await.unwrap());
+            let list = list_for_chat(&db, "cplost").await.unwrap();
+            assert!(list[0].files.iter().any(|f| f.path == kept) && list[0].files.iter().any(|f| f.display_path == NO_NAME && f.unstorable.is_some()), "{list:?}");
+            let done = rewind_to_message(&db, "cplost", "cplost-m0", true).await.unwrap();
+            let outcomes: std::collections::BTreeSet<_> = done.reports[0].files.iter().map(|f| f.outcome.as_str()).collect();
+            assert_eq!(outcomes, ["restored", "skipped"].into());
+            assert_eq!(std::fs::read_to_string(dir.join("cplost-cut.txt")).unwrap(), "after", "left as it is");
+            assert_eq!(std::fs::read_to_string(dir.join("cplost-kept.txt")).unwrap(), "before");
+            assert!(!Path::new("mzenc:v1:AAAA").exists());
+            close_everywhere("cplost");
+        })
+        .await;
     }
 }
