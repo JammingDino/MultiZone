@@ -19,7 +19,7 @@
 //!   [`MAX_BLOB_BYTES`], is recorded as unstorable with the reason. A restore
 //!   reports it rather than silently leaving that path as it found it.
 //!
-//! A folder `create_folder` made is recorded as one ([`FOLDER`]): undo removes it only while it is empty.
+//! A folder a tool made, itself or on the way to a file, is recorded as one ([`FOLDER`]): undo removes it only while it is empty.
 
 use crate::commands::{new_id, now_ts};
 use crate::error::{AppError, AppResult};
@@ -28,7 +28,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use tokio::sync::mpsc;
 
 /// Files past this are recorded by size alone. A checkpoint exists to make an
 /// agent's edits reversible, and an agent does not hand-edit a 32 MB file — but
@@ -121,8 +122,8 @@ fn spelled(path: &str, missing: usize, display: &str) -> String {
     parts.join("\\")
 }
 
-/// A file a call is about to change: how it is shown, and the key it is recorded under.
-pub type Target = (String, String);
+/// A file a call is about to change: how it is shown, the key it is recorded under, and whether it is a folder the call makes.
+pub type Target = (String, String, bool);
 
 /// The files a tool call will change, by the tool's own reading of its paths. Worked out once, before it runs: what `~/x` or
 /// `project-name/x` stands for depends on what is on disk, which the call changes. A path the tool will refuse is left out.
@@ -132,20 +133,18 @@ pub fn targets(name: &str, args: &Value, zone_config: &Value, project_dir: Optio
     mutating_paths(name, args).into_iter().filter_map(read).flat_map(|(display, p)| recorded(name, display, &p)).collect()
 }
 
-/// What a call's path is recorded under: itself. For `create_folder`, each folder on the way that isn't there yet, which the call makes too.
-fn recorded(name: &str, display: String, path: &Path) -> Vec<Target> {
-    if name != "create_folder" {
-        return vec![(display, key(path))];
-    }
+/// What a call's path is recorded under: itself, and each folder on the way that isn't there yet, which the call makes too.
+pub(crate) fn recorded(name: &str, display: String, path: &Path) -> Vec<Target> {
+    let file = (name != "create_folder").then(|| (display.clone(), key(path), false));
     let (path, shown): (PathBuf, PathBuf) = (path.components().collect(), Path::new(&display).components().collect());
-    let missing = path.ancestors().take_while(|a| matches!(a.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound));
+    let missing = path.ancestors().enumerate().skip(file.iter().len()).take_while(|(_, a)| matches!(a.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound));
     // Past the first name as it is shown, a folder is shown by its whole path.
     let called = |i: usize, a: &Path| shown.ancestors().nth(i).filter(|s| s.file_name().is_some()).unwrap_or(a).to_string_lossy().into_owned();
-    missing.enumerate().map(|(i, a)| (called(i, a) + "/", key(a))).collect()
+    file.into_iter().chain(missing.map(|(i, a)| (called(i, a) + "/", key(a), true))).collect()
 }
 
 /// The same for paths that mean exactly what they say: the app's own, not a model's.
-fn literal(name: &str, args: &Value, project_dir: Option<&str>) -> Vec<Target> {
+pub(crate) fn literal(name: &str, args: &Value, project_dir: Option<&str>) -> Vec<Target> {
     mutating_paths(name, args).into_iter().flat_map(|p| { let at = crate::tools::filesystem::resolve_path(&p, project_dir); recorded(name, p, &at) }).collect()
 }
 
@@ -294,7 +293,7 @@ fn state_of(path: &Path, folder: bool) -> Option<String> {
 }
 
 /// `after_hash` for a path that was not there when the turn (or a rewind) left
-/// it. NULL stays "not known" (a cancelled turn); before this, an absent path
+/// it. NULL stays "not known" (the app closed or crashed during the call); before this, an absent path
 /// was NULL too, so a file the user created afterwards was overwritten without
 /// a conflict (sweep 27).
 const GONE: &str = "-";
@@ -327,7 +326,105 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The chat of each call that is changing files now.
+static CHANGING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+tokio::task_local! {
+    /// Held by each [`step`] of a change until it is over.
+    static STEPS: mpsc::Sender<std::convert::Infallible>;
+}
+
+/// `work`, one step of a change to the user's files, off the async runtime. Once asked for, it ends whole, also when its call
+/// is dropped meanwhile; [`around`] knows when.
+pub async fn step<T: Send + 'static>(work: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> std::io::Result<T> {
+    let held = STEPS.try_with(Clone::clone).ok();
+    tokio::task::spawn_blocking(move || {
+        let _held = held;
+        work()
+    })
+    .await
+    .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
+}
+
+/// A call that changes files.
+struct Call {
+    db: SqlitePool,
+    chat_id: String,
+    turn_id: String,
+    zone_id: Option<String>,
+    changes: Vec<Target>,
+}
+
+impl Call {
+    async fn note(&self) {
+        for t in &self.changes {
+            if let Err(e) = record_files(&self.db, &self.chat_id, &self.turn_id, self.zone_id.as_deref(), std::slice::from_ref(t)).await {
+                tracing::warn!("how {} was left was not noted: {e}", t.0);
+            }
+        }
+    }
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        let mut changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = changing.iter().position(|c| *c == self.chat_id) {
+            changing.swap_remove(i);
+        }
+    }
+}
+
+/// Dropped with the call in it (Stop, a dropped turn, a panic): once the step it was in is over, how it left the files is noted all the same.
+struct Unnoted(Option<(Call, mpsc::Receiver<std::convert::Infallible>, tokio::runtime::Handle)>);
+
+impl Drop for Unnoted {
+    fn drop(&mut self) {
+        if let Some((call, mut steps, runtime)) = self.0.take() {
+            runtime.spawn(async move {
+                let _ = steps.recv().await; // none is ever sent: it ends when the last step lets go
+                call.note().await;
+            });
+        }
+    }
+}
+
+/// `change`, a change to these files, with an undo copy of each taken before it and how it left them noted after it, however it ends.
+/// Also why one of them can't be put back. Best effort: a change is never refused because it could not be backed up.
+pub async fn around<T>(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: Option<&str>, name: &str, changes: Vec<Target>, change: impl std::future::Future<Output = T>) -> (T, Option<String>) {
+    if changes.is_empty() {
+        return (change.await, None);
+    }
+    CHANGING.lock().unwrap_or_else(|e| e.into_inner()).push(chat_id.to_string());
+    let call = Call { db: db.clone(), chat_id: chat_id.into(), turn_id: turn_id.into(), zone_id: zone_id.map(Into::into), changes };
+    let (held, steps) = mpsc::channel(1);
+    let mut unnoted = Unnoted(Some((call, steps, tokio::runtime::Handle::current())));
+    let mut cant_undo = None;
+    let Some((call, ..)) = &unnoted.0 else { unreachable!() };
+    for t in &call.changes {
+        let lost = capture_files(db, chat_id, turn_id, zone_id, name, std::slice::from_ref(t)).await.unwrap_or_else(|e| {
+            tracing::warn!("no undo copy of {} for {name}: {e}", t.0);
+            Some("its undo copy could not be saved".into())
+        });
+        cant_undo = cant_undo.or(lost);
+    }
+    let out = STEPS.scope(held, change).await;
+    call.note().await;
+    unnoted.0 = None;
+    (out, cant_undo)
+}
+
+/// Wait, a second at most, for the calls that are changing files for this chat (`None`: for any): how they leave them isn't known before.
+pub async fn settled(chat_id: Option<&str>) {
+    for _ in 0..100 {
+        if !CHANGING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|c| chat_id.is_none_or(|id| id == c)) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
 /// [`capture_files`] for a change the app makes itself, to paths that mean what they say.
+#[cfg(test)]
 pub async fn capture(
     db: &SqlitePool,
     chat_id: &str,
@@ -364,16 +461,17 @@ pub async fn capture_files(
     }
     let checkpoint_id = open_checkpoint(db, chat_id, turn_id, zone_id, name).await?;
 
-    for (display, key) in paths {
-        let already: Option<(Option<String>, Option<String>, Option<u32>)> = sqlx::query_as(
-            "SELECT unstorable, after_hash, mode FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2",
+    for (display, key, folder) in paths {
+        let already: Option<(Option<String>, Option<String>, Option<u32>, Option<String>)> = sqlx::query_as(
+            "SELECT unstorable, after_hash, mode, IIF(existed = 0, '-', before_hash) FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2",
         )
         .bind(&checkpoint_id)
         .bind(key)
         .fetch_optional(db)
         .await?;
-        if let Some((why, after, mode)) = already {
-            if after.is_some_and(|a| !still_as_left(&a, state_of(Path::new(key), mode == Some(FOLDER)).as_deref())) {
+        if let Some((why, after, mode, before)) = already {
+            // Not noted how an earlier call left it: that call's work can't be told from someone else's either.
+            if after.or(before).is_some_and(|a| !still_as_left(&a, state_of(Path::new(key), mode == Some(FOLDER)).as_deref())) {
                 sqlx::query("UPDATE checkpoint_files SET after_hash = ?1 WHERE checkpoint_id = ?2 AND path = ?3")
                     .bind(MIXED)
                     .bind(&checkpoint_id)
@@ -385,14 +483,15 @@ pub async fn capture_files(
             continue;
         }
 
-        let unstorable = store_state(db, "INSERT", &checkpoint_id, key, display, name == "create_folder").await?;
+        let unstorable = store_state(db, "INSERT", &checkpoint_id, key, display, *folder).await?;
         // A folder that is there already is left as it is.
-        lost = lost.or(unstorable.filter(|_| name != "create_folder"));
+        lost = lost.or(unstorable.filter(|_| !folder));
     }
     Ok(lost)
 }
 
 /// [`record_files`] for a change [`capture`] took.
+#[cfg(test)]
 pub async fn record_after(
     db: &SqlitePool,
     chat_id: &str,
@@ -417,7 +516,7 @@ pub async fn record_files(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id
     let Some(checkpoint_id) = find_checkpoint(db, chat_id, turn_id, zone_id).await? else {
         return Ok(());
     };
-    for (_, key) in paths {
+    for (_, key, _) in paths {
         let mode: Option<Option<u32>> = sqlx::query_scalar("SELECT mode FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2").bind(&checkpoint_id).bind(key).fetch_optional(db).await?;
         let after = after_of(Path::new(key), mode.flatten() == Some(FOLDER));
         sqlx::query(&format!("UPDATE checkpoint_files SET after_hash = ?1, {LED_TO} WHERE checkpoint_id = ?2 AND path = ?3 AND after_hash IS NOT ?5"))
@@ -525,6 +624,19 @@ pub async fn link_message(
     Ok(done.rows_affected() > 0)
 }
 
+/// A turn that ended before the step that would have linked it (a stop, an error, a crash): its undo hangs on `message_id`.
+pub async fn link_ended(db: &SqlitePool, chat_id: &str, turn_id: &str, message_id: &str) {
+    let done = sqlx::query("UPDATE checkpoints SET message_id = ?1 WHERE chat_id = ?2 AND turn_id = ?3 AND message_id IS NULL")
+        .bind(message_id)
+        .bind(chat_id)
+        .bind(turn_id)
+        .execute(db)
+        .await;
+    if let Err(e) = done {
+        tracing::warn!("checkpoint message link failed: {e}");
+    }
+}
+
 /// What `path` held before `turn_id` first changed it, from the turn's
 /// checkpoint (0.22.1, for changed-file diffs): `None` when the checkpoint
 /// doesn't cover it or its bytes weren't stored, `Some(None)` when nothing was there.
@@ -575,6 +687,8 @@ pub struct CheckpointFile {
     /// True when what is on disk now is not what the assistant left — someone
     /// has edited it since, so restoring would discard that edit.
     pub diverged: bool,
+    /// With `diverged`: how the assistant left it was never noted, so it only may have changed since.
+    pub left_unknown: bool,
     /// True when going back past this turn would leave the file as found. Not `diverged`: a file two turns changed is not
     /// as the first of them left it, and is once the second is undone.
     pub left_by_rewind: bool,
@@ -606,6 +720,7 @@ pub struct Checkpoint {
 /// right now, and a file the user edited two minutes ago must not still read as
 /// safely revertible because that was true when the row was written.
 pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Checkpoint>> {
+    settled(Some(chat_id)).await;
     let gone = gone_copy(db, chat_id).await?;
     let heads: Vec<(String, String, Option<String>, Option<String>, i64, Option<String>, Option<i64>)> =
         sqlx::query_as(
@@ -631,12 +746,12 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                 let folder = r.folder();
                 let now = read.entry((r.path.clone(), folder)).or_insert_with(|| state_of(Path::new(&r.path), folder)).clone();
                 let as_left = r.as_left(now.as_deref()) == Some(true);
-                let left_at = |state: Option<&str>| r.as_left(state) != Some(false);
+                let asks = r.asks(now.as_deref());
                 let at_before = |state: Option<&str>| if r.existed == 0 { state.is_none() } else { r.before_hash.is_some() && state == r.before_hash.as_deref() };
                 let mut left_by_rewind = false;
                 if !matches!(label.as_deref(), Some(REWIND_MARK | REVERT)) && !gone.as_ref().is_some_and(|dir| r.path.starts_with(dir)) {
                     let state = rewound.entry((r.path.clone(), folder)).or_insert_with(|| now.clone());
-                    if !at_before(state.as_deref()) && !left_at(state.as_deref()) {
+                    if !at_before(state.as_deref()) && r.asks(state.as_deref()) {
                         left_by_rewind = !r.undone;
                     } else if r.unstorable.is_none() && (r.existed == 0 || r.before_hash.is_some()) {
                         *state = r.before_hash.clone().filter(|_| r.existed != 0);
@@ -645,7 +760,7 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                 let FileRow { path, display_path, existed, before_hash, after_hash, unstorable, undone: was_undone, .. } = r;
                 if gone.as_ref().is_some_and(|dir| path.starts_with(dir)) {
                     let change = if existed == 0 { "created" } else if after_hash.is_none() { "deleted" } else { "changed" };
-                    return CheckpointFile { path, display_path, change: change.into(), unstorable: Some(COPY_GONE.into()), undone: false, diverged: false, left_by_rewind: false, folder };
+                    return CheckpointFile { path, display_path, change: change.into(), unstorable: Some(COPY_GONE.into()), undone: false, diverged: false, left_unknown: false, left_by_rewind: false, folder };
                 }
                 let change = match (existed == 1, now.is_some()) {
                     (false, _) => "created",
@@ -665,7 +780,8 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                     undone,
                     // Back as it was before the turn (a revert did that) is not a
                     // divergence: restoring again loses nothing.
-                    diverged: !undone && after_hash.is_some() && !as_left && now != before_hash,
+                    diverged: !undone && asks && now != before_hash,
+                    left_unknown: !undone && asks && now != before_hash && after_hash.is_none(),
                     left_by_rewind,
                     folder,
                 }
@@ -743,6 +859,11 @@ impl FileRow {
     fn as_left(&self, now: Option<&str>) -> Option<bool> {
         self.after_hash.as_deref().map(|a| still_as_left(a, now) || self.swapped.iter().any(|a| still_as_left(a, now)))
     }
+
+    /// Whether undo asks before it changes what is there `now`, as that may hold someone's later work. How it was left not known: whenever there is something to lose.
+    fn asks(&self, now: Option<&str>) -> bool {
+        self.as_left(now).map_or_else(|| now.is_some() && self.unstorable.is_none() && !self.folder(), |as_left| !as_left)
+    }
 }
 
 /// What a swap's turn id adds to the id of the turn that applied the change it swaps (Compete's "Use this one instead").
@@ -811,6 +932,8 @@ pub async fn restore(
     only: Option<&[String]>,
     force: bool,
 ) -> AppResult<RestoreReport> {
+    let chat_id = chat_of(db, checkpoint_id).await?;
+    settled(Some(&chat_id)).await;
     let (rows, swaps) = rows_of(db, checkpoint_id).await?;
     if rows.is_empty() {
         return Err(AppError::NotFound(format!("checkpoint {checkpoint_id}")));
@@ -829,7 +952,6 @@ pub async fn restore(
     let last = chosen.iter().take_while(|r| !r.folder() || r.existed != 0).count();
     chosen[last..].reverse();
 
-    let chat_id = chat_of(db, checkpoint_id).await?;
     let gone = gone_copy(db, &chat_id).await?;
 
     // Snapshot the current state first, under a checkpoint of its own, so the
@@ -847,6 +969,7 @@ pub async fn restore(
         let folder = r.folder();
         let now = state_of(Path::new(&r.path), folder);
         let as_left = r.as_left(now.as_deref());
+        let asks = r.asks(now.as_deref());
         let elsewhere = r.elsewhere();
         // It was a file of its own, and the turn (or the app, putting a link back) left a link there.
         let was_plain = r.link.is_none() && r.led_to.is_some() && Path::new(&r.path).is_symlink();
@@ -884,18 +1007,21 @@ pub async fn restore(
             continue;
         }
 
-        // Changed since the agent left it? Only meaningful when we know what it
-        // left — a checkpoint whose turn was cancelled has no after_hash, and
-        // guessing there would block restores for no reason.
-        if !force && as_left == Some(false) {
+        // Changed since the agent left it, or that can't be told.
+        if !force && asks {
             files.push(RestoredFile {
                 path,
                 display_path,
                 outcome: "conflict".into(),
                 detail: Some(
-                    "changed since the assistant last wrote it, by you or by a command it ran — restoring \
-                     would discard that change"
-                        .into(),
+                    if as_left.is_none() {
+                        "the assistant was cut off before MultiZone noted how it left this file, so it can't tell whether \
+                         you changed it since — restoring would discard such a change"
+                    } else {
+                        "changed since the assistant last wrote it, by you or by a command it ran — restoring \
+                         would discard that change"
+                    }
+                    .into(),
                 ),
             });
             continue;
@@ -1311,8 +1437,10 @@ pub async fn rewind_status(db: &SqlitePool, chat_id: &str) -> AppResult<RewindSt
         return Ok(RewindStatus::default());
     };
     let (files,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM checkpoint_files WHERE checkpoint_id = ?1")
+        // Folders only where there is nothing else.
+        sqlx::query_as("SELECT COALESCE(NULLIF(SUM(mode IS NOT ?2), 0), COUNT(*)) FROM checkpoint_files WHERE checkpoint_id = ?1")
             .bind(&mark_id)
+            .bind(FOLDER)
             .fetch_one(db)
             .await?;
     Ok(RewindStatus {
@@ -1947,12 +2075,15 @@ mod tests {
 
         capture(&db, "c", "t", None, "edit", &arg_a, None).await.unwrap();
         std::fs::write(&a, "first edit").unwrap();
+        record_after(&db, "c", "t", None, "edit", &arg_a, None).await.unwrap();
         // Same file again, later in the same turn: the pre-state must not be
         // overwritten with "first edit".
         capture(&db, "c", "t", None, "edit", &arg_a, None).await.unwrap();
         std::fs::write(&a, "second edit").unwrap();
+        record_after(&db, "c", "t", None, "edit", &arg_a, None).await.unwrap();
         capture(&db, "c", "t", None, "edit", &arg_b, None).await.unwrap();
         std::fs::write(&b, "b edited").unwrap();
+        record_after(&db, "c", "t", None, "edit", &arg_b, None).await.unwrap();
 
         let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM checkpoints")
             .fetch_one(&db)
@@ -2565,6 +2696,113 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\n");
     }
 
+    /// A turn cut off by a crash, or a record from before 0.23.16: how it left its files was not noted.
+    #[tokio::test]
+    async fn undo_asks_about_a_file_it_does_not_know_the_turn_left_like_this() {
+        let (db, dir) = (pool().await, workspace("unknown"));
+        message(&db, "c", "m0", 1_000).await;
+        let at = |n: &str| dir.join(n);
+        let named = |n: &str| json!({ "path": at(n).to_string_lossy() });
+        for n in ["changed.txt", "same.txt", "gone.txt"] {
+            std::fs::write(at(n), "before").unwrap();
+        }
+        for n in ["changed.txt", "same.txt", "gone.txt", "new.txt"] {
+            capture(&db, "c", "t", None, "write", &named(n), None).await.unwrap();
+        }
+        capture(&db, "c", "t", None, "create_folder", &named("folder"), None).await.unwrap();
+        for n in ["changed.txt", "new.txt"] {
+            std::fs::write(at(n), "whose?").unwrap();
+        }
+        std::fs::remove_file(at("gone.txt")).unwrap();
+        std::fs::create_dir(at("folder")).unwrap();
+
+        let list = list_for_chat(&db, "c").await.unwrap();
+        for f in &list[0].files {
+            let asks = f.display_path.ends_with("changed.txt") || f.display_path.ends_with("new.txt");
+            assert_eq!((f.diverged, f.left_unknown, f.left_by_rewind), (asks, asks, asks), "{f:?}");
+        }
+        let outcomes = |r: &RestoreReport| r.files.iter().map(|f| (Path::new(&f.path).file_name().unwrap().to_string_lossy().into_owned(), f.outcome.clone())).collect::<std::collections::BTreeMap<_, _>>();
+        // A rewind, then "Undo these changes": alike.
+        let rewound = rewind_to_message(&db, "c", "m0", false).await.unwrap();
+        let first = outcomes(&rewound.reports[0]);
+        assert_eq!((first["changed.txt"].as_str(), first["new.txt"].as_str(), first["same.txt"].as_str()), ("conflict", "conflict", "unchanged"));
+        assert_eq!((first["gone.txt"].as_str(), first["folder"].as_str()), ("restored", "deleted"), "nothing there to lose");
+        let done = outcomes(&restore(&db, &list[0].id, None, false).await.unwrap());
+        assert_eq!((done["changed.txt"].as_str(), done["new.txt"].as_str()), ("conflict", "conflict"));
+        assert_eq!(std::fs::read_to_string(at("changed.txt")).unwrap(), "whose?");
+        // "Undo anyway".
+        let done = outcomes(&restore(&db, &list[0].id, None, true).await.unwrap());
+        assert_eq!((done["changed.txt"].as_str(), done["new.txt"].as_str()), ("restored", "deleted"));
+        assert_eq!(std::fs::read_to_string(at("changed.txt")).unwrap(), "before");
+        assert!(list_for_chat(&db, "c").await.unwrap().iter().find(|c| c.id == list[0].id).unwrap().files.iter().all(|f| !f.diverged));
+    }
+
+    /// Stop, a dropped turn, a bug in the tool: undo then puts the files back without a question, until someone edits one.
+    #[tokio::test]
+    async fn a_call_cut_off_in_the_middle_still_notes_how_it_left_the_files() {
+        let (db, dir) = (pool().await, workspace("cut-off"));
+        let file = |n: &str| dir.join(n);
+        for turn in ["dropped", "panics", "not-begun"] {
+            let (a, b) = (file(&format!("{turn}-a.txt")), file(&format!("{turn}-b.txt")));
+            std::fs::write(&a, "before").unwrap();
+            let changes = [&a, &b].iter().flat_map(|p| literal("write", &json!({ "path": p.to_string_lossy() }), None)).collect();
+            let (begun, to) = (std::sync::Arc::new(tokio::sync::Notify::new()), a.clone());
+            let begins = begun.clone();
+            let (db2, chat) = (db.clone(), format!("c-{turn}"));
+            let call = tokio::spawn(async move {
+                around(&db2, &chat, turn, None, "write", changes, async {
+                    if turn == "not-begun" {
+                        begins.notify_one();
+                        std::future::pending::<()>().await;
+                    }
+                    let writing = step(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                        std::fs::write(&to, "the agent's")
+                    });
+                    tokio::pin!(writing);
+                    assert!(futures_util::poll!(&mut writing).is_pending());
+                    begins.notify_one();
+                    assert!(turn != "panics", "a bug in the tool");
+                    let _ = writing.await;
+                    std::fs::write(b, "a step after Stop").unwrap();
+                })
+                .await
+            });
+            begun.notified().await;
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            call.abort();
+            assert!(call.await.is_err());
+
+            // Pressed at once, before the step it was in is over.
+            let chat = format!("c-{turn}");
+            let list = list_for_chat(&db, &chat).await.unwrap();
+            if turn == "not-begun" {
+                assert!(list.is_empty(), "it changed nothing: {list:?}");
+                continue;
+            }
+            assert_eq!(std::fs::read_to_string(&a).unwrap(), "the agent's", "{turn}");
+            assert!(list[0].files.len() == 1 && !list[0].files[0].diverged, "{turn}: {list:?}");
+            std::fs::write(&a, "mine").unwrap();
+            let f = &restore(&db, &list[0].id, None, false).await.unwrap().files[0];
+            assert!(f.outcome == "conflict" && f.detail.as_ref().unwrap().starts_with("changed since"), "{turn}: {f:?}");
+            std::fs::write(&a, "the agent's").unwrap();
+            assert_eq!(restore(&db, &list[0].id, None, false).await.unwrap().files[0].outcome, "restored", "{turn}");
+            assert_eq!(std::fs::read_to_string(&a).unwrap(), "before");
+        }
+    }
+
+    /// A change to the disk that is no [`step`] could still land after a cut-off call's files were looked at.
+    #[test]
+    fn the_file_tools_change_the_disk_only_in_steps() {
+        for code in [include_str!("tools/filesystem.rs"), include_str!("util/atomic.rs")] {
+            let code = code.split("\n#[cfg(test)]\nmod tests").next().unwrap();
+            for not in ["fs::rename(", "fs::remove_file(", "fs::remove_dir_all(", "fs::create_dir_all(", "fs::write(", "fs::copy("] {
+                assert!(!code.contains(&format!("tokio::{not}")), "tokio::{not}");
+            }
+            assert!(!code.contains("spawn_blocking(move || write") && !code.contains("spawn_blocking(move || crate::util::atomic"));
+        }
+    }
+
     /// Undoing an undo is a restore like any other: an edit made since stops it.
     #[tokio::test]
     async fn undoing_an_undo_keeps_a_later_edit() {
@@ -2707,6 +2945,46 @@ mod tests {
         std::fs::remove_dir(&brief).unwrap();
         record_after(&db, "c", "t5", None, "delete_file", &args, None).await.unwrap();
         assert_eq!(find_checkpoint(&db, "c", "t5", None).await.unwrap(), None);
+    }
+
+    /// `write new/deep/a.txt`: the folders on the way go with the file, and stay with whatever else is in them.
+    #[tokio::test]
+    async fn the_folders_made_for_a_file_go_with_it_when_nothing_else_is_in_them() {
+        let (db, dir) = (pool().await, workspace("on-the-way"));
+        let file = dir.join("new/deep/a.txt");
+        let write = |turn: &'static str, to: PathBuf, lands: bool| {
+            let db = db.clone();
+            async move {
+                let made = targets("write", &json!({ "path": to.to_string_lossy() }), &json!({ "file_system": { "allowed_roots": [std::env::temp_dir()] } }), None);
+                let n = made.len();
+                around(&db, "c", turn, None, "write", made, async {
+                    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                    if lands { std::fs::write(&to, "x").unwrap() }
+                })
+                .await;
+                (n, find_checkpoint(&db, "c", turn, None).await.unwrap().unwrap())
+            }
+        };
+        let (n, first) = write("t1", file.clone(), true).await;
+        assert_eq!(n, 3, "the file, deep and new");
+        let done = restore(&db, &first, None, false).await.unwrap();
+        assert!(!dir.join("new").exists() && dir.exists(), "{done:?}");
+        let again = restore(&db, &done.undo_checkpoint_id.unwrap(), None, false).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "x", "{again:?}");
+
+        // Something of the user's in one of them: that one stays, whatever is asked, and so does what is in it.
+        std::fs::write(dir.join("new/mine.txt"), "mine").unwrap();
+        let (n, _) = write("t2", dir.join("new/b.txt"), true).await;
+        assert_eq!(n, 1, "the folder is there");
+        let done = restore(&db, &again.undo_checkpoint_id.unwrap(), None, true).await.unwrap();
+        assert!(!dir.join("new/deep").exists() && dir.join("new/mine.txt").exists() && dir.join("new/b.txt").exists(), "{done:?}");
+        assert!(done.files.iter().any(|f| f.outcome == "skipped" && f.detail.as_deref().unwrap().contains("isn't empty")), "{done:?}");
+
+        // A write that failed after its folders were made: they are what there is to undo.
+        let (_, id) = write("t3", dir.join("half/a.txt"), false).await;
+        assert_eq!(list_for_chat(&db, "c").await.unwrap().iter().find(|c| c.id == id).unwrap().files.len(), 1);
+        restore(&db, &id, None, false).await.unwrap();
+        assert!(!dir.join("half").exists());
     }
 
     /// Not one the assistant made: an empty folder it moved would be lost.

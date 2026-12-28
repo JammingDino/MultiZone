@@ -10,7 +10,7 @@
 //! - A call that was still waiting for its approval never began. It is put to the user again, word for word.
 //! - A step picked up [`MAX_PICK_UPS`] times without finishing asks too: it may be what closes the app.
 
-use super::{changed, chat_cost_micros, flow, Row, RunRow};
+use super::{changed, chat_cost, flow, unpriced_tries, Row, RunRow};
 use crate::commands::messages::{resume, TurnOverride};
 use crate::commands::{new_id, now_ts};
 use crate::error::AppResult;
@@ -175,9 +175,15 @@ pub async fn answered(db: &SqlitePool, run: &RunRow, chat_id: &str, again: bool,
 /// `charged` keeps it from counting twice when the step ends.
 pub async fn charge(db: &SqlitePool, run: &RunRow, at: usize, step: &mut Value) -> i64 {
     let tries = step["attempts"].as_array().cloned().unwrap_or_default();
+    let mut unpriced = unpriced_tries(&tries);
     let mut spent: i64 = tries.iter().filter_map(|a| a["costMicros"].as_i64()).sum();
     if let Some(chat) = cut_off_chat(step) {
-        spent += (chat_cost_micros(db, &chat).await - step["costBefore"].as_i64().unwrap_or(0)).max(0);
+        let cost = chat_cost(db, &chat).await;
+        spent += (cost.micros - step["costBefore"].as_i64().unwrap_or(0)).max(0);
+        unpriced |= cost.unpriced;
+    }
+    if unpriced {
+        step["unpriced"] = json!(true);
     }
     let more = spent - step["charged"].as_i64().unwrap_or(0);
     step["charged"] = json!(spent);

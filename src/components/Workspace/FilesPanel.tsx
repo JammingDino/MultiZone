@@ -1,5 +1,5 @@
 import { liveChats } from "@/lib/archive";
-import { isolated } from "@/lib/scripts";
+import { isolated, titled } from "@/lib/scripts";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   ChevronRight,
@@ -362,7 +362,7 @@ function Row({ entry, depth }: { entry: DirEntry; depth: number }) {
           ) : (
             <Folder size={13} className="shrink-0 text-[var(--viz-4)]" />
           )}
-          <span className="truncate">{isolated(entry.name, true)}</span>
+          <span className="truncate">{titled(isolated(entry.name, true))}</span>
         </button>
         <Dir path={entry.path} depth={depth + 1} open={open} />
         {fileMenu}
@@ -395,7 +395,7 @@ Middle-click to open in a background tab`}
         {selected && <span className="absolute inset-y-0 left-0 w-0.5 bg-[var(--color-accent)]" />}
         <span className="w-3.5 shrink-0" />
         <Icon size={13} className="shrink-0" style={{ color }} />
-        <span className="min-w-0 flex-1 truncate">{isolated(entry.name, true)}</span>
+        <span className="min-w-0 flex-1 truncate">{titled(isolated(entry.name, true))}</span>
         {entry.size !== null && (
           <span className="shrink-0 font-mono text-2xs text-[var(--color-text-muted)] opacity-0 transition-opacity group-hover:opacity-100">
             {formatBytes(entry.size)}

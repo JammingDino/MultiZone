@@ -1,3 +1,4 @@
+use crate::checkpoints::step;
 use crate::commands::messages::StreamSink;
 use crate::error::AppResult;
 use crate::llm::types::{Tool, ToolFunction};
@@ -1481,7 +1482,7 @@ pub async fn create_file(
     }
     // Create parent directories if needed
     if let Some(parent) = p.parent() {
-        if let Err(e) = tokio::fs::create_dir_all(parent).await {
+        if let Err(e) = on_disk(parent, |p| std::fs::create_dir_all(p)).await {
             return Ok(json!({ "error": format!("failed to create parent directories: {e}") }).to_string());
         }
     }
@@ -1727,6 +1728,17 @@ fn checked_tree(path: &str, zone_config: &Value, project_dir: Option<&str>) -> R
     }
 }
 
+/// `change` made to `path` as one step.
+async fn on_disk(path: &Path, change: fn(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
+    let path = path.to_path_buf();
+    step(move || change(&path)).await
+}
+
+async fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    let (from, to) = (from.to_path_buf(), to.to_path_buf());
+    step(move || std::fs::rename(from, to)).await
+}
+
 /// `move_file` — move or rename a file/folder within the allowed roots. Both
 /// endpoints are scope-checked: a move can't be used to escape the roots.
 pub async fn move_file(
@@ -1765,7 +1777,7 @@ pub async fn move_file(
         .to_string());
     }
     if let Some(parent) = dst.parent() {
-        if let Err(e) = tokio::fs::create_dir_all(parent).await {
+        if let Err(e) = on_disk(parent, |p| std::fs::create_dir_all(p)).await {
             return Ok(json!({ "error": format!("failed to create destination directory: {e}") }).to_string());
         }
     }
@@ -1783,27 +1795,25 @@ pub async fn move_file(
         let name = dst.file_name().unwrap_or_default().to_string_lossy();
         // A name the user can find and read: a crash before the move is made leaves it.
         let old = dst.with_file_name(format!("{name} (replaced by MultiZone {})", &crate::commands::new_id()[..8]));
-        if let Err(e) = tokio::fs::rename(&dst, &old).await {
+        if let Err(e) = rename(&dst, &old).await {
             return Ok(json!({ "error": format!("failed to replace destination: {e}") }).to_string());
         }
         aside = Some(old);
     }
-    let mut moved = tokio::fs::rename(&src, &dst).await;
+    let mut moved = rename(&src, &dst).await;
     if moved.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::CrossesDevices) && src.is_file() {
         // Another volume: copy whole, then remove the source only once the copy is in place.
         let (s, d) = (src.clone(), dst.clone());
-        moved = tokio::task::spawn_blocking(move || crate::util::atomic::copy(&s, &d).and_then(|_| std::fs::remove_file(&s)))
-            .await
-            .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+        moved = step(move || crate::util::atomic::copy(&s, &d).and_then(|_| std::fs::remove_file(&s))).await;
     }
     let mut left = None;
     if let Some(old) = aside {
         if moved.is_err() {
-            if let Err(e) = tokio::fs::rename(&old, &dst).await {
+            if let Err(e) = rename(&old, &dst).await {
                 return Ok(json!({ "error": format!("the move failed, and what was at the destination is now at {}: {e}", old.to_string_lossy()) }).to_string());
             }
         } else {
-            left = tokio::fs::remove_file(&old).await.err().map(|e| format!("what was at the destination could not be deleted ({e}); it is now at {}", old.to_string_lossy()));
+            left = on_disk(&old, |p| std::fs::remove_file(p)).await.err().map(|e| format!("what was at the destination could not be deleted ({e}); it is now at {}", old.to_string_lossy()));
         }
     }
     match moved {
@@ -1847,14 +1857,12 @@ pub async fn copy_file(
         .to_string());
     }
     if let Some(parent) = dst.parent() {
-        if let Err(e) = tokio::fs::create_dir_all(parent).await {
+        if let Err(e) = on_disk(parent, |p| std::fs::create_dir_all(p)).await {
             return Ok(json!({ "error": format!("failed to create destination directory: {e}") }).to_string());
         }
     }
     let (s, d) = (src.clone(), dst.clone());
-    let copied = tokio::task::spawn_blocking(move || crate::util::atomic::copy(&s, &d))
-        .await
-        .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+    let copied = step(move || crate::util::atomic::copy(&s, &d)).await;
     match copied {
         Ok(bytes) => Ok(json!({
             "ok": true,
@@ -1907,12 +1915,12 @@ pub async fn delete_file(
         if let Some(why) = keeps_history(&p).await {
             return Ok(why);
         }
-        return match tokio::fs::remove_dir_all(&p).await {
+        return match on_disk(&p, |p| std::fs::remove_dir_all(p)).await {
             Ok(_) => Ok(json!({ "ok": true, "deleted": p.to_string_lossy(), "kind": "directory" }).to_string()),
             Err(e) => Ok(json!({ "error": e.to_string() }).to_string()),
         };
     }
-    match tokio::fs::remove_file(&p).await {
+    match on_disk(&p, |p| std::fs::remove_file(p)).await {
         Ok(_) => Ok(json!({ "ok": true, "deleted": p.to_string_lossy(), "kind": "file" }).to_string()),
         Err(e) => Ok(json!({ "error": e.to_string() }).to_string()),
     }
@@ -1929,7 +1937,7 @@ pub async fn create_folder(
         Ok(p) => p,
         Err(e) => return Ok(e),
     };
-    match tokio::fs::create_dir_all(&p).await {
+    match on_disk(&p, |p| std::fs::create_dir_all(p)).await {
         Ok(_) => Ok(json!({ "ok": true, "path": p.to_string_lossy() }).to_string()),
         Err(e) => Ok(json!({ "error": e.to_string() }).to_string()),
     }

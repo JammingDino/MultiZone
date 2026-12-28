@@ -1,7 +1,7 @@
 // Goals (docs/GOALS.md): the review page's day groups and the goal tab's ids.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory, cancelDetail, deleteDetail, plainFailure, goalStatus, readyWord, stuckLine, goalTone, ownModel, startNeeds, weekLines, costText, goalSpent, limitMisses } from "../src/lib/goals.ts";
+import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory, cancelDetail, deleteDetail, plainFailure, goalStatus, readyWord, stuckLine, goalTone, ownModel, startNeeds, weekLines, costText, goalSpent, limitMisses, spentToday, runCost } from "../src/lib/goals.ts";
 import { GOALS_TAB, goalOf, goalTab, isFileTab, isTabId } from "../src/lib/tabLayout.ts";
 import { kindOf } from "../src/lib/trellisLayout.ts";
 
@@ -157,6 +157,10 @@ test("a cost nobody knows is never shown as nothing", () => {
   const usd = (n) => `$${n.toFixed(2)}`;
   assert.deepEqual([costText(1.2, false, usd), costText(1.2, true, usd), costText(0, true, usd), costText(null, false, usd), costText(undefined, undefined, usd), costText(0, false, usd)], ["$1.20", "$1.20+", "—", "—", "$0.00", "$0.00"]);
   assert.equal(goalSpent({ spentUsd: 0, unpriced: true, capUsd: 5 }, usd), "— of $5.00");
+  // An automation says it the same way.
+  assert.deepEqual([[0, true, 1], [1.2, true, 2], [0.5, false, 2], [0, true, null], [0, false, null]].map(([spentTodayUsd, unpriced, dailyCapUsd]) => spentToday({ spentTodayUsd, unpriced, dailyCapUsd }, usd)),
+    ["— of $1.00 today · unpriced", "$1.20+ of $2.00 today · unpriced", "$0.50 of $2.00 today", "— today", "$0.00 today"]);
+  assert.deepEqual([{ costMicros: 0 }, { costMicros: 0, unpriced: true }, { costMicros: 1_200_000, unpriced: true }, { costMicros: 40_000 }].map(runCost), ["", "—", "$1.20+", "$0.04"]);
   assert.equal(limitMisses({ unpriced: true, capUsd: 5 }) + limitMisses({ unpriced: true, capUsd: null }) + limitMisses({ capUsd: 5 }), " · unpriced");
   const week = { finished: 1, failed: 0, open: 0, goalsDone: 0, spentUsd: 0, unpriced: true, activeMs: 600_000, estimate: { scored: 0 }, fixRounds: 0, hitTryLimit: 0, cardsWaiting: 0 };
   assert.deepEqual([weekLines(week)[1], weekLines({ ...week, spentUsd: 2 })[1]], ["10 min of work, not priced", "$2.00+ spent over 10 min of work"]);

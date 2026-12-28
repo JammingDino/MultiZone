@@ -90,7 +90,8 @@ pub async fn status_value(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
            JOIN chats ch ON ch.id = c.chat_id
            LEFT JOIN zones z ON z.id = c.zone_id
            LEFT JOIN zones cz ON cz.id = ch.zone_id
-          WHERE ch.id = ?1 OR (ch.parent_chat_id = ?1 AND ch.initiated_by_zone_id IS NOT NULL)
+          WHERE (ch.id = ?1 OR (ch.parent_chat_id = ?1 AND ch.initiated_by_zone_id IS NOT NULL))
+            AND f.mode IS NOT 16384 -- the folders it made (`checkpoints::FOLDER`)
           GROUP BY f.path, c.chat_id, c.zone_id
           ORDER BY 3 DESC LIMIT ?2",
     )

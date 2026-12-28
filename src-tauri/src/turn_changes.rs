@@ -484,6 +484,9 @@ pub async fn finish(
         return Vec::new();
     };
     let message_id = t.message_id.lock().ok().and_then(|m| m.clone());
+    if let Some(m) = &message_id {
+        crate::checkpoints::link_ended(db, chat_id, turn_id, m).await;
+    }
     let Some(tr) = t.tracker.lock().await.take() else { return Vec::new() };
     let Ok((mut files, truncated)) = tokio::task::spawn_blocking(move || final_changes(tr)).await else {
         return Vec::new();
@@ -588,12 +591,7 @@ pub async fn record_from_checkpoint(db: &SqlitePool, chat_id: &str, turn_id: &st
         .ok()
         .flatten();
         if let Some(m) = &message_id {
-            let _ = sqlx::query("UPDATE checkpoints SET message_id = ?1 WHERE chat_id = ?2 AND turn_id = ?3 AND message_id IS NULL")
-                .bind(m)
-                .bind(chat_id)
-                .bind(turn_id)
-                .execute(db)
-                .await;
+            crate::checkpoints::link_ended(db, chat_id, turn_id, m).await;
         }
     }
     let mut files = Vec::new();
@@ -1083,6 +1081,7 @@ mod tests {
         note_message("t1", "m1");
         note_message("t1", "m2");
         before_tool("t1").await;
+        crate::checkpoints::capture(&db, "c1", "t1", Some("z"), "write", &serde_json::json!({ "path": slash(&d.join("proj/main.rs")) }), None).await.unwrap();
         write(&d, "proj/main.rs", "a\nb\n");
         after_tool("t1", "call_1").await;
         let files = finish(&db, "c1", "t1", None).await;
@@ -1094,6 +1093,8 @@ mod tests {
         assert_eq!(back.len(), 1);
         assert_eq!(back[0].message_id.as_deref(), Some("m1"));
         assert_eq!(back[0].files, files);
+        // Stopped before another step of it was saved: its undo is on its message all the same.
+        assert_eq!(crate::checkpoints::list_for_chat(&db, "c1").await.unwrap()[0].message_id.as_deref(), Some("m1"));
 
         let d = file_diff(&db, "c1", "t1", &files[0].path).await.unwrap();
         assert_eq!((d.change.as_str(), d.added), ("create", 2));

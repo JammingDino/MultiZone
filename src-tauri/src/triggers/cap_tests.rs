@@ -59,7 +59,7 @@ async fn a_schedule_an_agent_made_and_its_automation_spend_from_one_cap() {
         assert!(held(&db, id).await, "{id}: together $2");
     }
     assert_eq!(get(&db, "night").await.unwrap().unwrap().spent_today_usd, 2.0);
-    let towards = json!({ "id": "night", "name": "night", "dailyCapUsd": 2.0, "spentTodayUsd": 2.0 });
+    let towards = json!({ "id": "night", "name": "night", "dailyCapUsd": 2.0, "spentTodayUsd": 2.0, "unpriced": false });
     assert_eq!(get(&db, "a").await.unwrap().unwrap().counts_towards, Some(towards.clone()));
     assert_eq!(schedule::get(&db, "a").await.unwrap().unwrap().counts_towards, Some(towards.clone()));
     assert_eq!(schedule::list(&db).await.unwrap().iter().filter(|r| r.counts_towards.as_ref() == Some(&towards)).count(), 3);
@@ -199,7 +199,7 @@ async fn a_schedule_the_cap_stops_says_whose_it_is() {
     ran(&db, "night", "done", 2_000_000).await;
     let t = row(&db, "a").await;
     let c = used_up(&db, "a", 0).await.unwrap();
-    let (title, message, why) = said_at_cap(&t, &c, 2.0, 2.0, false);
+    let (title, message, why) = said_at_cap(&t, &c, 2.0, &spent_words(&db, &c).await, false);
     assert_eq!(title, "\"a\" was paused at the spending limit of \"night\"");
     assert!(message.contains("daily cap of \"night\": $2.00 was spent today, that cap is $2.00. Turn it on again to carry on"), "{message}");
     assert_eq!(why, "Paused: reached the daily spending limit of $2.00 of \"night\", which it counts towards. Raise that limit, or turn it on tomorrow.");
@@ -215,7 +215,7 @@ async fn a_schedule_the_cap_stops_says_whose_it_is() {
     let night = row(&db, "night").await;
     let c = used_up(&db, "night", 0).await.unwrap();
     for (others, who) in [(false, "It has spent $2.00 today, its cap is $2.00."), (true, "It and the schedules it made have spent $2.00 today, its cap is $2.00.")] {
-        let (title, message, why) = said_at_cap(&night, &c, 2.0, 2.0, others);
+        let (title, message, why) = said_at_cap(&night, &c, 2.0, &spent_words(&db, &c).await, others);
         assert!(title == "\"night\" was paused at its spending limit" && message.starts_with(who) && why == "Paused: reached its daily spending limit of $2.00. Raise the limit, or turn it on tomorrow.", "{message}");
     }
     assert!(counted_with(&db, "night").await && !counted_with(&db, "a").await);
@@ -276,6 +276,47 @@ async fn an_answer_does_not_start_what_the_cap_it_counts_towards_stopped() {
     assert!(r.error.as_deref().unwrap().contains("\"night\"") && still_at_cap(&db, &r).await.unwrap(), "{:?}", r.error);
     save(&db, "night", Some(9.0), false).await;
     assert!(!still_at_cap(&db, &r).await.unwrap(), "raised");
+}
+
+/// A model nobody gave a price is not free: what it cost is said to be more than what is known of it.
+#[tokio::test]
+async fn what_has_no_price_is_said_and_not_shown_as_nothing() {
+    let db = db().await;
+    let shows = |id: &'static str| {
+        let db = db.clone();
+        async move { serde_json::to_value(get(&db, id).await.unwrap().unwrap()).unwrap() }
+    };
+    assert_eq!(shows("night").await["unpriced"], false);
+    sqlx::query("INSERT INTO providers (id, name, base_url, created_at, updated_at) VALUES ('p', 'P', 'https://api.example.com/v1', 0, 0)").execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES ('z', 'Z', 'p', 'nobody-priced-this', 0, 0)").execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c', 'c', 'z', 0, 0)").execute(&db).await.unwrap();
+    let used = |tokens: i64| sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, updated_at) VALUES ('c', ?1, 0, 0) ON CONFLICT DO UPDATE SET input_tokens = ?1").bind(tokens).execute(&db);
+    used(1000).await.unwrap();
+    let before = chat_cost(&db, "c").await;
+    assert!(before.unpriced && !cost_since(&db, "c", before).await.unpriced, "nothing was used since");
+    used(3000).await.unwrap();
+    assert_eq!(cost_since(&db, "c", before).await, Cost { micros: 0, tokens: 2000, unpriced: true });
+
+    // A step cut off by a close, and what a schedule of its agent used: both count towards the one cap.
+    sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, step, steps_log) VALUES ('r', 'night', ?1, 's', '{}', 'running', 1, json_array(json_object('type', 'run', 'status', 'running', 'chatId', 'c')))").bind(now_ts()).execute(&db).await.unwrap();
+    let run = run_row(&db, "r").await.unwrap();
+    let mut step = run.log().remove(0);
+    restart::charge(&db, &run, 0, &mut step).await;
+    assert!(put_entry(&db, "r", 0, &step).await.unwrap());
+    let r = runs(&db, Some("night"), None, 5, true).await.unwrap().into_iter().find(|r| r.row.id == "r").unwrap();
+    assert!(r.unpriced && r.steps[0]["unpriced"] == true && r.row.cost_micros == 0, "{r:?}");
+    made(&db, "a", Some("night")).await;
+    let (night, a) = (shows("night").await, shows("a").await);
+    assert_eq!((&night["unpriced"], &night["spentTodayUsd"], &a["unpriced"], &a["countsTowards"]["unpriced"]), (&json!(true), &json!(0.0), &json!(false), &json!(true)));
+    ran(&db, "night", "done", 2_000_000).await;
+    let c = used_up(&db, "night", 0).await.unwrap();
+    assert_eq!(spent_words(&db, &c).await, "$2.00+");
+    // Yesterday's is not today's.
+    sqlx::query("UPDATE trigger_runs SET fired_at = ?1").bind(local_midnight_ms() - 1).execute(&db).await.unwrap();
+    assert_eq!(shows("night").await["unpriced"], false);
+    // A try made today, of a run from before.
+    assert!(put_entry(&db, "r", 0, &json!({ "type": "run", "status": "done", "attempts": [{ "chatId": "c", "costMicros": 0, "unpriced": true, "at": now_ts() }] })).await.unwrap());
+    assert_eq!(shows("night").await["unpriced"], true);
 }
 
 /// A step that is still at work: what it and its sub-agents have spent so far counts, with the other steps at work.

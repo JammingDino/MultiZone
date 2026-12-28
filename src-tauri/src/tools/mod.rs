@@ -682,28 +682,20 @@ pub async fn dispatch(
     // taken is logged and the tool still runs, because refusing to edit a file
     // because we could not back it up would be a worse failure than the one it
     // guards against. Its card says so.
-    let changes = crate::checkpoints::targets(name, &args, zone_config, project_dir);
-    let cant_undo = crate::checkpoints::capture_files(db, chat_id, turn_id, caller_zone_id, name, &changes).await.unwrap_or_else(|e| {
-        tracing::warn!("checkpoint capture failed for {name}: {e}");
-        Some("its undo copy could not be saved".into())
-    });
-    let out = match dispatch_inner(
-        name, &args, zone_config, db, chat_id, project_dir, http, ctx, sink, caller_zone_id,
-    )
-    .await
-    {
-        // An edit that ran into another agent's change names them, and goes on the board.
-        Ok(o) if matches!(name, "edit" | "write") => {
-            Ok(relative_error(teamwork::after_edit(db, chat_id, caller_zone_id, project_dir, o).await, project_dir))
-        }
-        o => o,
-    };
-    // What the tool left behind, so a later restore can tell "the agent wrote
+    // How they were left is noted after it, also when it is cut off, so a later restore can tell "the agent wrote
     // this" from "somebody edited it afterwards". A command names no file: what changed
     // while it ran may be the user's edit, so undo asks about it.
-    if let Err(e) = crate::checkpoints::record_files(db, chat_id, turn_id, caller_zone_id, &changes).await {
-        tracing::warn!("checkpoint post-state failed for {name}: {e}");
-    }
+    let changes = crate::checkpoints::targets(name, &args, zone_config, project_dir);
+    let run = async {
+        match dispatch_inner(name, &args, zone_config, db, chat_id, project_dir, http, ctx, sink, caller_zone_id).await {
+            // An edit that ran into another agent's change names them, and goes on the board.
+            Ok(o) if matches!(name, "edit" | "write") => {
+                Ok(relative_error(teamwork::after_edit(db, chat_id, caller_zone_id, project_dir, o).await, project_dir))
+            }
+            o => o,
+        }
+    };
+    let (out, cant_undo) = crate::checkpoints::around(db, chat_id, turn_id, caller_zone_id, name, changes, run).await;
     match cant_undo {
         Some(why) => out.map(|o| say_cant_undo(o, &why)),
         None => out,

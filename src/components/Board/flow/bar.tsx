@@ -9,6 +9,7 @@ import { replyWords } from "@/lib/errors";
 import { cardScale } from "@/store/app";
 import type { TriggerRun } from "@/lib/types";
 import { newAlso } from "@/lib/triggerSwitch";
+import { NO_PRICE, costText, runCost, spentToday } from "@/lib/goals";
 import { GoneNote } from "@/components/Settings/controls";
 import { AddPanel } from "../AddPanel";
 import { RUN_WORD } from "../chatCards";
@@ -67,8 +68,8 @@ export function FlowBar({ rows, phone, tidy }: { rows: 1 | 2; phone?: boolean; t
       </div>
       {rows === 2 && <div className="fe-bar-row fe-bar-2">
         {phone && <span className="fe-sets">{onWords(f)}</span>}
-        <span className="fe-spend" title={cap != null ? `Spent today: ${money(t.spentTodayUsd)} of ${money(cap)}. At the limit it turns itself off.` : "Spent today. It has no limit for a day: set one in Settings, Automations"}>
-          {cap != null && cap > 0 && <span className="fe-meter" aria-hidden><i style={{ width: `${Math.min(1, t.spentTodayUsd / cap) * 100}%` }} data-near={t.spentTodayUsd / cap > 0.8 || undefined} /></span>}{money(t.spentTodayUsd)}{cap != null ? ` of ${money(cap)}` : ""} today</span>
+        <span className="fe-spend" title={cap != null ? `Spent today: ${costText(t.spentTodayUsd, t.unpriced, money)} of ${money(cap)}. At the limit it turns itself off.${t.unpriced ? ` ${NO_PRICE}.` : ""}` : "Spent today. It has no limit for a day: set one in Settings, Automations"}>
+          {cap != null && cap > 0 && <span className="fe-meter" aria-hidden><i style={{ width: `${Math.min(1, t.spentTodayUsd / cap) * 100}%` }} data-near={t.spentTodayUsd / cap > 0.8 || undefined} /></span>}{spentToday(t, money)}</span>
         <span className="fe-last"><span className="fe-label">Last runs</span>{runs.length ? <span className="mz-auto-dots">{[...runs].reverse().map((r) => { const it = r.id === run?.id, says = `${ago(r.firedAt)}: ${RUN_WORD[r.status] ?? r.status}`; return <button key={r.id} type="button" className="mz-auto-dot" data-s={r.status} data-on={it ? "1" : undefined} aria-label={`Run ${says}${it ? " (shown)" : ""}`} title={says} onClick={() => F.set({ shown: it ? null : r.id })} />; })}</span> : <span>none yet</span>}</span>
         {run && <Now run={run} />}
         {!phone && <span className="fe-grow" />}
@@ -81,7 +82,7 @@ export function FlowBar({ rows, phone, tidy }: { rows: 1 | 2; phone?: boolean; t
 function Now({ run }: { run: TriggerRun }) {
   const F = useF(), f = useFlow((s) => s.flow), what = eventLine(f, run);
   return <span className="fe-now" data-tone={TONE[run.status] ?? "done"} role="status" title={run.error ?? run.queuedFor ?? undefined}><b>{RUN_WORD[run.status] ?? run.status}</b>
-    <span className="fe-cut">{run.queuedFor ?? [ago(run.firedAt), what, run.costMicros ? money(run.costMicros / 1e6) : ""].filter(Boolean).join(", ")}</span>
+    <span className="fe-cut">{run.queuedFor ?? [ago(run.firedAt), what, runCost(run)].filter(Boolean).join(", ")}</span>
     {run.status === "running" && <button type="button" className="fe-x" aria-label="Stop this run" title="Stop this run" onClick={F.stop}><Square size={11} fill="currentColor" /></button>}
     <button type="button" className="fe-x" aria-label="Hide this run" title="Hide this run" onClick={() => F.set({ shown: null })}><X size={13} /></button></span>;
 }

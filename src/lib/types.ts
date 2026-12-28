@@ -176,6 +176,8 @@ export interface Trigger {
   /** How many of the things that happened while MultiZone was closed it runs for, newest first. 0: off. */
   catchUp: number;
   spentTodayUsd: number;
+  /** Some of today's use has no price: it cost more than that, and the limit can't count the rest. */
+  unpriced?: boolean;
   /** The automation whose daily cap what it spends counts towards, because that one's agent made it. Read-only. */
   countsTowards?: SharedCap;
   /** Webhooks: the path to POST to, token included. */
@@ -204,6 +206,7 @@ export interface SharedCap {
   name: string;
   dailyCapUsd: number;
   spentTodayUsd: number;
+  unpriced?: boolean;
 }
 export interface TriggerInput {
   id?: string;
@@ -249,6 +252,8 @@ export interface TriggerRun {
   output: string | null;
   error: string | null;
   costMicros: number;
+  /** Some of what it used has no price, so `costMicros` is the least it cost. */
+  unpriced?: boolean;
   steps: {
     type: string;
     /** The step's lasting id (none: "s" and its number). */
@@ -269,6 +274,7 @@ export interface TriggerRun {
     output?: string;
     error?: string;
     costMicros?: number;
+    unpriced?: boolean;
     retryAt?: number;
     attempts?: { chatId: string | null; error: string | null; costMicros: number }[];
     condition?: { type: string; text?: string; question?: string; step?: number; result: boolean } | null;
@@ -2645,6 +2651,8 @@ export interface CheckpointFile {
   /** The file has changed since the assistant wrote it — restoring would
    *  discard that change, so the UI says so before offering the button. */
   diverged: boolean;
+  /** With `diverged`: the answer was cut off before it was noted how it left the file, so it only may have changed since. */
+  leftUnknown?: boolean;
   /** Going back past this turn would leave the file as found: someone else edited it. */
   leftByRewind: boolean;
   /** Back as it was before the turn: nothing left to undo. */

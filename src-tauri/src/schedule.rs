@@ -46,7 +46,7 @@ pub struct ScheduledRun {
     /// Shown on the run, not an error: a skipped firing, or a deleted zone it now runs without.
     pub notice: Option<String>,
     pub created_by_chat_id: Option<String>,
-    /// The automation whose daily cap what it spends counts towards: {id, name, dailyCapUsd, spentTodayUsd}.
+    /// The automation whose daily cap what it spends counts towards: {id, name, dailyCapUsd, spentTodayUsd, unpriced}.
     #[sqlx(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counts_towards: Option<serde_json::Value>,

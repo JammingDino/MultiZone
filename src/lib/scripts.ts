@@ -16,7 +16,7 @@ const turns = /[\u202A-\u202E\u2066-\u2069]/; // characters that change the dire
 export const isolated = (name: string, ltr = false): string => !anyRtl.test(name) && !turns.test(name) ? name
   : `${ltr ? "\u2066" : "\u2068"}${name.replace(/[\u2066-\u2069]/g, "").replace(/(?=[\\/])/g, ltr ? "\u200E" : "")}\u2069`;
 
-/** A name by itself in a box that cuts it, such as a tab: a file's name is isolated left to right (above), so the box took
+/** A name by itself in a box that cuts it, such as a tab or a row of the Files panel: a file's name is isolated left to right (above), so the box took
  *  the line to read that way and cut an Arabic or Hebrew name's start. The mark in front says which way it is read. */
 export const titled = (name: string): string => (startsRtl(name) ? `\u200F${name}` : name);
 

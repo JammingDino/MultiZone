@@ -20,3 +20,9 @@ test("a tab's title is read the way the name starts, though a file's name is iso
   assert.equal(titled(isolated("report تقرير.md", true)), isolated("report تقرير.md", true));
   assert.equal(titled("plain.txt"), "plain.txt");
 });
+
+test("a row of the Files panel is cut as a tab is", () => {
+  const rows = readFileSync(new URL("../src/components/Workspace/FilesPanel.tsx", import.meta.url), "utf8").match(/\S*isolated\(entry\.name, true\)/g);
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((r) => r.includes("titled(isolated(")), rows.join());
+});

@@ -14,6 +14,7 @@ import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle, ToggleRow } from "@/components/common/Toggle";
 import { useApp } from "@/store/app";
 import { whenSeen } from "@/lib/appActivity";
+import { COST_UNKNOWN, NO_PRICE, runCost, spentToday } from "@/lib/goals";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { PRIMARY_ACTION } from "@/lib/chrome";
@@ -32,6 +33,7 @@ import { curatedEntries, installEntry } from "@/lib/zoneLibrary";
 import { REPLY_PROMPT, REPLY_ZONE, curatedId } from "@/lib/defaultZones";
 
 const INLINE = INPUT.replace("w-full", "");
+const dollars = (n: number) => `$${n.toFixed(2)}`;
 /** Several lines: its own least height, not the 44 px a one-line field has for a finger. */
 const AREA = `${INPUT.replace("coarse:min-h-11 ", "")} block min-h-[5.625rem]`;
 const ICON = "rounded p-1 hover:bg-[var(--color-panel-hover)] coarse:flex coarse:h-11 coarse:w-10 coarse:items-center coarse:justify-center";
@@ -188,8 +190,8 @@ export function AutomationsTab() {
     t.watchChatId && `reports on “${chatTitle(t.watchChatId)}”`,
     t.enabled && t.nextRunAt && `next ${when(t.nextRunAt)}`,
     t.lastFiredAt && `last ran ${when(t.lastFiredAt)}`,
-    t.dailyCapUsd && `$${t.spentTodayUsd.toFixed(2)} of $${t.dailyCapUsd.toFixed(2)} today`,
-    t.countsTowards && `counts towards the daily limit of “${t.countsTowards.name}”: $${t.countsTowards.spentTodayUsd.toFixed(2)} of $${t.countsTowards.dailyCapUsd.toFixed(2)} today`,
+    t.dailyCapUsd && spentToday(t, dollars),
+    t.countsTowards && `counts towards the daily limit of “${t.countsTowards.name}”: ${spentToday(t.countsTowards, dollars)}`,
   ].filter(Boolean).join(" · ");
   const problem = (t: Trigger) => (t.lastError && t.asSchedule ? lastRunProblem(t.lastError).replace(/^f/, "F") : replyWords(t.lastError || failed(t.id)?.text || ""));
 
@@ -440,7 +442,7 @@ export function AutomationsTab() {
                         <button className="line-clamp-2 min-w-0 text-left text-sm font-medium text-[var(--color-text)] hover:text-[var(--color-accent-ink)]" title={t.prompt || name} onClick={() => setDraft(asInput(t))}>{name}</button>
                         <AutoState waiting={waiting.some((r) => r.triggerId === t.id)} running={running.has(t.id)} />
                       </div>
-                      <div className={t.dailyCapUsd || t.countsTowards ? undefined : "narrow:truncate"} title={t.kind === "folder" ? t.config.path : undefined}>{about(t)}</div>
+                      <div className={t.dailyCapUsd || t.countsTowards ? undefined : "narrow:truncate"} title={(t.dailyCapUsd && t.unpriced) || t.countsTowards?.unpriced ? NO_PRICE : t.kind === "folder" ? t.config.path : undefined}>{about(t)}</div>
                       {copied === t.id && <div className="text-[var(--color-text)]">Address copied</div>}
                       {t.kind === "webhook" && !settings.apiEnabled && <div className="text-amber-600 dark:text-amber-400">Its address works once the API is on (Settings → API)</div>}
                       {t.missing && <div className="text-amber-600 dark:text-amber-400">Not finished: {t.missing}</div>}
@@ -475,7 +477,7 @@ export function AutomationsTab() {
                             <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{STATUS(r.status)}</span>
                             <div className="min-w-0 flex-1 narrow:basis-[calc(100%-4.5rem)]">
                               <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.locked ? <span className="text-[var(--color-text-muted)]">Unlock its chat to see this</span> : r.source}
-                              {r.costMicros > 0 && <span className="text-[var(--color-text-muted)]"> · ${(r.costMicros / 1e6).toFixed(2)}</span>}
+                              {runCost(r) && <span className="text-[var(--color-text-muted)]" title={r.unpriced ? COST_UNKNOWN : undefined}> · {runCost(r)}</span>}
                               {r.background?.map((b) => (
                                 <button key={b.chatId} className="block text-left text-[var(--color-accent)] hover:underline coarse:min-h-11" title="Opens the run's chat, where its terminal is" onClick={() => void openChat(b.chatId, "terminals")}>
                                   {b.count} background {b.count === 1 ? "job" : "jobs"} still running
@@ -506,7 +508,7 @@ export function AutomationsTab() {
                                   {st.status === "cut_off" && <span className="block">waiting for you, above</span>}
                                   {st.condition && <span>{conditionText(st.condition)} → {st.condition.result ? "yes" : "no"}</span>}
                                   {(st.attempts?.length ?? 0) > 1 || st.status === "retrying" ? <span>{st.condition ? " · " : ""}{st.attempts?.length} {st.attempts?.length === 1 ? "try" : "tries"}{st.status === "retrying" && st.retryAt ? `, next ${when(st.retryAt)}` : ""}</span> : null}
-                                  {st.costMicros ? <span>{st.condition || (st.attempts?.length ?? 0) > 1 ? " · " : ""}${(st.costMicros / 1e6).toFixed(2)}</span> : null}
+                                  {runCost(st) ? <span title={st.unpriced ? COST_UNKNOWN : undefined}>{st.condition || (st.attempts?.length ?? 0) > 1 ? " · " : ""}{runCost(st)}</span> : null}
                                 </span>
                                 {st.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(st.chatId ?? null)}>Open chat</button>}
                               </li>

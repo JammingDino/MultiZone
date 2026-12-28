@@ -108,8 +108,12 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
     byKey.delete(key(file.path));
     return { file, checkpoint: cp };
   });
+  // A folder made on the way to a listed file is named as the file is: from the working folder.
+  const listed = changeSet?.files.find((f) => f.displayPath && f.path.endsWith(`/${f.displayPath}`));
+  const root = listed ? listed.path.slice(0, -listed.displayPath.length) : "";
   for (const cp of byKey.values()) {
-    rows.push({ file: { path: cp.path, displayPath: cp.displayPath, change: cp.change }, checkpoint: cp });
+    const displayPath = root && cp.displayPath.startsWith(root) && cp.displayPath !== root ? cp.displayPath.slice(root.length) : cp.displayPath;
+    rows.push({ file: { path: cp.path, displayPath, change: cp.change }, checkpoint: cp });
   }
   const shown = underTools ? rows.filter((r) => !r.file.toolCallId) : rows;
 
@@ -135,7 +139,9 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
 
   const diverged = (checkpoint?.files ?? []).filter((f) => f.diverged);
   const restorable = (checkpoint?.files ?? []).filter((f) => !f.unstorable);
-  const allUndone = restorable.length > 0 && restorable.every((f) => f.undone);
+  // A folder that was left, as something else is in it, doesn't keep an undone answer from saying so.
+  const files = restorable.filter((f) => !f.displayPath.endsWith("/"));
+  const allUndone = restorable.length > 0 && (files.length ? files : restorable).every((f) => f.undone);
   const total = counts(shown.map((r) => r.file));
 
   return (
@@ -315,10 +321,12 @@ function FileRow({
         {checkpoint?.diverged && (
           <span
             className="flex shrink-0 items-center gap-1 text-amber-500"
-            title="Changed since the assistant wrote it, by you or by a command it ran. Undoing would lose that change."
+            title={checkpoint.leftUnknown
+              ? "The answer was cut off before MultiZone noted how it left this file. If you changed it since, undoing would lose that change."
+              : "Changed since the assistant wrote it, by you or by a command it ran. Undoing would lose that change."}
           >
             <TriangleAlert size={12} />
-            <span className="narrow:sr-only @max-[26rem]:sr-only">changed since</span>
+            <span className="narrow:sr-only @max-[26rem]:sr-only">{checkpoint.leftUnknown ? "may have changed since" : "changed since"}</span>
           </span>
         )}
 
