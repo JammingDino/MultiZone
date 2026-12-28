@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { planIntake, withShared } from "../src/lib/shareIntake.ts";
+import { besides, planIntake, withShared } from "../src/lib/shareIntake.ts";
 
 test("nothing waiting, and shortcuts", () => {
   assert.equal(planIntake({}).kind, "none");
@@ -41,4 +41,11 @@ test("the manifest takes shares and has the shortcuts", () => {
   for (const s of ["android.intent.action.SEND\"", "android.intent.action.SEND_MULTIPLE", "text/plain", "image/*", "application/pdf", "android.app.shortcuts", "singleTask"]) assert.ok(m.includes(s), s);
   const sc = readFileSync(new URL("res/xml/shortcuts.xml", dir), "utf8");
   assert.ok(sc.includes("NEW_CHAT") && sc.includes("NEW_BOARD"));
+});
+
+test("a new chat opened while a message leaves starts with what was staged since, never with that message again (T462)", () => {
+  assert.equal(besides("on its way ", "on its way "), "");
+  assert.equal(besides(withShared("on its way ", "https://x.test"), "on its way "), "https://x.test");
+  assert.equal(besides("Sum up the day", "Sum"), "Sum up the day", "a saved prompt in its place");
+  assert.equal(besides("a prompt", ""), "a prompt");
 });

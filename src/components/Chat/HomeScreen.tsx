@@ -50,6 +50,7 @@ import { SlashMenu } from "./SlashMenu";
 import { SkillQueue } from "./SkillRuns";
 import { PromptHighlight, insertAtCaret, skillParts, usePromptTokens } from "./PromptHighlight";
 import { commandsIn } from "@/lib/promptTokens";
+import { besides } from "@/lib/shareIntake";
 
 /** The app's own command the new-chat screen knows; the backend acts on it (`research::arm`). */
 const RESEARCH = new Set(["research"]);
@@ -419,9 +420,11 @@ export function HomeScreen() {
     // A run's zone wins over the project's.
     const projZone = newChatZoneId ?? proj?.defaultZoneId;
     // The store's draft is this box's own text unless a run just staged its prompt there.
-    // While a send is still leaving, the draft and the files are that message's: the new chat starts empty.
-    setText(leaving.current ? "" : useApp.getState().homeScreenDraft);
+    // While a send is still leaving, the draft and the files are that message's: the new chat starts with what was staged since.
+    const staged = useApp.getState().homeScreenDraft, own = leaving.current ? besides(staged, text) : staged;
+    setText(own);
     if (leaving.current) {
+      setHomeScreenDraft(own); // now, not after the next draw: if the send fails, its words go beside these
       tray.clear();
       setResearchArmed(false);
       leaving.current = false;
