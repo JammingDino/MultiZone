@@ -353,11 +353,22 @@ struct Call {
     turn_id: String,
     zone_id: Option<String>,
     changes: Vec<Target>,
+    since: std::time::Instant,
 }
 
 impl Call {
     async fn note(&self) {
+        use crate::tools::filesystem::{lease, others_wrote};
         for t in &self.changes {
+            let path = Path::new(&t.1);
+            // Nobody writes it while it is looked at. The call itself has let go of its files by now and this holds one at a
+            // time, so no two can wait for each other.
+            let _lease = lease(&[path.to_path_buf()]).await;
+            if others_wrote(path, &self.chat_id, self.since) {
+                if let Err(e) = mixed(&self.db, &self.chat_id, &self.turn_id, self.zone_id.as_deref(), &t.1).await {
+                    tracing::warn!("that others wrote {} too was not noted: {e}", t.0);
+                }
+            }
             if let Err(e) = record_files(&self.db, &self.chat_id, &self.turn_id, self.zone_id.as_deref(), std::slice::from_ref(t)).await {
                 tracing::warn!("how {} was left was not noted: {e}", t.0);
             }
@@ -395,7 +406,7 @@ pub async fn around<T>(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: O
         return (change.await, None);
     }
     CHANGING.lock().unwrap_or_else(|e| e.into_inner()).push(chat_id.to_string());
-    let call = Call { db: db.clone(), chat_id: chat_id.into(), turn_id: turn_id.into(), zone_id: zone_id.map(Into::into), changes };
+    let call = Call { db: db.clone(), chat_id: chat_id.into(), turn_id: turn_id.into(), zone_id: zone_id.map(Into::into), changes, since: std::time::Instant::now() };
     let (held, steps) = mpsc::channel(1);
     let mut unnoted = Unnoted(Some((call, steps, tokio::runtime::Handle::current())));
     let mut cant_undo = None;
@@ -502,6 +513,14 @@ pub async fn record_after(
     project_dir: Option<&str>,
 ) -> AppResult<()> {
     record_files(db, chat_id, turn_id, zone_id, &literal(name, args, project_dir)).await
+}
+
+/// Somebody else's work may be in how this turn's call left `key`, or in the copy taken before it ([`MIXED`]).
+async fn mixed(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: Option<&str>, key: &str) -> AppResult<()> {
+    if let Some(id) = find_checkpoint(db, chat_id, turn_id, zone_id).await? {
+        sqlx::query("UPDATE checkpoint_files SET after_hash = ?1 WHERE checkpoint_id = ?2 AND path = ?3").bind(MIXED).bind(id).bind(key).execute(db).await?;
+    }
+    Ok(())
 }
 
 /// Record what the paths look like now the tool has run.
@@ -967,6 +986,8 @@ pub async fn restore(
     let mut files = Vec::new();
     for r in chosen {
         let folder = r.folder();
+        // An agent's edit between the look and the write would be lost. One at a time: nothing else is held.
+        let _lease = crate::tools::filesystem::lease(&[PathBuf::from(&r.path)]).await;
         let now = state_of(Path::new(&r.path), folder);
         let as_left = r.as_left(now.as_deref());
         let asks = r.asks(now.as_deref());
@@ -1386,6 +1407,11 @@ pub async fn rewind_to_message(
     let mut reports = Vec::new();
     for cp in &later {
         reports.push(restore(db, &cp.id, None, force).await?);
+    }
+    // Every file was changed since, so nothing moved: there is no way forward to offer.
+    if !reports.iter().flat_map(|r| &r.files).any(|f| matches!(f.outcome.as_str(), "restored" | "deleted")) {
+        drop_checkpoints(db, vec![mark_id]).await?;
+        return Ok(RewindReport { mark_id: None, reports });
     }
     seal_mark(db, &mark_id).await?;
     Ok(RewindReport { mark_id: Some(mark_id), reports })
@@ -2238,6 +2264,61 @@ mod tests {
         .execute(db)
         .await
         .unwrap();
+    }
+
+    /// Another chat's edit of the same file while this one's call is under way: undo asks before it takes that out.
+    #[tokio::test]
+    async fn an_edit_by_another_chat_at_the_same_moment_is_not_undone_unasked() {
+        use crate::tools::filesystem as fs;
+        let db = pool().await;
+        for (i, (before, after)) in [(false, false), (true, false), (false, true)].into_iter().enumerate() {
+            let file = workspace(&format!("same-moment-{i}")).join("shared.md");
+            let was = (0..40).map(|n| format!("line {n}\n")).collect::<String>();
+            std::fs::write(&file, &was).unwrap();
+            let (a, b, turn) = (format!("same-a{i}"), format!("same-b{i}"), format!("same-t{i}"));
+            for c in [&a, &b] {
+                sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 't', 0, 0)").bind(c).execute(&db).await.unwrap();
+                fs::note_seen(c, &file);
+            }
+            let edit = |line: usize, by: &str| json!({ "path": file.to_string_lossy(), "old_text": format!("line {line}\n"), "new_text": format!("{by}\n") });
+            let (mine, theirs, none) = (edit(2, "mine"), edit(30, "theirs"), Value::Null);
+            let ok = |out: AppResult<String>| assert!(out.unwrap().contains("\"ok\":true"));
+            around(&db, &a, &turn, None, "edit", literal("edit", &mine, None), async {
+                if before { ok(fs::edit_file(&theirs, &none, file.parent().unwrap().to_str(), &b).await) }
+                ok(fs::edit_file(&mine, &none, file.parent().unwrap().to_str(), &a).await);
+                if after { ok(fs::edit_file(&theirs, &none, file.parent().unwrap().to_str(), &b).await) }
+            })
+            .await;
+            let id = find_checkpoint(&db, &a, &turn, None).await.unwrap().unwrap();
+            let done = restore(&db, &id, None, false).await.unwrap().files.remove(0).outcome;
+            let now = std::fs::read_to_string(&file).unwrap();
+            if before || after {
+                assert!(done == "conflict" && now.contains("theirs") && now.contains("mine"), "{before} {after}: {done}");
+            } else {
+                assert_eq!((done.as_str(), now), ("restored", was));
+            }
+        }
+    }
+
+    /// Every file changed since, so the rewind moved nothing: there is no way forward to offer.
+    #[tokio::test]
+    async fn a_rewind_that_moved_nothing_leaves_no_mark() {
+        let dir = workspace("a_rewind_that_moved_nothing_leaves_no_mark");
+        let db = pool().await;
+        let file = dir.join("notes.md");
+        std::fs::write(&file, "base").unwrap();
+        let args = json!({ "path": file.to_string_lossy() });
+        message(&db, "c", "pivot", 100).await;
+        capture(&db, "c", "t0", None, "edit", &args, None).await.unwrap();
+        std::fs::write(&file, "agent").unwrap();
+        record_after(&db, "c", "t0", None, "edit", &args, None).await.unwrap();
+        std::fs::write(&file, "mine").unwrap();
+        let r = rewind_to_message(&db, "c", "pivot", false).await.unwrap();
+        assert_eq!((r.mark_id, r.reports[0].files[0].outcome.as_str()), (None, "conflict"));
+        assert!(!rewind_status(&db, "c").await.unwrap().can_forward);
+        // Asked again with force, it moves, and can be walked back.
+        assert!(rewind_to_message(&db, "c", "pivot", true).await.unwrap().mark_id.is_some());
+        assert!(rewind_status(&db, "c").await.unwrap().can_forward);
     }
 
     /// Branching three turns back and rewinding to that point puts the tree

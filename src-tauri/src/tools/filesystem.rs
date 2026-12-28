@@ -241,6 +241,12 @@ pub(crate) fn writers_since(path: &Path, since: Instant) -> Vec<String> {
     log.iter().filter(|(_, t)| *t >= since).map(|(c, _)| c.clone()).collect()
 }
 
+/// Did another chat, or another zone of this one, write `path` through the file tools since `since`? A call writes a file once.
+pub(crate) fn others_wrote(path: &Path, chat_id: &str, since: Instant) -> bool {
+    let by = writers_since(path, since);
+    by.len() > 1 || by.iter().any(|c| c != chat_id)
+}
+
 /// The other chat whose `write`/`edit` since `since` put `path`'s current bytes
 /// there, if any: a turn's diff that saw it changed is seeing that chat's work,
 /// not its own. A write from before the turn began can't be what the turn saw
