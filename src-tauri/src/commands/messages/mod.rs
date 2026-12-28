@@ -1799,6 +1799,25 @@ fn fallback_of(chat_id: &str, zone: &Zone, used: bool) -> Option<String> {
     zone.fallback_zone_id.clone().filter(|_| !used && !crate::remote::share::on_own_key(chat_id))
 }
 
+/// Who answers for a zone that failed over and whose provider has not answered a probe since (0.22, `fallback`): the turn
+/// goes to the fallback at once rather than pay the dead provider's failure again. The probe brings the zone back.
+/// Not on a guest's own key, which is for this provider alone.
+async fn stand_in(db: &SqlitePool, chat_id: &str, turn_id: &str, persp: Option<&str>, zone: &Zone) -> Option<(Zone, Provider)> {
+    let fid = crate::fallback::standing_in(&zone.id).filter(|_| !crate::remote::share::on_own_key(chat_id))?;
+    let (fz, fp) = load_zone_and_provider(db, &fid).await.ok()?;
+    crate::events::record(
+        db,
+        chat_id,
+        Some(turn_id),
+        persp,
+        "zone_fallback",
+        format!("{} is still not answering — {} is answering for it", zone.name, fz.name),
+        Some(serde_json::json!({ "from": zone.name, "to": fz.name, "standing": true })),
+    )
+    .await;
+    Some((fz, fp))
+}
+
 /// Whether the app asks the zone's lead by itself when a turn repeats itself. Never on a guest's: the lead is shown the
 /// host's uncommitted changes, and its answer goes into the turn.
 fn asks_lead_itself(chat_id: &str, zone: &Zone) -> bool {
@@ -3553,30 +3572,14 @@ async fn run_participant_turn_inner(
     sandbox.unattended |= from.unattended;
     sandbox.alone |= from.alone;
     sandbox.explicit = sandbox.explicit.or(from.explicit);
-    // The zone failed over on an earlier turn and its provider has not
-    // answered a probe since (0.22, `fallback`): start on the fallback rather
-    // than pay the dead provider's failure again. The probe brings it back.
     let mut routed_to_fallback = false;
     // The zone the chat is set to, whichever answers for it: `change_zone` moves the chat, a fallback does not.
     let mut chats_zone = zone.id.clone();
-    // Not on a guest's own key, which is for this provider alone.
-    if let Some(fid) = crate::fallback::standing_in(&zone.id).filter(|_| !crate::remote::share::on_own_key(chat_id)) {
-        if let Ok((fz, fp)) = load_zone_and_provider(&ctx.db, &fid).await {
-            crate::events::record(
-                &ctx.db,
-                chat_id,
-                Some(turn_id),
-                persp,
-                "zone_fallback",
-                format!("{} is still not answering — {} is answering for it", zone.name, fz.name),
-                Some(serde_json::json!({ "from": zone.name, "to": fz.name, "standing": true })),
-            )
-            .await;
-            zone = fz;
-            provider = fp;
-            on.lock().unwrap().now = (zone.id.clone(), provider.base_url.clone());
-            routed_to_fallback = true;
-        }
+    if let Some((fz, fp)) = stand_in(&ctx.db, chat_id, turn_id, persp, &zone).await {
+        zone = fz;
+        provider = fp;
+        on.lock().unwrap().now = (zone.id.clone(), provider.base_url.clone());
+        routed_to_fallback = true;
     }
     // A lane is a zone id, or `<zone id>~<consult id>` for a zone answering
     // another's `ask_zone` beside its own reply. Rows store the two apart.
@@ -4384,6 +4387,8 @@ async fn run_participant_turn_inner(
             let another_way = crate::tools::compact::is_context_overflow(e) || (!cli && fallback_of(chat_id, &zone, used_fallback).is_some());
             if nothing && another_way {
                 refused = Some(stream_failure(&zone.name, e, true, false));
+                drop(keeper);
+                partial::done(&ctx.db, &assistant_msg_id).await;
                 api_messages.truncate(api_messages.len() - nudges);
                 steps.start = step;
                 continue;
@@ -5599,7 +5604,7 @@ async fn run_participant_turn_inner(
                     persp,
                     if !approved {
                         "denial"
-                    } else if failed {
+                    } else if failed && !stopped_mid_call {
                         "tool_error"
                     } else {
                         "tool_call"
@@ -5608,6 +5613,8 @@ async fn run_participant_turn_inner(
                         format!("No answer to `{}` in {} minutes, so it did not run", tc.function.name, APPROVAL_TIMEOUT_SECS / 60)
                     } else if !approved {
                         format!("You declined `{}`", tc.function.name)
+                    } else if stopped_mid_call {
+                        format!("`{}` was stopped with the turn", tc.function.name)
                     } else if failed {
                         format!("`{}` failed", tc.function.name)
                     } else {
@@ -5661,7 +5668,8 @@ async fn run_participant_turn_inner(
             // failed counter write never affects the turn. A declined approval
             // is not an error (0.22.0): the tool did nothing wrong, the user
             // said no, and counting it made a careful user's tools look broken.
-            crate::commands::tool_usage::record(&ctx.db, &zone.id, &tc.function.name, approved && failed && !unanswered_at_stop)
+            // Nor is a call the user's Stop cut off.
+            crate::commands::tool_usage::record(&ctx.db, &zone.id, &tc.function.name, approved && failed && !stopped_mid_call)
                 .await;
 
             // The tag tool mutates tags/chat_tags — tell the UI to refresh.
@@ -5982,8 +5990,30 @@ async fn run_participant_turn_inner(
                         chats_zone = new_zone_id.clone();
                         zone = new_zone;
                         provider = new_provider;
+                        sink.emit_event(
+                            "chat-zone-updated",
+                            serde_json::json!({ "chatId": chat_id, "zoneId": new_zone_id }),
+                        );
+                        crate::events::record(
+                            &ctx.db,
+                            chat_id,
+                            Some(&turn_id),
+                            persp,
+                            "zone_switch",
+                            format!("Switched to {}", zone.name),
+                            Some(serde_json::json!({ "zoneId": new_zone_id, "model": zone.model })),
+                        )
+                        .await;
                         let who = (zone.id.clone(), provider.base_url.clone());
                         *on.lock().unwrap() = Answering { chats: who.clone(), now: who };
+                        // Another zone: down or not, and with a fallback of its own.
+                        let standing = stand_in(&ctx.db, chat_id, &turn_id, persp, &zone).await;
+                        used_fallback = standing.is_some();
+                        if let Some((fz, fp)) = standing {
+                            zone = fz;
+                            provider = fp;
+                            on.lock().unwrap().now = (zone.id.clone(), provider.base_url.clone());
+                        }
                         extras.ask_zone = crate::tools::ask_zone::offer(&ctx.db, chat_id, &zone.id).await;
                         tool_ctx.vision_capable =
                             model_vision_capable(&ctx.db, &zone.model).await;
@@ -6003,25 +6033,12 @@ async fn run_participant_turn_inner(
                             crate::remote::share::key_for(chat_id, &provider)?.as_deref(),
                         )
                         .for_chat(chat_id)
-                        .in_dir(project_dir.as_deref());
+                        .in_dir(project_dir.as_deref())
+                        .fail_fast(fallback_of(chat_id, &zone, used_fallback).is_some());
                         context::Takes::of(&ctx.db, &zone.model).await.fit(&mut api_messages).await;
                         if let Err(e) = context::refresh_system_prompt(&ctx.db, chat_id, &zone, persp.is_some(), &mut api_messages).await {
                             tracing::warn!("system prompt refresh after zone switch failed for {chat_id}: {e}");
                         }
-                        sink.emit_event(
-                            "chat-zone-updated",
-                            serde_json::json!({ "chatId": chat_id, "zoneId": new_zone_id }),
-                        );
-                        crate::events::record(
-                            &ctx.db,
-                            chat_id,
-                            Some(&turn_id),
-                            persp,
-                            "zone_switch",
-                            format!("Switched to {}", zone.name),
-                            Some(serde_json::json!({ "zoneId": new_zone_id, "model": zone.model })),
-                        )
-                        .await;
                     }
                     Err(e) => {
                         tracing::warn!("zone switch to {new_zone_id} failed: {e}");
