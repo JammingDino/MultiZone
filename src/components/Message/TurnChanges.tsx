@@ -126,6 +126,8 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
     try {
       const report = await revert(chatId, checkpoint.id, paths, force);
       setResult(notUndone(report));
+      // "Undo anyway…" is on the file's own row, so a file that was left opens the list.
+      if (!paths && report.files.some((f) => f.outcome === "conflict")) setOpen(true);
       // A path that came back as a conflict is re-offered with the warning; one
       // that succeeded should not stay armed for a forced retry.
       setForced(new Set());
