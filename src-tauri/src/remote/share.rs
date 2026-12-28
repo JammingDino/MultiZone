@@ -641,7 +641,7 @@ pub async fn turn_over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
     turn_of(chat_id).filter(|g| g.own_key.is_none())?;
     let share = active(db, chat_id).await.ok().flatten()?;
     let spent = share_spent(db, &share.id, &today()).await.ok()?;
-    over_cap(spent, share.daily_cap_micros).then(|| cap_message(share.daily_cap_micros))
+    over_cap(spent, share.daily_cap_micros).then(|| cap_message(share.daily_cap_micros, share.board_id.is_some()))
 }
 
 /// What the host says into a guest's running answer steers it, and the question stays the guest's: noted, so that
@@ -681,7 +681,7 @@ pub async fn asked_again(db: &SqlitePool, chat_id: &str) -> AppResult<Option<Gue
     let Some((id, Some(name), icon)) = last else { return Ok(None) };
     if let Some(share) = active(db, chat_id).await? {
         if over_cap(share_spent(db, &share.id, &today()).await?, share.daily_cap_micros) {
-            return Err(AppError::Other(cap_message(share.daily_cap_micros)));
+            return Err(AppError::Other(cap_message(share.daily_cap_micros, share.board_id.is_some())));
         }
     }
     Ok(Some(GuestRef { id: id.unwrap_or_default(), name, icon, own_key: None }))
@@ -713,11 +713,17 @@ async fn unpriced(db: &SqlitePool, share_id: &str, day: &str) -> AppResult<HashS
     Ok(rows.into_iter().collect())
 }
 
-pub fn cap_message(cap_micros: i64) -> String {
+pub fn cap_message(cap_micros: i64, board: bool) -> String {
     format!(
-        "This shared chat has reached today's limit of ${:.2} for all its guests together, so the agent can't answer you until tomorrow.{CAP_HINT}",
+        "This shared {} has reached today's limit of ${:.2} for all its guests together, so the agent can't answer you until tomorrow.{CAP_HINT}",
+        shared(board),
         cap_micros as f64 / 1e6
     )
+}
+
+/// What its guests see it as: a board's room is a chat too.
+fn shared(board: bool) -> &'static str {
+    if board { "board" } else { "chat" }
 }
 
 /// Ends [`cap_message`], and like [`KEY_HINT`] marks an error every guest may read in full.
@@ -1729,20 +1735,20 @@ pub struct SayBody {
 }
 
 /// Why a guest's message can't be sent now, if it can't.
-pub fn refuse_send(text: &str, spent_micros: i64, cap_micros: i64, busy: bool) -> Option<(StatusCode, String)> {
+pub fn refuse_send(text: &str, spent_micros: i64, cap_micros: i64, busy: bool, board: bool) -> Option<(StatusCode, String)> {
     let t = text.trim();
     if t.is_empty() {
         return Some((StatusCode::BAD_REQUEST, "type a message first".into()));
     }
     if t.chars().count() > MAX_TEXT {
-        return Some((StatusCode::BAD_REQUEST, format!("that message is too long for a shared chat (at most {MAX_TEXT} characters)")));
+        return Some((StatusCode::BAD_REQUEST, format!("that message is too long for a shared {} (at most {MAX_TEXT} characters)", shared(board))));
     }
     // `/research`, `/agents compete` and the like start runs with the host's tools.
     if t.starts_with('/') {
         return Some((StatusCode::BAD_REQUEST, "commands starting with / are for the host; write it as a normal message".into()));
     }
     if over_cap(spent_micros, cap_micros) {
-        return Some((StatusCode::PAYMENT_REQUIRED, cap_message(cap_micros)));
+        return Some((StatusCode::PAYMENT_REQUIRED, cap_message(cap_micros, board)));
     }
     if busy {
         return Some((StatusCode::CONFLICT, "the agent is still answering; send yours when it's done".into()));
@@ -1818,7 +1824,7 @@ pub async fn say(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>
     // On their own key the host's cap doesn't apply (`charge` books nothing on it).
     let own_key = own_key_now(&st.db, &ctx.chat_id, &ctx.guest.id).await;
     let cap = if own_key.is_some() { i64::MAX } else { ctx.cap_micros };
-    if let Some((code, why)) = refuse_send(&body.text, spent, cap, busy) {
+    if let Some((code, why)) = refuse_send(&body.text, spent, cap, busy, ctx.board_id.is_some()) {
         return Ok((code, Json(json!({ "error": why }))).into_response());
     }
     touch_guest(&st.app, &ctx.chat_id, &ctx.guest, Some(false));
@@ -2063,14 +2069,16 @@ mod tests {
         assert!(first.is_some() && Accepted::claim("c-claim").is_none(), "a second guest message waits while one is accepted");
         drop(first);
         assert!(Accepted::claim("c-claim").is_some(), "free again when the turn ends");
-        assert!(refuse_send("hi", 0, 1_000_000, false).is_none());
-        let (code, why) = refuse_send("hi", 1_000_000, 1_000_000, false).unwrap();
+        assert!(refuse_send("hi", 0, 1_000_000, false, false).is_none());
+        let (code, why) = refuse_send("hi", 1_000_000, 1_000_000, false, false).unwrap();
         assert_eq!(code, StatusCode::PAYMENT_REQUIRED);
-        assert!(why.contains("today's limit of $1.00"), "{why}");
-        assert_eq!(refuse_send("/agents compete do it", 0, 1_000_000, false).unwrap().0, StatusCode::BAD_REQUEST);
-        assert_eq!(refuse_send("  ", 0, 1_000_000, false).unwrap().0, StatusCode::BAD_REQUEST);
-        assert_eq!(refuse_send("hi", 0, 1_000_000, true).unwrap().0, StatusCode::CONFLICT);
-        assert_eq!(refuse_send(&"x".repeat(MAX_TEXT + 1), 0, 1_000_000, false).unwrap().0, StatusCode::BAD_REQUEST);
+        assert!(why.starts_with("This shared chat has reached today's limit of $1.00"), "{why}");
+        let (_, why) = refuse_send("hi", 1_000_000, 1_000_000, false, true).unwrap();
+        assert!(why.starts_with("This shared board has reached today's limit of $1.00") && why.ends_with(CAP_HINT), "{why}");
+        assert_eq!(refuse_send("/agents compete do it", 0, 1_000_000, false, false).unwrap().0, StatusCode::BAD_REQUEST);
+        assert_eq!(refuse_send("  ", 0, 1_000_000, false, false).unwrap().0, StatusCode::BAD_REQUEST);
+        assert_eq!(refuse_send("hi", 0, 1_000_000, true, false).unwrap().0, StatusCode::CONFLICT);
+        assert_eq!(refuse_send(&"x".repeat(MAX_TEXT + 1), 0, 1_000_000, false, false).unwrap().0, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
@@ -2147,7 +2155,7 @@ mod tests {
         add_spend(&db, &b.id, 400_000, &today()).await.unwrap();
         let (_, c, _) = join(&db, &code, "Cas", None, false).await.unwrap();
         let spent = share_spent(&db, &c.share_id, &today()).await.unwrap();
-        assert_eq!(refuse_send("hi", spent, share.daily_cap_micros, false).unwrap().0, StatusCode::PAYMENT_REQUIRED);
+        assert_eq!(refuse_send("hi", spent, share.daily_cap_micros, false, false).unwrap().0, StatusCode::PAYMENT_REQUIRED);
         assert_eq!(share_spent(&db, &c.share_id, "2000-01-01").await.unwrap(), 0, "each day starts afresh");
         let host = status(&db, "c").await.unwrap();
         assert_eq!((host["spentUsd"].as_f64(), host["capped"].as_bool()), (Some(1.0), Some(true)));
@@ -2282,7 +2290,7 @@ mod tests {
         let turn = GuestTurn::enter("c-again", Some(&who));
         charge(&db, "c-again", "p", "m", 0, 0, (0, 0), 0, Some(1.0)).await;
         drop(turn);
-        assert_eq!(asked_again(&db, "c-again").await.unwrap_err().to_string(), cap_message(1_000_000));
+        assert_eq!(asked_again(&db, "c-again").await.unwrap_err().to_string(), cap_message(1_000_000, false));
         said("m3", 3, None).await.unwrap();
         assert!(asked_again(&db, "c-again").await.unwrap().is_none(), "the limit is the guests', not the host's");
         end(&db, "c-again").await.unwrap();
