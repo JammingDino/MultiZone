@@ -11,8 +11,9 @@ export const zoneById = (s: { zones: Zone[]; chatOnlyZones: Zone[] }, id: string
 export const zoneGone = (s: { zones: Zone[]; chatOnlyZones: Zone[] }, id: string | null | undefined): boolean =>
   !!id && s.zones.length > 0 && !zoneById(s, id);
 
-/** What such an answer is headed. A phone working on its own has its chats from the computer, but not the zones. */
-export const goneZoneName = () => (phoneStandalone() ? "A zone on your computer" : "Deleted zone");
+/** What such an answer is headed. A phone working on its own has its chats from the computer, but not the zones; a
+ *  computer has a phone's chats without its zones, and can't tell one of those from a deleted one. */
+export const goneZoneName = () => (phoneStandalone() ? "A zone on your computer" : "A zone not on this computer");
 
 /** The lookup for a component that names several. */
 export function useZoneById() {

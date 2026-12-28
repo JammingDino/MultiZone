@@ -1,4 +1,4 @@
-// An answer beside the chat's own keeps its place when its zone is deleted: headed "Deleted zone", with nothing to ask again.
+// An answer beside the chat's own keeps its place when its zone is deleted: headed "A zone not on this computer", with nothing to ask again.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -19,7 +19,7 @@ test("a zone is gone only once the zones are here and none is it", async () => {
   const s = { zones: [{ id: "a" }], chatOnlyZones: [{ id: "one-chats" }] };
   assert.deepEqual(["a", "one-chats", "deleted", null].map((id) => zoneGone(s, id)), [false, false, true, false]);
   assert.equal(zoneGone({ zones: [], chatOnlyZones: [] }, "a"), false, "still loading");
-  assert.equal(goneZoneName(), "Deleted zone");
+  assert.equal(goneZoneName(), "A zone not on this computer"); // deleted, or a phone's own: both true
 });
 
 test("its column and its error card offer no second answer, and a file has its name", () => {
