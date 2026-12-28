@@ -838,3 +838,113 @@ async fn a_run_waiting_in_a_locked_chat_goes_on_once_that_is_unlocked() {
     })
     .await;
 }
+
+/// A run the last close cut off, its chat under a lock: it waits, encrypted, and is found by whoever opens that.
+#[tokio::test]
+async fn a_cut_off_run_waits_encrypted_until_its_chat_is_unlocked() {
+    use crate::chat_lock::{self as lock, results, Holder};
+    let me = Holder::Device("cut-off-run".into());
+    let phone = Holder::Device("cut-off-phone".into());
+    let db = db().await;
+    let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), carry_on: Some(true), retries: Some(2), steps: Some(vec![json!({ "type": "run", "prompt": "{{previous}}" })]), ..Default::default() }).await.unwrap();
+    // The lock is on the chat above the run's own.
+    chat(&db, "cut-top", None).await;
+    chat(&db, "cut-l", Some("cut-top")).await;
+    chat(&db, "cut-free", None).await;
+    let begin = |chat: &'static str, log: Value| {
+        let (db, id) = (db.clone(), t.id.clone());
+        async move {
+            let run = fire_at(&db, &id, "colorsteel").await;
+            sqlx::query("UPDATE trigger_runs SET event = '{\"body\":\"colorsteel\",\"deliveryId\":\"d1\"}', output = 'colorsteel', chat_id = ?2, steps_log = ?3, fired_at = ?4 WHERE id = ?1")
+                .bind(&run).bind(chat).bind(log.to_string()).bind(now_ts()).execute(&db).await.unwrap();
+            run
+        }
+    };
+    let done = json!({ "type": "run", "status": "done", "chatId": "cut-l", "output": "colorsteel" });
+    // Between two tries, between two steps, and one that is asked something on another path.
+    let tries = begin("cut-l", json!([{ "type": "run", "status": "retrying", "attempts": [{ "chatId": "cut-l", "error": "colorsteel", "costMicros": 7 }], "error": "colorsteel", "retryAt": 5 }])).await;
+    let between = begin("cut-l", json!([done])).await;
+    let asks = begin("cut-l", json!([done, { "type": "approval", "status": "waiting", "message": "colorsteel" }, { "type": "run", "status": "running" }])).await;
+    let free = begin("cut-free", json!([{ "type": "run", "status": "running", "chatId": "cut-free", "output": "colorsteel cut-l" }])).await;
+    let all = || async { sqlx::query_scalar::<_, String>("SELECT group_concat(json_array(id, source, event, output, error, steps_log)) FROM trigger_runs WHERE chat_id = 'cut-l'").fetch_one(&db).await.unwrap() };
+    let was = all().await;
+    lock::tests_support::lock_and_seal(&db, "cut-top", "pw").await;
+    assert_eq!(all().await, was, "at work");
+
+    assert!(results::hold_run(&db, &free).await.unwrap().is_some(), "one with no chat under a lock doesn't wait");
+    for run in [&tries, &between, &asks] {
+        assert!(results::hold_run(&db, run).await.unwrap().is_none() && results::run_holder(&db, run).await.unwrap().is_none());
+        results::park(run, None);
+    }
+    lock::seal_closed(&db, &Default::default()).await;
+    let sealed = all().await;
+    assert!(!sealed.contains("colorsteel"), "{sealed}");
+    assert_eq!(run_row(&db, &free).await.unwrap().source, "colorsteel");
+    let shown = |r: Vec<TriggerRun>| r.into_iter().find(|r| r.row.id == tries).unwrap();
+    let seen = shown(runs(&db, Some(&t.id), None, 50, true).await.unwrap());
+    assert_eq!((seen.locked, seen.queued_for.as_deref()), (true, Some(results::WAITS)));
+    assert!(!serde_json::to_string(&seen).unwrap().contains("colorsteel"));
+
+    // Meanwhile: the same call again starts nothing, another one does, and a schedule's next time isn't held up.
+    assert!(delivered(&db, &t.id, "d1", "colorsteel").await.unwrap().is_some());
+    assert!(delivered(&db, &t.id, "d2", "colorsteel").await.unwrap().is_none());
+    sqlx::query("UPDATE trigger_runs SET status = 'done' WHERE id = ?1").bind(&free).execute(&db).await.unwrap();
+    assert_eq!(skipped_for(&db, &t.id, &[]).await.unwrap(), None);
+
+    // Opened on the phone: all is as it was, and it goes on as the phone.
+    assert!(lock::unlock_as(&db, &phone, "cut-top", "pw").await.unwrap());
+    assert_eq!(all().await, was);
+    for run in [&tries, &between, &asks] {
+        assert!(lock::as_holder(me.clone(), results::hold_run(&db, run)).await.unwrap().is_some());
+        assert_eq!(lock::as_holder(me.clone(), results::run_holder(&db, run)).await.unwrap(), Some(phone.clone()));
+    }
+    // Its next chat takes the lock before anything is in it, and the same password opens that one.
+    chat(&db, "cut-next", None).await;
+    lock::as_holder(phone.clone(), results::lock_like_run(&db, &tries, "cut-next")).await.unwrap();
+    assert_eq!(lock::own_root(&db, "cut-next").await.unwrap().as_deref(), Some("cut-next"));
+    assert!(lock::as_holder(phone.clone(), lock::ensure_open(&db, "cut-next")).await.is_ok() && lock::as_holder(me.clone(), lock::ensure_open(&db, "cut-next")).await.is_err());
+    assert!(lock::unlock_as(&db, &me, "cut-next", "pw").await.unwrap());
+    chat(&db, "cut-plain", None).await;
+    results::lock_like_run(&db, &free, "cut-plain").await.unwrap();
+    assert_eq!(lock::own_root(&db, "cut-plain").await.unwrap(), None);
+
+    // Stopped, closed or not: over, but for what was asked. Only what waits is stopped.
+    lock::close_everywhere("cut-top");
+    lock::seal_closed(&db, &Default::default()).await;
+    for (run, status, steps) in [(&tries, "stopped", words(&["stopped"])), (&between, "stopped", words(&["done"])), (&asks, "waiting", words(&["done", "waiting", "stopped"]))] {
+        assert!(stop_parked(&db, run).await.unwrap());
+        assert_eq!(stands(&db, run).await, (status.to_string(), steps));
+        assert!(!stop_parked(&db, run).await.unwrap(), "once");
+    }
+    assert_eq!(run_row(&db, &tries).await.unwrap().cost_micros, 7, "what its tries cost is booked");
+    assert!(!all().await.contains("colorsteel"));
+}
+
+/// The chat is locked and closed while the app is open: the step at work ends there, and the next try waits.
+#[tokio::test]
+async fn a_try_that_waits_for_its_chat_is_stopped_or_ends_with_that_chat() {
+    use crate::chat_lock::{self as lock, results};
+    let db = db().await;
+    let t = two_paths(&db, true).await;
+    chat(&db, "gone-l", None).await;
+    let log = json!([{ "type": "run", "status": "done", "chatId": "gone-l" }, { "type": "run", "status": "retrying", "attempts": [{ "chatId": "gone-l", "costMicros": 3 }] }, { "type": "run", "status": "running", "chatId": "elsewhere" }]);
+    let mut all = vec![];
+    for _ in 0..3 {
+        let run = fire_at(&db, &t.id, "colorsteel").await;
+        sqlx::query("UPDATE trigger_runs SET chat_id = 'gone-l', event = '{\"body\":\"colorsteel\"}', steps_log = ?2 WHERE id = ?1").bind(&run).bind(log.to_string()).execute(&db).await.unwrap();
+        results::park(&run, Some(1));
+        all.push(run);
+    }
+    lock::tests_support::open_session("gone-l");
+    sqlx::query("UPDATE chats SET lock_kind = 'chat' WHERE id = 'gone-l'").execute(&db).await.unwrap();
+    assert!(!stop_parked(&db, &all[0]).await.unwrap(), "another step of it is at work");
+    assert_eq!(stands(&db, &all[0]).await.1, words(&["done", "stopped", "running"]));
+    // Its chat deleted: nothing is left to go on with, nor to try again. One at work is its step's to end.
+    let _held = Held::new(&all[2]);
+    lock::hand_down(&db, "gone-l").await.unwrap();
+    let r = run_row(&db, &all[1]).await.unwrap();
+    assert_eq!((r.status.as_str(), r.error.as_deref(), r.event.as_str()), ("failed", Some("Its locked chat was deleted, so it can't go on."), "{}"));
+    assert!(results::unpark(&all[1]).is_none());
+    assert_eq!(run_row(&db, &all[2]).await.unwrap().status, "running");
+    results::unpark(&all[2]);
+}

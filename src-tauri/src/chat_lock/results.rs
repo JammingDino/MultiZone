@@ -5,7 +5,7 @@
 //! reads: they stay JSON, with the words in them encrypted.
 
 use super::seal::{is_sealed, MEMBERS, PREFIX};
-use super::{ensure_open, is_unlocked, locked_chats, own_root, LOCKED_MESSAGE};
+use super::{ensure_open, is_unlocked, locked_chats, own_root, Holder, LOCKED_MESSAGE};
 use crate::error::{AppError, AppResult};
 use crate::goals::Goal;
 use crate::triggers::{RunRow, TriggerRun};
@@ -78,17 +78,31 @@ fn plain_json(col: &str) -> String {
     )
 }
 
-/// A waiting run that only its answer carries on: no path of it is at work or about to be ([`Held`]), and one of its own chats
-/// is under this lock, so answering it asks for that one open ([`ensure_run_open`]).
+const LOG: &str = "CASE WHEN json_valid(steps_log) THEN steps_log ELSE '[]' END";
+
+/// One of the run's own chats is in `t`, not only named in its words: nothing goes on with the run before that is open.
+fn own() -> String {
+    format!("(chat_id IN t OR EXISTS (SELECT 1 FROM json_tree({LOG}) c WHERE c.key = 'chatId' AND c.atom IN (SELECT id FROM t)))")
+}
+
+fn listed(ids: impl IntoIterator<Item = String>) -> String {
+    ids.into_iter().map(|id| format!("'{}'", id.replace('\'', "''"))).collect::<Vec<_>>().join(", ")
+}
+
+/// A waiting run that only its answer carries on: no path of it is at work or about to be ([`Held`]), and answering it asks
+/// for its chat open ([`ensure_run_open`]).
 fn settled() -> String {
-    let held: Vec<String> = held_chats().iter().map(|id| format!("'{}'", id.replace('\'', "''"))).collect();
-    let log = "CASE WHEN json_valid(steps_log) THEN steps_log ELSE '[]' END";
     format!(
-        "(({} OR trigger_runs.id NOT IN ({}) AND NOT EXISTS (SELECT 1 FROM json_each({log}) s WHERE json_extract(s.value, '$.status') IN ('running', 'retrying')))
-          AND (chat_id IN t OR EXISTS (SELECT 1 FROM json_tree({log}) c WHERE c.key = 'chatId' AND c.atom IN (SELECT id FROM t))))",
+        "(({} OR trigger_runs.id NOT IN ({}) AND NOT EXISTS (SELECT 1 FROM json_each({LOG}) s WHERE json_extract(s.value, '$.status') IN ('running', 'retrying'))) AND {})",
         ended(),
-        held.join(", ")
+        listed(held_chats()),
+        own()
     )
+}
+
+/// A run that goes on once its chat is unlocked ([`park`]), with no path of it at work.
+fn waiting() -> String {
+    format!("(trigger_runs.id IN ({}) AND trigger_runs.id NOT IN ({}) AND {})", listed(parked_runs()), listed(held_chats()), own())
 }
 
 tokio::task_local! {
@@ -96,10 +110,9 @@ tokio::task_local! {
     pub(super) static QUITTING: ();
 }
 
-/// A run at work that ends with the app: its automation doesn't carry on after a close, so the next start only says it was
-/// cut off (`triggers::close_cut_off`). One that carries on is read by its next step, which has no password to open it with.
-fn ended() -> &'static str {
-    if QUITTING.try_with(|_| ()).is_ok() { "trigger_runs.trigger_id NOT IN (SELECT id FROM triggers WHERE carry_on)" } else { "FALSE" }
+/// A run at work that ends with the app. One that carries on after a close waits for its chat then (`triggers::go_on`).
+fn ended() -> String {
+    if QUITTING.try_with(|_| ()).is_ok() { format!("(trigger_runs.trigger_id NOT IN (SELECT id FROM triggers WHERE carry_on) OR {})", own()) } else { "FALSE".into() }
 }
 
 /// Runs with something in the clear. One at work is left until it is over or only waits: its next step reads it.
@@ -107,10 +120,10 @@ fn plain_runs() -> String {
     let plain = |c: &str| format!("({c} IS NOT NULL AND substr({c}, 1, {}) != '{PREFIX}' AND instr({c}, '{LOCKED_MESSAGE}') = 0)", PREFIX.len());
     let keys = WORDS.map(|w| format!("'{w}'")).join(", ");
     format!(
-        "(status != 'running' OR {}) AND (status != 'waiting' OR {}) AND {TOUCHES} AND ({} OR {} OR {} OR {} OR {} OR EXISTS (
+        "((status != 'running' OR {}) AND (status != 'waiting' OR {}) OR {}) AND {TOUCHES} AND ({} OR {} OR {} OR {} OR {} OR EXISTS (
            SELECT 1 FROM json_tree(CASE WHEN json_valid(steps_log) THEN steps_log ELSE '[]' END) j
             WHERE j.type = 'text' AND j.key IN ({keys}) AND {}))",
-        ended(), settled(), plain("source"), plain("output"), plain("error"), plain_json("event"), plain_json("in_call"), plain("j.atom")
+        ended(), settled(), waiting(), plain("source"), plain("output"), plain("error"), plain_json("event"), plain_json("in_call"), plain("j.atom")
     )
 }
 
@@ -196,7 +209,12 @@ pub(super) async fn before_delete(db: &SqlitePool, chat: &str) -> AppResult<()> 
         let known = log_of(&event)["deliveryId"].clone();
         let event = if known.is_null() { json!({}) } else { json!({ "deliveryId": known }) };
         sqlx::query("UPDATE trigger_runs SET source = '', output = NULL, error = NULL, in_call = NULL, event = ?2, steps_log = ?3 WHERE id = ?1")
-            .bind(id).bind(event.to_string()).bind(if log.is_null() { "[]".into() } else { log.to_string() }).execute(db).await?;
+            .bind(&id).bind(event.to_string()).bind(if log.is_null() { "[]".into() } else { log.to_string() }).execute(db).await?;
+        // One that waited for it has nothing left to go on with.
+        if !held_chats().contains(&id) {
+            unpark(&id);
+            crate::triggers::chat_gone(db, &id).await?;
+        }
     }
     Ok(())
 }
@@ -358,6 +376,13 @@ pub async fn ensure_goal_open(db: &SqlitePool, id: &str) -> AppResult<()> {
 
 /// Woken when a chat is unlocked: a goal that waited for it goes on.
 pub static OPENED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+/// The same for automation runs ([`park`]).
+pub static RUNS: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+pub(super) fn opened() {
+    OPENED.notify_one();
+    RUNS.notify_one();
+}
 
 /// The goals whose lock was taken off since: nothing says any more that they waited for it.
 pub fn freed() -> std::sync::MutexGuard<'static, HashSet<String>> {
@@ -407,6 +432,72 @@ pub async fn hold_goal(db: &SqlitePool, id: &str) -> AppResult<Option<Held>> {
     let _g = super::CRYPT.lock().await;
     let row: Option<(Option<String>, String)> = sqlx::query_as("SELECT lead_chat_id, title FROM goals WHERE id = ?1").bind(id).fetch_optional(db).await?;
     Ok(row.filter(|(_, title)| !is_sealed(title)).map(|(lead, _)| Held::new(lead.as_deref().unwrap_or(id))))
+}
+
+// ─── An automation run that waits for its chat ────────────────────────────────
+
+/// What its history says meanwhile.
+pub const WAITS: &str = "Waits until its chat is unlocked, then goes on.";
+
+/// By run: the steps that wait, or None: all of it, as the last close left it.
+type Parked = HashMap<String, Option<Vec<usize>>>;
+
+fn parked() -> std::sync::MutexGuard<'static, Parked> {
+    static P: OnceLock<Mutex<Parked>> = OnceLock::new();
+    P.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Run `id` (or only its log's entry `at`) goes on once its chats are open, and is encrypted until then.
+pub fn park(id: &str, at: Option<usize>) {
+    let mut p = parked();
+    match at {
+        Some(at) => p.entry(id.into()).or_insert_with(|| Some(vec![])).iter_mut().for_each(|v| v.push(at)),
+        None => drop(p.insert(id.into(), None)),
+    }
+    drop(p);
+    RUNS.notify_one(); // opened between the look and here
+    super::kick();
+}
+
+/// It no longer waits: whoever gets it here goes on with it, or ends it.
+pub fn unpark(id: &str) -> Option<Option<Vec<usize>>> {
+    parked().remove(id)
+}
+
+pub fn parked_runs() -> Vec<String> {
+    parked().keys().cloned().collect()
+}
+
+/// The locks run `id`'s chats are under. A chat deleted a moment ago is asked by its own, as in [`shut`].
+async fn run_roots(db: &SqlitePool, id: &str) -> AppResult<Vec<String>> {
+    let mut roots = vec![];
+    for c in run_chats(db, id).await? {
+        roots.extend(own_root(db, &c).await?);
+    }
+    Ok(roots)
+}
+
+/// Who run `id`'s next chat is written as: whoever has all its locks open. None: nobody does, so it waits.
+pub async fn run_holder(db: &SqlitePool, id: &str) -> AppResult<Option<Holder>> {
+    Ok(super::holder_of(&run_roots(db, id).await?))
+}
+
+/// [`Held`] for run `id` left by a close; None while it has to wait for its chats ([`park`]).
+pub async fn hold_run(db: &SqlitePool, id: &str) -> AppResult<Option<Held>> {
+    let sealed = || async { AppResult::Ok(run_sealed(&crate::triggers::run_row(db, id).await?)) };
+    if run_roots(db, id).await?.is_empty() && !sealed().await? {
+        return Ok(Some(Held::new(id)));
+    }
+    let _g = super::CRYPT.lock().await; // what is read next stays as it is
+    Ok((run_holder(db, id).await?.is_some() && !sealed().await?).then(|| Held::new(id)))
+}
+
+/// `to`, a new chat for run `id`, takes the lock that run's other chats are under, before anything of them is in it.
+pub async fn lock_like_run(db: &SqlitePool, id: &str, to: &str) -> AppResult<()> {
+    match run_roots(db, id).await?.first() {
+        Some(root) => Ok(super::copy_lock(&mut *db.acquire().await?, root, to).await?),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -555,10 +646,10 @@ mod tests {
         assert_eq!(readable().await, "named out");
     }
 
-    /// Quitting ends a run that doesn't carry on, so nothing of it is left readable; one that does is read by its next step.
+    /// Quitting leaves nothing readable of a run at work, whether it ends there or goes on once its chat is unlocked.
     #[cfg(desktop)]
     #[tokio::test]
-    async fn quitting_encrypts_a_run_at_work_unless_it_carries_on() {
+    async fn quitting_encrypts_a_run_at_work() {
         let db = pool("res-quit").await;
         for on in [false, true] {
             sqlx::query("INSERT INTO triggers (id, name, kind, prompt, created_at, updated_at, carry_on) VALUES (?1, 'n', 'webhook', 'p', 0, 0, ?1)").bind(on).execute(&db).await.unwrap();
@@ -578,7 +669,7 @@ mod tests {
         lock::seal_closed(&db, &HashSet::new()).await;
         assert_eq!(readable().await, "ends ends-asking goes goes-asking", "the app goes on, and so do they");
         lock::seal_last(&db).await;
-        assert_eq!(readable().await, "goes goes-asking");
+        assert_eq!(readable().await, "");
     }
 
     async fn said_shut(db: &SqlitePool) -> String {
