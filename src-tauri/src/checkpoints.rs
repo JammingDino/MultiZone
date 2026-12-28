@@ -18,6 +18,8 @@
 //! - **Honest about what it cannot hold.** A directory, or a file past
 //!   [`MAX_BLOB_BYTES`], is recorded as unstorable with the reason. A restore
 //!   reports it rather than silently leaving that path as it found it.
+//!
+//! A folder `create_folder` made is recorded as one ([`FOLDER`]): undo removes it only while it is empty.
 
 use crate::commands::{new_id, now_ts};
 use crate::error::{AppError, AppResult};
@@ -123,13 +125,25 @@ pub type Target = (String, String);
 /// `project-name/x` stands for depends on what is on disk, which the call changes. A path the tool will refuse is left out.
 pub fn targets(name: &str, args: &Value, zone_config: &Value, project_dir: Option<&str>) -> Vec<Target> {
     use crate::tools::filesystem::{opens, shown};
-    let read = |raw: String| opens(name, &raw, zone_config, project_dir).map(|p| (shown(&raw, &p, project_dir), key(&p)));
-    mutating_paths(name, args).into_iter().filter_map(read).collect()
+    let read = |raw: String| opens(name, &raw, zone_config, project_dir).map(|p| (shown(&raw, &p, project_dir), p));
+    mutating_paths(name, args).into_iter().filter_map(read).flat_map(|(display, p)| recorded(name, display, &p)).collect()
+}
+
+/// What a call's path is recorded under: itself. For `create_folder`, each folder on the way that isn't there yet, which the call makes too.
+fn recorded(name: &str, display: String, path: &Path) -> Vec<Target> {
+    if name != "create_folder" {
+        return vec![(display, key(path))];
+    }
+    let (path, shown): (PathBuf, PathBuf) = (path.components().collect(), Path::new(&display).components().collect());
+    let missing = path.ancestors().take_while(|a| matches!(a.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound));
+    // Past the first name as it is shown, a folder is shown by its whole path.
+    let called = |i: usize, a: &Path| shown.ancestors().nth(i).filter(|s| s.file_name().is_some()).unwrap_or(a).to_string_lossy().into_owned();
+    missing.enumerate().map(|(i, a)| (called(i, a) + "/", key(a))).collect()
 }
 
 /// The same for paths that mean exactly what they say: the app's own, not a model's.
 fn literal(name: &str, args: &Value, project_dir: Option<&str>) -> Vec<Target> {
-    mutating_paths(name, args).into_iter().map(|p| { let k = norm_path(&p, project_dir); (p, k) }).collect()
+    mutating_paths(name, args).into_iter().flat_map(|p| { let at = crate::tools::filesystem::resolve_path(&p, project_dir); recorded(name, p, &at) }).collect()
 }
 
 /// What a path looked like at a moment in time.
@@ -186,10 +200,23 @@ fn snapshot(path: &Path) -> Snapshot {
     Snapshot::Stored { hash, size: meta.len(), mode }
 }
 
-/// Take `path` as it is now into a checkpoint (`insert`: what to do when it holds the path already). Some: why it can't be put back.
-async fn store_state(db: &SqlitePool, insert: &'static str, checkpoint_id: &str, path: &str, display: &str) -> AppResult<Option<String>> {
+/// The `mode` of a row for a folder an agent made: the system's own mark of a folder, which no file has.
+const FOLDER: u32 = 0o040000;
+
+/// What such a row says of a folder that is there, where a file's has its hash. No file name, and no hash.
+const THERE: &str = "/";
+
+/// The folder itself, not a link to one.
+fn is_folder(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_dir())
+}
+
+/// Take `path` as it is now into a checkpoint (`insert`: what to do when it holds the path already), `folder`: as one an agent
+/// made. Some: why it can't be put back.
+async fn store_state(db: &SqlitePool, insert: &'static str, checkpoint_id: &str, path: &str, display: &str, folder: bool) -> AppResult<Option<String>> {
     let (existed, hash, size, mode, unstorable) = match snapshot(Path::new(path)) {
-        Snapshot::Absent => (0i64, None, None, None, None),
+        Snapshot::Absent => (0i64, None, None, folder.then_some(FOLDER), None),
+        _ if folder && is_folder(Path::new(path)) => (1, None, None, Some(FOLDER), None),
         Snapshot::Stored { hash, size, mode } => (1, Some(hash), Some(size as i64), mode, None),
         Snapshot::Unstorable(why) => (1, None, None, None, Some(why)),
     };
@@ -229,6 +256,14 @@ fn current_hash(path: &Path) -> Option<String> {
     }
 }
 
+/// [`current_hash`], for a row of a folder an agent made ([`FOLDER`]) whether that is there.
+fn state_of(path: &Path, folder: bool) -> Option<String> {
+    if folder && is_folder(path) {
+        return Some(THERE.into());
+    }
+    current_hash(path)
+}
+
 /// `after_hash` for a path that was not there when the turn (or a rewind) left
 /// it. NULL stays "not known" (a cancelled turn); before this, an absent path
 /// was NULL too, so a file the user created afterwards was overwritten without
@@ -243,8 +278,8 @@ const MIXED: &str = "+";
 const UNREAD: &str = "?";
 
 /// What a path is left as, for `after_hash`.
-fn after_of(path: &Path) -> String {
-    match current_hash(path) {
+fn after_of(path: &Path, folder: bool) -> String {
+    match state_of(path, folder) {
         // Whether it has changed since can't be told either: undo asks.
         Some(h) if h == UNREAD => MIXED.into(),
         h => h.unwrap_or_else(|| GONE.into()),
@@ -298,15 +333,15 @@ pub async fn capture_files(
     let checkpoint_id = open_checkpoint(db, chat_id, turn_id, zone_id, name).await?;
 
     for (display, key) in paths {
-        let already: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-            "SELECT unstorable, after_hash FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2",
+        let already: Option<(Option<String>, Option<String>, Option<u32>)> = sqlx::query_as(
+            "SELECT unstorable, after_hash, mode FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2",
         )
         .bind(&checkpoint_id)
         .bind(key)
         .fetch_optional(db)
         .await?;
-        if let Some((why, after)) = already {
-            if after.is_some_and(|a| !still_as_left(&a, current_hash(Path::new(key)).as_deref())) {
+        if let Some((why, after, mode)) = already {
+            if after.is_some_and(|a| !still_as_left(&a, state_of(Path::new(key), mode == Some(FOLDER)).as_deref())) {
                 sqlx::query("UPDATE checkpoint_files SET after_hash = ?1 WHERE checkpoint_id = ?2 AND path = ?3")
                     .bind(MIXED)
                     .bind(&checkpoint_id)
@@ -318,7 +353,7 @@ pub async fn capture_files(
             continue;
         }
 
-        let unstorable = store_state(db, "INSERT", &checkpoint_id, key, display).await?;
+        let unstorable = store_state(db, "INSERT", &checkpoint_id, key, display, name == "create_folder").await?;
         // A folder that is there already is left as it is.
         lost = lost.or(unstorable.filter(|_| name != "create_folder"));
     }
@@ -351,7 +386,8 @@ pub async fn record_files(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id
         return Ok(());
     };
     for (_, key) in paths {
-        let after = after_of(Path::new(key));
+        let mode: Option<Option<u32>> = sqlx::query_scalar("SELECT mode FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2").bind(&checkpoint_id).bind(key).fetch_optional(db).await?;
+        let after = after_of(Path::new(key), mode.flatten() == Some(FOLDER));
         sqlx::query("UPDATE checkpoint_files SET after_hash = ?1 WHERE checkpoint_id = ?2 AND path = ?3 AND after_hash IS NOT ?4")
             .bind(&after)
             .bind(&checkpoint_id)
@@ -363,10 +399,12 @@ pub async fn record_files(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id
         // list or revert, and a revert would undo someone else's change.
         sqlx::query(
             "DELETE FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2
-               AND ((existed = 1 AND before_hash = after_hash) OR (existed = 0 AND after_hash = '-'))",
+               AND ((existed = 1 AND (before_hash = after_hash OR (mode = ?3 AND after_hash = ?4))) OR (existed = 0 AND after_hash = '-'))",
         )
         .bind(&checkpoint_id)
         .bind(key)
+        .bind(FOLDER)
+        .bind(THERE)
         .execute(db)
         .await?;
     }
@@ -510,6 +548,9 @@ pub struct CheckpointFile {
     /// True when this change is no longer there to undo: the file is back as it was before the
     /// turn, or it was undone and has not been put back as the turn left it since.
     pub undone: bool,
+    /// A folder the assistant made.
+    #[serde(skip)]
+    pub folder: bool,
 }
 
 /// A turn's worth of file changes, addressed by the message it belongs to.
@@ -543,9 +584,9 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
         .await?;
 
     // Many turns change the same file: it is read once.
-    let mut read: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
+    let mut read: std::collections::HashMap<(String, bool), Option<String>> = std::collections::HashMap::new();
     // How each file would stand once the newer turns are undone, as [`restore`] goes about it.
-    let mut rewound: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
+    let mut rewound: std::collections::HashMap<(String, bool), Option<String>> = std::collections::HashMap::new();
     let mut out = Vec::with_capacity(heads.len());
     for (id, chat_id, message_id, zone_id, created_at, label, restored_at) in heads {
         let (mut rows, _) = rows_of(db, &id).await?;
@@ -554,13 +595,14 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
         let files = rows
             .into_iter()
             .map(|r| {
-                let now = read.entry(r.path.clone()).or_insert_with(|| current_hash(Path::new(&r.path))).clone();
+                let folder = r.folder();
+                let now = read.entry((r.path.clone(), folder)).or_insert_with(|| state_of(Path::new(&r.path), folder)).clone();
                 let as_left = r.as_left(now.as_deref()) == Some(true);
                 let left_at = |state: Option<&str>| r.as_left(state) != Some(false);
                 let at_before = |state: Option<&str>| if r.existed == 0 { state.is_none() } else { r.before_hash.is_some() && state == r.before_hash.as_deref() };
                 let mut left_by_rewind = false;
                 if !matches!(label.as_deref(), Some(REWIND_MARK | REVERT)) && !gone.as_ref().is_some_and(|dir| r.path.starts_with(dir)) {
-                    let state = rewound.entry(r.path.clone()).or_insert_with(|| now.clone());
+                    let state = rewound.entry((r.path.clone(), folder)).or_insert_with(|| now.clone());
                     if !at_before(state.as_deref()) && !left_at(state.as_deref()) {
                         left_by_rewind = !r.undone;
                     } else if r.unstorable.is_none() && (r.existed == 0 || r.before_hash.is_some()) {
@@ -570,14 +612,14 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                 let FileRow { path, display_path, existed, before_hash, after_hash, unstorable, undone: was_undone, .. } = r;
                 if gone.as_ref().is_some_and(|dir| path.starts_with(dir)) {
                     let change = if existed == 0 { "created" } else if after_hash.is_none() { "deleted" } else { "changed" };
-                    return CheckpointFile { path, display_path, change: change.into(), unstorable: Some(COPY_GONE.into()), undone: false, diverged: false, left_by_rewind: false };
+                    return CheckpointFile { path, display_path, change: change.into(), unstorable: Some(COPY_GONE.into()), undone: false, diverged: false, left_by_rewind: false, folder };
                 }
                 let change = match (existed == 1, now.is_some()) {
                     (false, _) => "created",
                     (true, false) => "deleted",
                     (true, true) => "changed",
                 };
-                let undone = (was_undone && !as_left)
+                let undone = (was_undone && (!as_left || folder))
                     || (now == before_hash
                         && after_hash != before_hash
                         && (existed == 0 || before_hash.is_some())
@@ -592,6 +634,7 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                     // divergence: restoring again loses nothing.
                     diverged: !undone && after_hash.is_some() && !as_left && now != before_hash,
                     left_by_rewind,
+                    folder,
                 }
             })
             .collect();
@@ -648,6 +691,11 @@ struct FileRow {
 }
 
 impl FileRow {
+    /// Of a folder an agent made, not of a file.
+    fn folder(&self) -> bool {
+        self.mode == Some(FOLDER)
+    }
+
     /// Whether `now` is a state the app left the file in; `None` when that was never recorded.
     fn as_left(&self, now: Option<&str>) -> Option<bool> {
         self.after_hash.as_deref().map(|a| still_as_left(a, now) || self.swapped.iter().any(|a| still_as_left(a, now)))
@@ -666,6 +714,8 @@ type StoredRow = (String, String, i64, Option<String>, Option<String>, Option<St
 async fn rows_of(db: &SqlitePool, checkpoint_id: &str) -> AppResult<(Vec<FileRow>, Vec<String>)> {
     const COLS: &str = "f.path, f.display_path, f.existed, f.before_hash, f.after_hash, f.unstorable, f.undone_by IS NOT NULL, f.mode, f.link";
     let row = |(path, display_path, existed, before_hash, after_hash, unstorable, undone, mode, link): StoredRow| {
+        // The database holds hashes there, which name stored copies.
+        let before_hash = before_hash.or_else(|| (mode == Some(FOLDER) && existed == 1).then(|| THERE.into()));
         FileRow { path, display_path, existed, before_hash, after_hash, swapped: Vec::new(), unstorable, undone, mode, link }
     };
     let own: Vec<StoredRow> = sqlx::query_as(&format!("SELECT {COLS} FROM checkpoint_files f WHERE f.checkpoint_id = ?1"))
@@ -723,7 +773,7 @@ pub async fn restore(
         return Err(AppError::NotFound(format!("checkpoint {checkpoint_id}")));
     }
 
-    let chosen: Vec<_> = rows
+    let mut chosen: Vec<_> = rows
         .into_iter()
         .filter(|r| only.is_none_or(|list| list.contains(&r.path)))
         .collect();
@@ -731,6 +781,10 @@ pub async fn restore(
     if chosen.is_empty() {
         return Err(AppError::Invalid(format!("none of those paths are in checkpoint {checkpoint_id}")));
     }
+    // A folder is made before what goes in it, and removed after it, the inner one first (they come by path).
+    chosen.sort_by_key(|r| if !r.folder() { 1 } else if r.existed == 0 { 2 } else { 0 });
+    let last = chosen.iter().take_while(|r| !r.folder() || r.existed != 0).count();
+    chosen[last..].reverse();
 
     let chat_id = chat_of(db, checkpoint_id).await?;
     let gone = gone_copy(db, &chat_id).await?;
@@ -742,12 +796,13 @@ pub async fn restore(
     let undo_id = open_checkpoint(db, &chat_id, &undo_turn, None, REVERT)
         .await?;
     for r in &chosen {
-        store_state(db, "INSERT OR REPLACE", &undo_id, &r.path, &r.display_path).await?;
+        store_state(db, "INSERT OR REPLACE", &undo_id, &r.path, &r.display_path, r.folder()).await?;
     }
 
     let mut files = Vec::new();
     for r in chosen {
-        let now = current_hash(Path::new(&r.path));
+        let folder = r.folder();
+        let now = state_of(Path::new(&r.path), folder);
         let as_left = r.as_left(now.as_deref());
         let FileRow { path, display_path, existed, before_hash, unstorable, undone: was_undone, mode, link, .. } = r;
         if gone.as_ref().is_some_and(|dir| path.starts_with(dir)) {
@@ -766,7 +821,8 @@ pub async fn restore(
 
         // Undone before and edited since: there is no change of this turn's left to take out,
         // and forcing it would write over the later edit.
-        if was_undone && as_left != Some(true) {
+        // A folder that is there again is not the one that was removed.
+        if was_undone && (as_left != Some(true) || folder) {
             files.push(RestoredFile { path, display_path, outcome: "unchanged".into(), detail: None });
             continue;
         }
@@ -795,6 +851,18 @@ pub async fn restore(
                 outcome: "skipped".into(),
                 detail: Some(format!("not captured: {why}")),
             });
+            continue;
+        }
+
+        if folder {
+            // Never with what is in it, and never a file that took its place.
+            let done = if existed == 0 { std::fs::remove_dir(p) } else { std::fs::create_dir_all(named(&path, &display_path)) };
+            let (outcome, detail) = match done {
+                Ok(()) => (if existed == 0 { "deleted" } else { "restored" }, None),
+                Err(_) if existed == 0 && std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some()) => ("skipped", Some("the folder isn't empty, so it was left".to_string())),
+                Err(e) => ("skipped", Some(format!("could not be {}: {e}", if existed == 0 { "removed" } else { "made" }))),
+            };
+            files.push(RestoredFile { path, display_path, outcome: outcome.into(), detail });
             continue;
         }
 
@@ -894,6 +962,15 @@ pub async fn restore(
         // The swaps' rows too, or a later rewind calls the undone file "changed since".
         for id in std::iter::once(checkpoint_id).chain(swaps.iter().map(String::as_str)) {
             sqlx::query(sql).bind(id).bind(&f.path).bind(&undo_id).execute(db).await?;
+        }
+        // A removed folder is gone for every turn that made it: one that is there later is somebody else's.
+        if f.outcome == "deleted" {
+            sqlx::query("UPDATE checkpoint_files SET undone_by = ?1 WHERE path = ?2 AND mode = ?3 AND existed = 0 AND undone_by IS NULL")
+                .bind(&undo_id)
+                .bind(&f.path)
+                .bind(FOLDER)
+                .execute(db)
+                .await?;
         }
     }
 
@@ -1063,7 +1140,7 @@ async fn mark_current(
         .await?;
     for cp in later {
         for file in &cp.files {
-            store_state(db, "INSERT OR IGNORE", &mark_id, &file.path, &file.display_path).await?;
+            store_state(db, "INSERT OR IGNORE", &mark_id, &file.path, &file.display_path, file.folder).await?;
         }
     }
     Ok(mark_id)
@@ -1072,13 +1149,13 @@ async fn mark_current(
 /// Record what the rewind left on disk, so walking forward can tell a file the
 /// user has since hand-edited from one that is still as the rewind left it.
 async fn seal_mark(db: &SqlitePool, mark_id: &str) -> AppResult<()> {
-    let paths: Vec<(String,)> =
-        sqlx::query_as("SELECT path FROM checkpoint_files WHERE checkpoint_id = ?1")
+    let paths: Vec<(String, Option<u32>)> =
+        sqlx::query_as("SELECT path, mode FROM checkpoint_files WHERE checkpoint_id = ?1")
             .bind(mark_id)
             .fetch_all(db)
             .await?;
-    for (path,) in paths {
-        let after = after_of(Path::new(&path));
+    for (path, mode) in paths {
+        let after = after_of(Path::new(&path), mode == Some(FOLDER));
         sqlx::query(
             "UPDATE checkpoint_files SET after_hash = ?1 WHERE checkpoint_id = ?2 AND path = ?3",
         )
@@ -2491,6 +2568,87 @@ mod tests {
             assert_eq!(std::fs::read_to_string(dir.join("real.txt")).unwrap(), now, "the file it points to is left as it is");
             assert_eq!(done.files[0].detail.is_some(), turn == "changed");
         }
+    }
+
+    /// What `create_folder` does to a turn: the folder, its record, and the turn's checkpoint, if it kept one.
+    async fn make_folder(db: &SqlitePool, turn: &str, at: &Path, then: impl FnOnce()) -> Option<String> {
+        let made = targets("create_folder", &json!({ "path": at.to_string_lossy() }), &json!({ "file_system": { "allowed_roots": [std::env::temp_dir()] } }), None);
+        capture_files(db, "c", turn, None, "create_folder", &made).await.unwrap();
+        std::fs::create_dir_all(at).unwrap();
+        record_files(db, "c", turn, None, &made).await.unwrap();
+        then();
+        find_checkpoint(db, "c", turn, None).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_folder_the_assistant_made_goes_with_undo_only_when_it_is_empty() {
+        let (db, dir) = (pool().await, workspace("folders"));
+        let at = dir.join("new/deep");
+        let id = make_folder(&db, "t1", &at, || ()).await.expect("the folder is recorded");
+        let files = list_for_chat(&db, "c").await.unwrap().remove(0).files;
+        assert_eq!(files.iter().map(|f| (f.change.as_str(), f.undone, f.diverged, f.unstorable.is_some())).collect::<Vec<_>>(), [("created", false, false, false); 2]);
+        let done = restore(&db, &id, None, false).await.unwrap();
+        assert!(done.files.iter().all(|f| f.outcome == "deleted") && !dir.join("new").exists() && dir.exists(), "{done:?}");
+        assert!(list_for_chat(&db, "c").await.unwrap().iter().find(|c| c.id == id).unwrap().files.iter().all(|f| f.undone));
+        // Undoing that makes them again, and once more takes them away.
+        let again = restore(&db, &done.undo_checkpoint_id.unwrap(), None, false).await.unwrap();
+        assert!(at.is_dir(), "{again:?}");
+        restore(&db, &again.undo_checkpoint_id.unwrap(), None, false).await.unwrap();
+        assert!(!dir.join("new").exists());
+        // Made again by the user: not the assistant's any more.
+        std::fs::create_dir_all(&at).unwrap();
+        restore(&db, &id, None, true).await.unwrap();
+        assert!(at.is_dir());
+
+        // One that holds something stays, whatever is asked; so does one that was there before.
+        let used = dir.join("used");
+        let id = make_folder(&db, "t2", &used, || ()).await.unwrap();
+        std::fs::write(used.join(".mine"), "x").unwrap();
+        let done = restore(&db, &id, None, true).await.unwrap();
+        assert_eq!(done.files[0].outcome, "skipped");
+        assert!(done.files[0].detail.as_deref().unwrap().contains("isn't empty") && used.join(".mine").exists());
+        let there = dir.join("there");
+        std::fs::create_dir(&there).unwrap();
+        assert_eq!(make_folder(&db, "t3", &there, || ()).await, None, "it was there");
+
+        // With a file the same turn wrote into it, both go.
+        let both = dir.join("both");
+        let f = both.join("a.txt");
+        make_folder(&db, "t4", &both, || ()).await.unwrap();
+        let args = json!({ "path": f.to_string_lossy() });
+        capture(&db, "c", "t4", None, "write", &args, None).await.unwrap();
+        std::fs::write(&f, "x").unwrap();
+        record_after(&db, "c", "t4", None, "write", &args, None).await.unwrap();
+        let id = find_checkpoint(&db, "c", "t4", None).await.unwrap().unwrap();
+        let done = restore(&db, &id, None, false).await.unwrap();
+        assert!(!both.exists(), "{done:?}");
+        restore(&db, &done.undo_checkpoint_id.unwrap(), None, false).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "x");
+
+        // Made and taken away again in one turn: nothing to undo.
+        let brief = dir.join("brief");
+        make_folder(&db, "t5", &brief, || ()).await.unwrap();
+        let args = json!({ "path": brief.to_string_lossy() });
+        capture(&db, "c", "t5", None, "delete_file", &args, None).await.unwrap();
+        std::fs::remove_dir(&brief).unwrap();
+        record_after(&db, "c", "t5", None, "delete_file", &args, None).await.unwrap();
+        assert_eq!(find_checkpoint(&db, "c", "t5", None).await.unwrap(), None);
+    }
+
+    /// Not one the assistant made: an empty folder it moved would be lost.
+    #[tokio::test]
+    async fn a_folder_that_was_moved_is_never_removed() {
+        let (db, dir) = (pool().await, workspace("moved-folder"));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::create_dir(&from).unwrap();
+        let args = json!({ "source_path": from.to_string_lossy(), "destination_path": to.to_string_lossy() });
+        capture(&db, "c", "t", None, "move_file", &args, None).await.unwrap();
+        std::fs::rename(&from, &to).unwrap();
+        record_after(&db, "c", "t", None, "move_file", &args, None).await.unwrap();
+        if let Some(id) = find_checkpoint(&db, "c", "t", None).await.unwrap() {
+            restore(&db, &id, None, true).await.unwrap();
+        }
+        assert!(to.is_dir());
     }
 
     /// Forty turns on one file read it forty times, each time the list was drawn.

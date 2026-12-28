@@ -564,8 +564,8 @@ pub async fn record_from_checkpoint(db: &SqlitePool, chat_id: &str, turn_id: &st
     let rows: Vec<(String, String, i64, Option<String>)> = sqlx::query_as(
         "SELECT f.path, f.display_path, f.existed, c.message_id FROM checkpoint_files f
            JOIN checkpoints c ON c.id = f.checkpoint_id
-          WHERE c.chat_id = ?1 AND c.turn_id = ?2
-          ORDER BY f.display_path, c.created_at, f.rowid",
+          WHERE c.chat_id = ?1 AND c.turn_id = ?2 AND f.mode IS NOT 16384
+          ORDER BY f.display_path, c.created_at, f.rowid", // not the folders it made (`checkpoints::FOLDER`)
     )
     .bind(chat_id)
     .bind(turn_id)
