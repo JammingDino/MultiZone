@@ -534,8 +534,10 @@ async function loadMessages() {
 function drawAsk(toEnd = false) {
   const log = $("log"), follow = toEnd || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   log.setAttribute("aria-busy", String(ask.busy)); // read out once an answer is whole
+  // A step that only used a tool has no words to show; the last one stands for the work going on.
+  const shown = ask.msgs.filter((m, i) => m.role === "user" || stripThink(m.text) || (ask.busy && i === ask.msgs.length - 1));
   // Only what changed is touched: words someone has selected stay selected while an answer is written.
-  ask.msgs.forEach((m, i) => {
+  shown.forEach((m, i) => {
     if (!log.children[i]) {
       const d = document.createElement("div"), who = document.createElement("div"), body = document.createElement("div");
       who.className = "who";
@@ -548,7 +550,7 @@ function drawAsk(toEnd = false) {
       if (el.textContent !== text) el.textContent = text;
     });
   });
-  [...log.children].slice(ask.msgs.length).forEach((d) => d.remove());
+  [...log.children].slice(shown.length).forEach((d) => d.remove());
   if (follow) log.scrollTop = log.scrollHeight;
 }
 
