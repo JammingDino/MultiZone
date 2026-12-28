@@ -12,8 +12,8 @@
 //! 2. **A local server's native API.** Ollama's `POST /api/show` reports the
 //!    architecture's `context_length` (and a `num_ctx` override, when the
 //!    Modelfile set one — that is the figure it will actually honour). LM
-//!    Studio's `GET /api/v0/models` carries `max_context_length`. These are
-//!    tried only against a private address, so a cloud provider never sees a
+//!    Studio's `GET /api/v0/models` carries `max_context_length`, and KoboldCpp
+//!    has an address of its own for it. These are tried only against a private address, so a cloud provider never sees a
 //!    stray request.
 //! 3. **The models.dev catalogue** — the community-maintained database that
 //!    opencode reads: every model on every notable provider with its
@@ -43,7 +43,7 @@ use crate::db::models::Provider;
 #[serde(rename_all = "camelCase")]
 pub struct ContextWindow {
     pub tokens: i64,
-    /// `provider`, `ollama`, `lmstudio`, `catalog` or `heuristic`.
+    /// `provider`, `ollama`, `lmstudio`, `koboldcpp`, `catalog` or `heuristic`.
     pub source: &'static str,
 }
 
@@ -53,11 +53,14 @@ const CATALOG_FILE: &str = "models-dev.json";
 const CATALOG_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// A provider is asked again after a day (sooner if its model list is shown); see [`kept_for`].
 const LOOKUP_TTL: u64 = 24 * 60 * 60;
-/// One that didn't answer is tried again after this.
-const RETRY_AFTER: u64 = 60 * 60;
 /// Seconds an answer of the provider at `base` holds: a server of the user's own may be restarted with another size, and asking it costs nothing.
 fn kept_for(base: &str) -> u64 {
-    if is_private_host(base) { RETRY_AFTER } else { LOOKUP_TTL }
+    if is_private_host(base) { 60 * 60 } else { LOOKUP_TTL }
+}
+/// When one that didn't answer counts as asked, so that it is tried again in an hour, or in a minute for a server of the user's own: they may be starting it.
+fn unanswered(base: &str) -> u64 {
+    let again = if is_private_host(base) { 60 } else { 60 * 60 };
+    unix_now().saturating_sub(kept_for(base) - again)
 }
 const LOOKUP_FILE: &str = "context-windows.json";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
@@ -75,7 +78,7 @@ struct Cached {
 
 impl Cached {
     fn value(&self) -> Option<ContextWindow> {
-        let source = ["provider", "ollama", "lmstudio", "catalog", "heuristic"].into_iter().find(|s| *s == self.source)?;
+        let source = ["provider", "ollama", "lmstudio", "koboldcpp", "catalog", "heuristic"].into_iter().find(|s| *s == self.source)?;
         self.tokens.map(|tokens| ContextWindow { tokens, source })
     }
 }
@@ -154,7 +157,7 @@ async fn provider_listing(http: &reqwest::Client, dir: &Path, base: &str, api_ke
     let list = models_listed(http, base, api_key).await;
     let data = list.as_ref().and_then(|l| l.get("data")?.as_array());
     let listing = Listing {
-        at: if data.is_some() { unix_now() } else { unix_now().saturating_sub(kept_for(base) - RETRY_AFTER) },
+        at: if data.is_some() { unix_now() } else { unanswered(base) },
         answered: data.is_some(),
         sizes: sizes_of(data.into_iter().flatten().filter_map(|e| Some((e.get("id")?.as_str()?, e)))),
     };
@@ -184,7 +187,7 @@ pub async fn lookup(
     }
     let (value, known) = resolve(http, app_data_dir, provider, model).await;
     let entry = Cached {
-        at: known.unwrap_or_else(|| unix_now().saturating_sub(kept_for(&provider.base_url) - RETRY_AFTER)),
+        at: known.unwrap_or_else(|| unanswered(&provider.base_url)),
         tokens: value.as_ref().map(|v| v.tokens),
         source: value.as_ref().map_or("", |v| v.source).to_string(),
         kept: known.is_some(),
@@ -195,33 +198,91 @@ pub async fn lookup(
     value
 }
 
-/// What the user's own Ollama or LM Studio has `model` loaded with, as last read; no request is made. These leave out what
-/// doesn't fit and say nothing, where others refuse the request.
-pub fn loaded(base: &str, model: &str) -> Option<i64> {
-    let cache = lookup_cache(DATA_DIR.get()?);
-    cache.models.get(&cache_key(base, model)).filter(|c| matches!(&c.source[..], "ollama" | "lmstudio")).and_then(|c| c.tokens)
+/// What the user's own server has room for with `model`, by its own word, as last read; no request is made. Ollama, LM
+/// Studio and KoboldCpp leave out what doesn't fit and say nothing; others refuse the request.
+pub fn loaded(base: &str, model: &str) -> Option<ContextWindow> {
+    loaded_in(DATA_DIR.get()?, base, model)
+}
+
+fn loaded_in(dir: &Path, base: &str, model: &str) -> Option<ContextWindow> {
+    let said = lookup_cache(dir).models.get(&cache_key(base, model)).and_then(Cached::value)?;
+    (is_private_host(base) && !matches!(said.source, "catalog" | "heuristic")).then_some(said)
 }
 
 /// [`loaded`], asked of the server: it may have loaded the model since, or anew with another size.
-pub async fn loaded_now(http: &reqwest::Client, provider: &Provider, model: &str) -> Option<i64> {
+async fn loaded_now(http: &reqwest::Client, dir: &Path, provider: &Provider, model: &str) -> Option<ContextWindow> {
+    let base = provider.base_url.trim_end_matches('/');
+    let read_at = || lookup_cache(dir).models.get(&cache_key(base, model)).map(|c| c.at);
+    let before = read_at();
+    lookup(http, dir, provider, model).await;
+    let known = loaded_in(dir, base, model)?;
+    if read_at() != before {
+        return Some(known); // looked up just now
+    }
+    let said = match known.source {
+        "ollama" => from_ollama(http, base, model).await,
+        "lmstudio" => from_lmstudio(http, base, model).await,
+        "koboldcpp" => from_koboldcpp(http, base).await,
+        _ => models_entry(http, base, provider.api_key.as_deref(), model).await.and_then(|e| Some((window_field(&e)?, true))),
+    };
+    let Some((tokens, true)) = said else { return Some(known) };
+    let entry = Cached { at: unix_now(), tokens: Some(tokens), source: known.source.into(), kept: true };
+    lookup_cache(dir).models.insert(cache_key(base, model), entry);
+    Some(ContextWindow { tokens, ..known })
+}
+
+/// [`loaded_now`] for a request about to go. `None` for a provider that isn't the user's own, or doesn't say.
+pub async fn loaded_soon(http: &reqwest::Client, provider: &Provider, model: &str) -> Option<ContextWindow> {
     let (dir, base) = (DATA_DIR.get()?, &provider.base_url);
     if !is_private_host(base) {
         return None;
     }
-    lookup(http, dir, provider, model).await;
-    let known = loaded(base, model)?;
-    let (tokens, source) = match from_ollama(http, base, model).await {
-        Some((n, true)) => (n, "ollama"),
-        Some(_) => return Some(known),
-        None => match from_lmstudio(http, base, model).await {
-            Some((n, true)) => (n, "lmstudio"),
-            _ => return Some(known),
-        },
-    };
-    let mut cache = lookup_cache(dir);
-    cache.models.insert(cache_key(base, model), Cached { at: unix_now(), tokens: Some(tokens), source: source.into(), kept: true });
-    Some(tokens)
+    let ask = { let (http, provider, model) = (http.clone(), provider.clone(), model.to_string()); async move { loaded_now(&http, dir, &provider, &model).await } };
+    soon(base, ask).await.unwrap_or_else(|| loaded(base, model))
 }
+
+impl ContextWindow {
+    /// Whether the server leaves out what it has no room for without a word, rather than refuse the request.
+    pub fn cuts_silently(&self) -> bool {
+        matches!(self.source, "ollama" | "lmstudio" | "koboldcpp")
+    }
+
+    /// How its owner gives a model more room there, by the setting's own name. The two that say nothing of what they are
+    /// show it in how they refused.
+    pub fn more_room(&self, refusal: &str) -> &'static str {
+        match self.source {
+            "ollama" => "Raise Context length in Ollama's settings (OLLAMA_CONTEXT_LENGTH where it runs without them)",
+            "lmstudio" => "Load it in LM Studio with a larger Context Length",
+            "koboldcpp" => "Start KoboldCpp with a larger Context Size",
+            _ if refusal.contains("available context size") => "Start llama.cpp with a larger --ctx-size",
+            _ if refusal.contains("maximum context length") => "Load it with a larger context length (--max-model-len in vLLM)",
+            _ => "Load it with a larger context length",
+        }
+    }
+}
+
+/// What `ask` finds out from the user's own server at `base`, for an answer that shouldn't have to wait for it: `None` when
+/// that takes more than a moment, and at once for a server that did last time. It goes on by itself then, for what it keeps.
+pub(crate) async fn soon<T: Send + 'static>(base: &str, ask: impl std::future::Future<Output = T> + Send + 'static) -> Option<T> {
+    static SLOW: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
+    let slow = || SLOW.lock().unwrap_or_else(|e| e.into_inner());
+    let (at, key) = (std::time::Instant::now(), origin_of(base));
+    let wait = if slow().contains(&key) { Duration::ZERO } else { MOMENT };
+    let asked = key.clone();
+    let task = tokio::spawn(async move {
+        let found = ask.await;
+        if at.elapsed() < MOMENT {
+            slow().remove(&asked);
+        }
+        found
+    });
+    let found = tokio::time::timeout(wait, task).await.ok().and_then(Result::ok);
+    if found.is_none() {
+        slow().insert(key);
+    }
+    found
+}
+const MOMENT: Duration = Duration::from_secs(1);
 
 /// The user was just shown this provider's model list: take the sizes it states, and for a
 /// server of their own that states none, ask again next time (its settings may have changed).
@@ -261,12 +322,15 @@ async fn resolve(
     }
     if is_private_host(base) {
         // Not loaded yet, it said what the model could take: asked again in a minute, when a request may have loaded it with less.
-        let read = |loaded| Some(if loaded { unix_now() } else { unix_now().saturating_sub(kept_for(base) - 60) });
+        let read = |loaded| Some(if loaded { unix_now() } else { unanswered(base) });
         if let Some((tokens, loaded)) = from_ollama(http, base, model).await {
             return (Some(ContextWindow { tokens, source: "ollama" }), read(loaded));
         }
         if let Some((tokens, loaded)) = from_lmstudio(http, base, model).await {
             return (Some(ContextWindow { tokens, source: "lmstudio" }), read(loaded));
+        }
+        if let Some((tokens, loaded)) = from_koboldcpp(http, base).await {
+            return (Some(ContextWindow { tokens, source: "koboldcpp" }), read(loaded));
         }
     }
     if let Some(t) = kept_catalog(app_data_dir).and_then(|c| c.find(base, model)) {
@@ -307,8 +371,8 @@ fn window_field(entry: &Value) -> Option<i64> {
         }
     }
     // OpenRouter repeats it under `top_provider`; LiteLLM's /model/info shape
-    // nests it under `model_info`.
-    for nest in ["top_provider", "model_info", "limits", "limit"] {
+    // nests it under `model_info`, llama.cpp what each chat gets under `meta`.
+    for nest in ["top_provider", "model_info", "limits", "limit", "meta"] {
         if let Some(inner) = entry.get(nest) {
             for key in KEYS.iter().chain(["context"].iter()) {
                 if let Some(n) = inner.get(key).and_then(positive) {
@@ -446,9 +510,13 @@ fn ollama_loaded(ps: &Value, model: &str) -> Option<i64> {
     positive(&ours["context_length"])
 }
 
-/// A Modelfile `num_ctx` wins over the architecture's ceiling: it is the size
-/// the server will actually allocate, and it is usually smaller.
+/// A newer server says what it was told to load the model with, or 0 when it decides that itself. Otherwise a Modelfile
+/// `num_ctx` wins over the architecture's ceiling: it is the size the server will actually allocate, and it is usually
+/// smaller.
 fn ollama_window(show: &Value) -> Option<i64> {
+    if let Some(n) = show.get("serving_context_length").and_then(positive) {
+        return Some(n);
+    }
     if let Some(params) = show.get("parameters").and_then(Value::as_str) {
         for line in params.lines() {
             let mut it = line.split_whitespace();
@@ -465,25 +533,33 @@ fn ollama_window(show: &Value) -> Option<i64> {
         .and_then(|(_, v)| positive(v))
 }
 
+/// `GET {path}` beside the OpenAI-compatible API, or None if the server has no such thing.
+async fn beside(http: &reqwest::Client, base: &str, path: &str) -> Option<Value> {
+    http.get(format!("{}{path}", origin_of(base))).timeout(PROBE_TIMEOUT).send().await.ok()?.error_for_status().ok()?.json().await.ok()
+}
+
 async fn from_lmstudio(http: &reqwest::Client, base: &str, model: &str) -> Option<(i64, bool)> {
-    let url = format!("{}/api/v0/models", origin_of(base));
-    let body: Value = http
-        .get(url)
-        .timeout(PROBE_TIMEOUT)
-        .send()
-        .await
-        .ok()?
-        .error_for_status()
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    body.get("data")?
-        .as_array()?
-        .iter()
-        .find(|e| e.get("id").and_then(Value::as_str) == Some(model))
-        // What it was loaded with is what a request must fit in; the other is what the model could take.
-        .and_then(|e| [("loaded_context_length", true), ("max_context_length", false)].iter().find_map(|(k, loaded)| Some((positive(e.get(k)?)?, *loaded))))
+    let body = find_model(&beside(http, base, "/api/v0/models").await?, model)?;
+    // What it was loaded with is what a request must fit in; the other is what the model could take.
+    if let Some(n) = body.get("loaded_context_length").and_then(positive) {
+        return Some((n, true));
+    }
+    if body["state"] == "loaded" {
+        // Only its newer list is documented to say (https://lmstudio.ai/docs/developer/rest/list).
+        let list = beside(http, base, "/api/v1/models").await.unwrap_or_default();
+        let ours = list["models"].as_array().into_iter().flatten().filter_map(|m| m["loaded_instances"].as_array().map(|l| (m, l)));
+        let n = ours.flat_map(|(m, l)| l.iter().filter(move |i| m["key"] == model || i["id"] == model)).find_map(|i| positive(&i["config"]["context_length"]));
+        if let Some(n) = n {
+            return Some((n, true));
+        }
+    }
+    Some((positive(body.get("max_context_length")?)?, false))
+}
+
+/// It serves the one model it was started with, whatever name it is asked for.
+async fn from_koboldcpp(http: &reqwest::Client, base: &str) -> Option<(i64, bool)> {
+    let said = beside(http, base, "/api/extra/true_max_context_length").await?;
+    Some((positive(&said["value"])?, true))
 }
 
 // ── 3. The models.dev catalogue ─────────────────────────────────────────────
@@ -787,6 +863,8 @@ mod tests {
         assert_eq!(window_field(&json!({ "max_model_len": 32768 })), Some(32_768));
         assert_eq!(window_field(&json!({ "top_provider": { "context_length": 128000 } })), Some(128_000));
         assert_eq!(window_field(&json!({ "model_info": { "max_input_tokens": 100000 } })), Some(100_000));
+        // llama.cpp: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+        assert_eq!(window_field(&json!({ "owned_by": "llamacpp", "meta": { "n_ctx_train": 131072, "n_ctx": 8192 } })), Some(8_192), "what a chat gets, not what the model was trained with");
         assert_eq!(window_field(&json!({ "id": "x" })), None);
         assert_eq!(window_field(&json!({ "context_length": 0 })), None);
     }
@@ -798,6 +876,10 @@ mod tests {
             "model_info": { "llama.context_length": 131072, "general.architecture": "llama" }
         });
         assert_eq!(ollama_window(&show), Some(16_384));
+        // Newer ones say what the server was told to load models with; 0 is "not told".
+        let info = json!({ "llama.context_length": 131072 });
+        assert_eq!(ollama_window(&json!({ "serving_context_length": 64000, "model_info": info })), Some(64_000));
+        assert_eq!(ollama_window(&json!({ "serving_context_length": 0, "model_info": info })), Some(131_072));
         let show = json!({ "model_info": { "qwen2.context_length": 32768 } });
         assert_eq!(ollama_window(&show), Some(32_768));
     }
@@ -831,7 +913,7 @@ mod tests {
 
     #[test]
     fn your_own_server_is_asked_again_within_the_hour() {
-        assert_eq!((kept_for("http://localhost:11434/v1"), kept_for("https://api.example.com/v1")), (RETRY_AFTER, LOOKUP_TTL));
+        assert_eq!((kept_for("http://localhost:11434/v1"), kept_for("https://api.example.com/v1")), (3_600, LOOKUP_TTL));
     }
 
     #[test]
@@ -887,6 +969,63 @@ mod tests {
         tokio::spawn(async move { axum::serve(l, app).await });
         let http = reqwest::Client::new();
         assert_eq!((from_lmstudio(&http, &base, "loaded").await, from_lmstudio(&http, &base, "idle").await), (Some((8192, true)), Some((131072, false))));
+    }
+
+    fn own(base: String) -> Provider {
+        Provider { id: "p".into(), name: "p".into(), base_url: base, api_key: None, default_model: None, created_at: 0, max_parallel: None, updated_at: 0 }
+    }
+
+    /// llama.cpp restarted with less room, and KoboldCpp, which its list says nothing of: asked before each turn, not once an hour.
+    #[tokio::test]
+    async fn what_your_own_server_has_room_for_is_asked_afresh() {
+        use axum::routing::get;
+        let room = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(8192));
+        let (a, b) = (room.clone(), room.clone());
+        let models = move || async move { axum::Json(json!({"data": [{"id": "gguf", "owned_by": "llamacpp", "meta": {"n_ctx": a.load(std::sync::atomic::Ordering::SeqCst)}}, {"id": "kobold"}]})) };
+        let size = move || async move { axum::Json(json!({"value": b.load(std::sync::atomic::Ordering::SeqCst)})) };
+        let app = axum::Router::new().route("/v1/models", get(models)).route("/api/extra/true_max_context_length", get(size));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let p = own(format!("http://{}/v1", l.local_addr().unwrap()));
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let (http, dir) = (reqwest::Client::new(), std::env::temp_dir().join(format!("mz-room-{}", crate::commands::new_id())));
+        std::fs::create_dir_all(&dir).unwrap();
+        for window in [8192, 4096] {
+            room.store(window, std::sync::atomic::Ordering::SeqCst);
+            for (model, source) in [("gguf", "provider"), ("kobold", "koboldcpp")] {
+                let has = Some(ContextWindow { tokens: window, source });
+                assert_eq!((loaded_now(&http, &dir, &p, model).await, loaded_in(&dir, &p.base_url, model)), (has.clone(), has));
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The first answer doesn't wait on a server that is slow to say, and the second not at all.
+    #[tokio::test]
+    async fn a_server_slow_to_say_is_not_waited_for() {
+        let base = "http://127.0.0.1:9/v1";
+        let ask = |ms| async move { tokio::time::sleep(Duration::from_millis(ms)).await; ms };
+        assert_eq!(soon(base, ask(1)).await, Some(1));
+        let t = std::time::Instant::now();
+        assert_eq!(soon(base, ask(5_000)).await, None);
+        assert!(t.elapsed() < Duration::from_millis(2_500));
+        let t = std::time::Instant::now();
+        assert_eq!(soon(base, ask(200)).await, None);
+        assert!(t.elapsed() < Duration::from_millis(150));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(soon(base, ask(50)).await, Some(50), "quick again");
+    }
+
+    /// Its older list may leave out what a loaded model was loaded with; the newer one says it.
+    #[tokio::test]
+    async fn lm_studios_newer_list_is_asked_when_the_older_one_does_not_say() {
+        use axum::routing::get;
+        let v0 = json!({"data": [{"id": "qwen/qwen3-8b", "state": "loaded", "max_context_length": 131072}]});
+        let v1 = json!({"models": [{"key": "other"}, {"key": "qwen/qwen3-8b", "max_context_length": 131072, "loaded_instances": [{"id": "qwen/qwen3-8b", "config": {"context_length": 4096}}]}]});
+        let app = axum::Router::new().route("/api/v0/models", get(move || async move { axum::Json(v0) })).route("/api/v1/models", get(move || async move { axum::Json(v1) }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        assert_eq!(from_lmstudio(&reqwest::Client::new(), &base, "qwen/qwen3-8b").await, Some((4096, true)));
     }
 
     /// Ollama loads a model with 4,096 tokens or so unless told more, whatever it was made for, and drops what doesn't fit without a word.

@@ -3863,6 +3863,8 @@ async fn run_participant_turn_inner(
     // compacted and retried once per turn, whatever the configured window says.
     let mut compacted_for_overflow = false;
     let mut trimmed_for_overflow = false;
+    // Whether this turn has asked the user's own server how much room it has: before its first request, and once more when that was refused.
+    let (mut asked_room, mut asked_room_again) = (false, false);
     // An error a provider sent inside its stream before any words: a refusal like one it answers with, and handled as one.
     let mut refused: Option<String> = None;
     // Whether a model that went silent has been asked this step once more.
@@ -4096,11 +4098,13 @@ async fn run_participant_turn_inner(
         // A server that leaves out what it has no room for also counts only the rest: what it taught reads long chats as short.
         let room_cpt = cpt.min(crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN);
         let size = |req: &ChatRequest| crate::llm::tokens::measure_request(req, room_cpt).input_tokens;
-        let known = crate::llm::context_window::loaded(&provider.base_url, &zone.model);
-        if known.is_some_and(|w| crate::tools::rolling::outgrown(size(&req), w)) {
-            // It may have been loaded with more since.
-            let now = or_stopped(&cancel, crate::llm::context_window::loaded_now(&ctx.http, &provider, &zone.model)).await;
-            let window = now.flatten().or(known).unwrap_or(i64::MAX);
+        let mut room = crate::llm::context_window::loaded(&provider.base_url, &zone.model);
+        let outgrown = |req: &ChatRequest, room: &Option<crate::llm::context_window::ContextWindow>| room.as_ref().is_some_and(|w| crate::tools::rolling::outgrown(size(req), w.tokens));
+        if (!asked_room && size(&req) > 2_000) || outgrown(&req, &room) {
+            // It may never have been looked up, or been loaded anew since with more or less.
+            asked_room = true;
+            room = or_stopped(&cancel, crate::llm::context_window::loaded_soon(&ctx.http, &provider, &zone.model)).await.flatten().or(room);
+            let window = room.as_ref().map_or(i64::MAX, |w| w.tokens);
             let left_out = crate::tools::rolling::make_room(&mut api_messages, size(&req), window, room_cpt);
             if left_out > 0 {
                 req.messages = api_messages.clone();
@@ -4162,9 +4166,24 @@ async fn run_participant_turn_inner(
             sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
             return Ok(());
         };
-        let too_long = persp.is_none()
-            && matches!(&sent, Err(e) if crate::tools::compact::is_context_overflow(&e.to_string()))
-            && !is_multi_model(&ctx.db, chat_id).await;
+        let refused_long = matches!(&sent, Err(e) if crate::tools::compact::is_context_overflow(&e.to_string()));
+        if refused_long && !asked_room_again {
+            // The user's own server may only have loaded the model for this request, and with less room than it could take.
+            asked_room_again = true;
+            room = or_stopped(&cancel, crate::llm::context_window::loaded_soon(&ctx.http, &provider, &zone.model)).await.flatten().or(room);
+            if outgrown(&req, &room) {
+                api_messages.truncate(api_messages.len() - nudges);
+                steps.start = step;
+                continue;
+            }
+        }
+        // It has no room for this with the older messages already left out: a summary of them would not help.
+        let no_room = room.filter(|w| refused_long && size(&req) > w.tokens);
+        let sent = sent.map_err(|e| match &no_room {
+            Some(w) => AppError::Provider(format!("{} has room for {} tokens and this needs about {}. {}, shorten the message, or give the zone fewer tools.", zone.model, w.tokens, size(&req), w.more_room(&e.to_string()))),
+            None => e,
+        });
+        let too_long = refused_long && no_room.is_none() && persp.is_none() && !is_multi_model(&ctx.db, chat_id).await;
         if !trimmed_for_overflow && too_long {
             // Overflow, first time this turn: try the free rewrite before
             // paying for a summary (0.18). It keeps the newest messages whole, so on
@@ -4280,6 +4299,7 @@ async fn run_participant_turn_inner(
                 )
                 .await;
                 used_fallback = true;
+                (asked_room, asked_room_again) = (false, false);
                 zone = fz;
                 provider = fp;
                 on.lock().unwrap().now = (zone.id.clone(), provider.base_url.clone());
@@ -4397,13 +4417,15 @@ async fn run_participant_turn_inner(
         }
         // Asked after the answer: only then is the model surely loaded.
         if !told_no_room && !cli && agg.error.is_none() && size(&req) > 2_000 {
-            let loaded = crate::llm::context_window::loaded_now(&ctx.http, &provider, &zone.model);
-            if let Some(window) = or_stopped(&cancel, loaded).await.flatten().filter(|w| size(&req) > *w) {
+            let loaded = crate::llm::context_window::loaded_soon(&ctx.http, &provider, &zone.model);
+            if let Some(w) = or_stopped(&cancel, loaded).await.flatten().filter(|w| w.cuts_silently() && size(&req) > w.tokens) {
                 told_no_room = true;
                 let text = format!(
-                    "{} is loaded with room for {window} tokens and this needed about {}, so it may not have seen all of it, even your question. Load it with a larger context length, or give the zone fewer tools",
+                    "{} is loaded with room for {} tokens and this needed about {}, so it may not have seen all of it, even your question. {}, or give the zone fewer tools",
                     zone.model,
+                    w.tokens,
                     size(&req),
+                    w.more_room(""),
                 );
                 sink.emit_for(chat_id, persp, StreamPayload::Notice { text });
             }
@@ -6010,6 +6032,7 @@ async fn run_participant_turn_inner(
                         // Another zone: down or not, and with a fallback of its own.
                         let standing = stand_in(&ctx.db, chat_id, &turn_id, persp, &zone).await;
                         used_fallback = standing.is_some();
+                        (asked_room, asked_room_again) = (false, false);
                         if let Some((fz, fp)) = standing {
                             zone = fz;
                             provider = fp;

@@ -474,7 +474,7 @@ where
 
     // Every server ends a reply with a finish reason, `[DONE]` or both. One that just stops was cut off (a proxy or
     // the server went away without breaking the connection), and half an answer must not pass for a whole one.
-    let said = !agg.content.is_empty() || !agg.reasoning.is_empty() || !tool_acc.is_empty() || think_parser.is_some();
+    let said = !agg.content.is_empty() || !agg.reasoning.is_empty() || !tool_acc.is_empty() || think_parser.as_ref().is_some_and(|p| p.in_think || !p.pending.is_empty());
     if said && !finished && !agg.cancelled && agg.error.is_none() && agg.runaway.is_none() {
         let message = "the connection closed before the answer was finished".to_string();
         on_event(StreamEvent::Error { message: message.clone() });
@@ -484,6 +484,12 @@ where
     // Flush any buffered tag fragments from the inline-think parser.
     if let Some(parser) = &mut think_parser {
         parser.flush(&mut agg, &mut on_event);
+        // Its start may never come. The page has shown it as the answer until now, and takes what is saved.
+        if agg.reasoning.is_empty() {
+            if let Some((thought, answer)) = crate::llm::thinking::split_unopened(&agg.content) {
+                (agg.reasoning, agg.content) = (thought.trim().to_string(), answer.trim_start().to_string());
+            }
+        }
     }
 
     // A reply that ended on its own is judged whole: a lone fake call counts there.
@@ -683,6 +689,16 @@ mod tests {
         let body: String = said.iter().map(|t| chunk(t)).collect::<String>() + "data: [DONE]\n\n";
         let agg = answer("text/event-stream", &body, true).await;
         assert_eq!((agg.reasoning.as_str(), agg.content.as_str()), ("réfléchir 日本語", "Il a mangé à Québec, déjà 日本語のテキスト🙂🙂"));
+    }
+
+    /// A chat template that opens the block itself: only its end is in what the server passes on.
+    #[tokio::test]
+    async fn thinking_that_only_ends_is_split_out() {
+        let body: String = ["They want a ", "colour.\n</th", "ink>\n\nGreen."].iter().map(|t| chunk(t)).collect::<String>() + "data: [DONE]\n\n";
+        let agg = answer("text/event-stream", &body, true).await;
+        assert_eq!((agg.reasoning.trim(), agg.content.trim()), ("They want a colour.", "Green."));
+        let agg = answer("text/event-stream", &body, false).await;
+        assert_eq!(agg.reasoning, "", "only where it is looked for");
     }
 
     #[tokio::test]
