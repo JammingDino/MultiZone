@@ -1472,6 +1472,17 @@ pub async fn apply_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: 
             tracing::warn!("checkpoint before applying {}: {e}", t.0);
         }
     }
+    let applied = git_apply(project, patch, reverse).await;
+    // Also when it didn't go in: a file that is as it was leaves the turn's record, and one git had written stays in it.
+    for t in &targets {
+        if let Err(e) = crate::checkpoints::record_files(db, chat_id, turn_id, zone_id, std::slice::from_ref(t)).await {
+            tracing::warn!("checkpoint after applying {}: {e}", t.0);
+        }
+    }
+    applied.map(|()| files)
+}
+
+async fn git_apply(project: &str, patch: &str, reverse: bool) -> AppResult<()> {
     let call = ["apply", "--binary", "--whitespace=nowarn"];
     let off = super::look(Path::new(project), &call).await?;
     let file = std::env::temp_dir().join(format!("multizone-compete-{}.patch", new_id()));
@@ -1494,12 +1505,7 @@ pub async fn apply_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: 
     if !out.status.success() {
         return Err(AppError::Other(String::from_utf8_lossy(&out.stderr).trim().to_string()));
     }
-    for t in &targets {
-        if let Err(e) = crate::checkpoints::record_files(db, chat_id, turn_id, zone_id, std::slice::from_ref(t)).await {
-            tracing::warn!("checkpoint after applying {}: {e}", t.0);
-        }
-    }
-    Ok(files)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1653,6 +1659,36 @@ mod tests {
         forget_waiters(&db).await;
         let left = |id: &str| waiters().lock().unwrap().contains_key(id);
         assert_eq!(["w-run", "w-rank", "w-stop", "w-pick", "w-gone"].map(left), [true, true, false, false, false]);
+    }
+
+    /// A change that couldn't go in is none to undo.
+    #[tokio::test]
+    async fn a_change_that_cannot_be_applied_leaves_no_record() {
+        use crate::checkpoints::{list_for_chat, restore};
+        let store: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
+        crate::checkpoints::set_store_root(store.path().join("store"));
+        let db = pool().await;
+        let project = tempfile::tempdir().unwrap();
+        let at = |f: &str| project.path().join(f);
+        let p = project.path().to_string_lossy().into_owned();
+        sh(project.path(), "git init -q && git config core.autocrlf false && printf 'one\n' > a.txt && printf 'two\n' > b.txt");
+        let change = |f: &str, from: &str, to: &str| format!("diff --git a/{f} b/{f}\n--- a/{f}\n+++ b/{f}\n@@ -1 +1 @@\n-{from}\n+{to}\n");
+        let patch = change("a.txt", "one", "ONE") + &change("b.txt", "not this", "TWO");
+        assert!(apply_diff(&db, "lead", "turn", None, &p, &patch, false).await.is_err());
+        assert_eq!(std::fs::read_to_string(at("a.txt")).unwrap(), "one\n");
+        std::fs::write(at("a.txt"), "by hand\n").unwrap();
+        for c in list_for_chat(&db, "lead").await.unwrap() {
+            restore(&db, &c.id, None, false).await.unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(at("a.txt")).unwrap(), "by hand\n");
+        assert!(list_for_chat(&db, "lead").await.unwrap().is_empty());
+        // What the same turn had changed before stays its own, to undo.
+        apply_diff(&db, "lead", "turn", None, &p, &change("b.txt", "two", "TWO"), false).await.unwrap();
+        assert!(apply_diff(&db, "lead", "turn", None, &p, &patch, false).await.is_err());
+        let left = list_for_chat(&db, "lead").await.unwrap();
+        assert_eq!((left.len(), left[0].files.len()), (1, 1));
+        restore(&db, &left[0].id, None, false).await.unwrap();
+        assert_eq!((std::fs::read_to_string(at("a.txt")).unwrap().as_str(), std::fs::read_to_string(at("b.txt")).unwrap().as_str()), ("by hand\n", "two\n"));
     }
 
     #[test]
