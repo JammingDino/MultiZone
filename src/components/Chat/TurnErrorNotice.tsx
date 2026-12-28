@@ -7,7 +7,7 @@ import { HELD_TOO_LONG_MS, useApp } from "@/store/app";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { backToComposer } from "@/lib/keyboard";
 import { failedAnswer, midLine } from "@/lib/errors";
-import { cannotResume, goOnWords, keptSteps, turnCards } from "@/lib/errorCards";
+import { cannotResume, goOnWords, keptSteps, stoppedCommand, turnCards } from "@/lib/errorCards";
 import { reportError } from "@/lib/reportError";
 import { laneZone } from "@/lib/grouping";
 import type { Chat, InterruptedRun } from "@/lib/types";
@@ -200,7 +200,7 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
           />
         ),
       )}
-      {cards.paused && interrupted && <InterruptedCard chatId={chatId} reason={interrupted.reason} why={interrupted.error} kept={keptSteps(messages)} />}
+      {cards.paused && interrupted && <InterruptedCard chatId={chatId} reason={interrupted.reason} why={interrupted.error} kept={keptSteps(messages)} command={stoppedCommand(messages)} />}
       {limit && <LimitResumeCard chatId={chatId} at={limit.resetsAt + 60_000} attempts={limit.attempts} error={errors?.find((e) => !e.zoneId && !e.kind)?.message} />}
       {waiting.map((id) => <HelperWaitLine key={id} chatId={id} />)}
     </div>
@@ -326,11 +326,11 @@ function LimitResumeCard({ chatId, at, attempts, error }: { chatId: string; at: 
  * ran, or the user stopped it. Every step that completed is in the
  * transcript above; Resume carries on from there.
  */
-function InterruptedCard({ chatId, reason, why, kept }: { chatId: string; reason: InterruptedRun["reason"]; why: string | null; kept: boolean }) {
+function InterruptedCard({ chatId, reason, why, kept, command }: { chatId: string; reason: InterruptedRun["reason"]; why: string | null; kept: boolean; command: boolean }) {
   const resume = useApp((s) => s.resumeRun);
   const dismiss = useApp((s) => s.dismissInterrupted);
   const [busy, setBusy] = useState(false);
-  const words = goOnWords(reason, kept);
+  const words = goOnWords(reason, kept, command);
   return (
     <div className="rounded-xl border border-amber-400/40 bg-amber-400/5 p-3.5" data-testid="interrupted-run">
       {/* The provider's error is hidden behind this card: it goes with it. */}

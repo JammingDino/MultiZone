@@ -3,6 +3,7 @@
  * Every button here keeps finished steps: Retry and Resume are the same call, named by what is already there.
  */
 import type { InterruptedRun, Message } from "./types.ts";
+import { textOf } from "./grouping.ts";
 
 interface Problem { message: string; at: number; zoneId?: string; kind?: string; fromLog?: boolean }
 
@@ -15,12 +16,25 @@ function said(messages: Message[], lane?: string): Message[] {
 /** Something of the answer is there to go on from, so the button says Resume. */
 export const keptSteps = (messages: Message[], lane?: string) => said(messages, lane).length > 0;
 
+/** Stop ended a command while it ran: its result holds what it had printed (`shell.rs`, `put_output`). */
+export function stoppedCommand(messages: Message[]): boolean {
+  const own = said(messages);
+  return own.slice(own.map((m) => m.role).lastIndexOf("assistant") + 1).some((m) => {
+    try {
+      const r = JSON.parse(textOf(m));
+      return r.error_kind === "stopped" && "stdout" in r;
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** What the "this run stopped" card says under its title, and its button. */
-export function goOnWords(reason: InterruptedRun["reason"], kept: boolean): { text: string; button: string } {
+export function goOnWords(reason: InterruptedRun["reason"], kept: boolean, command = false): { text: string; button: string } {
   if (reason === "gave_up") return { text: "", button: "Try again" }; // the card says what the app said then
   if (!kept) return { text: "Nothing had been answered yet. Try again asks it again.", button: "Try again" };
   return reason === "stopped"
-    ? { text: "Continue picks up from above, including a stopped command's output.", button: "Continue" }
+    ? { text: `Continue picks up from above${command ? ", including a stopped command's output" : ""}.`, button: "Continue" }
     : { text: "Every step that finished is above. Resume carries on from the last one.", button: "Resume" };
 }
 

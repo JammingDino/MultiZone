@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { heard, cannotResume, keptSteps, turnCards, stoppedAnswers, goOnWords, turnEnd, withoutStale, undoSaid } from "../src/lib/errorCards.ts";
+import { heard, cannotResume, keptSteps, turnCards, stoppedAnswers, goOnWords, stoppedCommand, turnEnd, withoutStale, undoSaid } from "../src/lib/errorCards.ts";
 
 const msg = (role, zoneId = null, toolCalls = null) => ({ role, zoneId, toolCalls });
 const err = (message, zoneId) => ({ message, at: 1, zoneId });
@@ -53,6 +53,18 @@ test("the answer Stop cut short is marked, and only that one", () => {
 test("a chat stopped before a word came offers Try again, whoever stopped it", () => {
   for (const reason of ["stopped", "crash"]) assert.equal(goOnWords(reason, false).button, "Try again");
   assert.deepEqual(["stopped", "crash"].map((r) => goOnWords(r, true).button), ["Continue", "Resume"]);
+});
+
+test("Continue speaks of a stopped command's output only when a command was stopped", () => {
+  const result = (r) => ({ ...msg("tool"), content: JSON.stringify([{ type: "text", text: JSON.stringify(r) }]) });
+  const cut = result({ error: "The user pressed Stop", error_kind: "stopped", stdout: "", stderr: "" });
+  const call = msg("assistant", null, "[{}]");
+  assert.equal(stoppedCommand([msg("user"), call, cut]), true);
+  assert.equal(stoppedCommand([msg("user"), call, result({ error: "nothing ran", error_kind: "stopped", ran: false })]), false, "it waited for approval");
+  assert.equal(stoppedCommand([msg("user"), call, result({ stdout: "done", exit_code: 0 })]), false);
+  assert.equal(stoppedCommand([msg("user"), call, cut, { ...msg("assistant"), content: "[]" }]), false, "carried on, and stopped while writing");
+  assert.equal(goOnWords("stopped", true, true).text, "Continue picks up from above, including a stopped command's output.");
+  assert.equal(goOnWords("stopped", true).text, "Continue picks up from above.");
 });
 
 test("a screen reader hears how an answer ended", () => {
