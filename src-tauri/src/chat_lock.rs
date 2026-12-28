@@ -2131,6 +2131,45 @@ mod tests {
         sqlx::query("INSERT INTO messages_fts(messages_fts, rank) VALUES ('integrity-check', 1)").execute(&db).await.unwrap();
     }
 
+    /// Quitting while a locked chat is being answered: a step saved after the last encryption stayed readable until the next start.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn nothing_is_written_readable_after_the_last_encryption() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('quit-ans', 'x', 0, 0)").execute(&db).await.unwrap();
+        tests_support::lock_and_seal(&db, "quit-ans", "pw").await;
+        assert!(unlock_as(&db, &Holder::Window, "quit-ans", "pw").await.unwrap());
+        let writers: Vec<_> = (0..4)
+            .map(|w| {
+                let db = db.clone();
+                tokio::spawn(async move {
+                    let mut saved = 0;
+                    for n in 0..200 {
+                        let step = sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'quit-ans', 'assistant', '[{\"type\":\"text\",\"text\":\"wordquitans\"}]', 0)");
+                        saved += i64::from(step.bind(format!("{w}-{n}")).execute(&db).await.is_ok());
+                        tokio::time::sleep(Duration::from_millis(3)).await;
+                    }
+                    saved
+                })
+            })
+            .collect();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        close_everywhere("quit-ans");
+        let start = Instant::now();
+        let last = crate::db::only_ours(&db).await;
+        let took = start.elapsed();
+        seal_closed(&last, &HashSet::new()).await;
+        crate::db::empty_log(&last).await;
+        let mut saved = 0;
+        for w in writers {
+            saved += w.await.unwrap();
+        }
+        let (all, readable): (i64, i64) = sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(content LIKE '%wordquitans%'), 0) FROM messages").fetch_one(&last).await.unwrap();
+        assert_eq!(readable, 0, "of {all}, {took:?}");
+        assert_eq!(all, saved, "every step said to be saved is there");
+        assert!(saved > 0 && took < Duration::from_millis(200), "{took:?}");
+    }
+
     #[tokio::test]
     async fn a_per_chat_lock_opens_with_its_own_or_the_app_password_and_survives_a_password_change() {
         let (db, dir) = enc_pool("pcl").await;
