@@ -1219,7 +1219,7 @@ async fn stop_at_cap(app: &AppHandle, goal: &Goal) -> AppResult<()> {
     let why = format!("Stopped at the spending limit: {spent} spent of ${:.2}, and the next step could pass it.", goal.cap_usd.unwrap_or_default());
     set_status(&db, &goal.id, "capped", Some(&format!("{why} Raise the limit with **Resume** to go on."))).await?;
     enable_schedule(app, goal, false).await;
-    add_card(&db, &goal.id, None, "note", "Stopped at the spending limit", &format!("{why} Raise the limit and resume to go on."), None).await?;
+    add_card(&db, &goal.id, None, "note", "Stopped at the spending limit", &format!("{} Raise the limit and resume to go on.", why.trim_start_matches("Stopped at the spending limit: ")), None).await?;
     announce(app, &db, goal, Some((format!("{}: stopped at the spending limit", goal.title), why))).await;
     Ok(())
 }

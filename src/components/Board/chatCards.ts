@@ -1537,7 +1537,8 @@ export class ChatCards {
       if (!v) empty = "Reading today's use";
       else {
         const was = v.days.at(-2)!, asked = `${v.requests} request${v.requests === 1 ? "" : "s"} today`;
-        face.big = v.priced ? money(v.total) : "$0.00";
+        // Never "$0.00" for what has no price, as on goals and automations; "+" where only some of it has one.
+        face.big = v.priced ? `${money(v.total)}${v.part ? "+" : ""}` : v.requests ? "—" : "$0.00";
         face.sub = v.priced && was > 0 ? `${money(Math.abs(v.total - was))} ${v.total < was ? "less" : "more"} than yesterday` : `${asked}${v.requests && !v.priced ? ", not priced" : ""}`;
         const now = new Date();
         face.days = v.days.map((n, i) => ({ v: n, money: money(n), name: new Date(now.getFullYear(), now.getMonth(), now.getDate() - (v.days.length - 1 - i)).toLocaleDateString(undefined, { weekday: "long" }) }));
