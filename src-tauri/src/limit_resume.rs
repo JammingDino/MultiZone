@@ -167,11 +167,12 @@ fn stated_time(r: &str, now: i64) -> Option<i64> {
 }
 
 /// When to carry on a chat whose fallback was refused too: at the first of the two resets, so whichever zone is free
-/// first takes it (the main one's probe, due at its own, brings it back). `own`: what the main zone alone would say.
+/// first takes it (the main one's probe, due at its own, brings it back). `own`: what the main zone alone would say; its plan
+/// being used up doesn't make another failure of the fallback a limit.
 /// `last`: this is the last try, which a `guess` at the fallback's reset may not use up while the main zone's is known.
 fn soonest(fallback: Option<i64>, main: Option<i64>, own: Option<i64>, guess: i64, last: bool) -> Option<i64> {
     let main = main.or(own.filter(|t| *t != guess));
-    fallback.map(|t| main.map_or(t, |m| if last && t == guess { m } else { m.min(t) })).or(own)
+    fallback.map(|t| main.map_or(t, |m| if last && t == guess { m } else { m.min(t) }))
 }
 
 /// Until when a zone that failed over on a usage limit stands down (ms), its fallback answering meanwhile; `None` for any
@@ -813,6 +814,8 @@ mod tests {
         assert_eq!(when(Some(NOW + 3), Some(NOW + 5), false), Some(NOW + 3), "the fallback's");
         assert_eq!(when(Some(NOW + 3), None, false), Some(NOW + 3), "the main zone is down for another reason");
         assert_eq!(when(None, Some(NOW + 5), false), None, "the fallback did not refuse for a limit");
+        assert_eq!(soonest(None, None, Some(NOW + 5), NOW + 4, false), None, "nor does the main zone's plan, used up a moment ago, make it one");
+        assert_eq!(soonest(Some(NOW + 9), None, Some(NOW + 5), NOW + 4, false), Some(NOW + 5), "but it is when to go on, once the fallback did");
         // Its reset only guessed: tried, but not to the last try, or the chat gives up before the main zone is back.
         assert_eq!(when(Some(NOW + 4), Some(NOW + 9), false), Some(NOW + 4));
         assert_eq!(when(Some(NOW + 4), Some(NOW + 9), true), Some(NOW + 9));
