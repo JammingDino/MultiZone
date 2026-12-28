@@ -617,7 +617,7 @@ function boardPutEntries(tab: string): MenuEntry[] {
     "separator",
     { id: "board-put", label: "Put on a board", items: [
       ...s.boards.filter((b) => !b.joined).slice(0, 10).map((b): MenuItem => ({ label: b.title || "Untitled board", run: () => void put(b.id).catch(fail) })),
-      { label: "A new board", run: () => void api.createBoard(`${nameOf(tab, s)}: board`).then((b) => put(b.id).then(() => s.loadBoards())).catch(fail) },
+      { label: "A new board", run: () => void api.createBoard(`${nameOf(tab, s).replace(/[\u2066-\u2069\u200E]/g, "")}: board`).then((b) => put(b.id).then(() => s.loadBoards())).catch(fail) },
     ] },
   ];
 }

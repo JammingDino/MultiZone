@@ -1,5 +1,4 @@
-import { barePaths } from "@/lib/scripts";
-import { isolated } from "@/lib/scripts";
+import { barePaths, isolated } from "@/lib/scripts";
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { backToComposer } from "@/lib/keyboard";
 import { KeptScope, useKept } from "@/lib/kept";

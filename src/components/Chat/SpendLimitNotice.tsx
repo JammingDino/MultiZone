@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { CircleSlash, Settings as SettingsIcon } from "lucide-react";
 import { useApp } from "@/store/app";
-import { byId } from "@/lib/byId";
-import { tokenLimit } from "@/lib/tokenLimit";
+import { limitChat, tokenLimit } from "@/lib/tokenLimit";
 import { formatTokens } from "@/lib/format";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 
@@ -25,8 +24,8 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
   const raiseSpendLimit = useApp((s) => s.raiseSpendLimit);
   const [busy, setBusy] = useState(false);
   // The limit was changed somewhere else (the chat, its project, Settings): ask whether it still stops the chat.
-  const own = useApp((s) => byId(s.chats, chatId)?.spendLimit);
-  const projectId = useApp((s) => byId(s.chats, chatId)?.projectId);
+  const own = useApp((s) => limitChat(s.chats, chatId)?.spendLimit);
+  const projectId = useApp((s) => limitChat(s.chats, chatId)?.projectId);
   const project = useApp((s) => s.projects.find((p) => p.id === projectId)?.spendLimit);
   const global = useApp((s) => s.appSettings.maxSessionTokens);
   useEffect(() => {
