@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { CircleSlash, Settings as SettingsIcon } from "lucide-react";
+import { landOn } from "@/lib/landOn";
+import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { useApp } from "@/store/app";
 import { limitChat, tokenLimit } from "@/lib/tokenLimit";
 import { formatTokens } from "@/lib/format";
@@ -25,6 +27,8 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
   const [busy, setBusy] = useState(false);
   // The limit was changed somewhere else (the chat, its project, Settings): ask whether it still stops the chat.
   const own = useApp((s) => limitChat(s.chats, chatId)?.spendLimit);
+  // A sub-agent's choice lands on the chat it works for.
+  const forLead = useApp((s) => !!limitChat(s.chats, chatId) && limitChat(s.chats, chatId)!.id !== chatId);
   const projectId = useApp((s) => limitChat(s.chats, chatId)?.projectId);
   const project = useApp((s) => s.projects.find((p) => p.id === projectId)?.spendLimit);
   const global = useApp((s) => s.appSettings.maxSessionTokens);
@@ -76,7 +80,7 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
             This counts every request in the chat. Each step sends the conversation again, so it is more than the figure at the top.
           </div>
           <div className="mt-1 text-2xs text-[var(--color-text-muted)]">
-            What you choose applies to <strong>this chat and its sub-agents only</strong> — every
+            What you choose applies to <strong>{forLead ? "the chat this one works for and all its sub-agents" : "this chat and its sub-agents only"}</strong> — every
             other chat keeps {project != null ? "its own limit, or its project's" : "the default from Settings → Runs"}.
           </div>
 
@@ -108,9 +112,11 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
               <button
                 onClick={() => {
                   const s = useApp.getState();
-                  if (from === "project") return s.openProjectsPanel(projectId!);
-                  s.setSettingsTab("agents");
-                  s.openSettings();
+                  if (from !== "project") return openSettingAt({ tab: "agents", heading: "Chat token limit" });
+                  s.openProjectsPanel(projectId!);
+                  // The limit is in a folded group, which is drawn once the panel is.
+                  const show = (el: HTMLElement) => el.scrollIntoView({ block: "center" });
+                  landOn("body", (root) => root.querySelector('[data-fold="approvals"]'), (el) => { (el as HTMLDetailsElement).open = true; show(el); }, show);
                 }}
                 className="flex items-center gap-1.5 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:min-h-11"
               >
