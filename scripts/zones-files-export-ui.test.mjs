@@ -95,7 +95,8 @@ test("a chat that could not be started leaves no empty project or chat, and one 
   const home = src("components/Chat/HomeScreen.tsx");
   assert.equal(home.match(/made\.unshift\(\(\) => api\.deleteProject\(project\.id, false\)\);/g)?.length, 2);
   assert.match(home, /made\.unshift\(\(\) => api\.deleteChat\(chat\.id\)\);/);
-  assert.match(home, /await setActiveChat\(chat\.id\);\s*made\.length = 0;/);
+  // Once the message is going the chat is kept, and it is opened beside the request, not ahead of it (T444); tags go on first.
+  assert.match(home, /await Promise\.all\(\[\.\.\.currentTagIds\][^\n]*\n[^\n]*\n\s*made\.length = 0;[\s\S]*api\.sendMessage\(chat\.id, parts\)[\s\S]*await refreshChats\(\);\s*await setActiveChat\(chat\.id\);\s*\} catch/);
   assert.match(home, /!zoneGone && !multizoneSelectedButUnavailable\)/);
 });
 

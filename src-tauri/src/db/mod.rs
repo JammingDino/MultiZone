@@ -29,6 +29,24 @@ pub async fn wipe_search_words(tx: &mut sqlx::SqliteConnection, on: bool) -> Res
     Ok(())
 }
 
+/// Quitting: the database as only the caller has it from now on. What others are writing is finished first; whatever they
+/// would write later is refused, or an answer's last step could come in readable after its locked chat was encrypted.
+pub async fn only_ours(db: &SqlitePool) -> SqlitePool {
+    // Opened before the other is closed: without it nothing could be encrypted at all.
+    let ours = SqlitePoolOptions::new().connect_with(db.connect_options().as_ref().clone()).await;
+    let Ok(ours) = ours else { return db.clone() };
+    let closed = async {
+        db.close().await;
+        // sqlx 0.8.6 answers while a connection may still be in use: each idle one it closes counts as one given back.
+        while db.size() > 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    // Not for ever: a long read (a backup) writes nothing.
+    let _ = tokio::time::timeout(Duration::from_millis(200), closed).await;
+    ours
+}
+
 /// Fold the write-ahead log into the database and empty it: it still holds the text a chat had before it was
 /// encrypted or deleted. shortcut: given up after a second when others are busy; the log is then overwritten as the
 /// app goes on writing. Try again later if that turns out to be common.

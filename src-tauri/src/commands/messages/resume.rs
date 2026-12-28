@@ -501,6 +501,7 @@ pub async fn list_interrupted(ctx: &EngineCtx) -> Vec<Interrupted> {
     .fetch_all(&ctx.db)
     .await
     .unwrap_or_default();
+    let chats = crate::chat_lock::of_open_chats(&ctx.db, chats, |id| id).await.unwrap_or_default();
     let running = ctx.active_streams.read().await;
     let mut out = Vec::new();
     for id in chats.into_iter().filter(|id| !running.contains_key(id)) {
@@ -1358,6 +1359,25 @@ mod tests {
         assert!(list_interrupted(&ctx).await.is_empty());
         let st = turn_state(&ctx, "w").await;
         assert!(st.interrupted.is_none() && st.failed.is_none() && st.stop_note.is_some());
+    }
+
+    #[tokio::test]
+    async fn the_list_is_of_open_chats() {
+        use crate::chat_lock::{as_holder, tests_support::open_for, Holder};
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, lock_kind, parent_chat_id, created_at, updated_at) VALUES ('int-shut', 't', 'app', NULL, 0, 0), ('int-sub', 't', NULL, 'int-shut', 0, 0), ('int-open', 't', NULL, NULL, 0, 0)").execute(&db).await.unwrap();
+        for c in ["int-shut", "int-sub", "int-open"] {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, ?1, 'user', '[]', 1)").bind(c).execute(&db).await.unwrap();
+            crate::events::record(&db, c, Some("t1"), None, "turn_start", "x", None).await;
+            crate::events::record(&db, c, Some("t1"), None, "turn_error", "x", Some(serde_json::json!({ "error": "503", "transient": true }))).await;
+        }
+        let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
+        let (opened, other) = (Holder::Device("int-opened".into()), Holder::Device("int-other".into()));
+        open_for(&opened, "int-shut");
+        let ids = |l: Vec<Interrupted>| { let mut v: Vec<String> = l.into_iter().map(|i| i.chat_id).collect(); v.sort(); v };
+        assert_eq!(ids(as_holder(opened, list_interrupted(&ctx)).await), ["int-open", "int-shut", "int-sub"]);
+        assert_eq!(ids(as_holder(other, list_interrupted(&ctx)).await), ["int-open"]);
     }
 
     #[tokio::test]

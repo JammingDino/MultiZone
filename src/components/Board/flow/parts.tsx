@@ -1,4 +1,5 @@
 // What the board's flow and the phone's list share: a step's words, its editor, its results, and what can be added.
+import { ErrorNote } from "@/components/common/ErrorNote";
 import { liveChats } from "@/lib/archive";
 import { memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
@@ -211,7 +212,7 @@ export function Result({ id, bare }: { id: string; bare?: boolean }) {
     <div className="fe-result" data-tone={toneOf(d)} data-bare={bare || undefined}>
       {!bare && <div className="fe-result-head"><span className="fe-label">In this run</span><Chip d={d} />{d.cost > 0 && <span className="fe-hint">${d.cost.toFixed(2)}</span>}{d.tries > 1 && <span className="fe-hint">{d.tries} tries</span>}<span className="fe-grow" />{d.chat && <button type="button" className="fe-linkish" onClick={() => F.openChat(d.chat!)}><ExternalLink size={12} /> Open the chat</button>}</div>}
       {d.asks && <p className="fe-asks"><Hand size={14} /><span>{d.asks}</span></p>}
-      {d.error && <p className="fe-err">{d.error}</p>}
+      {d.raw ? <ErrorNote error={d.raw} said className="fe-err" /> : d.error && <p className="fe-err">{d.error}</p>}
       {run?.state === "working" && run.chat && <ChatAsks chat={run.chat} />}
       <Acts id={id} d={d} whole />
       <Got id={id} />

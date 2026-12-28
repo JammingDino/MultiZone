@@ -58,6 +58,8 @@ export function ProjectsPanel() {
     })),
   );
   const [tab, setTab] = useState<"projects" | "tags">("projects");
+  const asked = useApp((s) => s.projectsPanelAsked);
+  useEffect(() => setTab("projects"), [asked]);
 
   return (
     <Modal
@@ -184,6 +186,14 @@ function ProjectsTab({
   // With one project there is nothing to pick on a phone either: it opens on it, and Back shows the list.
   const [selectedId, setSelectedId] = useState<string | null>(initNew ? null : initId ?? (narrow && liveProjects(projects).length === 1 ? liveProjects(projects)[0].id : null));
   const [isNew, setIsNew] = useState(initNew);
+  // Open already, and asked for another (a limit card's link, `@projects:<id>` over the API): go to that one.
+  const asked = useApp((s) => s.projectsPanelAsked);
+  useEffect(() => {
+    const id = useApp.getState().projectsPanelInitId;
+    if (!id) return;
+    setSelectedId(id === "__new__" ? null : id);
+    setIsNew(id === "__new__");
+  }, [asked]);
   const chats = useApp((s) => s.chats);
   /** "12 chats · 3 d": how much is in it, and when it was last used. */
   const since = (p: Project) => {

@@ -337,6 +337,8 @@ where
                 break;
             }
         };
+        // Quitting saves the answer as far as it has come: nothing more is added to it.
+        crate::util::children::hold_if_quitting().await;
         if cancel.load(Ordering::Relaxed) {
             agg.cancelled = true;
             break;

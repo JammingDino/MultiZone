@@ -416,29 +416,7 @@ pub(crate) fn is_local_or_private_host(host: &str) -> bool {
     if h.is_empty() || h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") {
         return true;
     }
-    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
-        return match ip {
-            std::net::IpAddr::V4(v4) => {
-                let [a, b, ..] = v4.octets();
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || (a == 100 && (64..=127).contains(&b))
-            }
-            std::net::IpAddr::V6(v6) => {
-                if let Some(v4) = v6.to_ipv4_mapped() {
-                    return is_local_or_private_host(&v4.to_string());
-                }
-                let seg0 = v6.segments()[0];
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || (seg0 & 0xfe00) == 0xfc00 // fc00::/7 ULA
-                    || (seg0 & 0xffc0) == 0xfe80 // fe80::/10 link-local
-            }
-        };
-    }
-    false
+    h.parse().is_ok_and(crate::llm::context_window::is_private_ip)
 }
 
 fn is_local_or_private_url(url: &str) -> bool {

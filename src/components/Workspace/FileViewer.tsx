@@ -2,6 +2,7 @@ import { pageMayReachWeb, showOnce, usePictureRules, wasShown } from "@/lib/webP
 import { HeldBack } from "@/components/Renderers/WebPicture";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { folderOf } from "@/lib/folderOf";
 import { movedCaret } from "@/lib/movedCaret";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { AlertCircle, ChevronDown, ChevronUp, Code2, Eye, Search, X, FileText as FileTextIcon, Loader2, Minus, Plus, RefreshCw, Save } from "lucide-react";
@@ -124,8 +125,7 @@ const asTyped = (f: FileTextData) => {
 /** Calls `changed` when the file at `path` is written, only while `el` is on screen and the window can be seen (and once
  * when they come back), so a hidden view costs nothing. A look reads the folder's listing, never the file: that is left to `changed`. */
 function followFile(el: Element, path: string, changed: () => void): () => void {
-  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  const dir = path.slice(0, cut) || "/", name = path.slice(cut + 1);
+  const dir = folderOf(path), name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
   const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/$/, "");
   // (Not randomUUID: a phone on plain http has none.)
   const id = Math.random().toString(36).slice(2);
@@ -317,6 +317,7 @@ export function FileViewer({ path }: { path: string }) {
     const kept = box && { start: movedCaret(at.draft, f.content, box.selectionStart), end: movedCaret(at.draft, f.content, box.selectionEnd), top: box.scrollTop, left: box.scrollLeft };
     flushSync(() => { setFile(f); setDraft(f.content); setNewer(false); setSavedAt(null); setVersion((v) => v + 1); });
     if (box && kept) {
+      // Neither WebKit nor Chromium moves the focus or scrolls for this (T445); left out, the cursor would go to the end.
       box.setSelectionRange(kept.start, kept.end);
       box.scrollTop = kept.top;
       box.scrollLeft = kept.left;

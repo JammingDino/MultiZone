@@ -26,6 +26,10 @@ export function queueForBar<T extends { key: string }>(queue: T[], reachable: Re
   return queue.filter((i) => !reachable.has(i.key));
 }
 
+/** What the bar shows once a moment has passed: `then`, what waited at its start, and what it shows already (`shown`) that still
+ *  waits (`now`). One gone for less than a moment stays: the bar blinked. */
+export const dueNow = (then: string[], shown: string[], now: string[]): string[] => [...new Set([...then, ...shown.filter((k) => now.includes(k))])];
+
 /** Whether `el` is on the page, seen, and the thing a click at its middle and near two corners would land on. */
 export function reachable(el: Element, doc: Document = document): boolean {
   const view = doc.defaultView;

@@ -279,17 +279,20 @@ impl Drop for Firing {
     }
 }
 
-/// Claim a continue about to be sent and put the wait's next try half an hour off, so nothing else sends one meanwhile.
+/// Claim a continue about to be sent and put the wait's next try half an hour off, so nothing else sends one meanwhile
+/// (the user's own press leaves a reset still to come as it is: that is when to try again if it can't be sent).
 /// The wait itself stays until the message is saved (`sent`): a quit or an error before then loses nothing. The clock's
 /// send counts as a try; the user's own press (`by_user`) does not. `None`: no wait, or all its tries are used.
 async fn claim(db: &SqlitePool, chat_id: &str, now: i64, by_user: bool) -> AppResult<Option<LimitResume>> {
     Ok(sqlx::query_as(&format!(
-        "UPDATE limit_resumes SET attempts = attempts + 1 - ?4, resets_at = ?2 WHERE chat_id = ?1 AND (?4 OR attempts < ?3) RETURNING {COLS}"
+        "UPDATE limit_resumes SET attempts = attempts + 1 - ?4, resets_at = CASE WHEN ?4 AND resets_at > ?5 THEN resets_at ELSE ?2 END
+          WHERE chat_id = ?1 AND (?4 OR attempts < ?3) RETURNING {COLS}"
     ))
     .bind(chat_id)
     .bind(now + UNKNOWN_RESET_MS)
     .bind(MAX_ATTEMPTS)
     .bind(by_user)
+    .bind(now)
     .fetch_optional(db)
     .await?)
 }
@@ -478,12 +481,13 @@ async fn gave_up(app: &AppHandle, chat_id: &str, msg: String) {
     StreamSink::tauri(app.clone()).emit(chat_id, crate::commands::messages::StreamPayload::Error { message: msg });
 }
 
-/// Send the continue message now (the clock, or Run now). One that could not be sent is tried again in half an hour,
+/// Send the continue message now (the clock, or Run now). One that could not be sent is tried again ([`claim`] says when),
 /// and the chat says so once the tries are used up.
 async fn fire(app: &AppHandle, firing: Firing, by_user: bool) -> AppResult<()> {
     let (chat_id, stops) = (firing.0.as_str(), stops_so_far());
     let db = app.state::<AppState>().db.clone();
-    let Some(row) = claim(&db, chat_id, now_ts(), by_user).await? else {
+    let now = now_ts();
+    let Some(row) = claim(&db, chat_id, now, by_user).await? else {
         // The app was closed during the last try.
         take(&db, chat_id).await?.ok_or_else(|| AppError::NotFound("no usage-limit wait for this chat".into()))?;
         gave_up(app, chat_id, unsent("")).await;
@@ -503,7 +507,8 @@ async fn fire(app: &AppHandle, firing: Firing, by_user: bool) -> AppResult<()> {
             if over {
                 gave_up(app, chat_id, unsent(&format!(" ({e})"))).await;
             } else {
-                let label = format!("The continue message could not be sent; MultiZone tries again in half an hour ({e})");
+                let when = if row.resets_at == now + UNKNOWN_RESET_MS { "in half an hour" } else { "when the limit resets" };
+                let label = format!("The continue message could not be sent; MultiZone tries again {when} ({e})");
                 crate::events::record(&db, chat_id, None, None, "limit_wait", label, None).await;
             }
             changed(app, chat_id);
@@ -855,6 +860,17 @@ mod tests {
             assert_eq!(claim(&db, "c", NOW, true).await.unwrap().unwrap().attempts, 0);
         }
         assert_eq!(claim(&db, "c", NOW, false).await.unwrap().unwrap().attempts, 1);
+    }
+
+    /// Pressed two hours early and not sent: the next try was half an hour later, and used up.
+    #[tokio::test]
+    async fn run_now_keeps_a_reset_still_to_come() {
+        let db = db().await;
+        let reset = NOW + 2 * 3_600_000;
+        record(&db, "c", None, reset, 0, false).await.unwrap();
+        assert_eq!(claim(&db, "c", NOW, true).await.unwrap().unwrap().resets_at, reset);
+        assert_eq!(claim(&db, "c", reset + 1, true).await.unwrap().unwrap().resets_at, reset + 1 + UNKNOWN_RESET_MS, "gone by");
+        assert_eq!(claim(&db, "c", NOW, false).await.unwrap().unwrap().resets_at, NOW + UNKNOWN_RESET_MS, "the clock's own");
     }
 
     #[test]

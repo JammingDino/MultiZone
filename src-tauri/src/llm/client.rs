@@ -59,15 +59,23 @@ fn thinking_learned() -> &'static Mutex<HashMap<(String, String, bool), Option<c
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// The (base URL, model, thinking on, setting) a provider said it does not take at all (Claude 4.7 on, asked directly,
+/// The (base URL, model, [`thinking_in`], setting) a provider said it does not take at all (Claude 4.7 on, asked directly,
 /// refuses `temperature` and `top_p`): left out from then on.
-fn refused_sampling() -> &'static Mutex<HashSet<(String, String, bool, &'static str)>> {
-    static SET: OnceLock<Mutex<HashSet<(String, String, bool, &'static str)>>> = OnceLock::new();
+fn refused_sampling() -> &'static Mutex<HashSet<(String, String, Option<bool>, &'static str)>> {
+    static SET: OnceLock<Mutex<HashSet<(String, String, Option<bool>, &'static str)>>> = OnceLock::new();
     SET.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-fn thinking_on(req: &ChatRequest) -> bool {
-    req.thinking_ask.as_ref().is_some_and(|a| a.enabled)
+/// Whether the request asks for thinking, or for none, by any of the fields that can say so. `None`: it leaves that to the model.
+fn thinking_in(req: &ChatRequest) -> Option<bool> {
+    let extra = |k: &str| req.thinking_extra.get(k);
+    let said = [
+        req.reasoning_effort.as_ref().map(|e| e != "none"),
+        extra("thinking").map(|t| t["type"] != "disabled"),
+        extra("reasoning").map(|r| r["enabled"] != false),
+        extra("enable_thinking").or_else(|| req.chat_template_kwargs.as_ref()?.get("enable_thinking")).and_then(|v| v.as_bool()),
+    ];
+    said.into_iter().flatten().reduce(|a, b| a && b)
 }
 
 /// Is it the setting itself that is refused? A value out of range, or two that can't go together, is this request's
@@ -424,7 +432,9 @@ impl<'a> LlmClient<'a> {
                             obj.insert("max_completion_tokens".into(), limit);
                         }
                     }
-                    if is_openai_reasoning_model(&req.model) {
+                    // GPT-5.2 and 5.4 take it with thinking off, and only then
+                    // (https://developers.openai.com/api/docs/guides/latest-model?model=gpt-5.4).
+                    if is_openai_reasoning_model(&req.model) && thinking_in(req) != Some(false) {
                         obj.remove("temperature");
                     }
                 }
@@ -432,23 +442,9 @@ impl<'a> LlmClient<'a> {
                 // whenever `tools` is present and thinking is not disabled
                 // (https://api-docs.deepseek.com/guides/thinking_mode).
                 let has_tools = offers_tools(req);
-                let thinking_disabled = req
-                    .thinking_extra
-                    .get("thinking")
-                    .and_then(|t| t.get("type"))
-                    .and_then(|v| v.as_str())
-                    == Some("disabled")
-                    || req.thinking_extra.get("enable_thinking").and_then(|v| v.as_bool()) == Some(false)
-                    || req
-                        .chat_template_kwargs
-                        .as_ref()
-                        .and_then(|t| t.get("enable_thinking"))
-                        .and_then(|v| v.as_bool())
-                        == Some(false)
-                    || req.reasoning_effort.as_deref() == Some("none");
                 let replay = !strip_replay
                     && has_tools
-                    && !thinking_disabled
+                    && thinking_in(req) != Some(false)
                     && crate::llm::thinking::needs_reasoning_replay(&req.model, &self.base_url);
                 if let Some(msgs) = v.get_mut("messages").and_then(|m| m.as_array_mut()) {
                     self.sign_calls(req, msgs, strip_replay);
@@ -622,6 +618,7 @@ impl<'a> LlmClient<'a> {
             .thinking_ask
             .as_ref()
             .map(|a| (self.base_url.clone(), req.model.clone(), a.enabled));
+        let thinking = thinking_in(req); // as asked, like the look-up in `prepared`: a refused shape is swapped below
         let mut req = self.prepared(req);
         let mut token_field = default_token_field(&req.model);
         let mut tried_alt_token_field = false;
@@ -644,7 +641,7 @@ impl<'a> LlmClient<'a> {
                         map.insert(key, shape);
                     }
                     if let Ok(mut set) = refused_sampling().lock() {
-                        set.extend(unsupported.iter().map(|&f| (self.base_url.clone(), req.model.clone(), thinking_on(&req), f)));
+                        set.extend(unsupported.iter().map(|&f| (self.base_url.clone(), req.model.clone(), thinking, f)));
                     }
                     if let (true, Ok(mut set)) = (no_usage, no_stream_options().lock()) {
                         set.insert(self.base_url.clone());
@@ -766,7 +763,7 @@ impl<'a> LlmClient<'a> {
             req.stream_options = None;
         }
         if let Ok(set) = refused_sampling().lock() {
-            let key = |f| (self.base_url.clone(), req.model.clone(), thinking_on(&req), f);
+            let key = |f| (self.base_url.clone(), req.model.clone(), thinking_in(&req), f);
             let (temp, top_p) = (set.contains(&key("temperature")), set.contains(&key("top_p")));
             req.temperature = req.temperature.filter(|_| !temp);
             req.top_p = req.top_p.filter(|_| !top_p);
@@ -977,6 +974,53 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(ask("picky").await, [(true, true), (false, true)]);
         }
+    }
+
+    /// Refused only while thinking, the setting was left out with thinking off too: where the shape is not a guess, the two
+    /// were remembered as one.
+    #[tokio::test]
+    async fn a_setting_refused_while_thinking_is_still_sent_without() {
+        use crate::llm::thinking::{controls_with, Control, Hint};
+        use axum::{http::StatusCode, response::IntoResponse, routing::post, Json};
+        let app = axum::Router::new().route("/v1/chat/completions", post(|Json(b): Json<serde_json::Value>| async move {
+            let on = b["thinking"]["type"] == "enabled" || b["reasoning"]["effort"].is_string() || b["chat_template_kwargs"]["enable_thinking"] == true || b["reasoning_effort"] == "high" || b["enable_thinking"] == true;
+            match b.get("top_p") {
+                Some(_) if on => (StatusCode::BAD_REQUEST, "`top_p` is not supported with thinking.").into_response(),
+                p => format!("data: {}\n\n", p.is_some()).into_response(),
+            }
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let http = reqwest::Client::new();
+        let client = LlmClient::new(&http, &base, None);
+        for style in [Control::Budget, Control::ReasoningObject, Control::Toggle, Control::ThinkingObject, Control::EnableThinking, Control::Effort] {
+            for on in [true, false, true] {
+                let c = controls_with("m", &base, on, "high", &Hint { control: Some(style), ..Default::default() });
+                let req = ChatRequest {
+                    model: format!("{style:?}"), messages: vec![], temperature: None, max_tokens: None, top_p: Some(0.9), tools: None, tool_choice: None,
+                    reasoning_effort: c.reasoning_effort, chat_template_kwargs: c.chat_template_kwargs, thinking_extra: c.extra, thinking_ask: c.ask, stream_options: None, stream: true,
+                };
+                let sent = client.chat_stream(&req, &|_, _, _| false).await.unwrap().response.text().await.unwrap();
+                assert_eq!(sent.trim(), format!("data: {}", !on), "{style:?}, thinking {on}");
+            }
+        }
+    }
+
+    /// OpenAI: temperature is "only supported" with effort `none` on GPT-5.2 and 5.4
+    /// (https://developers.openai.com/api/docs/guides/latest-model?model=gpt-5.4).
+    #[test]
+    fn gpt_5_keeps_its_temperature_only_with_thinking_off() {
+        let http = Client::new();
+        let sent = |effort: Option<&str>| {
+            let req = ChatRequest {
+                model: "gpt-5.4".into(), messages: vec![], temperature: Some(0.3), max_tokens: None, top_p: None, tools: None, tool_choice: None,
+                reasoning_effort: effort.map(Into::into), chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: true,
+            };
+            let (_, v) = LlmClient::new(&http, "https://api.openai.com/v1", None).wire_with(&req, Dialect::ChatCompletions, TokenLimitField::MaxTokens, false);
+            v.get("temperature").is_some()
+        };
+        assert_eq!([sent(Some("none")), sent(Some("low")), sent(None)], [true, false, false]);
     }
 
     /// A refusal that doesn't say what it refuses costs the token counts only where they were at fault.

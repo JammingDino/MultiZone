@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { askedOf, askTitle, callText, onePress, plainly, sentFields, variablesOf, wantsTo, wordLines } from "../src/components/Message/visuals/families.ts";
-import { approvalsHere, chatsInBar, onChatsInBar, queueForBar, reachableApprovals, setChatsInBar } from "../src/lib/approvalHere.ts";
+import { approvalsHere, chatsInBar, dueNow, onChatsInBar, queueForBar, reachableApprovals, setChatsInBar } from "../src/lib/approvalHere.ts";
 import { soonest } from "../src/lib/approvalClock.ts";
 
 const q = [{ key: "a" }, { key: "b::z" }, { key: "c" }];
@@ -14,6 +14,23 @@ test("a chat in view keeps its approval out of the bar; every other chat stays i
 
 test("nothing known to be reachable means the bar shows everything", () => {
   assert.equal(queueForBar(q, new Set()).length, 3);
+});
+
+test("an approval gone for less than a moment leaves the bar up; one that waits no more goes", () => {
+  // [ms, what waits from then on]; the bar catches up with each 200 ms later. Read every 50 ms.
+  const run = (...changes) => {
+    let shown = [], out = "";
+    const at = (t) => changes.findLast(([ms]) => ms <= t)?.[1] ?? [];
+    for (let t = 0; t <= 800; t += 50) {
+      if (changes.some(([ms]) => ms + 200 === t)) shown = dueNow(at(t - 200), shown, at(t));
+      out += at(t).some((k) => shown.includes(k)) ? "#" : ".";
+    }
+    return out;
+  };
+  assert.equal(run([0, ["a"]], [300, []], [400, ["a"]]), "....##..#########", "gone 100 ms: was hidden again at 500");
+  assert.equal(run([0, ["a"]], [300, []]), "....##...........");
+  assert.equal(run([0, ["a"]], [100, []]), ".................", "a card a frame late never shows the bar");
+  assert.equal(run([0, ["a"]], [300, ["b"]]), "....##....#######", "another waits its own moment");
 });
 
 test("a perspective approval is its own key: the chat's primary card does not hide it", () => {
@@ -259,6 +276,6 @@ test("a call that asks is named in plain words, and no name in it can pass for t
 
 test("a question waits its moment out once, however often others come and go beside it", () => {
   const bar = readFileSync(new URL("../src/components/Remote/ApprovalQueue.tsx", import.meta.url), "utf8");
-  assert.match(bar, /useEffect\(\(\) => \{ setTimeout\(\(\) => setDue\(keys\), MOMENT_MS\); \}, \[keys\]\);/);
+  assert.match(bar, /useEffect\(\(\) => \{ setTimeout\(\(\) => setDue\(\(shown\) => dueNow\(.+\)\), MOMENT_MS\); \}, \[keys\]\);/);
   assert.doesNotMatch(bar, /clearTimeout/);
 });

@@ -683,10 +683,11 @@ fn close_up(app: &tauri::AppHandle) {
             tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
         }
         tauri::async_runtime::block_on(undelete::finish_quitting(app));
-        tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
+        let db = tauri::async_runtime::block_on(db::only_ours(&st.db));
+        tauri::async_runtime::block_on(chat_lock::seal_on_exit(&db));
         // Last, so that a copy of multizone.db alone holds everything. Cut short it is harmless: the next start goes on from the log.
         tauri::async_runtime::block_on(async {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), db::empty_log(&st.db)).await;
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), db::empty_log(&db)).await;
         });
     }
     local_stt::shutdown();

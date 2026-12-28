@@ -770,6 +770,15 @@ pub async fn ensure_open(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
     }
 }
 
+/// `rows` that each tell of a chat, as the caller may read them: none of a chat whose lock they have not opened.
+pub async fn of_open_chats<T>(db: &SqlitePool, mut rows: Vec<T>, chat: impl Fn(&T) -> &String) -> AppResult<Vec<T>> {
+    if !rows.is_empty() {
+        let locked = locked_chats(db).await?;
+        rows.retain(|r| locked.get(chat(r)).is_none_or(|root| is_unlocked(root)));
+    }
+    Ok(rows)
+}
+
 /// The same for a row reached by its own id (a review, a run's candidate, a step's picture): refused while the chat it
 /// belongs to is closed to the caller, as that chat's own routes are. A row that isn't there is its reader's to report.
 pub async fn ensure_row_open(db: &SqlitePool, table: &'static str, id: &str) -> AppResult<()> {
@@ -2129,6 +2138,45 @@ mod tests {
         let hits = |w: &'static str| sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH ?1").bind(w).fetch_one(&db);
         assert_eq!((hits("wordwipekept").await.unwrap(), hits("wordwipelocked").await.unwrap(), hits("wordwipegone").await.unwrap()), (200, 0, 0));
         sqlx::query("INSERT INTO messages_fts(messages_fts, rank) VALUES ('integrity-check', 1)").execute(&db).await.unwrap();
+    }
+
+    /// Quitting while a locked chat is being answered: a step saved after the last encryption stayed readable until the next start.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn nothing_is_written_readable_after_the_last_encryption() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('quit-ans', 'x', 0, 0)").execute(&db).await.unwrap();
+        tests_support::lock_and_seal(&db, "quit-ans", "pw").await;
+        assert!(unlock_as(&db, &Holder::Window, "quit-ans", "pw").await.unwrap());
+        let writers: Vec<_> = (0..4)
+            .map(|w| {
+                let db = db.clone();
+                tokio::spawn(async move {
+                    let mut saved = 0;
+                    for n in 0..200 {
+                        let step = sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'quit-ans', 'assistant', '[{\"type\":\"text\",\"text\":\"wordquitans\"}]', 0)");
+                        saved += i64::from(step.bind(format!("{w}-{n}")).execute(&db).await.is_ok());
+                        tokio::time::sleep(Duration::from_millis(3)).await;
+                    }
+                    saved
+                })
+            })
+            .collect();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        close_everywhere("quit-ans");
+        let start = Instant::now();
+        let last = crate::db::only_ours(&db).await;
+        let took = start.elapsed();
+        seal_closed(&last, &HashSet::new()).await;
+        crate::db::empty_log(&last).await;
+        let mut saved = 0;
+        for w in writers {
+            saved += w.await.unwrap();
+        }
+        let (all, readable): (i64, i64) = sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(content LIKE '%wordquitans%'), 0) FROM messages").fetch_one(&last).await.unwrap();
+        assert_eq!(readable, 0, "of {all}, {took:?}");
+        assert_eq!(all, saved, "every step said to be saved is there");
+        assert!(saved > 0 && took < Duration::from_millis(200), "{took:?}");
     }
 
     #[tokio::test]
