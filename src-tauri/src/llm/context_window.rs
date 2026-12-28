@@ -355,7 +355,6 @@ pub(crate) async fn models_entry(
 /// hostname, or a local/home/tailnet domain). Single source of truth used by
 /// context-window lookup, thinking detection, provider queueing, and brain.
 pub fn is_private_host(base: &str) -> bool {
-    use std::net::IpAddr;
     let trimmed = base.trim();
     let lower = trimmed.to_ascii_lowercase();
     if !lower.starts_with("http://") && !lower.starts_with("https://") {
@@ -366,8 +365,21 @@ pub fn is_private_host(base: &str) -> bool {
     if host.is_empty() || host.contains(char::is_whitespace) {
         return false;
     }
-    match host.parse::<IpAddr>() {
-        Ok(IpAddr::V4(a)) => {
+    match host.parse() {
+        Ok(ip) => is_private_ip(ip),
+        Err(_) => {
+            !host.contains('.')
+                || [".local", ".localhost", ".lan", ".internal", ".home.arpa", ".ts.net"]
+                    .iter()
+                    .any(|end| host.ends_with(end))
+        }
+    }
+}
+
+/// An address on this computer or its own network, written as IPv4, IPv6 or the one inside the other.
+pub(crate) fn is_private_ip(ip: std::net::IpAddr) -> bool {
+    match ip.to_canonical() {
+        std::net::IpAddr::V4(a) => {
             let [x, y, ..] = a.octets();
             a.is_loopback()
                 || a.is_private()
@@ -375,17 +387,11 @@ pub fn is_private_host(base: &str) -> bool {
                 || a.is_unspecified()
                 || (x == 100 && (64..128).contains(&y))
         }
-        Ok(IpAddr::V6(a)) => {
+        std::net::IpAddr::V6(a) => {
             a.is_loopback()
                 || a.is_unspecified()
                 || (a.segments()[0] & 0xfe00) == 0xfc00
                 || (a.segments()[0] & 0xffc0) == 0xfe80
-        }
-        Err(_) => {
-            !host.contains('.')
-                || [".local", ".localhost", ".lan", ".internal", ".home.arpa", ".ts.net"]
-                    .iter()
-                    .any(|end| host.ends_with(end))
         }
     }
 }
