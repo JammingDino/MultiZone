@@ -1,5 +1,6 @@
 import { restoreSummary } from "@/lib/restoreSummary";
 import { filesAndFolders } from "@/lib/filesAndFolders";
+import { changesAfter } from "@/lib/changesAfter";
 import { createContext, useContext, useMemo, useRef, useState } from "react";
 import { backToComposer } from "@/lib/keyboard";
 import { Copy, Check, RotateCcw, BarChart3, Pencil, GitBranch, History, Redo2, Volume2, Pause, Play, Square, TriangleAlert } from "lucide-react";
@@ -441,16 +442,7 @@ function TurnHistory({
   // The turns after this message that changed files — what a rewind would undo.
   // Read off the loaded transcript rather than asked of the backend, because
   // this decides what to *render*, on every turn in the chat.
-  const later = useMemo(() => {
-    if (!checkpoints?.length) return [];
-    const pivot = indexOfId(messages, messageId);
-    if (pivot < 0) return [];
-    return checkpoints.filter((c) => {
-      // Marks and per-restore undos are bookkeeping, not turns the user took.
-      if (c.label === "rewind" || !c.messageId) return false;
-      return indexOfId(messages, c.messageId) > pivot;
-    });
-  }, [checkpoints, messages, messageId]);
+  const later = useMemo(() => changesAfter(checkpoints, messages, messageId), [checkpoints, messages, messageId]);
 
   const canForward = Boolean(status?.canForward) && status?.forwardMessageId === messageId;
   const changed = filesAndFolders([...new Map(later.flatMap((c) => c.files.map((f) => [f.path, f]))).values()]);

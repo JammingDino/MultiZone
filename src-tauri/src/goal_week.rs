@@ -100,7 +100,7 @@ pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) ->
     }
     // The lead's spend: chat_usage keeps no dates, so each goal's lead cost is shared by the items that ended
     // (shortcut: this week's share of them, so the weeks add up to the whole; a lead that spent unevenly shows evenly).
-    let mut lead = 0i64;
+    let (mut lead, mut lead_unpriced) = (0i64, false);
     for p in per.iter_mut() {
         let (chat, ended): (Option<String>, i64) = sqlx::query_as(
             "SELECT g.lead_chat_id,
@@ -111,12 +111,13 @@ pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) ->
         .fetch_one(db)
         .await?;
         let cost = crate::usage_history::cost_of(db, &chat.into_iter().collect::<Vec<_>>()).await;
-        unpriced |= cost.unpriced;
+        lead_unpriced |= cost.unpriced;
         let share = if ended > 0 { cost.micros * (p.4 + p.5) / ended } else { 0 };
         p.2 += share;
         lead += share;
     }
     micros += lead;
+    unpriced |= lead_unpriced;
     // A goal of a locked chat keeps its numbers, not its words.
     let mut shut = std::collections::HashSet::new();
     for p in per.iter_mut() {
@@ -134,7 +135,7 @@ pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) ->
     Ok(json!({
         "week": label(start.iso_week()), "from": from, "to": to, "prev": prev, "next": (label(start.iso_week()) < this).then_some(next),
         "finished": finished, "failed": failed, "open": open, "goalsDone": done, "cardsWaiting": cards,
-        "spentUsd": usd(micros), "unpriced": unpriced, "leadUsd": usd(lead), "activeMs": active, "fixRounds": fix, "hitTryLimit": limit,
+        "spentUsd": usd(micros), "unpriced": unpriced, "leadUsd": usd(lead), "leadUnpriced": lead_unpriced, "activeMs": active, "fixRounds": fix, "hitTryLimit": limit,
         "priciest": priciest.map(|(r, c)| json!({ "goalId": r.0, "goal": if shut.contains(&r.0) { crate::chat_lock::results::GOAL_LOCKED } else { &r.1 }, "itemId": r.2, "title": if shut.contains(&r.0) { "Locked" } else { &r.3 }, "usd": usd(c) })),
         "estimate": { "scored": scored, "inRange": in_range, "timeOverPct": (!over.is_empty()).then(|| (over.iter().sum::<f64>() / over.len() as f64 * 100.0).round() as i64) },
         "goals": per.iter().map(|p| json!({ "goalId": p.0, "title": p.1, "spentUsd": usd(p.2), "activeMs": p.3, "finished": p.4, "failed": p.5 })).collect::<Vec<_>>(),

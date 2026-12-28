@@ -736,10 +736,11 @@ async fn retry_check(db: &SqlitePool, goal_id: &str, item_id: &str, cap_usd: Opt
         return Err(AppError::Invalid("`capUsd` must be more than 0".into()));
     }
     let cap = cap_usd.or(goal.cap_usd);
-    let spent = spend(db, &goal).await.usd();
-    if pace(spent, cap, 0, None, 0) == Pace::Stop {
+    let spent = spend(db, &goal).await;
+    if pace(spent.usd(), cap, 0, None, 0) == Pace::Stop {
         return Err(AppError::Invalid(format!(
-            "the goal's spending limit is in the way: ${spent:.2} spent of ${:.2}. Raise it: Try again on the goal's page asks for a new one (`capUsd` here, the user's to give)",
+            "the goal's spending limit is in the way: {} spent of ${:.2}. Raise it: Try again on the goal's page asks for a new one (`capUsd` here, the user's to give)",
+            spent.words(),
             cap.unwrap_or_default()
         )));
     }
@@ -1199,8 +1200,8 @@ async fn stop_at_cap(app: &AppHandle, goal: &Goal) -> AppResult<()> {
     if !matches!(get(&db, &goal.id).await?.status.as_str(), "planning" | "running") {
         return Ok(());
     }
-    let spent = spend(&db, goal).await.usd();
-    let why = format!("Stopped at the spending limit: ${spent:.2} spent of ${:.2}, and the next step could pass it.", goal.cap_usd.unwrap_or_default());
+    let spent = spend(&db, goal).await.words();
+    let why = format!("Stopped at the spending limit: {spent} spent of ${:.2}, and the next step could pass it.", goal.cap_usd.unwrap_or_default());
     set_status(&db, &goal.id, "capped", Some(&format!("{why} Raise the limit with **Resume** to go on."))).await?;
     enable_schedule(app, goal, false).await;
     add_card(&db, &goal.id, None, "note", "Stopped at the spending limit", &format!("{why} Raise the limit and resume to go on."), None).await?;
@@ -1208,21 +1209,27 @@ async fn stop_at_cap(app: &AppHandle, goal: &Goal) -> AppResult<()> {
     Ok(())
 }
 
-/// Why a turn of a goal's must stop here, between its steps: the goal has spent what it may. Only for turns the goal runs.
+/// Why a turn of a goal's, or of a sub-agent of it (`chats_of`), must stop here, between its steps: the goal has spent what
+/// it may. Only for turns the goal runs.
 pub(crate) async fn over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
-    let goal = sqlx::query_as::<_, Goal>(&format!("SELECT {GOAL_COLS} FROM goals WHERE cap_usd IS NOT NULL AND (lead_chat_id = ?1 OR id = (SELECT goal_id FROM goal_items WHERE chat_id = ?1))"))
-        .bind(chat_id)
-        .fetch_optional(db)
-        .await
-        .ok()??;
-    let spent = spend(db, &goal).await.usd();
+    let goal = sqlx::query_as::<_, Goal>(&format!(
+        "WITH RECURSIVE up(id) AS (SELECT ?1 UNION SELECT c.parent_chat_id FROM chats c JOIN up ON c.id = up.id WHERE c.parent_chat_id IS NOT NULL AND c.initiated_by_zone_id IS NOT NULL)
+         SELECT {GOAL_COLS} FROM goals WHERE cap_usd IS NOT NULL
+            AND (lead_chat_id IN (SELECT id FROM up) OR id IN (SELECT goal_id FROM goal_items WHERE chat_id IN (SELECT id FROM up)))"
+    ))
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await
+    .ok()??;
+    let cost = spend(db, &goal).await;
+    let spent = cost.usd();
     let own = chat_spend(db, chat_id).await.micros;
     let next = step_cost(&mut last_steps().lock().unwrap(), chat_id, own) as f64 / 1e6;
     let cap = goal.cap_usd.unwrap_or_default();
     let at_it = pace(spent, goal.cap_usd, 0, None, 0) == Pace::Stop;
     (at_it || (cap > 0.0 && spent + next > cap)).then(|| {
         let near = if at_it { String::new() } else { format!(", and the next step would pass it (the last cost ${next:.2})") };
-        format!("Stopped: the goal is at its spending limit: ${spent:.2} of ${cap:.2}{near}. It goes on when you raise the limit on the goal's page.")
+        format!("Stopped: the goal is at its spending limit: {} of ${cap:.2}{near}. It goes on when you raise the limit on the goal's page.", cost.words())
     })
 }
 
@@ -4206,6 +4213,30 @@ mod tests {
         assert!(over_cap(&db, "w").await.unwrap().contains("the last cost $0.60"));
         assert!(over_cap(&db, "w").await.is_some(), "nor when it is tried again");
         assert!(over_cap(&db, "lead").await.is_none(), "the lead's own steps are cheaper");
+    }
+
+    /// A worker's sub-agents spend the goal's money too, at every depth; a branch the user made of a worker's chat doesn't.
+    #[tokio::test]
+    async fn a_workers_sub_agents_stop_at_the_goals_limit_too() {
+        let db = with_goal().await;
+        apply_plan(&db, "g", &[json!("Add")]).await.unwrap();
+        sqlx::query("UPDATE goal_items SET chat_id = 'w', status = 'working'").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+        for (id, parent, zone) in [("w-sub", "w", Some("z")), ("w-deep", "w-sub", Some("z")), ("w-branch", "w", None), ("lead-sub", "lead", Some("z"))] {
+            sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES (?1, 't', ?2, ?3, 0, 0)").bind(id).bind(parent).bind(zone).execute(&db).await.unwrap();
+        }
+        sqlx::query("INSERT INTO chat_usage (chat_id, reported_cost_micros, updated_at) VALUES ('w-deep', 1100000, 0)").execute(&db).await.unwrap();
+        sqlx::query("UPDATE goals SET cap_usd = 1").execute(&db).await.unwrap();
+        for c in ["lead", "lead-sub", "w", "w-sub", "w-deep"] {
+            assert!(over_cap(&db, c).await.is_some_and(|w| w.contains("$1.10 of $1.00")), "{c}");
+        }
+        assert_eq!(over_cap(&db, "w-branch").await, None);
+        // Some of it without a price: the least it cost, and it says so.
+        unreported(&db, "w-sub").await;
+        assert!(over_cap(&db, "w-deep").await.is_some_and(|w| w.contains("$1.10+ of $1.00")));
+        sqlx::query("UPDATE goal_items SET status = 'failed'").execute(&db).await.unwrap();
+        let it: String = sqlx::query_scalar("SELECT id FROM goal_items").fetch_one(&db).await.unwrap();
+        assert!(retry_check(&db, "g", &it, None).await.unwrap_err().to_string().contains("$1.10+ spent of $1.00"));
     }
 
     /// A lead of its own: what a chat's last step cost is kept by its id, for every test at once.

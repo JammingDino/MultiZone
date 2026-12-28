@@ -198,7 +198,7 @@ async fn a_schedule_the_cap_stops_says_whose_it_is() {
     made(&db, "a", Some("night")).await;
     ran(&db, "night", "done", 2_000_000).await;
     let t = row(&db, "a").await;
-    let c = used_up(&db, "a", 0).await.unwrap();
+    let c = used_up(&db, "a").await.unwrap();
     let (title, message, why) = said_at_cap(&t, &c, 2.0, &spent_words(&db, &c).await, false);
     assert_eq!(title, "\"a\" was paused at the spending limit of \"night\"");
     assert!(message.contains("daily cap of \"night\": $2.00 was spent today, that cap is $2.00. Turn it on again to carry on"), "{message}");
@@ -213,7 +213,7 @@ async fn a_schedule_the_cap_stops_says_whose_it_is() {
     assert!(e.starts_with("Stopped: it counts towards the daily spending limit of \"night\""), "{e}");
     // The automation's own words stay as they were, and say when others spent from it.
     let night = row(&db, "night").await;
-    let c = used_up(&db, "night", 0).await.unwrap();
+    let c = used_up(&db, "night").await.unwrap();
     for (others, who) in [(false, "It has spent $2.00 today, its cap is $2.00."), (true, "It and the schedules it made have spent $2.00 today, its cap is $2.00.")] {
         let (title, message, why) = said_at_cap(&night, &c, 2.0, &spent_words(&db, &c).await, others);
         assert!(title == "\"night\" was paused at its spending limit" && message.starts_with(who) && why == "Paused: reached its daily spending limit of $2.00. Raise the limit, or turn it on tomorrow.", "{message}");
@@ -309,7 +309,7 @@ async fn what_has_no_price_is_said_and_not_shown_as_nothing() {
     let (night, a) = (shows("night").await, shows("a").await);
     assert_eq!((&night["unpriced"], &night["spentTodayUsd"], &a["unpriced"], &a["countsTowards"]["unpriced"]), (&json!(true), &json!(0.0), &json!(false), &json!(true)));
     ran(&db, "night", "done", 2_000_000).await;
-    let c = used_up(&db, "night", 0).await.unwrap();
+    let c = used_up(&db, "night").await.unwrap();
     assert_eq!(spent_words(&db, &c).await, "$2.00+");
     // Yesterday's is not today's.
     sqlx::query("UPDATE trigger_runs SET fired_at = ?1").bind(local_midnight_ms() - 1).execute(&db).await.unwrap();
@@ -352,6 +352,12 @@ async fn a_step_stops_in_the_middle_at_the_daily_limit() {
     }
     assert_eq!(step_over_cap(&db, "hand").await, None, "a run by hand is never held");
     assert_eq!(step_over_cap(&db, "other").await, None);
+    // Those that share a limit see what each is spending now, both ways.
+    assert!(step_over_cap(&db, "sched").await.is_some_and(|w| w.starts_with(AT_OTHERS_CAP)), "what the automation it counts towards is spending");
+    costs("hand", 100_000).await;
+    assert_eq!((step_over_cap(&db, "one").await, step_over_cap(&db, "sched").await), (None, None), "$1.80 again");
+    costs("sched", 300_000).await;
+    assert_eq!(step_over_cap(&db, "one").await.as_deref(), Some(AT_CAP), "what a schedule of its own is spending");
     // Another's limit, by its name; and with none, none.
     ran(&db, "night", "done", 2_000_000).await;
     assert!(step_over_cap(&db, "sched").await.unwrap().starts_with(&format!("{AT_OTHERS_CAP}\"night\"")));

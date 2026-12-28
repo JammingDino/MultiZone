@@ -787,7 +787,7 @@ pub async fn set_enabled(db: &SqlitePool, id: &str, enabled: bool) -> AppResult<
     }
     // Over the day's limit it would skip its next event and pause again: the switch says so instead. One already on stays on.
     if enabled && !row.enabled {
-        if let Some(c) = used_up(db, id, 0).await {
+        if let Some(c) = used_up(db, id).await {
             let whose = if c.id == row.id { "its".to_string() } else { format!("the \"{}\"", c.name) };
             return Err(bad(format!("Not yet: {} was spent today, and {whose} daily limit is ${:.2}. Raise the limit, or turn it on tomorrow.", spent_words(db, &c).await, c.micros as f64 / 1e6)));
         }
@@ -1409,9 +1409,10 @@ pub(crate) async fn over_budget(db: &SqlitePool, chat_id: &str, before: i64, roo
     chat_cost(db, chat_id).await.micros - before >= room
 }
 
-/// What the steps its runs are on have cost and is not booked yet: a step's cost is, when it ends.
+/// What the steps its runs are on, and those of the schedules that count towards it, have cost and is not booked yet: a
+/// step's cost is, when it ends.
 async fn not_booked(db: &SqlitePool, id: &str) -> i64 {
-    let runs: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE trigger_id = ?1 AND status IN ('running', 'waiting')")).bind(id).fetch_all(db).await.unwrap_or_default();
+    let runs: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE trigger_id IN (SELECT id FROM triggers WHERE id = ?1 OR made_by = ?1) AND status IN ('running', 'waiting')")).bind(id).fetch_all(db).await.unwrap_or_default();
     let mut sum = 0;
     for e in runs.iter().flat_map(|r| r.log()).filter(flow::working) {
         sum += e["attempts"].as_array().into_iter().flatten().filter_map(|a| a["costMicros"].as_i64()).sum::<i64>() - e["charged"].as_i64().unwrap_or(0);
@@ -1438,7 +1439,7 @@ pub(crate) async fn step_over_cap(db: &SqlitePool, chat_id: &str) -> Option<Stri
     if run.by_hand() {
         return None;
     }
-    let cap = used_up(db, &run.trigger_id, not_booked(db, &run.trigger_id).await).await?;
+    let cap = used_up_now(db, &run.trigger_id).await?;
     Some(at_cap_words((cap.id != run.trigger_id).then_some(cap.name.as_str())))
 }
 
@@ -1467,9 +1468,19 @@ pub(crate) async fn caps(db: &SqlitePool, id: &str) -> AppResult<Vec<Cap>> {
     Ok(out)
 }
 
-/// Which of them is used up, with `more` that is spent and not booked yet.
-async fn used_up(db: &SqlitePool, id: &str, more: i64) -> Option<Cap> {
-    caps(db, id).await.unwrap_or_default().into_iter().find(|c| c.spent + more >= c.micros)
+/// Which of them is used up.
+async fn used_up(db: &SqlitePool, id: &str) -> Option<Cap> {
+    caps(db, id).await.unwrap_or_default().into_iter().find(|c| c.spent >= c.micros)
+}
+
+/// The same, with what the steps at work have spent so far.
+async fn used_up_now(db: &SqlitePool, id: &str) -> Option<Cap> {
+    for c in caps(db, id).await.unwrap_or_default() {
+        if c.spent + not_booked(db, &c.id).await >= c.micros {
+            return Some(c);
+        }
+    }
+    None
 }
 
 /// The other automation whose daily cap this one counts towards, as the API shows it.
@@ -1516,7 +1527,7 @@ pub(crate) async fn is_going(db: &SqlitePool, id: &str) -> AppResult<bool> {
 }
 
 async fn cap_reached(db: &SqlitePool, t: &Row) -> bool {
-    used_up(db, &t.id, 0).await.is_some()
+    used_up(db, &t.id).await.is_some()
 }
 
 /// Did a cap, its own or the one it counts towards, stop a path of this run, and does it still hold?
@@ -1563,7 +1574,7 @@ async fn cost_since(db: &SqlitePool, chat_id: &str, before: Cost) -> Cost {
 /// Pause a trigger that reached its daily cap, or the one it counts towards, say so, and tell the user.
 async fn pause_at_cap(app: &AppHandle, t: &Row, run_id: &str, chat_id: Option<&str>) {
     let db = app.state::<AppState>().db.clone();
-    let Some(c) = used_up(&db, &t.id, 0).await else { return }; // raised meanwhile, or a new day
+    let Some(c) = used_up(&db, &t.id).await else { return }; // raised meanwhile, or a new day
     let (title, message, why) = said_at_cap(t, &c, c.micros as f64 / 1e6, &spent_words(&db, &c).await, counted_with(&db, &t.id).await);
     let _ = sqlx::query("UPDATE triggers SET enabled = 0, last_error = ?1, updated_at = MAX(?2, updated_at + 1) WHERE id = ?3")
         .bind(why)
@@ -1796,7 +1807,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
             return Ok(false);
         }
         // Retries cost money too: a failing step can't spend past the cap, nor can two paths together.
-        let broke = !manual && used_up(&db, &t.id, not_booked(&db, &t.id).await).await.is_some();
+        let broke = !manual && used_up_now(&db, &t.id).await.is_some();
         if broke {
             break (chat, answer, failed);
         }
@@ -1895,7 +1906,11 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, over: bool,
         return;
     }
     // What the cap leaves now; each turn stops between its steps once it has spent that (parallel turns each get the whole room).
-    let room = caps(&db, &t.id).await.unwrap_or_default().iter().map(|c| ((c.micros - c.spent).max(0), c.micros)).min();
+    let mut room = None;
+    for c in caps(&db, &t.id).await.unwrap_or_default() {
+        let left = (c.micros - c.spent - not_booked(&db, &c.id).await).max(0);
+        room = room.into_iter().chain([(left, c.micros)]).min();
+    }
     for (chat, key) in targets {
         let (app, db, run_id, trigger, name, which, text) = (app.clone(), db.clone(), run_id.to_string(), t.id.clone(), t.name.clone(), which.clone(), answer.to_string());
         tauri::async_runtime::spawn(async move {

@@ -685,9 +685,17 @@ pub async fn dispatch(
     // How they were left is noted after it, also when it is cut off, so a later restore can tell "the agent wrote
     // this" from "somebody edited it afterwards". A command names no file: what changed
     // while it ran may be the user's edit, so undo asks about it.
-    let changes = crate::checkpoints::targets(name, &args, zone_config, project_dir);
+    // Review queue (0.10.2): with review mode on, a content write is staged for the user to read rather than landing, so
+    // there is nothing to copy. Off by default. Asked once: a write must not land uncopied as the setting changes.
+    let staged = crate::review::is_reviewable(name) && crate::review::queue_enabled(db).await;
+    let changes = if staged { vec![] } else { crate::checkpoints::targets(name, &args, zone_config, project_dir) };
     let run = async {
-        match dispatch_inner(name, &args, zone_config, db, chat_id, project_dir, http, ctx, sink, caller_zone_id).await {
+        let out = if staged {
+            crate::review::stage_call(db, chat_id, caller_zone_id, name, &args, zone_config, project_dir).await
+        } else {
+            dispatch_inner(name, &args, zone_config, db, chat_id, project_dir, http, ctx, sink, caller_zone_id).await
+        };
+        match out {
             // An edit that ran into another agent's change names them, and goes on the board.
             Ok(o) if matches!(name, "edit" | "write") => {
                 Ok(relative_error(teamwork::after_edit(db, chat_id, caller_zone_id, project_dir, o).await, project_dir))
@@ -745,30 +753,23 @@ async fn dispatch_inner(
         };
     }
 
-    // Review queue (0.10.2). With review mode on, a content write is staged for
-    // the user to read rather than landing, and a read is served the staged
-    // version — so an agent that edits one file three times is working against
-    // its own last version instead of silently against the stale disk. Off by
-    // default, and one settings read decides, so an ordinary chat pays nothing.
-    if crate::review::queue_enabled(db).await {
-        if crate::review::is_reviewable(name) {
-            return crate::review::stage_call(db, chat_id, caller_zone_id, name, args, zone_config, project_dir).await;
-        }
-        if name == "read" {
-            if let Some(path) = args.get("path").and_then(|v| v.as_str()) {
-                // Anything else is the tool's to refuse, below.
-                let resolved = filesystem::opens(name, path, zone_config, project_dir);
-                let staged = match &resolved { Some(p) => crate::review::staged_content(db, chat_id, p).await, None => None };
-                if let (Some(resolved), Some(text)) = (resolved, staged) {
-                    return Ok(serde_json::json!({
-                        "path": resolved.to_string_lossy(),
-                        "content": text,
-                        "staged": true,
-                        "note": "This is your queued version of the file, awaiting the \
-                                 user's review — it is not yet what is on disk.",
-                    })
-                    .to_string());
-                }
+    // With review mode on, a read is served the staged version — so an agent
+    // that edits one file three times is working against its own last version
+    // instead of silently against the stale disk.
+    if name == "read" && crate::review::queue_enabled(db).await {
+        if let Some(path) = args.get("path").and_then(|v| v.as_str()) {
+            // Anything else is the tool's to refuse, below.
+            let resolved = filesystem::opens(name, path, zone_config, project_dir);
+            let staged = match &resolved { Some(p) => crate::review::staged_content(db, chat_id, p).await, None => None };
+            if let (Some(resolved), Some(text)) = (resolved, staged) {
+                return Ok(serde_json::json!({
+                    "path": resolved.to_string_lossy(),
+                    "content": text,
+                    "staged": true,
+                    "note": "This is your queued version of the file, awaiting the \
+                             user's review — it is not yet what is on disk.",
+                })
+                .to_string());
             }
         }
     }

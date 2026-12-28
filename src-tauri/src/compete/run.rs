@@ -1475,14 +1475,19 @@ pub async fn apply_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: 
 async fn git_apply(project: &str, patch: &str, reverse: bool) -> AppResult<()> {
     let call = ["apply", "--binary", "--whitespace=nowarn"];
     let off = super::look(Path::new(project), &call).await?;
-    let file = std::env::temp_dir().join(format!("multizone-compete-{}.patch", new_id()));
-    std::fs::write(&file, patch)?;
+    // Gone with the last use of it, also when this is dropped while git runs.
+    let file = std::sync::Arc::new(tempfile::Builder::new().prefix("multizone-compete-").suffix(".patch").tempfile()?.into_temp_path());
+    std::fs::write(&*file, patch)?;
     // Paths are the project's own: a repository above it must not make them the repository's.
     let ceiling = Path::new(project).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let apply = |ends: &[&str]| {
         let mut cmd = crate::util::program::quiet("git");
-        cmd.args(ends).args(off.args(&call, true)).args(reverse.then_some("-R")).arg(&file).current_dir(project).env("GIT_CEILING_DIRECTORIES", &ceiling);
-        crate::checkpoints::step(move || cmd.as_std_mut().output())
+        cmd.args(ends).args(off.args(&call, true)).args(reverse.then_some("-R")).arg(&**file).current_dir(project).env("GIT_CEILING_DIRECTORIES", &ceiling);
+        let held = file.clone();
+        crate::checkpoints::step(move || {
+            let _held = held;
+            cmd.as_std_mut().output()
+        })
     };
     // Outside git the files go in as they were written, without the line ends Git for Windows would give them.
     let outside = !super::is_repo(Path::new(project)).await;
@@ -1490,7 +1495,6 @@ async fn git_apply(project: &str, patch: &str, reverse: bool) -> AppResult<()> {
     if outside && !out.as_ref().is_ok_and(|o| o.status.success()) {
         out = apply(&[]).await; // a copy from before 0.23.13 has git's line ends
     }
-    let _ = std::fs::remove_file(&file);
     let out = out.map_err(|e| AppError::Other(format!("git apply: {e}")))?;
     if !out.status.success() {
         return Err(AppError::Other(String::from_utf8_lossy(&out.stderr).trim().to_string()));

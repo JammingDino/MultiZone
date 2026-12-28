@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { isolated } from "@/lib/scripts";
-import { filesAndFolders } from "@/lib/filesAndFolders";
+import { filesAndFolders, under } from "@/lib/filesAndFolders";
 import { useKept } from "@/lib/kept";
 import {
   FilePlus2,
@@ -112,8 +112,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
   const listed = changeSet?.files.find((f) => f.displayPath && f.path.endsWith(`/${f.displayPath}`));
   const root = listed ? listed.path.slice(0, -listed.displayPath.length) : "";
   for (const cp of byKey.values()) {
-    const displayPath = root && cp.displayPath.startsWith(root) && cp.displayPath !== root ? cp.displayPath.slice(root.length) : cp.displayPath;
-    rows.push({ file: { path: cp.path, displayPath, change: cp.change }, checkpoint: cp });
+    rows.push({ file: { path: cp.path, displayPath: under(root, cp.displayPath), change: cp.change }, checkpoint: cp });
   }
   const shown = underTools ? rows.filter((r) => !r.file.toolCallId) : rows;
 
