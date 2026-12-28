@@ -1061,20 +1061,19 @@ async fn follow(db: &SqlitePool, rows: &mut [Row], stems: &[String], named: &Has
     const MOSTLY: f64 = 2.0 / 3.0;
     let mut gone = HashSet::new();
     for id in changed {
-        let mut mine: Vec<&mut Row> = rows.iter_mut().filter(|r| r.2 == id).collect();
+        let mine: Vec<&mut Row> = rows.iter_mut().filter(|r| r.2 == id).collect();
         let kind = mine[0].1.clone();
         let (title, mut pieces) = load(db, &kind, &id).await?.map(|d| (d.title, d.pieces)).unwrap_or_default();
         pieces.retain(|p| !p.text.trim().is_empty());
         let words = pieces.iter().map(|p| p.text.trim()).collect::<Vec<_>>().join("\n"); // as `chunk_pieces` puts them together
         let named = |r: &Row| named.contains(&r.0) && titled(&title, stems);
-        let mut stay: Vec<(Option<String>, HashSet<String>)> = Vec::new();
-        let mut edited = Vec::new();
-        for r in mine.drain(..) {
+        let (mut stay, mut edited) = (Vec::new(), Vec::new());
+        for r in mine {
             // Found by a title it no longer has.
             let renamed = r.3 != title && titled(&r.3, stems) && !titled(&title, stems) && !found(&r.6);
             r.3 = title.clone();
             if !renamed && words.contains(&r.6) && r.4.as_ref().is_none_or(|x| pieces.iter().any(|p| p.reference == *x)) {
-                stay.push((r.4.clone(), vocabulary(&r.6)));
+                stay.push(r);
             } else {
                 edited.push(r);
             }
@@ -1082,6 +1081,7 @@ async fn follow(db: &SqlitePool, rows: &mut [Row], stems: &[String], named: &Has
         if edited.is_empty() {
             continue;
         }
+        let mut stay: Vec<(Option<String>, HashSet<String>)> = stay.iter().map(|r| (r.4.clone(), vocabulary(&r.6))).collect();
         // As the index would split them, and which of those it has not read yet: found by the first line, a long chat has thousands.
         let parts: Vec<Piece> = pieces
             .into_iter()
