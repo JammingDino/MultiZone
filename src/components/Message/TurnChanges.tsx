@@ -370,7 +370,7 @@ function FileRow({
         <div className="px-3 pb-2">
           {diff ? (
             // The file was edited after this turn: the diff runs to how it is now, so its counts can differ from the row's.
-            <DiffView diff={diff} label={checkpoint?.diverged ? "showing the file as it is now, with later changes" : undefined} />
+            <DiffView diff={diff} asRow label={checkpoint?.diverged ? "showing the file as it is now, with later changes" : undefined} />
           ) : diffError ? (
             <p className="text-[var(--color-danger-ink)]">{diffError}</p>
           ) : (
