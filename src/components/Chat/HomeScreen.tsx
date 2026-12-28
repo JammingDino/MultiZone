@@ -704,6 +704,8 @@ export function HomeScreen() {
       }
       // A tag's context goes into the first request, so the tags are on before it leaves.
       await Promise.all([...currentTagIds].map((tagId) => addChatTag(chat.id, tagId).catch(reportError("Couldn't tag the chat"))));
+      // Each `/skill` hands the model its instructions, unseen (0.20.1).
+      parts.push(...(await skillParts(commandsIn(currentText, skillNames), chat.id)));
       // From here the message is going: nothing below takes the chat back.
       made.length = 0;
 
@@ -714,8 +716,6 @@ export function HomeScreen() {
       // A failed turn shows its reason in the new chat's error card; the text and files go into that chat's
       // composer so it can be sent again, rather than vanishing with the page.
       const sentText = currentText;
-      // Each `/skill` hands the model its instructions, unseen (0.20.1).
-      parts.push(...(await skillParts(commandsIn(currentText, skillNames), chat.id)));
       api.sendMessage(chat.id, parts).catch((e) => {
         console.error("first message failed:", e);
         if (sentText.trim() || currentPending.length) setComposerDraft(sentText, "append", chat.id, currentPending);
@@ -740,6 +740,8 @@ export function HomeScreen() {
       for (const undo of made) await undo().catch(console.error);
       if (made.length) void Promise.all([refreshProjects(), refreshChats()]).catch(console.error);
       if (dictated !== null) setText(dictated);
+    } finally {
+      // Also when it was sent and the chat could not be opened: then this page is still the one shown.
       setSending(false);
     }
   }
