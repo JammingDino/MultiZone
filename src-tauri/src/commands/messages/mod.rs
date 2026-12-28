@@ -4820,17 +4820,17 @@ async fn run_participant_turn_inner(
             // ends on what the checks said instead of on a paragraph that
             // contradicts the build. Once per turn: a suite re-run after every
             // repair is how thirty seconds of tests becomes the step budget.
-            if stall == Stall::None && edits_landed && !checks_ran {
+            // Not after a stop, which wants no more work; and on the last step it is the user who is told.
+            if stall == Stall::None && edits_landed && !checks_ran && !stop_after_step {
                 checks_ran = true;
-                let outcomes = match crate::checks::run(&ctx.db, chat_id, project_dir.as_deref(), &zone_config).await {
-                    Ok(outcomes) => outcomes,
+                let (outcomes, held) = match crate::checks::run(&ctx.db, chat_id, project_dir.as_deref(), &zone_config).await {
+                    Ok(outcomes) => (outcomes, None),
                     Err(note) => {
                         crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "checks_held", "Project checks not run: this chat asks first", None).await;
-                        push_system_note(&mut api_messages, note);
-                        continue;
+                        (Vec::new(), Some(note))
                     }
                 };
-                if let Some(note) = crate::checks::note(&outcomes) {
+                if !outcomes.is_empty() {
                     let passed = outcomes.iter().all(|o| o.passed);
                     crate::events::record(
                         &ctx.db,
@@ -4852,6 +4852,12 @@ async fn run_participant_turn_inner(
                         })),
                     )
                     .await;
+                    if final_step && !passed {
+                        let text = format!("{}. The agent had no steps left to look at them. Send \"continue\" to have it go on", crate::checks::summary(&outcomes));
+                        sink.emit_for(chat_id, persp, StreamPayload::Notice { text });
+                    }
+                }
+                if let Some(note) = held.or_else(|| crate::checks::note(&outcomes)).filter(|_| !final_step) {
                     push_system_note(&mut api_messages, note);
                     continue;
                 }
