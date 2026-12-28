@@ -33,6 +33,7 @@ pub mod restart;
 #[cfg(test)]
 pub mod fakes;
 
+use crate::chat_lock::results::{ensure_run_readable, run_sealed, Held};
 use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
 use crate::commands::now_ts;
 use crate::error::{AppError, AppResult};
@@ -1220,7 +1221,8 @@ async fn unwritable(db: &SqlitePool, run_id: &str, e: &AppError) -> AppResult<Op
 async fn claim(db: &SqlitePool, run_id: &str, capped: bool) -> AppResult<(String, Vec<usize>)> {
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     let run: RunRow = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE id = ?1")).bind(run_id).fetch_one(&mut *tx).await?;
-    if !matches!(&run.status[..], "running" | "waiting") {
+    // An encrypted one waits for its answer, and stands as it did.
+    if !matches!(&run.status[..], "running" | "waiting") || run.status == "waiting" && run_sealed(&run) {
         return Ok((run.trigger_id, vec![]));
     }
     let t: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM triggers WHERE id = ?1")).bind(&run.trigger_id).fetch_optional(&mut *tx).await?;
@@ -1292,7 +1294,9 @@ async fn step_failed(db: &SqlitePool, run_id: &str, at: usize, error: String) ->
 /// Run entry `at` of a run's log (step `at` + 1), then see what comes after it.
 fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
     let (app, run_id) = (app.clone(), run_id.to_string());
+    let held = Held::new(&run_id); // what comes after it reads the run, also while another path waits
     tauri::async_runtime::spawn(async move {
+        let _held = held;
         let db = app.state::<AppState>().db.clone();
         let result = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(one_step(&app, &run_id, at))).await;
         let capped = match result.unwrap_or_else(|_| Err(AppError::Other("the run stopped unexpectedly (a bug in MultiZone)".into()))) {
@@ -2045,6 +2049,7 @@ async fn outcome(db: &SqlitePool, chat: String, since: i64, from: i64) -> AppRes
 /// one when two paths wait at once.
 pub async fn answer(app: &AppHandle, run_id: &str, approve: bool, note: Option<String>, again: bool, step: Option<usize>) -> AppResult<TriggerRun> {
     let db = app.state::<AppState>().db.clone();
+    let _held = Held::new(run_id);
     let (run, at, status, half_done) = take_answer(&db, run_id, approve, note.as_deref(), again, step).await?;
     let going = Going::new(&run.trigger_id);
     if status == "running" {
@@ -2083,6 +2088,7 @@ async fn take_answer(db: &SqlitePool, run_id: &str, approve: bool, note: Option<
     if run.status != "waiting" {
         return Err(AppError::Conflict(format!("That run isn't waiting for an approval (it is {}).", run.status)));
     }
+    ensure_run_readable(&run)?;
     let mut log = run.log();
     let asks: Vec<usize> = (0..log.len()).filter(|i| flow::asking(&log[*i])).collect();
     let at = match (step, &asks[..]) {
@@ -2240,6 +2246,7 @@ async fn begin_again(db: &SqlitePool, run_id: &str) -> AppResult<()> {
     if !matches!(&run.status[..], "failed" | "skipped") {
         return Err(AppError::Conflict("That run is already being retried.".into()));
     }
+    ensure_run_readable(&run)?;
     let mut log = run.log();
     for e in log.iter_mut().filter(|e| e["status"] == "failed") {
         let mut fresh = json!({ "type": e["type"], "status": "later" });
@@ -2348,6 +2355,7 @@ pub fn start(app: AppHandle) {
         let folders = app.clone();
         tauri::async_runtime::spawn(async move { folder::keep_trying(&folders).await });
         for run in runs {
+            let _held = Held::new(&run.id);
             let t = get_row(&db, &run.trigger_id).await.ok().flatten();
             let done = match &t {
                 Some(t) if t.carry_on => match restart::pick_up(&db, &run).await {

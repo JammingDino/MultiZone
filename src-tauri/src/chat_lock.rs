@@ -1388,6 +1388,12 @@ pub mod tests_support {
     pub fn open_for(h: &super::Holder, root: &str) {
         super::sessions(|s| s.open(h, root, std::time::Instant::now()));
     }
+
+    /// Lock `root` with a password of its own, and encrypt what nobody has open.
+    pub async fn lock_and_seal(db: &sqlx::SqlitePool, root: &str, password: &str) {
+        super::lock_as_asked(db, root, Some(password.into())).await.unwrap();
+        super::seal_closed(db, &Default::default()).await;
+    }
 }
 
 #[cfg(test)]
@@ -1918,6 +1924,9 @@ mod tests {
             "INSERT INTO triggers (id, name, kind, prompt, created_at, updated_at) VALUES ('auto', 'Nightly', 'webhook', 'p', 0, 0)",
             "INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, chat_id, output, error, in_call, steps_log)
              VALUES ('ran', 'auto', 0, ?2, json_object('deliveryId', 'd1', 'text', ?2), 'failed', ?1, ?2, ?2, json_object(?1, ?2), json_array(json_object('chatId', ?1, 'error', ?2, 'output', ?2, 'status', 'done')))",
+            "INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, chat_id, output, in_call, steps_log)
+             VALUES ('waits', 'auto', 0, ?2, json_object('text', ?2), 'waiting', ?1, ?2, json_object(?1, ?2),
+                     json_array(json_object('chatId', ?1, 'output', ?2, 'status', 'done'), json_object('message', ?2, 'status', 'waiting', 'type', 'approval')))",
         ] {
             sqlx::query(sql).bind(&branch).bind(&words).execute(&db).await.unwrap();
         }
