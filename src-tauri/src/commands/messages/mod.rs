@@ -3508,6 +3508,8 @@ async fn run_participant_turn_inner(
     // answered a probe since (0.22, `fallback`): start on the fallback rather
     // than pay the dead provider's failure again. The probe brings it back.
     let mut routed_to_fallback = false;
+    // The zone the chat is set to, whichever answers for it: `change_zone` moves the chat, a fallback does not.
+    let mut chats_zone = zone.id.clone();
     // Not on a guest's own key, which is for this provider alone.
     if let Some(fid) = crate::fallback::standing_in(&zone.id).filter(|_| !crate::remote::share::on_own_key(chat_id)) {
         if let Ok((fz, fp)) = load_zone_and_provider(&ctx.db, &fid).await {
@@ -3537,13 +3539,6 @@ async fn run_participant_turn_inner(
     // and the tools it is offered have to match the model that will answer.
     let mut tool_ctx = load_tool_context(&ctx.db, Some(chat_id), Some(&zone.model)).await;
 
-    // The chat's stored primary zone, tracked so the `change_zone` tool can
-    // switch zones mid-turn. Only the primary in plain Zone mode can switch.
-    let mut current_zone_id: Option<String> = if allow_zone_switch {
-        Some(zone.id.clone())
-    } else {
-        None
-    };
     // Project knowledge (RAG) is offered as the read-only `search_knowledge`
     // tool when this chat opted in AND its project has a non-empty index. It's
     // independent of the zone's `tools_enabled`, so it's appended after every
@@ -4220,7 +4215,6 @@ async fn run_participant_turn_inner(
                 )
                 .await;
                 used_fallback = true;
-                current_zone_id = Some(fz.id.clone());
                 zone = fz;
                 provider = fp;
                 tool_ctx.vision_capable = model_vision_capable(&ctx.db, &zone.model).await;
@@ -5868,13 +5862,13 @@ async fn run_participant_turn_inner(
         };
 
         if let Some(new_zone_id) = latest_zone_id {
-            if Some(&new_zone_id) != current_zone_id.as_ref() {
+            if new_zone_id != chats_zone {
                 // If reloading fails (e.g. the new zone lacks a provider), keep
                 // going on the current zone rather than aborting the turn.
                 match load_zone_and_provider(&ctx.db, &new_zone_id).await {
                     Ok((mut new_zone, new_provider)) => {
                         crate::zone_snapshot::apply(&ctx.db, chat_id, &mut new_zone, true).await;
-                        current_zone_id = Some(new_zone_id.clone());
+                        chats_zone = new_zone_id.clone();
                         zone = new_zone;
                         provider = new_provider;
                         tool_ctx.vision_capable =
