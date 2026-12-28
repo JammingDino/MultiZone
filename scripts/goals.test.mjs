@@ -147,3 +147,8 @@ test("a week leaves out the counts that are nothing", () => {
   assert.deepEqual(weekLines({ ...week, finished: 2, open: 3 }), ["2 finished, 3 still open"]);
   assert.deepEqual(weekLines(week), ["Nothing finished yet"]); // always a first line: the board's widget drops it
 });
+
+test("the week says how the estimates went without seeming to contradict itself", () => {
+  const s = { finished: 1, failed: 0, open: 0, goalsDone: 0, cardsWaiting: 0, spentUsd: 0, activeMs: 0, fixRounds: 0, hitTryLimit: 0, priciest: null, estimate: { scored: 1, inRange: 1, timeOverPct: 97 } };
+  assert.deepEqual(weekLines(s).slice(1), ["1 of 1 finished within the estimated time range", "On average: 97% over the middle of the range"]); // two lines: a board card cuts a long one
+});

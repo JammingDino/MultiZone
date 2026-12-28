@@ -44,14 +44,14 @@ function planCharts(plan: UsageHistory["plans"][string] | undefined, t: UsageTre
   const perDay = t.daily ?? [];
   return [
     {
-      type: "line", title: "Weekly use, last 4 weeks", unit: "%", labels: days.map(short),
+      type: "line", title: "Weekly use, last 4 weeks", unit: "%", zero: true, labels: days.map(short),
       series: [
         { name: "Weekly use at the end of the day", values: weekly.map((v, i) => (i < 28 ? v : null)) },
         ...(ahead.length ? [{ name: "Projected at the daily average", values: days.map((d) => projected.get(d) ?? null) }] : []),
       ],
     },
     {
-      type: "line", title: "Weekly use per day", unit: "%", labels: perDay.map((d) => short(d.day)),
+      type: "line", title: "Weekly use per day", unit: "%", zero: true, labels: perDay.map((d) => short(d.day)),
       series: [
         { name: "Rise that day", values: perDay.map((d) => d.pct) },
         { name: "Daily average", values: perDay.map((d) => d.avgPct) },

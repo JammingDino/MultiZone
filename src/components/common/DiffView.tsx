@@ -1,4 +1,5 @@
 import { FilePlus2, FilePen, FileX2, Check } from "lucide-react";
+import { isolated } from "@/lib/scripts";
 import type { FileDiff, Hunk } from "@/lib/types";
 
 import { Ordered } from "@/components/Message/visuals/WholeText";
@@ -27,6 +28,7 @@ export function DiffView({
   onToggleHunk,
   maxHeight = "max-h-[20rem]",
   label,
+  asRow,
 }: {
   diff: FileDiff;
   /** A word on what the diff compares, beside its +/- counts. */
@@ -35,6 +37,8 @@ export function DiffView({
   selected?: Set<number>;
   onToggleHunk?: (index: number) => void;
   maxHeight?: string;
+  /** Under a row that names the file: the name reads in the same order as there. */
+  asRow?: boolean;
 }) {
   const Icon = CHANGE_ICON[diff.change] ?? FilePen;
   const selectable = selected !== undefined && onToggleHunk !== undefined;
@@ -47,8 +51,10 @@ export function DiffView({
         <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         {/* Whole, never cut: it is the path being approved. */}
         <span className="min-w-0 font-mono text-[var(--color-text)] [overflow-wrap:anywhere]" title={diff.path}>
-          <span className="text-[var(--color-text-muted)]"><Ordered text={diff.displayPath.slice(0, cut)} /></span>
-          <Ordered text={diff.displayPath.slice(cut)} />
+          {asRow ? isolated(diff.displayPath, true) : <>
+            <span className="text-[var(--color-text-muted)]"><Ordered text={diff.displayPath.slice(0, cut)} /></span>
+            <Ordered text={diff.displayPath.slice(cut)} />
+          </>}
         </span>
         <span className="shrink-0 text-[var(--color-text-muted)]">
           {diff.change === "create" ? "new file" : diff.change}
@@ -107,7 +113,7 @@ function HunkView({
         )}
         {hunk.file && (
           <span className="truncate font-mono text-[var(--color-text)]" title={hunk.file}>
-            {hunk.file.split(/[\\/]/).pop()}
+            {isolated(hunk.file.split(/[\\/]/).pop()!, true)}
           </span>
         )}
         <span className="font-mono text-[var(--color-text-muted)]">

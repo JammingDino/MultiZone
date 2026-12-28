@@ -86,6 +86,14 @@ fn for_an_empty_database(app_settings: &str) -> String {
             for k in ABOUT_THE_OLD_ROWS {
                 m.remove(k);
             }
+            // A provider and the model picked from it go together.
+            for (of, keys) in [("brain", &["embedProviderId", "embedModel", "extractProviderId", "extractModel"][..]), ("reviewDefault", &["providerId", "model"][..])] {
+                if let Some(o) = m.get_mut(of).and_then(serde_json::Value::as_object_mut) {
+                    for k in keys {
+                        o.remove(*k);
+                    }
+                }
+            }
             serde_json::Value::Object(m).to_string()
         }
         _ => app_settings.to_string(),
@@ -635,6 +643,8 @@ mod backup_tests {
         let path = dir.path().join("settings-backup.json");
         let app = serde_json::json!({
             "fontSize": 15, "seededStarterZones": true, "seededSkills": true, "onboardingSkipped": true, "baseZoneId": "z-gone",
+            "brain": { "enabled": true, "embedProviderId": "p-gone", "embedModel": "e", "extractProviderId": "p-gone", "extractModel": "m" },
+            "reviewDefault": { "enabled": true, "providerId": "p-gone", "model": "m" },
         });
         let map = std::collections::HashMap::from([
             ("app_settings", app.to_string()),
@@ -650,7 +660,7 @@ mod backup_tests {
             async move { sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = ?1").bind(k).fetch_optional(&db).await.unwrap() }
         };
         let restored: serde_json::Value = serde_json::from_str(&get("app_settings").await.unwrap()).unwrap();
-        assert_eq!(restored, serde_json::json!({ "fontSize": 15 }));
+        assert_eq!(restored, serde_json::json!({ "fontSize": 15, "brain": { "enabled": true }, "reviewDefault": { "enabled": true } }));
         assert_eq!(get("theme").await.as_deref(), Some("{\"mode\":\"dark\"}"));
         assert_eq!(get("default_zone_id").await, None);
     }

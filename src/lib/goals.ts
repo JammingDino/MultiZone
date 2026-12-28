@@ -225,7 +225,8 @@ export function weekLines(s: WeekSummary): string[] {
   if (s.spentUsd > 0 || s.activeMs > 0) out.push(`$${s.spentUsd.toFixed(2)}${s.leadUsd ? ` ($${s.leadUsd.toFixed(2)} of it the lead)` : ""} spent over ${s.activeMs >= 5_400_000 ? `${(s.activeMs / 3_600_000).toFixed(1)} h` : `${Math.max(1, Math.round(s.activeMs / 60_000))} min`} of work`);
   if (s.estimate.scored > 0) {
     const o = s.estimate.timeOverPct;
-    out.push(`The estimate held for ${s.estimate.inRange} of ${s.estimate.scored}${o != null && o !== 0 ? `; they took ${Math.abs(o)}% ${o > 0 ? "longer" : "less time"} on average` : ""}`);
+    out.push(`${s.estimate.inRange} of ${s.estimate.scored} finished within the estimated time range`);
+    if (o) out.push(`On average: ${Math.abs(o)}% ${o > 0 ? "over" : "under"} the middle of the range`);
   }
   if (s.fixRounds || s.hitTryLimit) out.push(`Sent back to be fixed ${s.fixRounds === 1 ? "once" : `${s.fixRounds} times`}${s.hitTryLimit ? `, ${s.hitTryLimit} given up after three tries` : ""}`);
   if (s.priciest) out.push(`Cost the most: ${s.priciest.title} ($${s.priciest.usd.toFixed(2)})`);

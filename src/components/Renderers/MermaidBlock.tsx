@@ -24,10 +24,10 @@ const MIN_ZOOM = 0.4;
 const ZOOM_STEP = 1.2;
 /** The viewport's `px-3`, in px — the frame's inner box excludes it. */
 const VIEWPORT_PADDING = 12;
-/** Its top and bottom (`pt-10 pb-6`): room for the zoom toolbar above the
+/** Its top and bottom (`pt-10 pb-6`, `coarse:pt-16`): room for the zoom toolbar above the
  *  drawing and the "drag to pan" hint below it, which otherwise sat on the top
- *  and bottom nodes — on a phone, over their labels. */
-const VIEWPORT_PADDING_Y = 40 + 24;
+ *  and bottom nodes — on a phone, over their labels. A finger's buttons are 44px tall. */
+const paddingY = () => (matchMedia("(pointer: coarse)").matches ? 64 : 40) + 24;
 /** The SVG's drawn parts, whose boxes say where the drawing really is — not its viewBox. */
 const DRAWN = "rect, circle, ellipse, polygon, polyline, path, line, text, foreignObject, image";
 
@@ -574,7 +574,7 @@ function MermaidViewport({ svg, source }: { svg: string; source: string }) {
       setZoom(z);
       // The transform scales about the centre, so the top-left moved out by (z-1)/2 of each side.
       setPan({ x: ((z - 1) * c.offsetWidth) / 2, y: ((z - 1) * c.offsetHeight) / 2 });
-      setInlineHeight(Math.min(37.5 * useApp.getState().uiPx, Math.round(svgEl.clientHeight * z + VIEWPORT_PADDING_Y)));
+      setInlineHeight(Math.min(37.5 * useApp.getState().uiPx, Math.round(svgEl.clientHeight * z + paddingY())));
       return;
     }
     if (!v || !c) return;
@@ -587,7 +587,7 @@ function MermaidViewport({ svg, source }: { svg: string; source: string }) {
 
     if (fullscreen) {
       const boxW = v.clientWidth - VIEWPORT_PADDING * 2;
-      const boxH = v.clientHeight - VIEWPORT_PADDING_Y;
+      const boxH = v.clientHeight - paddingY();
       if (boxW <= 0 || boxH <= 0) return;
       set(clamp(Math.min(boxW / cw, boxH / ch), MIN_ZOOM, zoomCap(c)));
       return;
@@ -595,10 +595,10 @@ function MermaidViewport({ svg, source }: { svg: string; source: string }) {
 
     // Measured against the ceiling rather than the box's current height, so the
     // height this sets can't feed back into the next measurement.
-    const ceiling = window.innerHeight * TALL_VIEWPORT_FRACTION - VIEWPORT_PADDING_Y;
+    const ceiling = window.innerHeight * TALL_VIEWPORT_FRACTION - paddingY();
     if (ceiling <= 0) return;
     const scale = clamp(Math.min(TALL_MAX_SCALE, ceiling / ch), MIN_ZOOM, zoomCap(c));
-    setTallHeight(Math.round(Math.min(ceiling, ch * scale) + VIEWPORT_PADDING_Y));
+    setTallHeight(Math.round(Math.min(ceiling, ch * scale) + paddingY()));
     set(scale);
   }, [fullscreen, expanded]);
 
@@ -823,7 +823,7 @@ function MermaidViewport({ svg, source }: { svg: string; source: string }) {
     >
       <div
         ref={viewportRef}
-        className={`flex justify-center overflow-hidden px-3 pb-6 pt-10 select-none [&_svg]:mx-auto [&_svg]:block [&_svg]:max-w-full [&_svg]:!bg-transparent ${
+        className={`flex justify-center overflow-hidden px-3 pb-6 pt-10 coarse:pt-16 select-none [&_svg]:mx-auto [&_svg]:block [&_svg]:max-w-full [&_svg]:!bg-transparent ${
           // Inline, the content keeps the drawing's height rather than stretching to the box,
           // so scaling about its centre and pinning the top-left agree (BC).
           framed ? "items-center" : "items-start"

@@ -8,7 +8,7 @@ use super::seal::{is_sealed, MEMBERS, PREFIX};
 use super::{ensure_open, is_unlocked, locked_chats, own_root, LOCKED_MESSAGE};
 use crate::error::{AppError, AppResult};
 use crate::goals::Goal;
-use crate::triggers::TriggerRun;
+use crate::triggers::{RunRow, TriggerRun};
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 use std::collections::{HashMap, HashSet};
@@ -78,15 +78,27 @@ fn plain_json(col: &str) -> String {
     )
 }
 
-/// Runs with something in the clear. One still going is left until it is over: its next step reads it.
+/// A waiting run that only its answer carries on: no path of it is at work or about to be ([`Held`]), and one of its own chats
+/// is under this lock, so answering it asks for that one open ([`ensure_run_open`]).
+fn settled() -> String {
+    let held: Vec<String> = held_chats().iter().map(|id| format!("'{}'", id.replace('\'', "''"))).collect();
+    let log = "CASE WHEN json_valid(steps_log) THEN steps_log ELSE '[]' END";
+    format!(
+        "(trigger_runs.id NOT IN ({}) AND NOT EXISTS (SELECT 1 FROM json_each({log}) s WHERE json_extract(s.value, '$.status') IN ('running', 'retrying'))
+          AND (chat_id IN t OR EXISTS (SELECT 1 FROM json_tree({log}) c WHERE c.key = 'chatId' AND c.atom IN (SELECT id FROM t))))",
+        held.join(", ")
+    )
+}
+
+/// Runs with something in the clear. One at work is left until it is over or only waits: its next step reads it.
 fn plain_runs() -> String {
     let plain = |c: &str| format!("({c} IS NOT NULL AND substr({c}, 1, {}) != '{PREFIX}' AND instr({c}, '{LOCKED_MESSAGE}') = 0)", PREFIX.len());
     let keys = WORDS.map(|w| format!("'{w}'")).join(", ");
     format!(
-        "status NOT IN ('running', 'waiting') AND {TOUCHES} AND ({} OR {} OR {} OR {} OR {} OR EXISTS (
+        "status != 'running' AND (status != 'waiting' OR {}) AND {TOUCHES} AND ({} OR {} OR {} OR {} OR {} OR EXISTS (
            SELECT 1 FROM json_tree(CASE WHEN json_valid(steps_log) THEN steps_log ELSE '[]' END) j
             WHERE j.type = 'text' AND j.key IN ({keys}) AND {}))",
-        plain("source"), plain("output"), plain("error"), plain_json("event"), plain_json("in_call"), plain("j.atom")
+        settled(), plain("source"), plain("output"), plain("error"), plain_json("event"), plain_json("in_call"), plain("j.atom")
     )
 }
 
@@ -182,6 +194,8 @@ pub(super) async fn before_delete(db: &SqlitePool, chat: &str) -> AppResult<()> 
 /// What stands where an automation's words would.
 pub const RUN_LOCKED: &str = "Unlock its chat to see this.";
 pub const GOAL_LOCKED: &str = "Locked goal";
+/// Why a run can't go on though its chat was open when that was asked.
+pub const STILL_SEALED: &str = "Nothing was changed: what this run did so far is still encrypted. Unlock its chat and try again. If it says this again, that can't be decrypted any more: run the automation anew.";
 
 fn chats_in<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
     match v {
@@ -243,6 +257,27 @@ pub async fn ensure_run_unlocked(db: &SqlitePool, id: &str) -> AppResult<()> {
         }
     }
     Ok(())
+}
+
+/// Is anything of `run` encrypted? Nothing goes on from it then: its next step would be handed that instead of the words.
+pub fn run_sealed(run: &RunRow) -> bool {
+    let wrapped = |v: &str| log_of(v)["sealed"].as_str().is_some_and(is_sealed);
+    let mut found = [Some(&run.source), run.output.as_ref(), run.error.as_ref()].into_iter().flatten().any(|v| is_sealed(v))
+        || wrapped(&run.event)
+        || run.in_call.as_deref().is_some_and(wrapped);
+    let _ = words(&mut log_of(&run.steps_log), &mut |s: &str| {
+        found |= is_sealed(s);
+        Ok(None)
+    });
+    found
+}
+
+/// Refuse to go on with `run` while any of it is encrypted: its chat was closed a moment ago, or a value doesn't open.
+pub fn ensure_run_readable(run: &RunRow) -> AppResult<()> {
+    match run_sealed(run) {
+        true => Err(AppError::Conflict(STILL_SEALED.into())),
+        false => Ok(()),
+    }
 }
 
 async fn run_chats(db: &SqlitePool, id: &str) -> AppResult<Vec<String>> {
@@ -323,18 +358,18 @@ fn held() -> &'static Mutex<HashMap<String, usize>> {
     H.get_or_init(Default::default)
 }
 
-/// The lead chats of goals with a step or a worker under way: they are encrypted once that is over.
+/// The lead chats of goals with a step or a worker under way, and the runs with one: they are encrypted once that is over.
 pub(super) fn held_chats() -> Vec<String> {
     held().lock().unwrap_or_else(|p| p.into_inner()).keys().cloned().collect()
 }
 
-/// Keeps a goal's text readable for the step that reads and writes it.
+/// Keeps a goal's text (by its lead chat), or an automation run's (by its id), readable for the step that reads and writes it.
 pub struct Held(String);
 
 impl Held {
-    pub fn new(lead: &str) -> Held {
-        *held().lock().unwrap_or_else(|p| p.into_inner()).entry(lead.into()).or_default() += 1;
-        Held(lead.into())
+    pub fn new(id: &str) -> Held {
+        *held().lock().unwrap_or_else(|p| p.into_inner()).entry(id.into()).or_default() += 1;
+        Held(id.into())
     }
     /// Nothing else of this goal is under way.
     pub fn alone(&self) -> bool {
@@ -445,7 +480,7 @@ mod tests {
         assert!(ensure_run_unlocked(&db, "in").await.is_err() && under_lock(&db, Some("res-show")).await);
     }
 
-    /// A run's log stays JSON that the app's own SQL reads, and a run that still goes keeps its words until it is over.
+    /// A run's log stays JSON that the app's own SQL reads.
     #[tokio::test]
     async fn encrypted_runs_are_still_read_by_sql_and_come_back_as_they_were() {
         let db = pool("res-seal").await;
@@ -464,7 +499,7 @@ mod tests {
         assert!(is_sealed(&title().await.unwrap()));
         assert!(hold_goal(&db, "g").await.unwrap().is_none(), "nothing to work from");
         let words = |id: &'static str| sqlx::query_scalar::<_, String>("SELECT source || event || IFNULL(output, '') || IFNULL(error, '') || steps_log FROM trigger_runs WHERE id = ?1").bind(id).fetch_one(&db);
-        for (id, plain) in [("in", false), ("both", false), ("out", true), ("waits", true)] {
+        for (id, plain) in [("in", false), ("both", false), ("out", true), ("waits", false)] {
             assert_eq!(words(id).await.unwrap().contains("colorsteel"), plain, "{id}");
         }
         let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM trigger_runs r, json_each(r.steps_log) s WHERE json_extract(s.value, '$.status') = 'done' AND json_valid(r.event)").fetch_one(&db).await.unwrap();
@@ -476,6 +511,36 @@ mod tests {
         assert_eq!(sqlx::query_scalar::<_, String>(all).fetch_one(&db).await.unwrap(), was);
         assert_eq!(title().await.unwrap(), "colorsteel");
         assert!(freed().contains("g"), "it was closed, so its goal waited, and goes on");
+    }
+
+    /// What reads a run without asking for its chat keeps its words: a step at work on any path, and what comes right after.
+    #[tokio::test]
+    async fn a_run_at_work_is_encrypted_once_it_only_waits() {
+        let db = pool("res-work").await;
+        let of = |status: &'static str| json!([{ "chatId": "res-work", "status": "done", "output": "colorsteel" }, { "status": "waiting", "message": "colorsteel" }, { "chatId": "free", "status": status, "output": "colorsteel" }]);
+        for (id, status, log) in [
+            ("goes", "running", of("done")),
+            ("path", "waiting", of("running")),
+            ("again", "waiting", of("retrying")),
+            ("held", "waiting", of("done")),
+            // Its words name the locked chat, but answering it asks for no chat of that lock.
+            ("named", "waiting", json!([{ "chatId": "free", "status": "done", "output": "colorsteel in res-work" }, { "status": "waiting" }])),
+        ] {
+            sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, output, steps_log) VALUES (?1, 't', 1, 's', ?2, 'colorsteel', ?3)")
+                .bind(id).bind(status).bind(log.to_string()).execute(&db).await.unwrap();
+        }
+        let readable = || async {
+            lock::seal_closed(&db, &HashSet::new()).await;
+            let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM trigger_runs WHERE instr(output || steps_log, 'colorsteel') > 0 ORDER BY id").fetch_all(&db).await.unwrap();
+            ids.join(" ")
+        };
+        open_session("res-work");
+        lock::lock_as_asked(&db, "res-work", Some("pw".into())).await.unwrap();
+        let held = Held::new("held");
+        assert_eq!(readable().await, "again goes held named out path");
+        drop(held);
+        sqlx::query("UPDATE trigger_runs SET status = 'waiting', steps_log = json_set(steps_log, '$[2].status', 'done') WHERE id IN ('goes', 'path', 'again')").execute(&db).await.unwrap();
+        assert_eq!(readable().await, "named out");
     }
 
     async fn said_shut(db: &SqlitePool) -> String {

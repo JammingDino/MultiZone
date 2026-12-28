@@ -1,4 +1,5 @@
 import { openConnections } from "@/lib/connections";
+import { isolated } from "@/lib/scripts";
 import { openFind } from "@/lib/chatFind";
 import "@danfessler/trellis/style.css";
 import { memo, startTransition, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -104,7 +105,7 @@ export function nameOf(tab: string, s: ReturnType<typeof useApp.getState>): stri
   if (board) return s.boards.find((b) => b.id === board)?.title || "Board";
   const goal = goalOf(tab);
   if (goal) return goal === "all" ? "Goals" : s.studyTabTitles[tab] || "Goal";
-  return tab.slice(Math.max(tab.lastIndexOf("/"), tab.lastIndexOf("\\")) + 1);
+  return isolated(tab.slice(Math.max(tab.lastIndexOf("/"), tab.lastIndexOf("\\")) + 1), true);
 }
 
 const SECTION_NAMES: Record<Section, string> = {
@@ -616,7 +617,7 @@ function boardPutEntries(tab: string): MenuEntry[] {
     "separator",
     { id: "board-put", label: "Put on a board", items: [
       ...s.boards.filter((b) => !b.joined).slice(0, 10).map((b): MenuItem => ({ label: b.title || "Untitled board", run: () => void put(b.id).catch(fail) })),
-      { label: "A new board", run: () => void api.createBoard(`${nameOf(tab, s)}: board`).then((b) => put(b.id).then(() => s.loadBoards())).catch(fail) },
+      { label: "A new board", run: () => void api.createBoard(`Board: ${nameOf(tab, s).replace(/[\u2066-\u2069\u200E]/g, "")}`).then((b) => put(b.id).then(() => s.loadBoards())).catch(fail) },
     ] },
   ];
 }

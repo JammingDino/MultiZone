@@ -763,3 +763,78 @@ async fn a_run_that_can_never_be_written_ends_failed() {
     assert!(unwritable(&db, &run, &e).await.unwrap().is_none(), "once");
     assert!(claim(&db, &run, false).await.unwrap().1.is_empty(), "and no step starts again");
 }
+
+/// A run that waits in a locked chat, from its question to its end: nothing of it goes on while it is encrypted, and its
+/// answer finds every word as it was.
+#[tokio::test]
+async fn a_run_waiting_in_a_locked_chat_goes_on_once_that_is_unlocked() {
+    use crate::chat_lock::{self as lock, results, Holder};
+    let me = Holder::Device("waiting-run".into()); // another test closes everything the window has open
+    lock::as_holder(me.clone(), async move {
+        let db = db().await;
+        let steps = vec![json!({ "type": "approval", "message": "Send {{previous}}?" }), json!({ "type": "run", "prompt": "{{previous}}" })];
+        let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), steps: Some(steps), ..Default::default() }).await.unwrap();
+        chat(&db, "wait-l", None).await;
+        let all = || async { sqlx::query_scalar::<_, String>("SELECT group_concat(json_array(id, status, source, event, output, error, in_call, steps_log)) FROM trigger_runs").fetch_one(&db).await.unwrap() };
+        let mut runs = vec![];
+        for _ in 0..3 {
+            let run = fire_at(&db, &t.id, "colorsteel").await;
+            assert_eq!(claim(&db, &run, false).await.unwrap().1, [0]);
+            lay(&db, &run, 0, &json!({ "type": "run", "status": "done", "chatId": "wait-l", "output": "colorsteel" })).await.unwrap();
+            assert_eq!(claim(&db, &run, false).await.unwrap().1, [1]);
+            lay(&db, &run, 1, &json!({ "type": "approval", "status": "waiting", "message": "Send colorsteel?" })).await.unwrap();
+            claim(&db, &run, false).await.unwrap();
+            runs.push(run);
+        }
+        sqlx::query("UPDATE trigger_runs SET event = '{\"a\":\"colorsteel\"}', output = 'colorsteel', chat_id = 'wait-l'").execute(&db).await.unwrap();
+        let was = all().await;
+        lock::tests_support::lock_and_seal(&db, "wait-l", "pw").await;
+        let sealed = all().await;
+        assert!(!sealed.contains("colorsteel"), "{sealed}");
+
+        // Closed: no answer from here or with the API's token, and a start of the app leaves it waiting.
+        assert!(results::ensure_run_open(&db, &runs[0]).await.is_err());
+        assert!(lock::as_holder(Holder::Nobody, results::ensure_run_open(&db, &runs[0])).await.is_err());
+        assert!(cut_off(&db, i64::MAX).await.unwrap().is_empty());
+        // Closed again right after it was asked: nothing is taken, and it says why.
+        for yes in [true, false] {
+            let e = take_answer(&db, &runs[0], yes, None, false, None).await.unwrap_err().to_string();
+            assert_eq!(e, results::STILL_SEALED);
+        }
+        // Not even a step that could start (one the day's limit had stopped).
+        sqlx::query("UPDATE trigger_runs SET steps_log = json_set(steps_log, '$[1].status', 'approved') WHERE id = ?1").bind(&runs[0]).execute(&db).await.unwrap();
+        assert!(claim(&db, &runs[0], false).await.unwrap().1.is_empty());
+        sqlx::query("UPDATE trigger_runs SET steps_log = json_set(steps_log, '$[1].status', 'waiting') WHERE id = ?1").bind(&runs[0]).execute(&db).await.unwrap();
+        assert!(!lock::unlock_as(&db, &me, "wait-l", "no").await.unwrap());
+        assert_eq!(all().await, sealed);
+
+        // Unlocked: as it was, and yes hands the answer on.
+        assert!(lock::unlock_as(&db, &me, "wait-l", "pw").await.unwrap());
+        assert_eq!(all().await, was);
+        assert!(results::ensure_run_open(&db, &runs[0]).await.is_ok());
+        take_answer(&db, &runs[0], true, None, false, None).await.unwrap();
+        assert_eq!(claim(&db, &runs[0], false).await.unwrap().1, [2]);
+        let run = run_row(&db, &runs[0]).await.unwrap();
+        let steps = get_row(&db, &t.id).await.unwrap().unwrap().as_of(&run).steps();
+        assert_eq!(flow::previous(&steps, &run.log(), &json!({}), 3), "colorsteel");
+        // No ends it.
+        take_answer(&db, &runs[1], false, None, false, None).await.unwrap();
+        assert!(claim(&db, &runs[1], false).await.unwrap().1.is_empty());
+        assert_eq!(stands(&db, &runs[1]).await.0, "rejected");
+
+        // Locked again: the one at work keeps its words for its step, the two others are encrypted.
+        lock::close_everywhere("wait-l");
+        lock::seal_closed(&db, &Default::default()).await;
+        let mut sealed = vec![];
+        for r in &runs {
+            sealed.push(results::run_sealed(&run_row(&db, r).await.unwrap()));
+        }
+        assert_eq!(sealed, [false, true, true]);
+        // One that failed isn't tried again from what is encrypted either.
+        sqlx::query("UPDATE trigger_runs SET status = 'failed' WHERE id = ?1").bind(&runs[2]).execute(&db).await.unwrap();
+        assert_eq!(begin_again(&db, &runs[2]).await.unwrap_err().to_string(), results::STILL_SEALED);
+        // Its automation can be deleted, runs and all.
+        assert_eq!(delete(&db, &t.id).await.unwrap(), Some(vec!["wait-l".to_string()]));
+    })
+    .await;
+}

@@ -757,12 +757,25 @@ async fn status_in(tx: &mut sqlx::SqliteConnection, id: &str, status: &str, note
     if matches!(status, "done" | "cancelled") {
         // Nobody would read an answer any more.
         sqlx::query("UPDATE goal_cards SET answered_at = ?2, fed_back_at = ?2 WHERE goal_id = ?1 AND kind = 'question' AND answered_at IS NULL").bind(id).bind(now_ts()).execute(&mut *tx).await?;
+    } else if matches!(status, "paused" | "capped") {
+        // An earlier question of the engine's own names what a stopped goal doesn't offer.
+        sqlx::query("UPDATE goal_cards SET answered_at = ?2, fed_back_at = ?2 WHERE goal_id = ?1 AND kind = 'question' AND answered_at IS NULL AND id LIKE 'own-%'").bind(id).bind(now_ts()).execute(&mut *tx).await?;
     }
     Ok(())
 }
 
 async fn set_note(db: &SqlitePool, id: &str, note: Option<&str>) {
     let _ = sqlx::query("UPDATE goals SET note = ?2, updated_at = ?3 WHERE id = ?1 AND note IS NOT ?2")
+        .bind(id)
+        .bind(note)
+        .bind(now_ts())
+        .execute(db)
+        .await;
+}
+
+/// A note that names what only a live goal offers: a turn cut off by a pause or a stop keeps the note that stop wrote.
+async fn set_live_note(db: &SqlitePool, id: &str, note: &str) {
+    let _ = sqlx::query("UPDATE goals SET note = ?2, updated_at = ?3 WHERE id = ?1 AND status IN ('planning', 'running') AND note IS NOT ?2")
         .bind(id)
         .bind(note)
         .bind(now_ts())
@@ -1181,12 +1194,23 @@ async fn event_since(db: &SqlitePool, chat: &str, kind: &str, since: i64) -> Opt
     row.map(|(l, d)| (l, d.and_then(|d| serde_json::from_str(&d).ok()).unwrap_or_default()))
 }
 
+/// Where to raise the token limit a goal's chat stopped at.
+fn raise_it(of_project: bool) -> String {
+    let place = if of_project { "the project, under Approvals and limits" } else { "Settings → Runs → Chat token limit" };
+    format!("Raise it in the lead's chat or in {place}, then press Resume.")
+}
+
 /// Why the chat's turn since then didn't end as it should, and what the goal does about it. None: it ended.
 async fn way_on(app: &AppHandle, goal: &Goal, chat: &str, since: i64, error: Option<String>) -> AppResult<Option<Way>> {
     let db = app.state::<AppState>().db.clone();
     if let Some((_, d)) = event_since(&db, chat, "spend_limit", since).await {
         if d.get("spent").is_some() {
-            stop_for(app, goal, "The goal's chats reached the token limit", &format!("Together they used {} tokens; the limit is {}.", d["spent"], d["cap"]), "Raise it in the lead's chat or in Settings → Runs → Chat token limit, then press Resume.").await?;
+            let (own, project) = crate::commands::messages::limit_from(&db, chat).await;
+            let of_project: Option<i64> = match (own, project) {
+                (None, Some(p)) => sqlx::query_scalar("SELECT spend_limit FROM projects WHERE id = ?1").bind(p).fetch_optional(&db).await?.flatten(),
+                _ => None,
+            };
+            stop_for(app, goal, "The goal's chats reached the token limit", &format!("Together they used {} tokens; the limit is {}.", d["spent"], d["cap"]), &raise_it(of_project.is_some())).await?;
         } else {
             stop_at_cap(app, goal).await?;
         }
@@ -1940,7 +1964,7 @@ async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
         let why = match end {
             Lead::None(Some(_)) => return Ok(()),
             Lead::None(None) => {
-                set_note(&db, &goal.id, Some("The lead was stopped before it wrote a plan. **Check in now** to go on, or add the items yourself.")).await;
+                set_live_note(&db, &goal.id, "The lead was stopped before it wrote a plan. **Check in now** to go on, or add the items yourself.").await;
                 changed(app, &goal.id);
                 return Ok(());
             }
@@ -1953,7 +1977,7 @@ async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
             lead_misses().lock().unwrap().remove(&goal.id);
             return stop_for(app, goal, "The lead has written no plan", &format!("It was asked {MAX_LEAD_MISSES} times. {why}"), "Try another lead model or other words, or press Resume to let it try again.").await;
         }
-        set_note(&db, &goal.id, Some(&format!("{why} It tries again at the next check-in; or add items yourself."))).await;
+        set_live_note(&db, &goal.id, &format!("{why} It tries again at the next check-in; or add items yourself.")).await;
         let said: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_cards WHERE goal_id = ?1 AND id LIKE 'own-%' AND answered_at IS NULL").bind(&goal.id).fetch_one(&db).await?;
         if said == 0 {
             own_question(&db, &goal.id, "No plan yet", &why, "Check in now to try again, edit the goal's items, or cancel it.").await?;
@@ -2557,7 +2581,7 @@ async fn finish_check(app: &AppHandle, goal: &Goal) -> AppResult<()> {
     drop(busy);
     if let Lead::None(why) = end {
         if why.is_none() {
-            set_note(&db, &goal.id, Some("The lead was stopped before it had judged the results. **Check in now** to let it go on.")).await;
+            set_live_note(&db, &goal.id, "The lead was stopped before it had judged the results. **Check in now** to let it go on.").await;
             changed(app, &goal.id);
         }
         return Ok(());
@@ -4344,6 +4368,18 @@ mod tests {
         set_status(&db, "g", "capped", None).await.unwrap();
         let g = get(&db, "g").await.unwrap();
         assert!(matches!(&take_up(&db, &g, &items(&db, "g").await.unwrap()).await[..], [(_, LeftAt::TurnOver(None))]));
+    }
+
+    #[tokio::test]
+    async fn a_stopped_goal_keeps_words_that_fit_it() {
+        let (db, _) = at_work(1_000_000).await;
+        own_question(&db, "g", "No plan yet", "why", "Check in now to try again.").await.unwrap();
+        set_live_note(&db, "g", "Check in now to go on.").await;
+        set_status(&db, "g", "paused", Some("press Resume")).await.unwrap();
+        set_live_note(&db, "g", "Check in now to go on.").await;
+        assert_eq!(get(&db, "g").await.unwrap().note.as_deref(), Some("press Resume"));
+        let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_cards WHERE answered_at IS NULL AND id LIKE 'own-%'").fetch_one(&db).await.unwrap();
+        assert_eq!(open, 0);
     }
 
     #[tokio::test]

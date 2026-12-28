@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePoll } from "@/lib/usePoll";
 import { useApp } from "@/store/app";
+import { limitChat, tokenLimit } from "@/lib/tokenLimit";
 import { byId } from "@/lib/byId";
 import * as api from "@/lib/tauri";
 import { chatContextEstimate } from "@/lib/tokens";
@@ -132,8 +133,9 @@ export function useContextUsage(chatId: string, live: boolean) {
   // This session's own ceiling if it has set one, otherwise the global default
   // (0.14.4). `0` is a real answer — unmetered — so only `null` inherits.
   const globalLimit = useApp((s) => s.appSettings.maxSessionTokens);
-  const ownLimit = useApp((s) => byId(s.chats, chatId)?.spendLimit ?? null);
-  const spendLimit = ownLimit ?? globalLimit;
+  const ownLimit = useApp((s) => limitChat(s.chats, chatId)?.spendLimit);
+  const projectLimit = useApp((s) => s.projects.find((p) => p.id === limitChat(s.chats, chatId)?.projectId)?.spendLimit);
+  const { cap: spendLimit, from: limitFrom } = tokenLimit(ownLimit, projectLimit, globalLimit);
   const limitSpent = sessionSpent?.totalTokens ?? 0;
   const limitPct = spendLimit > 0 ? Math.min(1, limitSpent / spendLimit) : 0;
   const limitState =
@@ -165,7 +167,7 @@ export function useContextUsage(chatId: string, live: boolean) {
     sessionTotal,
     buttonSpend,
     spendLimit,
-    ownLimit,
+    limitFrom,
     limitSpent,
     limitPct,
     limitState,

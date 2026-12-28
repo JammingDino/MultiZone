@@ -203,7 +203,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
                 {Math.round(u.limitPct * 100)}%
               </span>
             }
-            sub={u.ownLimit !== null ? "this chat's own" : "default from Settings"}
+            sub={u.limitFrom === "chat" ? "this chat's own" : u.limitFrom === "project" ? "from the project" : "default from Settings"}
           />
           <div className="h-2 w-full overflow-hidden rounded-[0.25rem] bg-[var(--color-border)]">
             <div

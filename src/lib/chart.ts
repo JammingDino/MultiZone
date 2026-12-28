@@ -147,6 +147,8 @@ export interface ChartData {
   yLabel?: string;
   /** Appended to values wherever they are printed, e.g. "%", " ms", " GB". */
   unit?: string;
+  /** Line only: the value axis starts at 0 (bar and area always do). */
+  zero?: boolean;
 }
 
 function num(v: unknown): number | null {
@@ -572,7 +574,7 @@ function renderCartesian(
 
   const { lo, hi } = valueExtent(data, isScatter);
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) return "";
-  const zeroBased = data.type === "bar" || data.type === "area";
+  const zeroBased = data.type === "bar" || data.type === "area" || !!data.zero;
   const scale = niceScale(lo, hi, 5, zeroBased);
 
   const tickLabels = tickText(scale.ticks, data.unit);

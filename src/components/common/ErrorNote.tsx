@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { friendlyError, midLine } from "@/lib/errors";
+import { friendlyError, midLine, rawError, saidFallback } from "@/lib/errors";
 
 /**
  * An error, worded for the person reading it.
@@ -16,16 +16,19 @@ export function ErrorNote({
   context,
   className = "text-xs text-[var(--color-danger-ink)]",
   onRetry,
+  said,
 }: {
   error: unknown;
   context?: string;
   className?: string;
   onRetry?: () => void;
+  /** Where nothing recognises it, quote the message inside a provider's reply. */
+  said?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   if (error == null || error === "") return null;
 
-  const f = friendlyError(error);
+  const f = friendlyError(error, said ? saidFallback(rawError(error)) : undefined);
   const headline = context ? `${context}: ${midLine(f.headline)}` : f.headline;
   const translated = !f.raw.toLowerCase().endsWith(f.headline.toLowerCase());
 

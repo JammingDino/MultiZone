@@ -55,7 +55,7 @@ ul.nb-few { margin: 6px 12px 0 46px; color: var(--nb-mute); padding: 0; list-sty
 /* As low as it is of use: play beside the strip, and no line. */
 .nb-low { display: flex; align-items: center; gap: 8px; padding: 2px 12px 0; } .nb-low > .nb-strip { flex: 1; margin: 2px 0 0; }
 .nb-in[data-low] .nb-top { height: 34px; } .nb-in[data-low] .nb-start { padding-top: 2px; gap: 2px 6px; } .nb-in[data-low] .nb-btn { padding-inline: 8px; }
-.nb-in[data-tier="1"] .nb-ask { flex: 1; min-height: 0; padding-top: 2px; } .nb-in[data-tier="1"] .nb-ask > p { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.nb-in[data-tier="1"] .nb-ask { flex: 1; min-height: 0; padding-top: 2px; } .nb-in[data-tier="1"] .nb-ask > :not(.nb-acts) { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 .nb-ask > .nb-acts { flex-shrink: 0; }
 
 /* Open. */

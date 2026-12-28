@@ -25,3 +25,9 @@ test("percent ticks get a gutter wide enough for their glyphs", () => {
   // "60%" renders about 23px wide at 10.5px; its right-anchored x must leave that much room.
   assert.ok(Number(svg.match(/<text x="([^"]*)"[^>]*text-anchor="end">60%</)[1]) >= 23);
 });
+
+test("a line chart starts its axis at 0 only when asked", () => {
+  const data = { type: "line", unit: "%", labels: ["a", "b"], series: [{ name: "x", values: [20, 60] }] };
+  assert.ok(!renderChartSvg(data).includes(">0%<"));
+  assert.ok(renderChartSvg({ ...data, zero: true }).includes(">0%<"));
+});

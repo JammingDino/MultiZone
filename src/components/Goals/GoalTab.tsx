@@ -1,4 +1,5 @@
 import { Ordered } from "@/components/Message/visuals/WholeText";
+import { isolated } from "@/lib/scripts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
 import { BookmarkPlus, Check, Ellipsis, Flag, GitMerge, LayoutDashboard, Lock, MessageSquare, Pause, PenLine, Play, RefreshCw, Square, Trash2, TriangleAlert } from "lucide-react";
@@ -237,7 +238,7 @@ function NewGoal() {
         <div className="flex flex-wrap gap-1 text-2xs text-[var(--color-text-muted)]">
           {recent.map((f) => (
             <button key={f} type="button" className="rounded-full border border-[var(--color-border)] px-2.5 py-0.5 hover:text-[var(--color-text)] coarse:min-h-11 coarse:px-3" onClick={() => set({ folder: f })}>
-              {f.split(/[\\/]/).pop()}
+              {isolated(f.split(/[\\/]/).pop() ?? f, true)}
             </button>
           ))}
         </div>

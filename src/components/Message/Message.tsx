@@ -1,4 +1,4 @@
-import { barePaths } from "@/lib/scripts";
+import { barePaths, isolated } from "@/lib/scripts";
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { backToComposer } from "@/lib/keyboard";
 import { KeptScope, useKept } from "@/lib/kept";
@@ -392,7 +392,7 @@ function UserMessageImpl({ message }: { message: Message }) {
                   ) : (
                     <FileType size={11} className="shrink-0 text-[var(--color-text-muted)]" />
                   )}
-                  <span className="max-w-[11.25rem] truncate">{f.fileName}</span>
+                  <span className="max-w-[11.25rem] truncate">{isolated(f.fileName, true)}</span>
                   <ZoomIn size={10} className="shrink-0 text-[var(--color-text-muted)]" />
                 </button>
               ))}

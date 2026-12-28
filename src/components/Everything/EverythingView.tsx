@@ -1,4 +1,5 @@
 import { usePoll } from "@/lib/usePoll";
+import { isolated } from "@/lib/scripts";
 import { fold } from "@/lib/foldText";
 import { useInFront } from "@/lib/paneChat";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -88,7 +89,7 @@ function MailView({ id, onBack }: { id: string; onBack: () => void }) {
               <p className="mt-4 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{mail.body}</p>
               {mail.attachments.map((a) => (
                 <details key={a.name} className="mt-4 rounded border border-[var(--color-border)] p-2 text-xs">
-                  <summary className="flex cursor-pointer items-center gap-1"><Paperclip size={12} /> {a.name}</summary>
+                  <summary className="flex cursor-pointer items-center gap-1"><Paperclip size={12} /> {isolated(a.name, true)}</summary>
                   <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{a.text}</p>
                 </details>
               ))}
