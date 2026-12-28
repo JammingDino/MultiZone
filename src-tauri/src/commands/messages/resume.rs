@@ -865,7 +865,7 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, mut ov: Tu
         sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
     }
     crate::commands::mirror::mirror_chat_best_effort(&ctx.db, chat_id).await;
-    flush_pending_after(ctx, sink, chat_id, super::turn_failed(chat_id, &result)).await;
+    flush_pending_after(ctx, sink, chat_id, super::turn_failed(chat_id, &result).is_some()).await;
     result
 }
 

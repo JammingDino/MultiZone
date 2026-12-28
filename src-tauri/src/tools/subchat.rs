@@ -749,26 +749,20 @@ pub async fn collect(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<
                     "running_for_seconds": (now_ts() - started_at) / 1000,
                 }));
             }
-            RunState::Done => {
+            // Whatever a failed one managed to write before failing is still useful.
+            RunState::Done | RunState::Failed(_) => {
                 let earlier = pending().lock().unwrap().remove(id).map(|p| p.earlier).unwrap_or_default();
-                let out = json!({
+                let mut out = json!({
                     "subchat_id": id,
                     "zone": zone_name,
                     "status": "ok",
                     "response": with_earlier(&earlier, last_response(db, id).await?),
                 });
+                if let RunState::Failed(e) = outcome {
+                    out["status"] = json!("failed");
+                    out["error"] = json!(e);
+                }
                 results.push(with_outcome(db, id, out).await);
-            }
-            RunState::Failed(e) => {
-                pending().lock().unwrap().remove(id);
-                results.push(json!({
-                    "subchat_id": id,
-                    "zone": zone_name,
-                    "status": "failed",
-                    "error": e,
-                    // Whatever it managed to write before failing is still useful.
-                    "response": last_response(db, id).await?,
-                }));
             }
         }
     }
@@ -890,7 +884,11 @@ fn start_background(
             }
             let result = run_turn_owned_as(ctx.clone(), sink.clone(), chat_id.clone(), parts, ov).await;
             let state = match result {
-                Ok(()) => RunState::Done,
+                // A provider's error ends the turn without being returned: the turn's own log says it.
+                Ok(()) => match turn_error(&ctx.db, &chat_id).await {
+                    Some(why) => RunState::Failed(why),
+                    None => RunState::Done,
+                },
                 Err(e) => {
                     tracing::warn!("background subagent {chat_id} failed: {e}");
                     RunState::Failed(e.to_string())
@@ -929,13 +927,16 @@ fn steer_if_running(subchat_id: &str, message: &str, asks: bool) -> bool {
 
 /// A background turn has ended: a message sent too late for its last step is
 /// the next turn's input, with the texts of those a user (not the lead) sent;
-/// otherwise the run's end is published. A failed run drops what was queued,
-/// as a stopped chat does.
+/// otherwise the run's end is published. A failed run holds what was queued,
+/// as any failed turn does.
 fn settle(chat_id: &str, state: RunState, tx: &watch::Sender<RunState>) -> Option<(Vec<InputPart>, Vec<String>, TurnOverride)> {
     let map = pending().lock().unwrap();
     let mut left = crate::commands::pending::take_all(chat_id);
     left.retain(|p| !p.stopped(chat_id));
     if left.is_empty() || state != RunState::Done {
+        if !left.is_empty() {
+            crate::commands::pending::hold(chat_id, left);
+        }
         // A dropped receiver (nobody collected) is fine — the transcript is on
         // disk either way.
         let _ = tx.send(state);
@@ -1352,11 +1353,17 @@ pub(crate) async fn transcript(db: &SqlitePool, chat_id: &str) -> AppResult<Stri
     Ok(out.trim_end().to_string())
 }
 
+/// Why the chat's latest turn failed, if it did (one stopped, or by a limit, did not).
+async fn turn_error(db: &SqlitePool, subchat_id: &str) -> Option<String> {
+    crate::commands::messages::resume::stop_reason(db, subchat_id).await.filter(|why| why.starts_with(TURN_FAILED))
+}
+const TURN_FAILED: &str = "The turn failed";
+
 /// A sub-agent's result for its leader: `ok`, `failed` with why, or `stopped` with why (0.22.0).
 pub(crate) async fn with_outcome(db: &SqlitePool, subchat_id: &str, mut out: Value) -> Value {
     if let Some(why) = crate::commands::messages::resume::stop_reason(db, subchat_id).await {
         // A turn that ended on an error is not one somebody stopped: said so, or the leader takes it for one cut short.
-        if why.starts_with("The turn failed") {
+        if why.starts_with(TURN_FAILED) {
             out["status"] = json!("failed");
             out["failed"] = json!(format!("The sub-agent failed, so this is not a finished answer. {why}"));
         } else {
@@ -1723,11 +1730,14 @@ mod tests {
         assert!(is_running("steer-late"));
         assert!(settle("steer-late", RunState::Done, &tx).is_none());
         assert!(!is_running("steer-late"));
-        // A failed run drops what was queued.
+        // A failed run keeps what was queued, to send or discard, and starts no turn with it.
         let tx = register("steer-failed");
         assert!(steer_if_running("steer-failed", "x", false));
         assert!(settle("steer-failed", RunState::Failed("boom".into()), &tx).is_none());
         assert!(crate::commands::pending::take_all("steer-failed").is_empty());
+        let held = crate::commands::pending::list("steer-failed");
+        assert_eq!(held.iter().map(|p| (p.text.as_str(), p.held)).collect::<Vec<_>>(), [("x", true)]);
+        assert!(in_flight_summary("lead").unwrap().contains("[steer-failed] — t (failed, uncollected)"));
     }
 
     /// 5 Dec: a user's message to a running background sub-agent starts a

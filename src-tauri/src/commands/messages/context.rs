@@ -1059,7 +1059,13 @@ pub(crate) async fn trimmed_tokens(db: &SqlitePool, chat_id: &str) -> i64 {
     if rolls {
         let limit = rolling::limit(db, chat_id).await;
         let stored = rolling::stored_through(db, chat_id).await;
-        let through = rolling::advance(&rows, stored, limit, cpt).or(stored);
+        let model: Option<String> = sqlx::query_scalar("SELECT z.model FROM chats c JOIN zones z ON z.id = c.zone_id WHERE c.id = ?1")
+            .bind(chat_id)
+            .fetch_optional(db)
+            .await
+            .unwrap_or(None);
+        let rate = rolling::rate(db, model.as_deref().unwrap_or_default()).await;
+        let through = rolling::advance(&rows, stored, limit, rate).or(stored);
         rolling::split(&mut rows, through);
     }
     (before - smart_compact::weight(&rows, cpt)).max(0)
@@ -1412,7 +1418,7 @@ pub(crate) async fn history_for(
     // Rolling context (0.18): past the chat's limit the oldest messages drop
     // out, and what the model marked important is put in front of the rest.
     // Those notes are the model's own on the whole chat, so not for a guest's turn.
-    if let Some(block) = crate::tools::rolling::apply(db, chat_id, &mut rows).await.filter(|_| guest.is_none()) {
+    if let Some(block) = crate::tools::rolling::apply(db, chat_id, &zone.model, &mut rows).await.filter(|_| guest.is_none()) {
         add_system(&mut out, block);
     }
 
