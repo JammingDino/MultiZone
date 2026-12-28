@@ -517,6 +517,7 @@ const WORDS_FIT: &str = "SELECT (SELECT COUNT(*) FROM kb_chunks) = (SELECT COUNT
 
 /// Put every passage that is not in the word index into it, a few at a time.
 async fn fill_words(db: &SqlitePool) -> AppResult<()> {
+    let mut began = std::time::Instant::now();
     let left: Vec<i64> = sqlx::query_scalar("SELECT rowid FROM kb_chunks WHERE rowid NOT IN (SELECT id FROM kb_chunks_fts_docsize) ORDER BY rowid").fetch_all(db).await?;
     for part in left.chunks(1000) {
         // Looked at again: some may be gone by now, or come in by themselves.
@@ -528,6 +529,11 @@ async fn fill_words(db: &SqlitePool) -> AppResult<()> {
         .bind(part[part.len() - 1])
         .execute(db)
         .await?;
+        // SQLite keeps no queue: whoever waits to write looks every 0.1 s, and has its turn only if the lock is free just then.
+        if began.elapsed() > std::time::Duration::from_millis(200) {
+            tokio::time::sleep(std::time::Duration::from_millis(110)).await;
+            began = std::time::Instant::now();
+        }
     }
     Ok(())
 }
@@ -1270,6 +1276,35 @@ mod fusion_tests {
         fit_words(&db).await.unwrap();
         time("built again", t);
         assert!(sqlx::query_scalar::<_, bool>(WORDS_FIT).fetch_one(&db).await.unwrap());
+    }
+
+    /// In a large library the move takes seconds. SQLite gives a waiting writer no place in a queue: it looks again every
+    /// 0.1 s, so one that found the lock taken each time waited until the end, or was refused after ten seconds.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_message_is_saved_while_the_move_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = library(dir.path()).await;
+        sqlx::raw_sql(WORDS_WITHOUT_COPY).execute(&db).await.unwrap();
+        sqlx::raw_sql(
+            "DROP TRIGGER kb_chunks_fts_ai;
+             WITH RECURSIVE n(i) AS (SELECT 3001 UNION ALL SELECT i + 1 FROM n WHERE i < 40000),
+             w(t) AS (SELECT group_concat('w' || value, ' ') FROM (WITH RECURSIVE k(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM k WHERE value < 600) SELECT value FROM k))
+             INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at) SELECT 'c' || i, 'p', 'd', i, 'common word' || i || ' ' || t, x'', 0 FROM n, w;",
+        ).execute(&db).await.unwrap();
+        let looks = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(db.connect_options().as_ref().clone().busy_timeout(std::time::Duration::ZERO)).await.unwrap();
+        let mover = tokio::spawn({ let db = db.clone(); async move { fill_words(&db).await } });
+        let (mut refused, mut longest) = (0, 0);
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let turn = sqlx::query("UPDATE projects SET updated_at = updated_at + 1").execute(&looks).await.is_ok();
+            if mover.is_finished() {
+                break;
+            }
+            refused = if turn { 0 } else { refused + 1 };
+            longest = longest.max(refused);
+        }
+        mover.await.unwrap().unwrap();
+        assert!(longest < 8, "refused {longest} times in a row");
     }
 
     #[tokio::test(flavor = "multi_thread")]
