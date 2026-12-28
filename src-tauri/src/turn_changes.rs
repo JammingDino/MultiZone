@@ -1081,7 +1081,7 @@ mod tests {
         note_message("t1", "m1");
         note_message("t1", "m2");
         before_tool("t1").await;
-        crate::checkpoints::capture(&db, "c1", "t1", Some("z"), "write", &serde_json::json!({ "path": slash(&d.join("proj/main.rs")) }), None).await;
+        crate::checkpoints::capture(&db, "c1", "t1", Some("z"), "write", &serde_json::json!({ "path": slash(&d.join("proj/main.rs")) }), None).await.unwrap();
         write(&d, "proj/main.rs", "a\nb\n");
         after_tool("t1", "call_1").await;
         let files = finish(&db, "c1", "t1", None).await;
