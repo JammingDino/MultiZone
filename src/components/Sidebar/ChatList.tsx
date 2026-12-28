@@ -393,7 +393,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
                   label: b.title || "Untitled board",
                   onClick: () => { const id = menu.chatId; setMenu(null); void api.addBoardCard(b.id, id).then(() => openBoard(b.id), reportError("Couldn't put the chat on the board")); },
                 })),
-                { label: "A new board", onClick: () => { const id = menu.chatId, t = useApp.getState().chats.find((c) => c.id === id)?.title; setMenu(null); void api.createBoard(t ? `${t}: board` : "Chats").then((b) => api.addBoardCard(b.id, id).then(() => { void useApp.getState().loadBoards(); openBoard(b.id); })).catch(reportError("Couldn't make the board")); } },
+                { label: "A new board", onClick: () => { const id = menu.chatId, t = useApp.getState().chats.find((c) => c.id === id)?.title; setMenu(null); void api.createBoard(t ? `Board: ${t}` : "Chats").then((b) => api.addBoardCard(b.id, id).then(() => { void useApp.getState().loadBoards(); openBoard(b.id); })).catch(reportError("Couldn't make the board")); } },
               ] : undefined,
             },
             ...(moveItems.length > 0
