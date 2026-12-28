@@ -67,7 +67,17 @@ export const goalSpent = (g: Pick<Goal, "spentUsd" | "unpriced" | "capUsd">, mon
 
 /** After it, where a limit can't count all of it; `NO_PRICE` says why. */
 export const limitMisses = (g: Pick<Goal, "unpriced" | "capUsd">): string => (g.unpriced && g.capUsd != null ? " · unpriced" : "");
-export const NO_PRICE = "Some of this goal's use has no price (set one in Settings → Usage), so the limit can't count it";
+export const NO_PRICE = "Some of this use has no price (set one in Settings → Usage), so the limit can't count it";
+export const COST_UNKNOWN = "Some of it has no price (set one in Settings → Usage)";
+
+/** What an automation spent today, of its limit: as a goal's. */
+export const spentToday = (t: { spentTodayUsd: number; dailyCapUsd: number | null; unpriced?: boolean }, money: (n: number) => string): string => {
+  const g = { spentUsd: t.spentTodayUsd, capUsd: t.dailyCapUsd, unpriced: t.unpriced };
+  return `${goalSpent(g, money)} today${limitMisses(g)}`;
+};
+/** What a run of it, or a step, cost; empty where that is nothing. */
+export const runCost = (r: { costMicros?: number; unpriced?: boolean }): string =>
+  r.costMicros || r.unpriced ? costText((r.costMicros ?? 0) / 1e6, r.unpriced, (n) => `$${n.toFixed(2)}`) : "";
 
 type Kept = { kind?: string; folderCopy?: boolean };
 

@@ -38,6 +38,7 @@ use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink
 use crate::commands::now_ts;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
+use crate::usage_history::Cost;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -139,7 +140,9 @@ pub struct Trigger {
     pub daily_cap_usd: Option<f64>,
     /// With what the schedules its agents made have spent.
     pub spent_today_usd: f64,
-    /// The automation whose daily cap what it spends counts towards: {id, name, dailyCapUsd, spentTodayUsd}.
+    /// Some of today's use has no price: it cost more than that, and the cap can't count the rest.
+    pub unpriced: bool,
+    /// The automation whose daily cap what it spends counts towards: {id, name, dailyCapUsd, spentTodayUsd, unpriced}.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counts_towards: Option<Value>,
     /// Webhooks: the path to POST to, token included (add the API's address).
@@ -200,6 +203,7 @@ async fn present(db: &SqlitePool, r: Row) -> Trigger {
         backoff_seconds: r.backoff_seconds,
         daily_cap_usd: r.daily_cap_micros.map(|m| m as f64 / 1e6),
         spent_today_usd: spent_today(db, &r.id).await as f64 / 1e6,
+        unpriced: unpriced_today(db, &r.id).await,
         counts_towards: counts_towards(db, &r.id).await,
         id: r.id,
         name: r.name,
@@ -785,7 +789,7 @@ pub async fn set_enabled(db: &SqlitePool, id: &str, enabled: bool) -> AppResult<
     if enabled && !row.enabled {
         if let Some(c) = used_up(db, id, 0).await {
             let whose = if c.id == row.id { "its".to_string() } else { format!("the \"{}\"", c.name) };
-            return Err(bad(format!("Not yet: ${:.2} was spent today, and {whose} daily limit is ${:.2}. Raise the limit, or turn it on tomorrow.", c.spent as f64 / 1e6, c.micros as f64 / 1e6)));
+            return Err(bad(format!("Not yet: {} was spent today, and {whose} daily limit is ${:.2}. Raise the limit, or turn it on tomorrow.", spent_words(db, &c).await, c.micros as f64 / 1e6)));
         }
     }
     let mut tx = db.begin_with(crate::db::WRITE).await?;
@@ -889,6 +893,8 @@ pub struct TriggerRun {
     pub waiting_for: Option<String>,
     /// Each step that waits for the user (two paths can wait at once): {step, message, cutOff, canRepeat}.
     pub waiting: Vec<Value>,
+    /// Some of what it used has no price, so `costMicros` is the least it cost. So on each step and try too.
+    pub unpriced: bool,
     /// A running run's chat is queued behind its provider's other runs ("Waiting for <provider>").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub queued_for: Option<String>,
@@ -974,7 +980,8 @@ fn as_run(row: RunRow, trigger_name: String) -> TriggerRun {
     let waiting: Vec<Value> = steps.iter().enumerate().filter(|(_, s)| row.status == "waiting" && flow::asking(s))
         .map(|(i, s)| json!({ "step": i + 1, "message": says(s), "cutOff": s["status"] == "cut_off", "canRepeat": s["canRepeat"] == true })).collect();
     let waiting_for = (row.status == "waiting").then(|| waiting.first().map_or_else(|| "Approve to carry on.".into(), says));
-    TriggerRun { event: serde_json::from_str(&row.event).unwrap_or_default(), steps, waiting_for, waiting, queued_for: None, background: vec![], locked: false, trigger_name, row }
+    let unpriced = steps.iter().any(|s| s["unpriced"] == true || s["handedUnpriced"] == true);
+    TriggerRun { unpriced, event: serde_json::from_str(&row.event).unwrap_or_default(), steps, waiting_for, waiting, queued_for: None, background: vec![], locked: false, trigger_name, row }
 }
 
 async fn run_row(db: &SqlitePool, id: &str) -> AppResult<RunRow> {
@@ -1381,9 +1388,25 @@ async fn spent_today(db: &SqlitePool, trigger_id: &str) -> i64 {
         .unwrap_or(0)
 }
 
+/// Has some of what [`spent_today`] adds up no price? Apart from it: the cap must not hang on this.
+async fn unpriced_today(db: &SqlitePool, trigger_id: &str) -> bool {
+    sqlx::query_scalar(
+        "WITH family(id) AS (SELECT ?1 UNION SELECT id FROM triggers WHERE made_by = ?1)
+         SELECT EXISTS (SELECT 1 FROM trigger_runs r, json_each(r.steps_log) s WHERE r.trigger_id IN family AND r.fired_at >= ?2
+                          AND (json_extract(s.value, '$.unpriced') OR json_extract(s.value, '$.handedUnpriced')))
+             OR EXISTS (SELECT 1 FROM trigger_runs r, json_each(r.steps_log) s, json_each(s.value, '$.attempts') a
+                         WHERE r.trigger_id IN family AND r.fired_at < ?2 AND r.fired_at > ?2 - 2592000000 AND json_extract(a.value, '$.at') >= ?2 AND json_extract(a.value, '$.unpriced'))",
+    )
+    .bind(trigger_id)
+    .bind(local_midnight_ms())
+    .fetch_one(db)
+    .await
+    .unwrap_or(false)
+}
+
 /// Has a handed-on turn spent its room (what the cap left when it began) since `before`?
 pub(crate) async fn over_budget(db: &SqlitePool, chat_id: &str, before: i64, room: i64) -> bool {
-    chat_cost_micros(db, chat_id).await - before >= room
+    chat_cost(db, chat_id).await.micros - before >= room
 }
 
 /// What the steps its runs are on have cost and is not booked yet: a step's cost is, when it ends.
@@ -1393,7 +1416,7 @@ async fn not_booked(db: &SqlitePool, id: &str) -> i64 {
     for e in runs.iter().flat_map(|r| r.log()).filter(flow::working) {
         sum += e["attempts"].as_array().into_iter().flatten().filter_map(|a| a["costMicros"].as_i64()).sum::<i64>() - e["charged"].as_i64().unwrap_or(0);
         if let Some(chat) = restart::cut_off_chat(&e) {
-            sum += (chat_cost_micros(db, &chat).await - e["costBefore"].as_i64().unwrap_or(0)).max(0);
+            sum += (chat_cost(db, &chat).await.micros - e["costBefore"].as_i64().unwrap_or(0)).max(0);
         }
     }
     sum
@@ -1452,7 +1475,7 @@ async fn used_up(db: &SqlitePool, id: &str, more: i64) -> Option<Cap> {
 /// The other automation whose daily cap this one counts towards, as the API shows it.
 pub(crate) async fn counts_towards(db: &SqlitePool, id: &str) -> Option<Value> {
     let c = caps(db, id).await.unwrap_or_default().into_iter().find(|c| c.id != id)?;
-    Some(json!({ "id": c.id, "name": c.name, "dailyCapUsd": c.micros as f64 / 1e6, "spentTodayUsd": c.spent as f64 / 1e6 }))
+    Some(json!({ "id": c.id, "name": c.name, "dailyCapUsd": c.micros as f64 / 1e6, "spentTodayUsd": c.spent as f64 / 1e6, "unpriced": unpriced_today(db, &c.id).await }))
 }
 
 /// The name of the automation whose cap stopped this one, when it has none of its own.
@@ -1516,7 +1539,7 @@ async fn at_cap(db: &SqlitePool, run_id: &str) -> bool {
 
 /// What a step's chat cost, with the sub-agents it started (a lead's workers
 /// spend too). Unpriced counts as free: the cap can only count what it can price.
-async fn chat_cost_micros(db: &SqlitePool, chat_id: &str) -> i64 {
+async fn chat_cost(db: &SqlitePool, chat_id: &str) -> Cost {
     let ids: Vec<String> = sqlx::query_scalar(
         "WITH RECURSIVE d(id) AS (
             SELECT ?1
@@ -1528,15 +1551,20 @@ async fn chat_cost_micros(db: &SqlitePool, chat_id: &str) -> i64 {
     .fetch_all(db)
     .await
     .unwrap_or_else(|_| vec![chat_id.to_string()]);
-    crate::usage_history::cost_of(db, &ids).await.micros
+    crate::usage_history::cost_of(db, &ids).await
+}
+
+/// What it cost since it had cost `before`.
+async fn cost_since(db: &SqlitePool, chat_id: &str, before: Cost) -> Cost {
+    let now = chat_cost(db, chat_id).await;
+    Cost { micros: (now.micros - before.micros).max(0), tokens: now.tokens - before.tokens, unpriced: now.unpriced && now.tokens > before.tokens }
 }
 
 /// Pause a trigger that reached its daily cap, or the one it counts towards, say so, and tell the user.
 async fn pause_at_cap(app: &AppHandle, t: &Row, run_id: &str, chat_id: Option<&str>) {
     let db = app.state::<AppState>().db.clone();
     let Some(c) = used_up(&db, &t.id, 0).await else { return }; // raised meanwhile, or a new day
-    let (cap, spent) = (c.micros as f64 / 1e6, c.spent as f64 / 1e6);
-    let (title, message, why) = said_at_cap(t, &c, cap, spent, counted_with(&db, &t.id).await);
+    let (title, message, why) = said_at_cap(t, &c, c.micros as f64 / 1e6, &spent_words(&db, &c).await, counted_with(&db, &t.id).await);
     let _ = sqlx::query("UPDATE triggers SET enabled = 0, last_error = ?1, updated_at = MAX(?2, updated_at + 1) WHERE id = ?3")
         .bind(why)
         .bind(now_ts())
@@ -1552,24 +1580,29 @@ async fn pause_at_cap(app: &AppHandle, t: &Row, run_id: &str, chat_id: Option<&s
     }
 }
 
+/// What was spent towards a cap today, in words: "$1.20", or "$1.20+" when some of it has no price.
+async fn spent_words(db: &SqlitePool, c: &Cap) -> String {
+    Cost { micros: c.spent, tokens: 0, unpriced: unpriced_today(db, &c.id).await }.words()
+}
+
 /// Do any schedules count towards this one's cap?
 async fn counted_with(db: &SqlitePool, id: &str) -> bool {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM triggers WHERE made_by = ?1)").bind(id).fetch_one(db).await.unwrap_or(false)
 }
 
 /// What the user is told when `t` is paused at the cap `c`: the notice's title and text, and what stays on it.
-fn said_at_cap(t: &Row, c: &Cap, cap: f64, spent: f64, with_others: bool) -> (String, String, String) {
+fn said_at_cap(t: &Row, c: &Cap, cap: f64, spent: &str, with_others: bool) -> (String, String, String) {
     if c.id == t.id {
         let who = if with_others { "It and the schedules it made have" } else { "It has" };
         return (
             format!("\"{}\" was paused at its spending limit", t.name),
-            format!("{who} spent ${spent:.2} today, its cap is ${cap:.2}. Turn it on again to carry on (raise the cap first, or wait for tomorrow)."),
+            format!("{who} spent {spent} today, its cap is ${cap:.2}. Turn it on again to carry on (raise the cap first, or wait for tomorrow)."),
             format!("Paused: reached its daily spending limit of ${cap:.2}. Raise the limit, or turn it on tomorrow."),
         );
     }
     (
         format!("\"{}\" was paused at the spending limit of \"{}\"", t.name, c.name),
-        format!("What it spends counts towards the daily cap of \"{}\": ${spent:.2} was spent today, that cap is ${cap:.2}. Turn it on again to carry on (raise that cap first, or wait for tomorrow).", c.name),
+        format!("What it spends counts towards the daily cap of \"{}\": {spent} was spent today, that cap is ${cap:.2}. Turn it on again to carry on (raise that cap first, or wait for tomorrow).", c.name),
         format!("Paused: reached the daily spending limit of ${cap:.2} of \"{}\", which it counts towards. Raise that limit, or turn it on tomorrow.", c.name),
     )
 }
@@ -1692,11 +1725,11 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         let nth = attempts.len() as u32 + 1;
         // What a chat that was there has cost before isn't this run's. Kept, for when a close cuts it off.
         let before = match &into {
-            Some(c) => chat_cost_micros(&db, c).await,
-            None => 0,
+            Some(c) => chat_cost(&db, c).await,
+            None => Cost::default(),
         };
         if into.is_some() {
-            entry["costBefore"] = json!(before);
+            entry["costBefore"] = json!(before.micros);
             if !put_entry(&db, &run.id, at, &entry).await? {
                 return Ok(false);
             }
@@ -1739,11 +1772,14 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
             }
         }
         let spent = match &chat {
-            Some(c) => (chat_cost_micros(&db, c).await - before).max(0),
-            None => 0,
+            Some(c) => cost_since(&db, c, before).await,
+            None => Cost::default(),
         };
-        cost += spent;
-        attempts.push(json!({ "chatId": chat, "error": failed, "costMicros": spent, "at": now_ts() }));
+        cost += spent.micros;
+        attempts.push(json!({ "chatId": chat, "error": failed, "costMicros": spent.micros, "at": now_ts() }));
+        if spent.unpriced {
+            attempts.last_mut().unwrap()["unpriced"] = json!(true);
+        }
         let again = cannot.is_none() && tries_again(&entry, failed.as_deref(), nth as i64, retries);
         if !again {
             break (chat, answer, failed);
@@ -1778,6 +1814,9 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         if !entry[k].is_null() {
             over[k] = entry[k].clone();
         }
+    }
+    if unpriced_tries(&attempts) {
+        over["unpriced"] = json!(true);
     }
     let ended = sqlx::query("UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1), output = ?2, steps_log = json_set(steps_log, ?3, json(?4)), cost_micros = cost_micros + ?5, resumes = 0, error = COALESCE(?6, error)
                               WHERE id = ?7 AND json_extract(steps_log, ?3 || '.status') IN ('running', 'retrying')")
@@ -1860,20 +1899,28 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, over: bool,
     for (chat, key) in targets {
         let (app, db, run_id, trigger, name, which, text) = (app.clone(), db.clone(), run_id.to_string(), t.id.clone(), t.name.clone(), which.clone(), answer.to_string());
         tauri::async_runtime::spawn(async move {
-            let before = chat_cost_micros(&db, &chat).await;
+            let before = chat_cost(&db, &chat).await;
             let parts = vec![
                 InputPart::HiddenText { text: crate::handover::step_material(&name, &which, &text) },
                 InputPart::Text { text: format!("\"{name}\" handed over {which}'s answer.") },
             ];
             let state = app.state::<AppState>();
-            let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|(r, cap)| (before, r, cap)), asks_first: once, ..Default::default() };
+            let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|(r, cap)| (before.micros, r, cap)), asks_first: once, ..Default::default() };
             let _ = handed().lock().map(|mut h| h.insert(chat.clone(), trigger.clone()));
             if let Err(e) = run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &chat, parts, ov).await {
                 tracing::warn!("automation {trigger}: handing {which} to chat {chat} failed: {e}");
             }
             let _ = handed().lock().map(|mut h| h.remove(&chat));
-            let spent = (chat_cost_micros(&db, &chat).await - before).max(0);
-            let _ = sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + ?1 WHERE id = ?2").bind(spent).bind(&run_id).execute(&db).await;
+            let spent = cost_since(&db, &chat, before).await;
+            let _ = sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + ?1 WHERE id = ?2").bind(spent.micros).bind(&run_id).execute(&db).await;
+            if spent.unpriced {
+                let _ = sqlx::query("UPDATE trigger_runs SET steps_log = json_set(steps_log, ?1, json('true')) WHERE id = ?2 AND json_type(steps_log, ?3) = 'object'")
+                    .bind(format!("$[{}].handedUnpriced", n - 1))
+                    .bind(&run_id)
+                    .bind(format!("$[{}]", n - 1))
+                    .execute(&db)
+                    .await;
+            }
             // It went: it doesn't go again with the chat's next message unless it changes.
             if let Ok(all) = crate::handover::list(&db, &chat).await {
                 let went: Vec<Value> = all["items"].as_array().into_iter().flatten().filter(|i| i["key"] == key.as_str()).cloned().collect();
@@ -2213,6 +2260,10 @@ pub async fn stop(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
     Ok(as_run(run, name.unwrap_or_default()))
 }
 
+fn unpriced_tries(attempts: &[Value]) -> bool {
+    attempts.iter().any(|a| a["unpriced"] == true)
+}
+
 /// End the steps of a run that have no chat at work: they wait for their next try, or a model judges their condition.
 /// Gives the chats of those that do.
 async fn end_tries(db: &SqlitePool, run_id: &str) -> AppResult<Vec<String>> {
@@ -2230,6 +2281,9 @@ async fn end_tries(db: &SqlitePool, run_id: &str) -> AppResult<Vec<String>> {
             let cost: i64 = e["attempts"].as_array().into_iter().flatten().filter_map(|a| a["costMicros"].as_i64()).sum();
             spent += cost - e["charged"].as_i64().unwrap_or(0);
             e["costMicros"] = json!(cost);
+            if e["attempts"].as_array().is_some_and(|a| unpriced_tries(a)) {
+                e["unpriced"] = json!(true);
+            }
             e["status"] = json!("stopped");
             e["error"] = json!(STOPPED);
         }
@@ -2931,7 +2985,7 @@ mod tests {
             sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, reported_cost_micros, updated_at) VALUES (?1, 1, 1, 100000, 0)")
                 .bind(id).execute(&db).await.unwrap();
         }
-        assert_eq!(chat_cost_micros(&db, "step").await, 300_000, "the step, its worker and the worker's sub-agent; a branch is its own chat");
+        assert_eq!(chat_cost(&db, "step").await.micros, 300_000, "the step, its worker and the worker's sub-agent; a branch is its own chat");
     }
 
     #[tokio::test]

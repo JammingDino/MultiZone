@@ -10,7 +10,7 @@ export interface Did {
   n: number;
   out?: string; error?: string; yes?: boolean;
   /** `error` as it came, where it is a provider's reply: what Details shows. */
-  raw?: string; cost: number; tries: number; note?: string; chat?: string;
+  raw?: string; cost: { costMicros?: number; unpriced?: boolean }; tries: number; note?: string; chat?: string;
   /** What it asks you. */
   asks?: string;
   /** MultiZone closed in the middle of it, and it asks whether to go on (or, when it can, do it again). */
@@ -24,12 +24,12 @@ const failure = (t?: string | null) => (t ? { error: replyWords(t), ...(isReply(
 /** How each step did in run `r`, by its id; a step that was not come to has none. */
 export function didOf(r: TriggerRun): Record<string, Did> {
   const event = Object.entries(r.event ?? {}).filter(([k, v]) => k !== "trigger" && v !== null && typeof v !== "object").map(([, v]) => String(v)).join("\n");
-  const out: Record<string, Did> = { on: { state: "done", word: "Done", n: 0, out: event, cost: 0, tries: 0 } };
+  const out: Record<string, Did> = { on: { state: "done", word: "Done", n: 0, out: event, cost: {}, tries: 0 } };
   r.steps.forEach((e, i) => {
     const w = WORD[e.status]; if (!w) return;
     const tries = e.attempts?.length ?? 0, yes = e.type === "split" && e.status === "done" && !r.locked ? e.output === "yes" : undefined, ask = r.waiting?.find((x) => x.step === i + 1);
     out[e.id ?? `s${i + 1}`] = {
-      state: w[0], word: yes === undefined ? (e.status === "retrying" ? `Trying again (${tries + 1})` : w[1]) : yes ? "Yes" : "No", n: i + 1, cost: (e.costMicros ?? 0) / 1e6, tries, yes,
+      state: w[0], word: yes === undefined ? (e.status === "retrying" ? `Trying again (${tries + 1})` : w[1]) : yes ? "Yes" : "No", n: i + 1, cost: e, tries, yes,
       ...(e.output && e.type !== "split" ? { out: e.output } : {}), ...failure(e.error || (w[0] === "failed" ? r.error : undefined)),
       ...((e.chatId ?? e.attempts?.at(-1)?.chatId) ? { chat: (e.chatId ?? e.attempts!.at(-1)!.chatId)! } : {}),
       ...(w[0] === "waiting" ? { asks: ask?.message || e.message || "Shall I go on?" } : {}), ...(e.status === "cut_off" ? { cut: { canRepeat: !!e.canRepeat } } : {}),

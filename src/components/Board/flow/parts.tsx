@@ -16,6 +16,7 @@ import { drawChip } from "../cardFace";
 import { TOKEN, apart, before, checkWords, givable, givers, into, nameOf, newId, onWords, runId, stepOf, tokenWords, type Check, type Flow, type Step } from "./model";
 import { nodeEl } from "./link";
 import { got, type Did } from "./run";
+import { COST_UNKNOWN, runCost } from "@/lib/goals";
 import { didsOf, useDid, useF, useFlow, useRun } from "./store";
 
 const ON_ICON: Record<TriggerKind, LucideIcon> = { imap: Mail, gmail: Mail, schedule: AlarmClock, folder: Folder, github: Github, calendar: CalendarDays, webhook: Webhook };
@@ -210,7 +211,7 @@ export function Result({ id, bare }: { id: string; bare?: boolean }) {
   if (!d) return null;
   return (
     <div className="fe-result" data-tone={toneOf(d)} data-bare={bare || undefined}>
-      {!bare && <div className="fe-result-head"><span className="fe-label">In this run</span><Chip d={d} />{d.cost > 0 && <span className="fe-hint">${d.cost.toFixed(2)}</span>}{d.tries > 1 && <span className="fe-hint">{d.tries} tries</span>}<span className="fe-grow" />{d.chat && <button type="button" className="fe-linkish" onClick={() => F.openChat(d.chat!)}><ExternalLink size={12} /> Open the chat</button>}</div>}
+      {!bare && <div className="fe-result-head"><span className="fe-label">In this run</span><Chip d={d} />{runCost(d.cost) && <span className="fe-hint" title={d.cost.unpriced ? COST_UNKNOWN : undefined}>{runCost(d.cost)}</span>}{d.tries > 1 && <span className="fe-hint">{d.tries} tries</span>}<span className="fe-grow" />{d.chat && <button type="button" className="fe-linkish" onClick={() => F.openChat(d.chat!)}><ExternalLink size={12} /> Open the chat</button>}</div>}
       {d.asks && <p className="fe-asks"><Hand size={14} /><span>{d.asks}</span></p>}
       {d.raw ? <ErrorNote error={d.raw} said className="fe-err" /> : d.error && <p className="fe-err">{d.error}</p>}
       {run?.state === "working" && run.chat && <ChatAsks chat={run.chat} />}
