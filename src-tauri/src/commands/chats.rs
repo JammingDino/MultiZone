@@ -1250,7 +1250,8 @@ pub async fn after_delete(db: &sqlx::SqlitePool, id: &str) {
     crate::remote::share::chat_deleted(); // a guest reading it is out now
     // Remove the chat's mirrored markdown file too (0.7.2).
     crate::commands::mirror::unmirror_chat_best_effort(db, &id).await;
-    // Gone with the row already where [`delete_rows`] deleted it; sync and others delete rows their own way.
+    // Gone with the row already where [`delete_rows`] deleted it, but for what a turn still stopping has logged since;
+    // sync and others delete rows their own way.
     for (table, column) in LEFT_BEHIND {
         sqlx::query(&format!("DELETE FROM {table} WHERE {column} = ?1")).bind(&id).execute(db).await.ok();
     }
