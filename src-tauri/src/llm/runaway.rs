@@ -503,13 +503,13 @@ fn outside_code(text: &str) -> String {
 /// Fake tool calls in a reply: how many, the tool names they give, and whether
 /// the markup is most of the reply (rather than a line at the end of an answer).
 fn pseudo_calls(text: &str) -> (usize, Vec<String>, bool) {
-    const OPENS: [&str; 4] = ["<invoke", "<tool_call>", "<tool_use>", "<function_calls>"];
-    const CLOSES: [&str; 4] = ["</invoke>", "</tool_call>", "</tool_use>", "</function_calls>"];
+    const OPENS: [&str; 6] = ["<invoke", "<tool_call>", "<tool_use>", "<function_calls>", "[TOOL_REQUEST]", "[TOOL_CALLS]"];
+    const CLOSES: [&str; 5] = ["</invoke>", "</tool_call>", "</tool_use>", "</function_calls>", "[END_TOOL_REQUEST]"];
     let t = outside_code(text);
     let count = |p: &str| t.matches(p).count();
     let invokes = count("<invoke");
     // `<function_calls>` wraps invokes; on its own (no invoke inside) it is one call.
-    let calls = invokes + count("<tool_call>") + count("<tool_use>")
+    let calls = invokes + count("<tool_call>") + count("<tool_use>") + count("[TOOL_REQUEST]") + count("[TOOL_CALLS]")
         + if invokes == 0 { count("<function_calls>") } else { 0 };
     if calls == 0 {
         return (0, Vec::new(), false);
@@ -1006,6 +1006,13 @@ mod tests {
     }
 
     /// Markup next to a real tool call is not standing in for one.
+    #[test]
+    fn lm_studios_and_mistrals_markers_are_fake_calls_too() {
+        for text in [r#"[TOOL_REQUEST]{"name": "read", "arguments": {}}[END_TOOL_REQUEST]"#, r#"[TOOL_CALLS]read[ARGS]{"path": "a"}"#] {
+            assert!(matches!(ReplyGuard::default().check(text, false, true), Runaway::PseudoCalls { .. }), "{text}");
+        }
+    }
+
     #[test]
     fn markup_beside_a_real_call_is_not_a_fake_call() {
         let text: String = (0..5).map(fake_call).collect();
