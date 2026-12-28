@@ -5,3 +5,9 @@ export function filesAndFolders(list: { displayPath: string }[]): string {
   if (!folders) return say(list.length, "file");
   return list.length === folders ? say(folders, "folder") : `${say(list.length - folders, "file")} and ${say(folders, "folder")}`;
 }
+
+/** A shown path from the folder `root` it is in, if it is. `root` is written with `/`; the path, on Windows, may not be. */
+export function under(root: string, path: string): string {
+  const at = path.replaceAll("\\", "/");
+  return root && at.startsWith(root) && at !== root ? at.slice(root.length) : path;
+}
