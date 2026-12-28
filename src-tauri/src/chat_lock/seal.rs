@@ -639,7 +639,9 @@ pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String], other_
         .await?;
     }
     if readable {
-        // Both search indexes rewritten whole, so nothing that left them earlier stays behind.
+        // Both search indexes rewritten whole, so nothing that left them earlier stays behind. Wiping only this chat's rows
+        // (`wipe_search_words`) misses those, leaves a word or two in the index's list of pages, and is slower from about
+        // 130 messages on (T445).
         for index in ["messages_fts", "kb_chunks_fts"] {
             sqlx::query(&format!("INSERT INTO {index}({index}) VALUES ('optimize')")).execute(&mut *tx).await?;
         }
