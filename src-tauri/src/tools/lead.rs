@@ -271,20 +271,42 @@ async fn ask(
     let usage = resp.usage.unwrap_or_default();
     let prices = crate::limit_resume::app_setting(db, "modelPrices").await;
     let cost = usage.cost.or_else(|| priced(&prices, &model, usage.prompt_tokens, usage.cached_prompt_tokens(), usage.cache_write_tokens(), usage.completion_tokens));
-    Ok(json!({
-        "lead": format!("{} · {model}", provider.name),
-        "point": point,
-        "question": question,
-        "answer": if answer.is_empty() { "Go on.".to_string() } else { answer },
-        "packetChars": body.chars().count(),
-        "usage": { "promptTokens": usage.prompt_tokens, "completionTokens": usage.completion_tokens, "costUsd": cost },
-        "advice": "Advice from your lead. Weigh it and carry on with your turn.",
-    }))
+    Ok(answered(
+        &answer,
+        json!({
+            "lead": format!("{} · {model}", provider.name),
+            "point": point,
+            "question": question,
+            "packetChars": body.chars().count(),
+            "usage": { "promptTokens": usage.prompt_tokens, "completionTokens": usage.completion_tokens, "costUsd": cost },
+        }),
+    ))
+}
+
+/// The result with the lead's words, or as a failed consult when it sent none: silence is not a "Go on."
+fn answered(answer: &str, mut result: Value) -> Value {
+    if answer.is_empty() {
+        result["error"] = "The lead did not answer: it sent back no text.".into();
+    } else {
+        result["answer"] = answer.into();
+        result["advice"] = "Advice from your lead. Weigh it and carry on with your turn.".into();
+    }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silent_lead_is_a_failed_consult_not_a_go_on() {
+        let none = answered("", json!({ "usage": {} }));
+        assert!(none["error"].as_str().unwrap().starts_with("The lead did not answer"));
+        assert!(none.get("answer").is_none() && none.get("advice").is_none() && none.get("usage").is_some());
+        assert!(!none.to_string().contains("Go on"));
+        let some = answered("Fix the test.", json!({}));
+        assert!(some["answer"] == "Fix the test." && some.get("error").is_none());
+    }
 
     #[test]
     fn setting_reads_the_zone_config() {
