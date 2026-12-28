@@ -134,6 +134,8 @@ fn no_stream_options() -> &'static Mutex<HashSet<String>> {
 const MAX_RETRIES: u32 = 10;
 /// Attempts after the first when the host can't be connected to at all.
 const MAX_UNREACHABLE_RETRIES: u32 = 2;
+/// How long a server of one's own may say it is still loading the model.
+const LONGEST_LOAD: Duration = Duration::from_secs(10 * 60);
 /// First backoff. Doubles each attempt, before jitter.
 const BASE_BACKOFF_MS: u64 = 500;
 /// Ceiling for a single wait. Long enough to let a busy provider recover,
@@ -548,12 +550,21 @@ impl<'a> LlmClient<'a> {
             return Ok(LlmStream { response, dialect: Dialect::ChatCompletions, quiet: crate::llm::streaming::Quiet::new(None) });
         }
         let mut attempt = 0;
+        let asked = std::time::Instant::now();
         loop {
             match self.chat_stream_once(req).await {
                 Ok((response, dialect)) => {
                     return Ok(LlmStream { response, dialect, quiet: crate::llm::streaming::Quiet::new(None) });
                 }
                 Err((status, wait, e)) => {
+                    // llama.cpp, while it loads: it will answer, so no try is spent on it (0 says so to the page).
+                    let loading = status == Some(reqwest::StatusCode::SERVICE_UNAVAILABLE) && e.to_string().contains("Loading model");
+                    if loading && !self.fail_fast && asked.elapsed() < LONGEST_LOAD {
+                        if !wait_out(Duration::from_secs(1), 0, on_retry).await {
+                            return Err(e);
+                        }
+                        continue;
+                    }
                     // Not the provider's health — a bad key, an unknown model, a
                     // malformed body. It will fail identically next time, and
                     // retrying only delays the message that says so.
@@ -914,6 +925,32 @@ mod tests {
             }).await;
             assert!(r.is_err() && tries.into_inner() == 0, "{base}");
         }
+    }
+
+    /// llama.cpp answers 503 "Loading model" for as long as it takes, a minute or more for a big one: none of the tries is spent on that.
+    #[tokio::test]
+    async fn a_model_still_loading_is_waited_for() {
+        use axum::{http::StatusCode, response::IntoResponse, routing::post, Json};
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let count = asked.clone();
+        let app = axum::Router::new().route("/v1/chat/completions", post(move || async move {
+            match count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+                0 | 1 => (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({ "error": { "code": 503, "message": "Loading model", "type": "unavailable_error" } }))).into_response(),
+                _ => "data: [DONE]\n\n".into_response(),
+            }
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let req = ChatRequest {
+            model: "m".into(), messages: vec![], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
+            reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: true,
+        };
+        let tries = std::sync::Mutex::new(vec![]);
+        let r = LlmClient::new(&reqwest::Client::new(), &base, None).chat_stream(&req, &|n, _, _| { tries.lock().unwrap().push(n); true }).await;
+        assert!(r.is_ok());
+        let tries = tries.into_inner().unwrap();
+        assert!(!tries.is_empty() && tries.iter().all(|n| *n == 0), "{tries:?}");
     }
 
     /// A message too long for the model is refused whatever fields it carries: the next one still asks for thinking and counts.
