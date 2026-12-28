@@ -196,7 +196,7 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
           <li className="group/row">
             <button type="button" data-home-row="" onClick={() => openConnections("models")} className={ROW}>
               <Tile><Plug size={18} className="text-amber-500" /></Tile>
-              <Text title="Connect a model" detail="Nothing can answer until one is connected" need />
+              <Text title="Connect a model" detail="Nothing can answer until one is connected" need wrap />
               <span className={NEED_BTN}>Connect</span>
             </button>
           </li>
@@ -282,12 +282,12 @@ function Tile({ children, color }: { children: React.ReactNode; color?: string |
   );
 }
 
-function Text({ title, detail, need }: { title: string; detail: string | null; need?: boolean }) {
+function Text({ title, detail, need, wrap }: { title: string; detail: string | null; need?: boolean; wrap?: boolean }) {
   return (
     <span className="min-w-0 flex-1">
       <span className="block truncate text-sm font-medium text-[var(--color-text)] @[87rem]:text-[0.9375rem]">{title}</span>
       {detail && (
-        <span className={`block truncate text-xs @[87rem]:text-[0.8125rem] ${need ? "text-amber-600 dark:text-amber-400" : "text-[var(--color-text-muted)]"}`}>{detail}</span>
+        <span className={`block ${wrap ? "" : "truncate "}text-xs @[87rem]:text-[0.8125rem] ${need ? "text-amber-600 dark:text-amber-400" : "text-[var(--color-text-muted)]"}`}>{detail}</span>
       )}
     </span>
   );
