@@ -94,6 +94,13 @@ test("a failed step with no words of its own says why the run failed", () => {
   assert.deepEqual([did.a.error, did.b.error, did.c.error], [undefined, "The app closed during this run.", "no model"]);
 });
 
+test("a failed step keeps the provider's reply for Details", () => {
+  const reply = 'provider error: 500 {"error":{"message":"boom"}}';
+  const did = didOf({ event: {}, steps: [{ id: "a", status: "failed", error: reply }, { id: "b", status: "failed", error: "no model" }] });
+  assert.deepEqual([did.a.raw, did.b.raw], [reply, undefined]);
+  assert.ok(!did.a.error.includes("{"), did.a.error);
+});
+
 test("words typed beside an answer that stands alone go on their own line, and a prompt written on purpose is left", () => {
   const p = "{{previous}}";
   assert.deepEqual(apart(p, `s${p}`), { token: p, before: true, after: false });
