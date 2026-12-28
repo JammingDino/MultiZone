@@ -56,8 +56,8 @@ CREATE INDEX temp.side_rivals_turn ON side_rivals (turn);
 -- time between the two, for each call of the step. An answer without calls: when that turn next ended or was sent on, if it ran no tool before.
 CREATE TEMP TABLE side_signs (id TEXT NOT NULL, turn INTEGER NOT NULL, step INTEGER NOT NULL, at INTEGER NOT NULL, sign INTEGER, n INTEGER NOT NULL);
 INSERT INTO side_signs
-SELECT id, turn, step, at, sign, ROW_NUMBER() OVER (PARTITION BY id ORDER BY sign IS NULL, sign, ended IS NULL, ended, turn)
-  FROM (SELECT m.id, t.id AS turn, m.tool_calls IS NOT NULL AS step, m.created_at AS at, t.ended,
+WITH signs AS MATERIALIZED ( -- else each sign is worked out twice
+        SELECT m.id, t.id AS turn, m.tool_calls IS NOT NULL AS step, m.created_at AS at, t.ended,
                CASE WHEN m.tool_calls IS NULL THEN
                  (SELECT CASE WHEN e.kind NOT IN ('tool_call', 'tool_error', 'denial') THEN e.created_at END FROM session_events e
                    WHERE e.chat_id = m.chat_id AND e.turn_id = t.turn_id AND e.zone_id = t.zone_id AND e.created_at >= m.created_at
@@ -76,7 +76,9 @@ SELECT id, turn, step, at, sign, ROW_NUMBER() OVER (PARTITION BY id ORDER BY sig
                END AS sign
           FROM side_rows s JOIN side_rivals v ON v.turn = s.turn JOIN side_turns t ON t.id = v.rival JOIN messages m ON m.id = s.id
          WHERE t.began <= m.created_at AND COALESCE(t.ended, m.created_at) >= m.created_at
-           AND m.rowid > (SELECT newest FROM side_questions WHERE chat_id = m.chat_id AND at <= t.began ORDER BY at DESC LIMIT 1));
+           AND m.rowid > (SELECT newest FROM side_questions WHERE chat_id = m.chat_id AND at <= t.began ORDER BY at DESC LIMIT 1)
+)
+SELECT id, turn, step, at, sign, ROW_NUMBER() OVER (PARTITION BY id ORDER BY sign IS NULL, sign, ended IS NULL, ended, turn) FROM signs;
 CREATE INDEX temp.side_signs_id ON side_signs (id, n);
 UPDATE side_rows SET turn = (SELECT turn FROM side_signs g WHERE g.id = side_rows.id AND n = 1) WHERE id IN (SELECT id FROM side_signs);
 
