@@ -95,6 +95,8 @@ test("read in another time zone, a clock says whose time it is", () => {
     assert.match(says(), /^Every day at 09.00.* \(your computer's time\)$/);
     assert.match(says({ config: { repeat: "weekly", weekdays: [3], timeOfDay: "09:00" } }), /^Wed at 09.00.* \(your computer's time\)$/);
     assert.doesNotMatch(says({ config: { repeat: "interval", intervalMinutes: 5 } }), /computer/);
+    process.env.TZ = "Pacific/Auckland"; // 02:30 is skipped on 27 September 2026: it runs at 03:30, the computer's time as ever
+    assert.doesNotMatch(says({ config: { repeat: "daily", timeOfDay: "02:30" }, nextRunAt: Date.parse("2026-09-26T14:30:00Z") }), /computer/);
     assert.doesNotMatch(says({ nextRunAt: null }), /computer/, "off, and never read as wrong");
   } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
 });

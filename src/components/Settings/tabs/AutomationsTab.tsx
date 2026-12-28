@@ -1,5 +1,5 @@
 import { liveProjects, pickableChats } from "@/lib/archive";
-import { asInput, byGoals, describe, formNeeds, groupRows, inAnHour, needsNewTime, newMaxPerHour, when, withLast } from "@/lib/automationRows";
+import { asInput, byGoals, describe, formNeeds, groupRows, inAnHour, needsNewTime, newMaxPerHour, when, whoseTime, withLast } from "@/lib/automationRows";
 import { mayJoinChat, newAlso, newCatchUp, switchSource, whileClosed } from "@/lib/triggerSwitch";
 import { useEffect, useRef, useState } from "react";
 import { useEditForm } from "@/lib/useEditForm";
@@ -444,7 +444,7 @@ export function AutomationsTab() {
                         <button className="line-clamp-2 min-w-0 text-left text-sm font-medium text-[var(--color-text)] hover:text-[var(--color-accent-ink)]" title={t.prompt || name} onClick={() => setDraft(asInput(t))}>{name}</button>
                         <AutoState waiting={waiting.some((r) => r.triggerId === t.id)} running={running.filter((r) => r.triggerId === t.id)} />
                       </div>
-                      <div className={t.dailyCapUsd || t.countsTowards ? undefined : "narrow:truncate"} title={(t.dailyCapUsd && t.unpriced) || t.countsTowards?.unpriced ? NO_PRICE : t.kind === "folder" ? t.config.path : undefined}>{about(t)}</div>
+                      <div className={t.dailyCapUsd || t.countsTowards || whoseTime(t) ? undefined : "narrow:truncate"} title={(t.dailyCapUsd && t.unpriced) || t.countsTowards?.unpriced ? NO_PRICE : t.kind === "folder" ? t.config.path : undefined}>{about(t)}</div>
                       {copied === t.id && <div className="text-[var(--color-text)]">Address copied</div>}
                       {t.kind === "webhook" && !settings.apiEnabled && <div className="text-amber-600 dark:text-amber-400">Its address works once the API is on (Settings → API)</div>}
                       {t.missing && <div className="text-amber-600 dark:text-amber-400">Not finished: {t.missing}</div>}

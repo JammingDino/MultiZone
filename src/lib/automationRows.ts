@@ -14,9 +14,10 @@ export function atTime(hhmm: string | null | undefined): string {
 
 /** Said after a clock's time where that isn't the time here: a schedule goes by the computer's, and this may be a phone abroad. */
 export function whoseTime(t: Pick<Trigger, "kind" | "config" | "nextRunAt">): string {
-  const { repeat, timeOfDay } = t.config, d = new Date(t.nextRunAt ?? 0);
-  const here = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  return t.kind === "schedule" && (repeat === "daily" || repeat === "weekly") && t.nextRunAt && here !== String(timeOfDay).trim().padStart(5, "0") ? " (your computer's time)" : "";
+  const { repeat, timeOfDay } = t.config, next = t.nextRunAt;
+  if (t.kind !== "schedule" || (repeat !== "daily" && repeat !== "weekly") || !next) return "";
+  const [h, m] = String(timeOfDay).split(":").map(Number);
+  return new Date(next).setHours(h!, m!, 0, 0) === next ? "" : " (your computer's time)"; // setHours, as a time the clocks skip that day is an hour later here too
 }
 
 /** A time as people say it: "today 21:00", else its day and date. */
