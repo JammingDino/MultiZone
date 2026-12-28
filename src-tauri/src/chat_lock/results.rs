@@ -672,6 +672,23 @@ mod tests {
         assert_eq!(readable().await, "");
     }
 
+    /// Taking the lock off opens it for good: a run that waited goes on.
+    #[tokio::test]
+    async fn a_run_that_waits_goes_on_once_the_lock_is_taken_off() {
+        let db = pool("res-off").await;
+        sqlx::query("UPDATE trigger_runs SET status = 'running' WHERE id = 'in'").execute(&db).await.unwrap();
+        open_session("res-off");
+        lock::lock_as_asked(&db, "res-off", Some("pw".into())).await.unwrap();
+        lock::close_everywhere("res-off");
+        assert!(hold_run(&db, "in").await.unwrap().is_none());
+        park("in", None);
+        lock::seal_closed(&db, &HashSet::new()).await;
+        assert!(run_sealed(&crate::triggers::run_row(&db, "in").await.unwrap()));
+        assert!(lock::remove_lock(&db, "res-off", "pw").await.unwrap().is_some());
+        assert!(hold_run(&db, "in").await.unwrap().is_some());
+        assert_eq!(unpark("in"), Some(None));
+    }
+
     async fn said_shut(db: &SqlitePool) -> String {
         let runs = crate::triggers::runs(db, None, None, 50, true).await.unwrap();
         serde_json::to_string(&runs).unwrap() + &serde_json::to_string(&crate::schedule::list(db).await.unwrap()).unwrap()

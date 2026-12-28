@@ -282,7 +282,7 @@ export interface TriggerRun {
   waitingFor?: string;
   /** Every step that waits on you: two paths can wait at once. */
   waiting?: { step: number; message: string; cutOff: boolean; canRepeat: boolean }[];
-  /** "Waiting for <provider>" while the run's chat is queued behind other runs on that provider. */
+  /** "Waiting for <provider>" while the run's chat is queued behind other runs on that provider, or that it waits for its locked chat. */
   queuedFor?: string;
   finishedAt: number | null;
 }

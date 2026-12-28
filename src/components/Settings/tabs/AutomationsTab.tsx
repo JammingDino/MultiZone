@@ -68,7 +68,7 @@ export function AutomationsTab() {
   const [triggers, setTriggers] = useState<Trigger[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [waiting, setWaiting] = useState<TriggerRun[]>([]);
-  const [running, setRunning] = useState<Set<string>>(new Set());
+  const [running, setRunning] = useState<TriggerRun[]>([]);
   const { draft, changed, open: setDraft, edit, look, gone, save: send } = useEditForm<TriggerInput>("automation");
   const stored = (l: Trigger[], id: string) => { const t = l.find((x) => x.id === id); return t && asInput(t); };
   const now = async (id: string) => stored(await api.listTriggers(true), id);
@@ -92,7 +92,7 @@ export function AutomationsTab() {
     const load = () => {
       Promise.all([api.listTriggers(true), api.listScheduledRuns()]).then(([l, runs]) => { setTriggers(withLast(l, runs)); setLoaded(true); }).catch(reportError("Couldn't load automations"));
       api.listTriggerRuns({ status: "waiting", all: true }).then(setWaiting).catch(() => {});
-      api.listTriggerRuns({ status: "running", all: true }).then((l) => setRunning(new Set(l.map((r) => r.triggerId)))).catch(() => {});
+      api.listTriggerRuns({ status: "running", all: true }).then(setRunning).catch(() => {});
       setHistory((h) => {
         if (h) api.listTriggerRuns({ triggerId: h.id, limit: 30 }).then((runs) => setHistory((cur) => (cur?.id === h.id ? { id: h.id, runs } : cur))).catch(() => {});
         return h;
@@ -440,7 +440,7 @@ export function AutomationsTab() {
                     <div className="min-w-0 flex-1 text-2xs text-[var(--color-text-muted)] [overflow-wrap:anywhere] narrow:contents narrow:[&>*]:col-span-2 narrow:[&>*]:col-start-2 narrow:[&>:first-child]:col-span-1">
                       <div className="flex flex-wrap items-baseline gap-x-2">
                         <button className="line-clamp-2 min-w-0 text-left text-sm font-medium text-[var(--color-text)] hover:text-[var(--color-accent-ink)]" title={t.prompt || name} onClick={() => setDraft(asInput(t))}>{name}</button>
-                        <AutoState waiting={waiting.some((r) => r.triggerId === t.id)} running={running.has(t.id)} />
+                        <AutoState waiting={waiting.some((r) => r.triggerId === t.id)} running={running.filter((r) => r.triggerId === t.id)} />
                       </div>
                       <div className={t.dailyCapUsd || t.countsTowards ? undefined : "narrow:truncate"} title={(t.dailyCapUsd && t.unpriced) || t.countsTowards?.unpriced ? NO_PRICE : t.kind === "folder" ? t.config.path : undefined}>{about(t)}</div>
                       {copied === t.id && <div className="text-[var(--color-text)]">Address copied</div>}
@@ -471,10 +471,11 @@ export function AutomationsTab() {
                         // One plain step says only what the run's own line says: its chat's link goes there instead.
                         const st = r.steps[0], one = r.steps.length === 1 && !st.carried && !st.condition && (st.attempts?.length ?? 0) < 2 && st.status === r.status;
                         const chat = one ? st.chatId : r.status === "running" ? r.chatId : null;
+                        const shut = r.status === "running" && isShut(r); // it can't be stopped in its chat
                         return (
                         <li key={r.id} className="flex flex-col gap-0.5 text-xs">
                           <div className="flex items-start gap-2 narrow:flex-wrap">
-                            <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{STATUS(r.status)}</span>
+                            <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" || shut ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{shut ? "Waiting" : STATUS(r.status)}</span>
                             <div className="min-w-0 flex-1 narrow:basis-[calc(100%-4.5rem)]">
                               <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.locked ? <span className="text-[var(--color-text-muted)]">Unlock its chat to see this</span> : r.source}
                               {runCost(r) && <span className="text-[var(--color-text-muted)]" title={r.unpriced ? COST_UNKNOWN : undefined}> · {runCost(r)}</span>}
@@ -495,6 +496,7 @@ export function AutomationsTab() {
                                 {r.status === "failed" ? "Try again" : "Run it"}
                               </button>
                             )}
+                            {shut && <button className="shrink-0 text-[var(--color-accent)] hover:underline coarse:min-h-11" title="Ends this run" onClick={(e) => e.detail < 2 && api.stopTriggerRun(r.id).catch(reportError("Couldn't stop the run"))}>Stop</button>}
                             {chat && <button className="shrink-0 text-[var(--color-accent)] hover:underline coarse:min-h-11" onClick={() => openChat(chat)}>Open chat</button>}
                             </div>
                           </div>
@@ -647,9 +649,12 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
   );
 }
 
+/** It waits, and its chat is locked: until that is opened, or behind other runs. */
+const isShut = (r: TriggerRun) => !!r.locked && !!r.queuedFor;
+
 /** What a run of it is doing, in a word beside its name; whether it is on, its switch says, and what went wrong has a line of its own. */
-function AutoState({ waiting, running }: { waiting: boolean; running: boolean }) {
-  const [dot, word] = waiting ? ["bg-amber-500", "Waiting for you"] : running ? ["bg-[var(--color-accent)] animate-pulse motion-reduce:animate-none", "Running"] : [];
+function AutoState({ waiting, running }: { waiting: boolean; running: TriggerRun[] }) {
+  const [dot, word] = waiting ? ["bg-amber-500", "Waiting for you"] : running.length && running.every(isShut) ? ["bg-amber-500", "Waiting for its locked chat"] : running.length ? ["bg-[var(--color-accent)] animate-pulse motion-reduce:animate-none", "Running"] : [];
   return word && <span className="flex shrink-0 items-center gap-1.5"><span aria-hidden className={`size-1.5 rounded-full ${dot}`} />{word}</span>;
 }
 
