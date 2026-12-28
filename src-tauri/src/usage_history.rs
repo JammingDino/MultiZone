@@ -225,6 +225,8 @@ pub async fn by_project(db: &SqlitePool, days: Option<i64>) -> AppResult<Value> 
         }
     }
     let mut projects: Vec<ProjectUsage> = by.into_values().collect();
+    // Free, and more that isn't known: not known, as `Cost::known` has it.
+    projects.iter_mut().filter(|p| p.unpriced && p.cost == Some(0.0)).for_each(|p| p.cost = None);
     projects.sort_by(|a, b| {
         a.project_id.is_none().cmp(&b.project_id.is_none())
             .then_with(|| b.cost.unwrap_or(0.0).total_cmp(&a.cost.unwrap_or(0.0)))
@@ -1083,9 +1085,10 @@ mod tests {
         assert_eq!([row("home", "m"), row("lan", "m")], [(Some(0.0), Some("free")); 2]);
         assert_eq!([row("cloud", "m"), row("gone", "m")], [(None, None); 2]);
         assert_eq!([row("home", "dear"), row("home", "says")], [(Some(2.0), Some("price")), (Some(0.5), Some("reported"))]);
+        sqlx::query("UPDATE chats SET project_id = 'p1' WHERE id = 'c3'").execute(&db).await.unwrap(); // one free, one not known
         let all = by_project(&db, Some(30)).await.unwrap();
         let project = |id: &str| all["projects"].as_array().unwrap().iter().find(|p| p["projectId"] == id).map(|p| (p["cost"].as_f64(), p["unpriced"] == true)).unwrap();
-        assert_eq!(["p0", "p1", "p2", "p3", "p4", "p5"].map(project), [(Some(0.0), false), (Some(0.0), false), (None, true), (None, true), (Some(2.0), false), (Some(0.5), false)]);
+        assert_eq!(["p0", "p1", "p2", "p4", "p5"].map(project), [(Some(0.0), false), (None, true), (None, true), (Some(2.0), false), (Some(0.5), false)]);
     }
 
     #[tokio::test]

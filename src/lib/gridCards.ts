@@ -614,7 +614,8 @@ export function spendToday(days: UsageDay[], today: string): { total: number; re
     by.set(k, (by.get(k) ?? 0) + d.cost);
   }
   const zones = [...by].map(([name, cost]) => ({ name, cost })).filter((z) => z.cost > 0).sort((a, b) => b.cost - a.cost).slice(0, 3);
-  return { total, requests, priced, part, zones };
+  // Free, and more that isn't known: not known.
+  return { total, requests, priced: priced && (total > 0 || !part), part, zones };
 }
 /** What each of the last `n` days cost, today last, for the widget's little line. */
 export function spendDays(days: UsageDay[], today: Date, n = 7): number[] {
