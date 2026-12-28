@@ -1181,12 +1181,23 @@ async fn event_since(db: &SqlitePool, chat: &str, kind: &str, since: i64) -> Opt
     row.map(|(l, d)| (l, d.and_then(|d| serde_json::from_str(&d).ok()).unwrap_or_default()))
 }
 
+/// Where to raise the token limit a goal's chat stopped at.
+fn raise_it(of_project: bool) -> String {
+    let place = if of_project { "the project, under Approvals and limits" } else { "Settings → Runs → Chat token limit" };
+    format!("Raise it in the lead's chat or in {place}, then press Resume.")
+}
+
 /// Why the chat's turn since then didn't end as it should, and what the goal does about it. None: it ended.
 async fn way_on(app: &AppHandle, goal: &Goal, chat: &str, since: i64, error: Option<String>) -> AppResult<Option<Way>> {
     let db = app.state::<AppState>().db.clone();
     if let Some((_, d)) = event_since(&db, chat, "spend_limit", since).await {
         if d.get("spent").is_some() {
-            stop_for(app, goal, "The goal's chats reached the token limit", &format!("Together they used {} tokens; the limit is {}.", d["spent"], d["cap"]), "Raise it in the lead's chat or in Settings → Runs → Chat token limit, then press Resume.").await?;
+            let (own, project) = crate::commands::messages::limit_from(&db, chat).await;
+            let of_project: Option<i64> = match (own, project) {
+                (None, Some(p)) => sqlx::query_scalar("SELECT spend_limit FROM projects WHERE id = ?1").bind(p).fetch_optional(&db).await?.flatten(),
+                _ => None,
+            };
+            stop_for(app, goal, "The goal's chats reached the token limit", &format!("Together they used {} tokens; the limit is {}.", d["spent"], d["cap"]), &raise_it(of_project.is_some())).await?;
         } else {
             stop_at_cap(app, goal).await?;
         }

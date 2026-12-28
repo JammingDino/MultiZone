@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CircleSlash, Settings as SettingsIcon } from "lucide-react";
 import { useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
+import { tokenLimit } from "@/lib/tokenLimit";
 import { formatTokens } from "@/lib/format";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 
@@ -22,11 +23,11 @@ import { PRIMARY_ACTION } from "@/lib/chrome";
 export function SpendLimitNotice({ chatId }: { chatId: string }) {
   const limit = useApp((s) => s.spendLimitByChat[chatId]);
   const raiseSpendLimit = useApp((s) => s.raiseSpendLimit);
-  const openSettings = useApp((s) => s.openSettings);
   const [busy, setBusy] = useState(false);
   // The limit was changed somewhere else (the chat, its project, Settings): ask whether it still stops the chat.
   const own = useApp((s) => byId(s.chats, chatId)?.spendLimit);
-  const project = useApp((s) => s.projects.find((p) => p.id === byId(s.chats, chatId)?.projectId)?.spendLimit);
+  const projectId = useApp((s) => byId(s.chats, chatId)?.projectId);
+  const project = useApp((s) => s.projects.find((p) => p.id === projectId)?.spendLimit);
   const global = useApp((s) => s.appSettings.maxSessionTokens);
   useEffect(() => {
     if (useApp.getState().spendLimitByChat[chatId]) void useApp.getState().refreshTurnState(chatId);
@@ -35,6 +36,7 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
   if (!limit) return null;
 
   const { spent, cap, midTurn } = limit;
+  const { from } = tokenLimit(own, project, global);
   const over = spent - cap;
 
   // Offers, not a text box. Both are computed from what has actually been
@@ -76,7 +78,7 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
           </div>
           <div className="mt-1 text-2xs text-[var(--color-text-muted)]">
             What you choose applies to <strong>this chat and its sub-agents only</strong> — every
-            other chat keeps the default from Settings → Runs.
+            other chat keeps {project != null ? "its own limit, or its project's" : "the default from Settings → Runs"}.
           </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -102,13 +104,21 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
             >
               No limit
             </button>
-            <button
-              onClick={openSettings}
-              className="flex items-center gap-1.5 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-            >
-              <SettingsIcon size={12} />
-              Set my own
-            </button>
+            {/* A chat with its own limit isn't moved by either of these. */}
+            {from !== "chat" && (
+              <button
+                onClick={() => {
+                  const s = useApp.getState();
+                  if (from === "project") return s.openProjectsPanel(projectId!);
+                  s.setSettingsTab("agents");
+                  s.openSettings();
+                }}
+                className="flex items-center gap-1.5 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:min-h-11"
+              >
+                <SettingsIcon size={12} />
+                {from === "project" ? "Change the project's limit" : "Change the default"}
+              </button>
+            )}
           </div>
           <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">
             If you do nothing it stays stopped, and nothing more is spent.
