@@ -1476,13 +1476,12 @@ async fn git_apply(project: &str, patch: &str, reverse: bool) -> AppResult<()> {
     let call = ["apply", "--binary", "--whitespace=nowarn"];
     let off = super::look(Path::new(project), &call).await?;
     // Gone with the last use of it, also when this is dropped while git runs.
-    let file = std::sync::Arc::new(tempfile::Builder::new().prefix("multizone-compete-").suffix(".patch").tempfile()?.into_temp_path());
-    std::fs::write(&*file, patch)?;
+    let file = std::sync::Arc::new(crate::util::temp_file::TempFile::new(&std::env::temp_dir(), "patch", patch.as_bytes())?);
     // Paths are the project's own: a repository above it must not make them the repository's.
     let ceiling = Path::new(project).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let apply = |ends: &[&str]| {
         let mut cmd = crate::util::program::quiet("git");
-        cmd.args(ends).args(off.args(&call, true)).args(reverse.then_some("-R")).arg(&**file).current_dir(project).env("GIT_CEILING_DIRECTORIES", &ceiling);
+        cmd.args(ends).args(off.args(&call, true)).args(reverse.then_some("-R")).arg(&file.path).current_dir(project).env("GIT_CEILING_DIRECTORIES", &ceiling);
         let held = file.clone();
         crate::checkpoints::step(move || {
             let _held = held;
