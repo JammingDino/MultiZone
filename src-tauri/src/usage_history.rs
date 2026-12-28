@@ -4,7 +4,8 @@
 //! Passive: samples are read off the reports the CLIs already send on every
 //! turn (`cli::plan_usage`), at the scheduler's tick; the app never probes the
 //! plan, which would spend it. Setting `usageHistory: false` stops both
-//! writes; `usageRetentionDays` (90) bounds what is kept.
+//! writes; `usageRetentionDays` (90) bounds what is kept. What each chat used
+//! of each model stays, without its days: its cost is worked out from that.
 
 use crate::commands::now_ts;
 use crate::error::AppResult;
@@ -91,37 +92,56 @@ pub async fn record_daily(
     if let Err(e) = res {
         tracing::debug!("usage history: failed to record a request for {chat_id}: {e}");
     }
-    // The same request per chat, for usage by project.
-    let res = sqlx::query(
-        "INSERT INTO usage_daily_chat (day, chat_id, provider_id, model, requests, input_tokens, cached_input_tokens, output_tokens, reported_cost_micros,
-                                       cache_write_tokens, cache_write_1h_tokens)
-         VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7, ?8, ?9, ?10)
-         ON CONFLICT(day, chat_id, provider_id, model) DO UPDATE SET
-           requests = requests + 1,
-           input_tokens = input_tokens + excluded.input_tokens,
-           cached_input_tokens = cached_input_tokens + excluded.cached_input_tokens,
-           cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens,
-           cache_write_1h_tokens = cache_write_1h_tokens + excluded.cache_write_1h_tokens,
-           output_tokens = output_tokens + excluded.output_tokens,
-           reported_cost_micros = CASE WHEN excluded.reported_cost_micros IS NULL THEN reported_cost_micros
-                                       ELSE COALESCE(reported_cost_micros, 0) + excluded.reported_cost_micros END",
-    )
-    .bind(local_day(now_ts()))
+}
+
+/// The day a request is kept under per chat: none ('') with the history off.
+pub(crate) async fn day_kept(db: &SqlitePool) -> String {
+    if enabled(db).await { local_day(now_ts()) } else { String::new() }
+}
+
+/// The same request for its chat, in the transaction that adds it to `chat_usage`: `cost_of` takes the one from the other.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn record_by_chat(
+    conn: &mut sqlx::SqliteConnection,
+    day: &str,
+    chat_id: &str,
+    provider_id: &str,
+    model: &str,
+    input: i64,
+    cached: i64,
+    (writes, writes_1h): (i64, i64),
+    output: i64,
+    cost: Option<f64>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "INSERT INTO usage_daily_chat ({BY_CHAT_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, ?8, ?9, ?10, ?11) {ADD_BY_CHAT}"
+    ))
     .bind(chat_id)
+    .bind(day)
     .bind(provider_id)
     .bind(model)
+    .bind(cost.is_some())
     .bind(input)
     .bind(cached)
     .bind(output)
-    .bind(cost.map(|c| (c * 1e6).round() as i64))
     .bind(writes)
     .bind(writes_1h)
-    .execute(db)
-    .await;
-    if let Err(e) = res {
-        tracing::debug!("usage history: failed to record a request by chat for {chat_id}: {e}");
-    }
+    .bind(cost.map(|c| (c * 1e6).round() as i64))
+    .execute(conn)
+    .await?;
+    Ok(())
 }
+
+const BY_CHAT_COLS: &str = "chat_id, day, provider_id, model, reported, requests, input_tokens, cached_input_tokens, output_tokens,
+    cache_write_tokens, cache_write_1h_tokens, reported_cost_micros";
+const ADD_BY_CHAT: &str = "ON CONFLICT(chat_id, day, provider_id, model, reported) DO UPDATE SET
+    requests = requests + excluded.requests,
+    input_tokens = input_tokens + excluded.input_tokens,
+    cached_input_tokens = cached_input_tokens + excluded.cached_input_tokens,
+    output_tokens = output_tokens + excluded.output_tokens,
+    cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens,
+    cache_write_1h_tokens = cache_write_1h_tokens + excluded.cache_write_1h_tokens,
+    reported_cost_micros = reported_cost_micros + excluded.reported_cost_micros";
 
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -211,7 +231,7 @@ pub async fn by_project(db: &SqlitePool, days: Option<i64>) -> AppResult<Value> 
             .then_with(|| b.tokens.cmp(&a.tokens))
             .then_with(|| a.name.cmp(&b.name))
     });
-    let since: Option<String> = sqlx::query_scalar("SELECT MIN(day) FROM usage_daily_chat").fetch_one(db).await?;
+    let since: Option<String> = sqlx::query_scalar("SELECT MIN(day) FROM usage_daily_chat WHERE day <> ''").fetch_one(db).await?;
     Ok(json!({ "since": since, "projects": projects }))
 }
 
@@ -307,7 +327,19 @@ async fn prune(db: &SqlitePool, now: i64) -> AppResult<()> {
     let keep_ms = retention_days(db).await * 24 * HOUR_MS;
     sqlx::query("DELETE FROM plan_usage_samples WHERE seen_at < ?1").bind(now - keep_ms).execute(db).await?;
     sqlx::query("DELETE FROM usage_daily WHERE day < ?1").bind(local_day(now - keep_ms)).execute(db).await?;
-    sqlx::query("DELETE FROM usage_daily_chat WHERE day < ?1").bind(local_day(now - keep_ms)).execute(db).await?;
+    // A chat's cost must not fall as its days go: they are added up into one row without a day.
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    sqlx::query(&format!(
+        "INSERT INTO usage_daily_chat ({BY_CHAT_COLS})
+         SELECT chat_id, '', provider_id, model, reported, SUM(requests), SUM(input_tokens), SUM(cached_input_tokens), SUM(output_tokens),
+                SUM(cache_write_tokens), SUM(cache_write_1h_tokens), SUM(reported_cost_micros)
+           FROM usage_daily_chat WHERE day <> '' AND day < ?1 GROUP BY chat_id, provider_id, model, reported {ADD_BY_CHAT}"
+    ))
+    .bind(local_day(now - keep_ms))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM usage_daily_chat WHERE day <> '' AND day < ?1").bind(local_day(now - keep_ms)).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -811,40 +843,118 @@ impl Cost {
     }
 }
 
-/// What these chats have cost: each at what its provider said, else its tokens at `modelPrices`. A model on the user's own
-/// computer or network without a price is free. The one count for goals, Compete and automations, and so for their limits.
-/// shortcut: a chat has one price, of the model it is on now; count by request if chats often change models.
+/// What one chat used: in all (`model` null), or of one model with or without a cost from the provider.
+#[derive(sqlx::FromRow)]
+struct Part {
+    chat_id: String,
+    input: i64,
+    cached: i64,
+    output: i64,
+    writes: i64,
+    writes_1h: i64,
+    reported: Option<i64>,
+    model: Option<String>,
+    base_url: Option<String>,
+}
+
+impl Part {
+    fn cost_at(&self, prices: &Value, model: &str) -> Option<i64> {
+        crate::tools::lead::priced(prices, model, self.input, self.cached, (self.writes, self.writes_1h), self.output).map(|d| (d * 1e6).round() as i64)
+    }
+}
+
+/// What these chats have cost: every request at what its provider said, else its tokens at the price of the model that
+/// answered (`modelPrices`). A model on the user's own computer or network without a price is free. The one count for
+/// goals, Compete and automations, and so for their limits.
+/// shortcut: what a chat used before 0.23.13, or with the history off before migration 805, is priced at the model it is on now: nothing says which it was.
 pub async fn cost_of(db: &SqlitePool, chats: &[String]) -> Cost {
-    let rows: Vec<(String, i64, i64, i64, i64, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT chat_id, input_tokens, cached_input_tokens, output_tokens, COALESCE(cache_write_tokens, 0), COALESCE(cache_write_1h_tokens, 0), reported_cost_micros
-           FROM chat_usage WHERE chat_id IN (SELECT value FROM json_each(?1))",
+    add_up(db, chats, true).await
+}
+
+/// How much more `cost_of` says than it did before it knew the model of each part.
+pub(crate) async fn moved_by(db: &SqlitePool, chats: &[String]) -> i64 {
+    cost_of(db, chats).await.micros - add_up(db, chats, false).await.micros
+}
+
+async fn add_up(db: &SqlitePool, chats: &[String], by_model: bool) -> Cost {
+    // One statement, so that a request booked meanwhile is in both or in neither.
+    let rows: Vec<Part> = sqlx::query_as(
+        "SELECT chat_id, input_tokens AS input, cached_input_tokens AS cached, output_tokens AS output, COALESCE(cache_write_tokens, 0) AS writes,
+                COALESCE(cache_write_1h_tokens, 0) AS writes_1h, reported_cost_micros AS reported, NULL AS model, NULL AS base_url
+           FROM chat_usage WHERE chat_id IN (SELECT value FROM json_each(?1))
+         UNION ALL
+         SELECT chat_id, SUM(input_tokens), SUM(cached_input_tokens), SUM(output_tokens), SUM(cache_write_tokens), SUM(cache_write_1h_tokens),
+                SUM(reported_cost_micros), model, (SELECT base_url FROM providers WHERE id = provider_id)
+           FROM usage_daily_chat WHERE ?2 AND chat_id IN (SELECT value FROM json_each(?1))
+          GROUP BY chat_id, provider_id, model, reported",
     )
     .bind(json!(chats).to_string())
+    .bind(by_model)
     .fetch_all(db)
     .await
     .unwrap_or_default();
+    let prices = crate::limit_resume::app_setting(db, "modelPrices").await;
+    let free = |url: Option<&str>| url.is_some_and(crate::llm::context_window::is_private_host);
+    let (parts, totals): (Vec<Part>, Vec<Part>) = rows.into_iter().partition(|p| p.model.is_some());
     let mut all = Cost::default();
-    let mut prices = None;
-    for (chat, input, cached, output, writes, writes_1h, reported) in rows {
-        all.tokens += input + output;
-        if let Some(r) = reported {
+    // What the record doesn't have of each chat, and what is reported in it.
+    let mut rest: std::collections::HashMap<String, (Part, i64)> = Default::default();
+    for t in totals {
+        all.tokens += t.input + t.output;
+        rest.insert(t.chat_id.clone(), (t, 0));
+    }
+    for p in parts {
+        let Some((t, reported)) = rest.get_mut(&p.chat_id) else { continue };
+        for (of, less) in [(&mut t.input, p.input), (&mut t.cached, p.cached), (&mut t.output, p.output), (&mut t.writes, p.writes), (&mut t.writes_1h, p.writes_1h)] {
+            *of = (*of - less).max(0);
+        }
+        if let Some(r) = p.reported {
             all.micros += r;
+            *reported += r;
+        } else if p.input + p.output > 0 {
+            match p.cost_at(&prices, p.model.as_deref().unwrap_or("")) {
+                Some(m) => all.micros += m,
+                None => all.unpriced |= !free(p.base_url.as_deref()),
+            }
+        }
+    }
+    for (chat, (t, booked)) in rest {
+        // Some of the rest was reported: which of its tokens isn't known, so that is taken for all of it.
+        if let Some(r) = t.reported.filter(|r| *r > booked || booked == 0) {
+            all.micros += r - booked;
             continue;
         }
-        if input + output == 0 {
+        if t.input + t.output == 0 {
             continue;
-        }
-        if prices.is_none() {
-            prices = Some(crate::limit_resume::app_setting(db, "modelPrices").await);
         }
         let on = crate::commands::messages::effective_zone_and_provider(db, &chat).await.ok();
-        let cost = on.as_ref().and_then(|(zone, _)| crate::tools::lead::priced(prices.as_ref()?, &zone.model, input, cached, (writes, writes_1h), output));
-        match cost {
-            Some(d) => all.micros += (d * 1e6).round() as i64,
-            None => all.unpriced |= !on.is_some_and(|(_, p)| crate::llm::context_window::is_private_host(&p.base_url)),
+        match on.as_ref().and_then(|(zone, _)| t.cost_at(&prices, &zone.model)) {
+            Some(m) => all.micros += m,
+            None => all.unpriced |= !free(on.as_ref().map(|(_, p)| p.base_url.as_str())),
         }
     }
     all
+}
+
+/// Once, after the update that prices each part of a chat at its own model (migration 805 leaves word when something is at
+/// work): a goal or a run under a limit goes on from the sum it had. Neither stops for the update nor gets more to spend.
+pub async fn keep_sums(db: &SqlitePool) -> AppResult<()> {
+    let due: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM settings WHERE key = 'costs_by_model')").fetch_one(db).await?;
+    if !due {
+        return Ok(());
+    }
+    let goals = crate::goals::kept_sums(db).await?;
+    let runs = crate::triggers::kept_sums(db).await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    for (id, uncounted) in goals {
+        sqlx::query("UPDATE goals SET uncounted_micros = ?2 WHERE id = ?1").bind(id).bind(uncounted).execute(&mut *tx).await?;
+    }
+    for (id, path, micros) in runs {
+        sqlx::query("UPDATE trigger_runs SET steps_log = json_set(steps_log, ?2, ?3) WHERE id = ?1").bind(id).bind(path).bind(micros).execute(&mut *tx).await?;
+    }
+    sqlx::query("DELETE FROM settings WHERE key = 'costs_by_model'").execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// The last `days` days: `{since, plans: {claude: {samples, windows}}, daily}`.
@@ -928,15 +1038,18 @@ mod tests {
         for (id, project) in [("a", Some("p")), ("b", None)] {
             sqlx::query("INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES (?1, 't', ?2, 0, 0)").bind(id).bind(project).execute(&db).await.unwrap();
         }
-        record_daily(&db, "a", None, "p1", "m", 100, 0, (0, 0), 10, Some(0.002)).await;
-        record_daily(&db, "a", None, "p1", "plan", 100, 0, (0, 0), 10, None).await;
-        record_daily(&db, "b", None, "p1", "m", 30, 0, (0, 0), 3, None).await;
-        record_daily(&db, "gone", None, "p1", "m", 5, 0, (0, 0), 1, None).await;
+        for (chat, model, input, output, cost) in [("a", "m", 100, 10, Some(0.002)), ("a", "plan", 100, 10, None), ("b", "m", 30, 3, None), ("gone", "m", 5, 1, None)] {
+            record_daily(&db, chat, None, "p1", model, input, 0, (0, 0), output, cost).await;
+            record_by_chat(&mut db.acquire().await.unwrap(), &day_kept(&db).await, chat, "p1", model, input, 0, (0, 0), output, cost).await.unwrap();
+        }
+        // Kept without a day: of no day asked about, nor the first.
+        record_by_chat(&mut db.acquire().await.unwrap(), "", "a", "p1", "m", 9, 0, (0, 0), 9, None).await.unwrap();
         let out = by_project(&db, Some(30)).await.unwrap();
         let rows = out["projects"].as_array().unwrap();
         assert_eq!((rows.len(), rows[0]["name"].as_str(), rows[0]["tokens"].as_i64()), (2, Some("Garden"), Some(220)));
         assert_eq!((rows[0]["cost"].as_f64(), rows[0]["unpriced"].as_bool()), (Some(0.002), Some(true)));
         assert!(rows[1]["projectId"].is_null() && rows[1]["cost"].is_null(), "no cost is shown where none is known");
+        assert_eq!(out["since"], local_day(now_ts()));
         let total: i64 = sqlx::query_scalar("SELECT SUM(input_tokens + output_tokens) FROM usage_daily").fetch_one(&db).await.unwrap();
         assert_eq!(rows.iter().map(|r| r["tokens"].as_i64().unwrap()).sum::<i64>(), total);
 
@@ -1364,5 +1477,159 @@ mod tests {
         let u: crate::llm::types::Usage =
             serde_json::from_value(json!({"prompt_tokens": 10, "completion_tokens": 2, "cost": 0.00042})).unwrap();
         assert_eq!(u.cost, Some(0.00042));
+    }
+
+    /// Providers `dear` and `cheap` ($10 and $1 a million, in and out), `says` (reports its costs), `home` (this computer),
+    /// each with a zone of its name and model `<name>-m`, and chat `c` on `dear`.
+    async fn models() -> SqlitePool {
+        let db = db().await;
+        let price = |p: i64| json!({ "input": p, "output": p });
+        set(&db, json!({ "modelPrices": { "dear-m": price(10), "cheap-m": price(1) } })).await;
+        for (p, url) in [("dear", "https://a.example.com"), ("cheap", "https://b.example.com"), ("says", "https://c.example.com"), ("home", "http://localhost:1/v1")] {
+            sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES (?1, ?1, ?2, 0)").bind(p).bind(url).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES (?1, ?1, ?1, ?1 || '-m', 0, 0)").bind(p).execute(&db).await.unwrap();
+        }
+        sqlx::query("INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c', 'c', 'dear', 0, 0)").execute(&db).await.unwrap();
+        db
+    }
+
+    async fn set(db: &SqlitePool, settings: Value) {
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1) ON CONFLICT DO UPDATE SET value = json_patch(value, excluded.value)").bind(settings.to_string()).execute(db).await.unwrap();
+    }
+
+    /// The chat is moved to `on`, which answers one request of `tokens`, half of them in.
+    async fn ask(db: &SqlitePool, on: &str, tokens: i64, cost: Option<f64>) {
+        sqlx::query("UPDATE chats SET zone_id = ?1").bind(on).execute(db).await.unwrap();
+        let u = crate::llm::types::Usage { prompt_tokens: tokens / 2, completion_tokens: tokens - tokens / 2, cost, ..Default::default() };
+        crate::llm::tokens::record_request(db, "c", on, &format!("{on}-m"), &Default::default(), Some(&u)).await;
+    }
+
+    /// Requests from before the record: only in the chat's own sum.
+    async fn unrecorded(db: &SqlitePool, tokens: i64, reported: Option<i64>) {
+        sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, reported_cost_micros, updated_at) VALUES ('c', ?1, ?2, 0)").bind(tokens).bind(reported).execute(db).await.unwrap();
+    }
+
+    async fn words(db: &SqlitePool) -> String {
+        cost_of(db, &["c".into()]).await.words()
+    }
+
+    #[tokio::test]
+    async fn each_part_of_a_chat_costs_what_its_own_model_does() {
+        let db = models().await;
+        ask(&db, "dear", 1_000_000, None).await;
+        assert_eq!(words(&db).await, "$10.00");
+        // To another price, to one on this computer, to one that says its costs, and back.
+        ask(&db, "cheap", 1_000_000, None).await;
+        assert_eq!(words(&db).await, "$11.00");
+        ask(&db, "home", 1_000_000, None).await;
+        assert_eq!(words(&db).await, "$11.00", "free here, and what was paid stays paid");
+        ask(&db, "says", 1_000_000, Some(0.5)).await;
+        assert_eq!(words(&db).await, "$11.50");
+        ask(&db, "dear", 500_000, None).await;
+        assert_eq!(cost_of(&db, &["c".into()]).await, Cost { micros: 16_500_000, tokens: 4_500_000, unpriced: false });
+        // Deleted zones and providers take nothing back.
+        sqlx::query("DELETE FROM zones WHERE id = 'dear'").execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM providers WHERE id = 'dear'").execute(&db).await.unwrap();
+        assert_eq!(words(&db).await, "$16.50");
+        // The one that says its costs didn't this once (it was stopped): no price, so there is more than is known.
+        ask(&db, "says", 1_000, None).await;
+        assert_eq!(words(&db).await, "$16.50+");
+        set(&db, json!({ "modelPrices": { "says-m": { "input": 1000, "output": 1000 } } })).await;
+        assert_eq!(words(&db).await, "$17.50", "its price is for that one only");
+    }
+
+    #[tokio::test]
+    async fn a_chats_cost_stays_when_its_days_go() {
+        let db = models().await;
+        let day = 24 * HOUR_MS;
+        for (on, cost) in [("dear", None), ("cheap", None), ("says", Some(0.000_001)), ("says", None), ("home", None)] {
+            for tokens in [333, 777, 1_111] {
+                ask(&db, on, tokens, cost).await;
+            }
+            // Each in turn is older than the one before it.
+            sqlx::query("UPDATE usage_daily_chat SET day = date(day, '-1 day')").execute(&db).await.unwrap();
+        }
+        let was = cost_of(&db, &["c".into()]).await;
+        assert!(was.micros > 0 && was.unpriced);
+        for ahead in 0..100 {
+            prune(&db, now_ts() + ahead * day).await.unwrap();
+            assert_eq!(cost_of(&db, &["c".into()]).await, was, "{ahead} days on");
+        }
+        let days: Vec<String> = sqlx::query_scalar("SELECT day FROM usage_daily_chat").fetch_all(&db).await.unwrap();
+        assert_eq!(days, [""; 5], "one row for each model, and what was reported apart");
+        // The history off, and on again: no day is kept, and the cost is the same.
+        for off in [true, false] {
+            set(&db, json!({ "usageHistory": !off })).await;
+            let before = cost_of(&db, &["c".into()]).await.micros;
+            ask(&db, "dear", 1_000_000, None).await;
+            ask(&db, "home", 10, None).await;
+            assert_eq!(cost_of(&db, &["c".into()]).await.micros, before + 10_000_000);
+            let dated: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_daily_chat WHERE day <> ''").fetch_one(&db).await.unwrap();
+            assert_eq!(dated, if off { 0 } else { 2 });
+        }
+    }
+
+    #[tokio::test]
+    async fn what_no_record_has_is_priced_at_the_model_the_chat_is_on() {
+        let on = |zone: &'static str, db: SqlitePool| async move {
+            sqlx::query("UPDATE chats SET zone_id = ?1").bind(zone).execute(&db).await.unwrap();
+            words(&db).await
+        };
+        let db = models().await;
+        unrecorded(&db, 1_000_000, None).await;
+        ask(&db, "cheap", 1_000_000, None).await;
+        assert_eq!((on("cheap", db.clone()).await, on("dear", db.clone()).await), ("$2.00".into(), "$11.00".into()));
+        ask(&db, "says", 1_000_000, Some(0.5)).await;
+        assert_eq!((on("dear", db.clone()).await, on("says", db.clone()).await), ("$11.50".into(), "$1.50+".into()));
+        // Some of it was reported: that is taken for all of it, and counted once.
+        let db = models().await;
+        unrecorded(&db, 1_000_000, Some(3_000_000)).await;
+        assert_eq!(on("dear", db.clone()).await, "$3.00");
+        ask(&db, "says", 1_000_000, Some(0.5)).await;
+        ask(&db, "dear", 1_000_000, None).await;
+        assert_eq!((on("dear", db.clone()).await, on("home", db.clone()).await), ("$13.50".into(), "$13.50".into()));
+        // As it was counted before.
+        assert_eq!((add_up(&db, &["c".into()], false).await.micros, moved_by(&db, &["c".into()]).await), (3_500_000, 10_000_000));
+    }
+
+    /// `cargo test --lib cost_of_a_big_library -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "a measurement"]
+    async fn cost_of_a_big_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        set(&db, json!({ "modelPrices": { "m0": { "input": 3, "output": 15 }, "m1": { "input": 1, "output": 5 } } })).await;
+        // 5,000 chats, each used on 40 days of a year, on 2 models, reported or not.
+        sqlx::raw_sql(
+            "INSERT INTO providers (id, name, base_url, created_at) VALUES ('p', 'P', 'https://a.example.com', 0);
+             INSERT INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES ('z', 'Z', 'p', 'm0', 0, 0);
+             WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 4999) INSERT INTO chats (id, title, zone_id, created_at, updated_at) SELECT 'c' || i, 't', 'z', 0, 0 FROM n;
+             WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 39) INSERT INTO usage_daily_chat (chat_id, day, provider_id, model, reported, requests, input_tokens, output_tokens, reported_cost_micros)
+               SELECT c.id, date('2026-01-01', (i * 9 + length(c.id)) || ' days'), 'p', 'm' || m.value, r.value, 9, 90000, 900, iif(r.value, 5, NULL) FROM chats c, n, json_each('[0,1]') m, json_each('[0,1]') r;
+             INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, reported_cost_micros, updated_at) SELECT chat_id, SUM(input_tokens) + 1000, SUM(output_tokens), SUM(reported_cost_micros), 0 FROM usage_daily_chat GROUP BY chat_id;",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_daily_chat").fetch_one(&db).await.unwrap();
+        for n in [1, 10, 50, 200] {
+            let chats: Vec<String> = (0..n).map(|i| format!("c{}", i * 17)).collect();
+            for by_model in [false, true] {
+                let mut took = vec![];
+                for _ in 0..50 {
+                    let t = std::time::Instant::now();
+                    assert!(add_up(&db, &chats, by_model).await.micros > 0);
+                    took.push(t.elapsed().as_secs_f64() * 1e3);
+                }
+                took.sort_by(f64::total_cmp);
+                println!("{rows} rows, {n} chats, by model {by_model}: {:.2} ms, worst {:.2}", took[25], took[49]);
+            }
+        }
+        let t = std::time::Instant::now();
+        by_project(&db, Some(30)).await.unwrap();
+        println!("by project: {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+        let t = std::time::Instant::now();
+        prune(&db, now_ts()).await.unwrap();
+        println!("prune: {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
     }
 }

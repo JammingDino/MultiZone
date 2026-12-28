@@ -1548,10 +1548,9 @@ async fn at_cap(db: &SqlitePool, run_id: &str) -> bool {
     }
 }
 
-/// What a step's chat cost, with the sub-agents it started (a lead's workers
-/// spend too). Unpriced counts as free: the cap can only count what it can price.
-async fn chat_cost(db: &SqlitePool, chat_id: &str) -> Cost {
-    let ids: Vec<String> = sqlx::query_scalar(
+/// A step's chat and the sub-agents it started.
+async fn with_sub_agents(db: &SqlitePool, chat_id: &str) -> Vec<String> {
+    sqlx::query_scalar(
         "WITH RECURSIVE d(id) AS (
             SELECT ?1
             UNION ALL
@@ -1561,8 +1560,31 @@ async fn chat_cost(db: &SqlitePool, chat_id: &str) -> Cost {
     .bind(chat_id)
     .fetch_all(db)
     .await
-    .unwrap_or_else(|_| vec![chat_id.to_string()]);
-    crate::usage_history::cost_of(db, &ids).await
+    .unwrap_or_else(|_| vec![chat_id.to_string()])
+}
+
+/// What a step's chat cost, with the sub-agents it started (a lead's workers
+/// spend too). Unpriced counts as free: the cap can only count what it can price.
+async fn chat_cost(db: &SqlitePool, chat_id: &str) -> Cost {
+    crate::usage_history::cost_of(db, &with_sub_agents(db, chat_id).await).await
+}
+
+/// For each step still open, which number in its run's log to set to what, so that it has spent what it had before
+/// `cost_of` knew the model of each part: what its chat had cost before the run, or else what is booked of it.
+pub(crate) async fn kept_sums(db: &SqlitePool) -> AppResult<Vec<(String, String, i64)>> {
+    let runs: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE status IN ('running', 'waiting')")).fetch_all(db).await?;
+    let mut out = vec![];
+    for run in runs {
+        for (at, e) in run.log().iter().enumerate().filter(|(_, e)| flow::working(e) || flow::asking(e)) {
+            let Some(chat) = restart::cut_off_chat(e) else { continue };
+            let moved = crate::usage_history::moved_by(db, &with_sub_agents(db, &chat).await).await;
+            if moved != 0 {
+                let k = if e["costBefore"].is_null() { "charged" } else { "costBefore" };
+                out.push((run.id.clone(), format!("$[{at}].{k}"), e[k].as_i64().unwrap_or(0) + moved));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// What it cost since it had cost `before`.

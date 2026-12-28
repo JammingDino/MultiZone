@@ -295,7 +295,9 @@ pub async fn record_request_on(
 
     let writes = reported.map(Usage::cache_write_tokens).unwrap_or_default();
     let now = chrono::Utc::now().timestamp();
-    let res = sqlx::query(
+    let cost = reported.and_then(|u| u.cost);
+    let day = crate::usage_history::day_kept(db).await;
+    let add = sqlx::query(
         "INSERT INTO chat_usage (chat_id, requests, reported_requests, input_tokens,
                                  cached_input_tokens, output_tokens, last_input_tokens,
                                  last_request_at, updated_at, reported_cost_micros,
@@ -322,16 +324,20 @@ pub async fn record_request_on(
     .bind(cached)
     .bind(output)
     .bind(now)
-    .bind(reported.and_then(|u| u.cost).map(|c| (c * 1e6).round() as i64))
+    .bind(cost.map(|c| (c * 1e6).round() as i64))
     .bind(writes.0)
-    .bind(writes.1)
-    .execute(db)
+    .bind(writes.1);
+    // Both or neither: what is only in the chat's sum would be priced at the model it is on later.
+    let res = async {
+        let mut tx = db.begin_with(crate::db::WRITE).await?;
+        add.execute(&mut *tx).await?;
+        crate::usage_history::record_by_chat(&mut tx, &day, chat_id, provider_id, model, input, cached, writes, output, cost).await?;
+        tx.commit().await
+    }
     .await;
-
     if let Err(e) = res {
         tracing::debug!("chat usage: failed to record a request for {chat_id}: {e}");
     }
-    let cost = reported.and_then(|u| u.cost);
     // The usage tables keep to what was reported; a guest's limit counts the reply that came all the same.
     let came = if reported.is_some() { output } else { measure.output_tokens };
     crate::remote::share::charge(db, chat_id, provider_id, model, input, cached, writes, came, cost).await;
