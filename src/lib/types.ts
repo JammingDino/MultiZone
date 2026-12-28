@@ -3426,6 +3426,8 @@ export interface FileText {
   content: string;
   binary: boolean;
   modifiedMs: number | null;
+  /** What its first bytes say it is written in: "utf-16le", "utf-16be" or "utf-8-bom". */
+  encoding?: string | null;
 }
 
 export interface DirEntry {

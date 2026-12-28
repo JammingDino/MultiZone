@@ -89,7 +89,7 @@ function Zoom({ value, onChange }: { value: number; onChange: (z: number) => voi
 const KEEP_MAX = 1_000_000;
 
 /** What was typed into this file here and not saved, with the file's time when it was read and the saves nobody answered. */
-function unsavedIn(path: string): { modifiedMs: number | null; text: string; tried?: string[]; eol?: string } | null {
+function unsavedIn(path: string): { modifiedMs: number | null; text: string; tried?: string[]; eol?: string; encoding?: string | null } | null {
   try { return JSON.parse(draftOf(`file:${path}`)); } catch { return null; }
 }
 
@@ -232,7 +232,7 @@ export function FileViewer({ path }: { path: string }) {
   useEffect(() => {
     if (file?.path !== path || !(dirty || mine.current)) return;
     mine.current = dirty;
-    keepDraft(`file:${path}`, dirty && !tooBig ? () => JSON.stringify({ modifiedMs: file.modifiedMs, eol: file.eol, text: draft, tried: tried.join("").length > KEEP_MAX ? [] : tried }) : "");
+    keepDraft(`file:${path}`, dirty && !tooBig ? () => JSON.stringify({ modifiedMs: file.modifiedMs, eol: file.eol, encoding: file.encoding, text: draft, tried: tried.join("").length > KEEP_MAX ? [] : tried }) : "");
   }, [file, path, draft, dirty, tooBig, tried]);
   /** The file can't be read, and words typed into it before are still kept. */
   const stranded = error !== null && unsavedIn(path) !== null;
@@ -271,12 +271,12 @@ export function FileViewer({ path }: { path: string }) {
 
   const saveAgain = async () => {
     const kept = file ? null : unsavedIn(path);
-    const [text, eol] = file ? [draft, file.eol] : [kept?.text, kept?.eol ?? "\n"];
+    const [text, eol, encoding] = file ? [draft, file.eol, file.encoding] : [kept?.text, kept?.eol ?? "\n", kept?.encoding];
     if (text === undefined || saving) return;
     setSaving(true);
     setSaveError(null);
     try {
-      const f = asTyped(await api.createWorkspaceFile(path, text.replace(/\n/g, eol)));
+      const f = asTyped(await api.createWorkspaceFile(path, text.replace(/\n/g, eol), encoding));
       if (!file) keepDraft(`file:${path}`, "");
       setError(null);
       setFile(f);
