@@ -142,7 +142,7 @@ pub async fn store_summary(db: &SqlitePool, chat_id: &str, summary: &str, throug
     )
     .bind(summary)
     .bind(cutoff)
-    .bind(chrono::Utc::now().timestamp())
+    .bind(crate::commands::now_ts())
     .bind(chat_id)
     .execute(db)
     .await?;
@@ -239,6 +239,7 @@ pub fn is_context_overflow(error: &str) -> bool {
         "context length",
         "context_length",
         "context size",
+        "n_ctx", // LM Studio: "Cannot truncate prompt with n_keep (X) >= n_ctx (Y)"
         "input token count",
         "context window",
         "maximum context",
@@ -445,10 +446,10 @@ async fn summarise(
     };
     let cpt = crate::llm::tokens::chars_per_token(db, &req.model).await;
     let measure = crate::llm::tokens::measure_request(&req, cpt);
-    // The user's own Ollama or LM Studio would leave the oldest out of the summary and say nothing. What it counted
+    // The user's own server would refuse this, or leave the oldest out of the summary and say nothing. What it counted
     // before may have been cut short too, so that isn't trusted to make this one smaller.
     let size = crate::llm::tokens::measure_request(&req, cpt.min(crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN)).input_tokens;
-    if crate::llm::context_window::loaded(&provider.base_url, &zone.model).is_some_and(|w| size > w * 3 / 4) {
+    if crate::llm::context_window::loaded(&provider.base_url, &zone.model).is_some_and(|w| size > w.tokens * 3 / 4) {
         return Err(crate::error::AppError::Provider(format!("This chat is longer than the context window {} is loaded with.", zone.model)));
     }
     let client = crate::llm::client::LlmClient::new(http, &provider.base_url, provider.api_key.as_deref());
@@ -513,6 +514,16 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+    }
+
+    /// T464: it was written in seconds, so a chat just summed up fell to the end of the list, dated January 1970.
+    #[tokio::test]
+    async fn a_chat_that_was_summed_up_keeps_its_place_in_the_list() {
+        let pool = pool_with_chat().await;
+        insert(&pool, "m1", "user", None, 1).await;
+        store_summary(&pool, "c1", "They agreed on the fence.", None).await.unwrap();
+        let at: i64 = sqlx::query_scalar("SELECT updated_at FROM chats WHERE id = 'c1'").fetch_one(&pool).await.unwrap();
+        assert!((crate::commands::now_ts() - at).abs() < 60_000, "{at}");
     }
 
     #[tokio::test]
@@ -747,6 +758,7 @@ mod tests {
         assert!(is_context_overflow("400: prompt is too long: 210000 tokens > 200000 maximum"));
         assert!(is_context_overflow("the request exceeds the model's context window"));
         assert!(is_context_overflow("request (16717 tokens) exceeds the available context size (16384 tokens), try increasing it"), "llama.cpp");
+        assert!(is_context_overflow("Cannot truncate prompt with n_keep (9241) >= n_ctx (4096)"), "LM Studio");
         assert!(is_context_overflow("The input token count (131601) exceeds the maximum number of tokens allowed (131072)."), "Gemini");
         assert!(is_context_overflow("This model's maximum prompt length is 131072 but the request contains 136973 tokens."), "Grok");
         assert!(is_context_overflow("Invalid request: Your request exceeded model token limit: 262144"), "Kimi");

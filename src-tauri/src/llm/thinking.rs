@@ -484,6 +484,8 @@ pub fn needs_reasoning_replay(model: &str, base_url: &str) -> bool {
 // is cached for an hour, misses included; nothing here is an error.
 
 const DETECT_TTL: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// For a server of one's own that said nothing: it may have been starting.
+const DETECT_AGAIN: std::time::Duration = std::time::Duration::from_secs(60);
 const DETECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
 
 fn detect_cache(
@@ -503,18 +505,23 @@ fn probe_http() -> &'static reqwest::Client {
 /// says anything.
 pub async fn detect(base_url: &str, api_key: Option<&str>, model: &str) -> Option<Detected> {
     let key = format!("{}\u{0}{model}", base_url.trim_end_matches('/'));
+    let own = is_local_server(base_url);
     if let Some(hit) = detect_cache()
         .lock()
         .ok()
-        .and_then(|c| c.get(&key).filter(|(at, _)| at.elapsed() < DETECT_TTL).map(|(_, d)| d.clone()))
+        .and_then(|c| c.get(&key).filter(|(at, d)| at.elapsed() < if own && d.is_none() { DETECT_AGAIN } else { DETECT_TTL }).map(|(_, d)| d.clone()))
     {
         return hit;
     }
-    let found = resolve_detect(base_url.trim_end_matches('/'), api_key, model).await;
-    if let Ok(mut c) = detect_cache().lock() {
-        c.insert(key, (std::time::Instant::now(), found.clone()));
-    }
-    found
+    let (base, api_key, model) = (base_url.trim_end_matches('/').to_string(), api_key.map(String::from), model.to_string());
+    let ask = async move {
+        let found = resolve_detect(&base, api_key.as_deref(), &model).await;
+        if let Ok(mut c) = detect_cache().lock() {
+            c.insert(key, (std::time::Instant::now(), found.clone()));
+        }
+        found
+    };
+    if own { crate::llm::context_window::soon(base_url, ask).await.flatten() } else { ask.await }
 }
 
 async fn resolve_detect(base: &str, api_key: Option<&str>, model: &str) -> Option<Detected> {
@@ -679,7 +686,7 @@ const TAG_PAIRS: &[(&str, &str)] = &[
 /// mid-thought), everything from the opening tag onward is dropped. A tag in
 /// quotes or backticks is one the answer talks about, and stays.
 pub fn strip_thinking_blocks(input: &str) -> String {
-    let mut working = input.to_string();
+    let mut working = split_unopened(input).map_or(input, |(_, answer)| answer).to_string();
     for (open, close) in TAG_PAIRS {
         working = strip_pair(&working, open, close);
     }
@@ -693,6 +700,15 @@ pub fn strip_thinking_so_far(input: &str) -> String {
         out.truncate(at);
     }
     out
+}
+
+/// Thinking and answer, of a text whose chat template opened the `<think>` block itself, so that only its end came. The tag
+/// has a line of its own there, outside a code block; anywhere else it is one the answer talks about.
+pub fn split_unopened(text: &str) -> Option<(&str, &str)> {
+    let at = text.find("\n</think>")?;
+    let (thought, answer) = (&text[..at], &text[at + "\n</think>".len()..]);
+    let alone = answer.is_empty() || answer.starts_with(['\n', '\r']);
+    (alone && !thought.contains("<think>") && thought.matches("```").count() % 2 == 0).then_some((thought, answer))
 }
 
 fn strip_pair(input: &str, open: &str, close: &str) -> String {
@@ -724,6 +740,15 @@ fn strip_pair(input: &str, open: &str, close: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A template that opens the block itself leaves only its end in the text.
+    #[test]
+    fn a_block_whose_start_never_came_is_stripped_too() {
+        assert_eq!(strip_thinking_blocks("They want a colour.\n</think>\n\nGreen."), "\n\nGreen.");
+        for talk in ["End it with `</think>` first.", "Like so:\n```\nhm\n</think>\n```\nThat ends it.", "a </think> b"] {
+            assert_eq!(strip_thinking_blocks(talk), talk);
+        }
+    }
 
     #[test]
     fn a_cli_help_text_in_any_language_is_read_without_a_panic() {

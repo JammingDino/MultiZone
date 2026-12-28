@@ -874,7 +874,8 @@ pub(super) async fn step_request(
         stream_options: Some(serde_json::json!({ "include_usage": true })),
         stream: true,
     };
-    (req, thinking.parse_inline)
+    // A server of one's own may pass on the text as the model wrote it, thinking and all, whatever the model's name says.
+    (req, thinking.parse_inline || crate::llm::context_window::is_private_host(&provider.base_url))
 }
 
 /// One section of the system prompt, as the first-request viewer shows it.

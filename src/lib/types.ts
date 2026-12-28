@@ -1215,7 +1215,8 @@ export type StreamEvent =
   /**
    * The provider was busy and the request is being retried after a wait.
    * Emitted once a second while that wait runs; `secondsLeft` counts down to 0.
-   * The turn's stop button ends it.
+   * The turn's stop button ends it. `attempt` 0: the server is still loading the
+   * model, and none of the tries is spent.
    */
   | { type: "retrying"; attempt: number; max: number; secondsLeft: number }
   /** An unattended run waits for its provider's free slot; `provider: null` once it has one. */
@@ -1339,7 +1340,7 @@ export interface LifetimeUsage {
 /** A model's context ceiling and where the figure came from. */
 export interface ContextWindow {
   tokens: number;
-  source: "provider" | "ollama" | "lmstudio" | "catalog" | "heuristic";
+  source: "provider" | "ollama" | "lmstudio" | "koboldcpp" | "catalog" | "heuristic";
 }
 
 export interface SessionUsage {

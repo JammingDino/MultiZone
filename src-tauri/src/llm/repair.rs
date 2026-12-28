@@ -222,8 +222,8 @@ pub fn nearest_names(name: &str, tools: &[Tool], n: usize) -> Vec<String> {
 }
 
 /// Calls a model wrote as text instead of making: a JSON object in a code
-/// fence, `<tool_call>…</tool_call>`, `[TOOL_CALLS][…]`, or Qwen/Hermes
-/// `<function=name><parameter=k>v</parameter></function>`. Only calls to an
+/// fence, `<tool_call>…</tool_call>`, Mistral's `[TOOL_CALLS][…]` or `[TOOL_CALLS]name[ARGS]{…}`,
+/// LM Studio's `[TOOL_REQUEST]…[END_TOOL_REQUEST]`, or Qwen/Hermes `<function=name><parameter=k>v</parameter></function>`. Only calls to an
 /// offered tool whose arguments pass [`repair`] come back, as (name, arguments).
 pub fn rescue_text_calls(text: &str, tools: &[Tool]) -> Vec<(String, String)> {
     let mut found: Vec<(String, Value)> = Vec::new();
@@ -260,8 +260,14 @@ pub fn rescue_text_calls(text: &str, tools: &[Tool]) -> Vec<(String, String)> {
             json_in(body, &mut found);
         }
     }
-    if let Some((_, after)) = text.split_once("[TOOL_CALLS]") {
-        json_in(after, &mut found);
+    for part in text.split("[TOOL_REQUEST]").skip(1) {
+        json_in(part, &mut found);
+    }
+    for part in text.split("[TOOL_CALLS]").skip(1) {
+        match part.split_once("[ARGS]") {
+            Some((name, args)) if !name.contains(['{', '[']) => json_in(&format!("{{\"name\": {}, \"arguments\": {args}}}", Value::from(name.trim())), &mut found),
+            _ => json_in(part, &mut found),
+        }
     }
     if !text.contains("<tool_call>") {
         hermes_in(text, &mut found);
@@ -908,6 +914,16 @@ mod tests {
         let r = rescued(r#"[TOOL_CALLS][{"name": "read", "arguments": {"path": "a"}}, {"name": "grep", "arguments": {"query": "q"}}]"#);
         assert_eq!(r.len(), 2);
         assert_eq!(r[1].0, "grep");
+        // Its newer models put the name outside the JSON.
+        let r = rescued(r#"[TOOL_CALLS]read[ARGS]{"path": "a"}[TOOL_CALLS]grep[ARGS]{"query": "q"}"#);
+        assert_eq!(r, vec![("read".to_string(), json!({"path": "a"})), ("grep".to_string(), json!({"query": "q"}))]);
+    }
+
+    /// https://lmstudio.ai/docs/developer/openai-compat/tools: how a model without tool support of its own is told to ask there.
+    #[test]
+    fn lm_studios_own_format_is_rescued() {
+        let r = rescued("[TOOL_REQUEST]{\"name\": \"read\", \"arguments\": {\"path\": \"a\"}}[END_TOOL_REQUEST]\n[TOOL_REQUEST]{\"name\": \"grep\", \"arguments\": {\"query\": \"q\"}}[END_TOOL_REQUEST]");
+        assert_eq!(r, vec![("read".to_string(), json!({"path": "a"})), ("grep".to_string(), json!({"query": "q"}))]);
     }
 
     #[test]
