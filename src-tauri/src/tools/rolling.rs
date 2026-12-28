@@ -212,7 +212,10 @@ pub async fn delete(db: &SqlitePool, chat_id: &str, id: &str) -> AppResult<u64> 
 /// the work in progress, however large.
 pub fn advance(rows: &[Message], through: Option<i64>, limit: i64, cpt: f64) -> Option<i64> {
     let kept: Vec<&Message> = rows.iter().filter(|m| through.map_or(true, |t| m.created_at > t)).collect();
-    let w = |m: &Message| crate::tools::smart_compact::weight(std::slice::from_ref(m), cpt);
+    let w = |m: &Message| {
+        let calls = m.tool_calls.as_deref().unwrap_or_default();
+        crate::tools::smart_compact::weight(std::slice::from_ref(m), cpt) + dense(&m.content, cpt) + dense(calls, cpt)
+    };
     let total: i64 = kept.iter().map(|m| w(m)).sum();
     if total <= limit {
         return None;
@@ -386,8 +389,30 @@ pub fn make_room(msgs: &mut Vec<ChatMessage>, input: i64, window: i64, cpt: f64)
 }
 const LEFT_OUT: &str = "[Older messages of this chat are left out here: there is no room for them. The user can still see them.]";
 
-/// Rough size of a request's conversation, for deciding mid-turn whether it
-/// has outgrown the limit. The system prompt is not the conversation.
+/// What `text` holds in Chinese, Japanese and Korean, about a token a character, beyond what the rate `cpt` counts of it: a
+/// model's rate is an average with the English of its instructions and tools.
+fn dense(text: &str, cpt: f64) -> i64 {
+    let wide = |c: &char| matches!(c, '\u{1100}'..='\u{11FF}' | '\u{2E80}'..='\u{D7AF}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FFEF}' | '\u{20000}'..='\u{3FFFF}');
+    (text.chars().filter(wide).count() as f64 * (1.0 - 1.0 / cpt.max(1.0))).round() as i64
+}
+
+/// The size of a request's conversation as [`advance`] counts it, for deciding mid-turn whether it has outgrown the limit.
+pub fn conversation_weight(msgs: &[ChatMessage], cpt: f64) -> i64 {
+    let of = |m: &ChatMessage| {
+        let text = match &m.content {
+            Some(MessageContent::Text(t)) => dense(t, cpt),
+            Some(MessageContent::Parts(parts)) => parts.iter().map(|p| match p {
+                ContentPart::Text { text } | ContentPart::HiddenText { text } => dense(text, cpt),
+                _ => 0,
+            }).sum(),
+            None => 0,
+        };
+        text + m.tool_calls.iter().flatten().map(|c| dense(&c.function.arguments, cpt)).sum::<i64>()
+    };
+    request_weight(msgs, cpt) + msgs.iter().filter(|m| m.role != "system").map(of).sum::<i64>()
+}
+
+/// Rough size of a request's conversation. The system prompt is not the conversation.
 pub fn request_weight(msgs: &[ChatMessage], cpt: f64) -> i64 {
     let mut chars = 0usize;
     let mut images = 0i64;
@@ -559,6 +584,18 @@ mod tests {
         let mut rows = chat();
         assert!(apply(&db, "c", "dense", &mut rows).await.is_some());
         assert!(rows.len() < 5 && rows[0].id == "m0", "the oldest went, the question stays");
+    }
+
+    /// T459: a model's rate is mostly learned from English instructions, so a chat in Japanese ran to twice its limit.
+    #[test]
+    fn japanese_counts_for_what_it_is_whatever_the_model_learned_on_english() {
+        let rows: Vec<Message> = (0..10).map(|i| Message { content: json!([{ "type": "text", "text": "会議".repeat(100) }]).to_string(), ..msg(&format!("m{i}"), "assistant", 0, i) }).collect();
+        for cpt in [1.5, 4.0] {
+            assert_eq!(advance(&rows, None, 2_100, cpt), None, "about 200 tokens each");
+            assert_eq!(advance(&rows, None, 1_000, cpt), Some(6), "700 are left");
+        }
+        let sent = ChatMessage { role: "user".into(), content: Some(MessageContent::Text("会議".repeat(100))), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None };
+        assert_eq!(conversation_weight(&[sent], 4.0), 200, "the same between two steps");
     }
 
     #[test]
