@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { isolated } from "@/lib/scripts";
+import { isolated, titled } from "@/lib/scripts";
 import { useKept } from "@/lib/kept";
 import { Link2, FileType, Database } from "lucide-react";
 import { Disclosure } from "@/components/common/Disclosure";
@@ -122,7 +122,7 @@ function SourceRow({ c, numbered = false }: { c: Citation; numbered?: boolean })
           title={`Open beside the chat: ${c.absPath}`}
         >
           <Database size={11} className="shrink-0 translate-y-0.5" />
-          <span className="truncate">{c.fileName ? isolated(c.fileName, true) : c.title}</span>
+          <span className="truncate">{c.fileName ? titled(isolated(c.fileName, true)) : c.title}</span>
           {c.path && c.path !== c.fileName ? (
             <span className="min-w-0 shrink truncate text-[var(--color-text-muted)]">— {c.path}</span>
           ) : null}
@@ -132,7 +132,7 @@ function SourceRow({ c, numbered = false }: { c: Citation; numbered?: boolean })
         // no path left to point at, so list it without pretending it is clickable.
         <span className="flex min-w-0 items-baseline gap-1 text-[var(--color-text)]" title={c.path}>
           <Database size={11} className="shrink-0 translate-y-0.5 text-[var(--color-text-muted)]" />
-          <span className="truncate">{c.fileName ? isolated(c.fileName, true) : c.title}</span>
+          <span className="truncate">{c.fileName ? titled(isolated(c.fileName, true)) : c.title}</span>
           {c.path && c.path !== c.fileName ? (
             <span className="min-w-0 shrink truncate text-[var(--color-text-muted)]">— {c.path}</span>
           ) : null}
@@ -142,7 +142,7 @@ function SourceRow({ c, numbered = false }: { c: Citation; numbered?: boolean })
         // not on disk, so there is nothing to reveal.
         <span className="flex min-w-0 items-baseline gap-1 text-[var(--color-text)]">
           <FileType size={11} className="shrink-0 translate-y-0.5 text-[var(--color-text-muted)]" />
-          <span className="truncate">{c.fileName ? isolated(c.fileName, true) : c.title}</span>
+          <span className="truncate">{c.fileName ? titled(isolated(c.fileName, true)) : c.title}</span>
           {c.pages ? (
             <span className="shrink-0 text-[var(--color-text-muted)]">
               — {c.pages} page{c.pages === 1 ? "" : "s"}

@@ -26,3 +26,11 @@ test("a row of the Files panel is cut as a tab is", () => {
   assert.equal(rows.length, 2);
   assert.ok(rows.every((r) => r.includes("titled(isolated(")), rows.join());
 });
+
+test("chips, sources, work lines and diffs cut a name as a tab does", () => {
+  for (const f of ["Chat/Attachments", "Chat/GrantChip", "Message/Message", "Message/CitationSources", "Message/visuals/FileVisual", "common/DiffView"]) {
+    const src = readFileSync(new URL(`../src/components/${f}.tsx`, import.meta.url), "utf8");
+    const bare = src.match(/(?<!titled\()isolated\((?!diff\.)[^;\n]*?, true\)/g);
+    assert.equal(bare, null, `${f}: ${bare}`);
+  }
+});

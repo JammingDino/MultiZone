@@ -1,5 +1,5 @@
 import { FileText, FolderPlus, MoveRight, Copy, Trash2 } from "lucide-react";
-import { isolated } from "@/lib/scripts";
+import { isolated, titled } from "@/lib/scripts";
 import { revealPath } from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { Shaped } from "./Shaped";
@@ -139,7 +139,7 @@ function Card({
         {from && (
           <>
             <span className="truncate text-[var(--color-text-muted)]" title={from}>
-              {isolated(base(from), true)}
+              {titled(isolated(base(from), true))}
             </span>
             <span className="text-[var(--color-text-muted)]">→</span>
           </>
@@ -151,7 +151,7 @@ function Card({
             struck ? "text-[var(--color-text-muted)] line-through" : "text-[var(--color-text)]"
           }`}
         >
-          {isolated(base(path), true)}
+          {titled(isolated(base(path), true))}
         </button>
         {shown.length > 0 && (
           <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">

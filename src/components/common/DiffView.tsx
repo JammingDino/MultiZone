@@ -1,5 +1,5 @@
 import { FilePlus2, FilePen, FileX2, Check } from "lucide-react";
-import { isolated } from "@/lib/scripts";
+import { isolated, titled } from "@/lib/scripts";
 import type { FileDiff, Hunk } from "@/lib/types";
 
 import { Ordered } from "@/components/Message/visuals/WholeText";
@@ -113,7 +113,7 @@ function HunkView({
         )}
         {hunk.file && (
           <span className="truncate font-mono text-[var(--color-text)]" title={hunk.file}>
-            {isolated(hunk.file.split(/[\\/]/).pop()!, true)}
+            {titled(isolated(hunk.file.split(/[\\/]/).pop()!, true))}
           </span>
         )}
         <span className="font-mono text-[var(--color-text-muted)]">
