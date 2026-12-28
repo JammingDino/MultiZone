@@ -38,7 +38,7 @@ A goal that isn't code may also be given a `folder` (a folder of notes, drafts o
 ### Workers and the disk
 
 - **More than three workers.** Settings, Chat, Goals sets the most workers a goal that isn't code may run at once (`goalMaxWorkers`, default 3, 1 to 12; over the API `PATCH /api/settings/app_settings {"goalMaxWorkers": 6}`). A goal asks for its own number with `maxWorkers`, within it. Code goals stay at two: each worker is a worktree and a build.
-- **A disk floor.** While the disk holding the app's data has less free space than `goalMinFreeGb` (default 5 GB; 0 turns the guard off), no new worker starts: the goal's note says "Waiting: the disk has 2.1 GB free, below the 5 GB floor...", one card and notice say so, and work in hand carries on. It lifts at the next check-in once there is room. Starting a folder-copy goal is refused the same way. If the amount can't be read, nothing is held.
+- **A disk floor.** While the disk holding the app's data has less free space than `goalMinFreeGb` (default 5 GB; 0 turns the guard off), no new worker starts: the goal's note says "Waiting: the disk has 2.1 GB free, below the 5 GB floor...", one card and notice say so, and work in hand carries on. It looks again every minute, and goes on once there is room. Starting a folder-copy goal is refused the same way. If the amount can't be read, nothing is held.
 
 ## How to use it
 

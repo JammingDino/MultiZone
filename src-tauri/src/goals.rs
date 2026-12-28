@@ -289,6 +289,9 @@ pub(crate) async fn no_room(db: &SqlitePool, dir: &Path) -> Option<String> {
     disk_low(free_bytes(dir).await, setting_n(db, "goalMinFreeGb", 5).await)
 }
 
+/// How long a goal that waits for disk space waits before it looks again.
+const DISK_LOOK_MS: i64 = 60_000;
+
 /// What a goal's note says while that holds new workers back.
 pub fn disk_hold(free: Option<u64>, floor_gb: i64) -> Option<String> {
     disk_low(free, floor_gb).map(|why| format!("Waiting: {why}. No new worker starts until there is room (free some space, or lower the floor in Settings, Chat); work in hand carries on."))
@@ -1974,6 +1977,7 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
                 announce(app, &db, &goal, Some((format!("{}: waiting for disk space", goal.title), why.clone()))).await;
             }
             set_note(&db, id, Some(&why)).await;
+            goal_wait::wake(id, now_ts() + DISK_LOOK_MS); // nothing else says when there is room again
             changed(app, id);
             return Ok(());
         }
