@@ -70,6 +70,9 @@ function classify(s: string, body: string): Fallback | null {
 }
 
 function classifyProvider(s: string): Fallback | null {
+  // Before the rate limit: some providers call a request that is too big one of those, and waiting doesn't help it.
+  if (/\b413 (payload|content|request)|request_too_large|request (entity )?too large|payload too large|content too large/.test(s))
+    return rule("The request is too large", "Shorten your message, remove a file or picture, or start a new chat.");
   // Credentials and quota — the provider errors people hit most.
   if (/\b401\b|unauthorized|invalid_api_key|invalid api key|incorrect api key/.test(s))
     return rule("The provider rejected your API key", "Check the key for this provider in Settings → Connections.", "settings");
@@ -162,6 +165,18 @@ export function friendlyError(e: unknown, fallback: Fallback = GENERIC): Friendl
 
 /** The message inside a provider's raw reply, for a line about a failure told outside its own chat. */
 export const providerSaid = (raw: string): string | undefined => /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(raw)?.[1];
+
+/** Does `t` carry a provider's reply as it came, rather than words written for the user? */
+export const isReply = (t: string): boolean => /\{\s*"|^provider error: /i.test(t);
+
+/** What to say of a reply nothing else recognises: the message inside it, where it has one. */
+export const saidFallback = (raw: string): Fallback | undefined => {
+  const said = providerSaid(raw);
+  return said ? rule(`The provider said “${said}”`, "") : undefined;
+};
+
+/** `t` for a one-line place: a provider's raw reply in the app's words, anything else as it is. */
+export const replyWords = (t: string): string => (isReply(t) ? friendlyError(t, saidFallback(t)).headline : t);
 
 /**
  * The error's own words without `AppError`'s prefix, as a sentence, however

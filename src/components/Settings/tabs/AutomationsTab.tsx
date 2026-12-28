@@ -18,7 +18,8 @@ import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { focusBack, rovingTab } from "@/lib/keyboard";
-import { lastRunProblem } from "@/lib/errors";
+import { isReply, lastRunProblem, replyWords } from "@/lib/errors";
+import { ErrorNote } from "@/components/common/ErrorNote";
 import { KeychainNote } from "../KeychainNote";
 import { PlanNudge, useNudgeRun } from "../UsageNudge";
 import { BTN, INPUT, SourceFields, hookUrl, blankConfig } from "../AutomationSource";
@@ -190,7 +191,7 @@ export function AutomationsTab() {
     t.dailyCapUsd && `$${t.spentTodayUsd.toFixed(2)} of $${t.dailyCapUsd.toFixed(2)} today`,
     t.countsTowards && `counts towards the daily limit of “${t.countsTowards.name}”: $${t.countsTowards.spentTodayUsd.toFixed(2)} of $${t.countsTowards.dailyCapUsd.toFixed(2)} today`,
   ].filter(Boolean).join(" · ");
-  const problem = (t: Trigger) => (t.lastError && t.asSchedule ? lastRunProblem(t.lastError).replace(/^f/, "F") : t.lastError || failed(t.id)?.text);
+  const problem = (t: Trigger) => (t.lastError && t.asSchedule ? lastRunProblem(t.lastError).replace(/^f/, "F") : replyWords(t.lastError || failed(t.id)?.text || ""));
 
   return (
     <div ref={page} className="flex flex-col gap-6">
@@ -472,7 +473,7 @@ export function AutomationsTab() {
                         <li key={r.id} className="flex flex-col gap-0.5 text-xs">
                           <div className="flex items-start gap-2">
                             <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{STATUS(r.status)}</span>
-                            <span className="min-w-0 flex-1">
+                            <div className="min-w-0 flex-1">
                               <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.locked ? <span className="text-[var(--color-text-muted)]">Unlock its chat to see this</span> : r.source}
                               {r.costMicros > 0 && <span className="text-[var(--color-text-muted)]"> · ${(r.costMicros / 1e6).toFixed(2)}</span>}
                               {r.background?.map((b) => (
@@ -481,8 +482,10 @@ export function AutomationsTab() {
                                 </button>
                               ))}
                               {r.queuedFor && <span className="block text-amber-500">{r.queuedFor}</span>}
-                              {r.error && <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`}>{r.error}</span>}
-                            </span>
+                              {r.error && (isReply(r.error)
+                                ? <ErrorNote error={r.error} said className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`} />
+                                : <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`}>{r.error}</span>)}
+                            </div>
                             {!r.locked && (r.status === "failed" || (r.status === "skipped" && !r.event.leftOut)) && (
                               <button className="shrink-0 text-[var(--color-accent)] hover:underline" title={r.status === "failed" ? "Goes on from the step that failed" : "Starts it now"} onClick={(e) => e.detail < 2 && api.retryTriggerRun(r.id).catch(reportError("Couldn't start the run"))}>
                                 {r.status === "failed" ? "Try again" : "Run it"}

@@ -5,6 +5,7 @@ import { Popover } from "@/components/common/Popover";
 import { Toggle } from "@/components/common/Toggle";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { IS_MAC } from "@/lib/shortcuts";
+import { replyWords } from "@/lib/errors";
 import { cardScale } from "@/store/app";
 import type { TriggerRun } from "@/lib/types";
 import { newAlso } from "@/lib/triggerSwitch";
@@ -71,7 +72,7 @@ export function FlowBar({ rows, phone, tidy }: { rows: 1 | 2; phone?: boolean; t
         <span className="fe-last"><span className="fe-label">Last runs</span>{runs.length ? <span className="mz-auto-dots">{[...runs].reverse().map((r) => { const it = r.id === run?.id, says = `${ago(r.firedAt)}: ${RUN_WORD[r.status] ?? r.status}`; return <button key={r.id} type="button" className="mz-auto-dot" data-s={r.status} data-on={it ? "1" : undefined} aria-label={`Run ${says}${it ? " (shown)" : ""}`} title={says} onClick={() => F.set({ shown: it ? null : r.id })} />; })}</span> : <span>none yet</span>}</span>
         {run && <Now run={run} />}
         {!phone && <span className="fe-grow" />}
-        {wrong ? <button type="button" className="fe-wrong" onClick={() => wrong.id && stepOf(f, wrong.id) && F.set({ sel: wrong.id, open: wrong.id })}>{wrong.says}</button> : t.lastError && !run ? <span className="fe-err fe-cut">{t.lastError}</span> : null}
+        {wrong ? <button type="button" className="fe-wrong" onClick={() => wrong.id && stepOf(f, wrong.id) && F.set({ sel: wrong.id, open: wrong.id })}>{wrong.says}</button> : t.lastError && !run ? <span className="fe-err fe-cut" title={t.lastError}>{replyWords(t.lastError)}</span> : null}
       </div>}
     </div>
   );

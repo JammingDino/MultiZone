@@ -6,7 +6,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { failedAnswer, friendlyError, lastRunProblem, midLine, rawError, errorText, plainError } from "../src/lib/errors.ts";
+import { failedAnswer, friendlyError, lastRunProblem, midLine, rawError, errorText, plainError, replyWords } from "../src/lib/errors.ts";
 
 const headline = (e) => friendlyError(e).headline;
 
@@ -111,4 +111,16 @@ test("a refused clipboard is not a folder, and a name keeps its capital after a 
   assert.equal(midLine(headline("io error: Permission denied (os error 13)")), "MultiZone isn't allowed to use that place");
   assert.equal(midLine("The disk is full"), "the disk is full");
   assert.equal(midLine("HTTP 401: invalid api key"), "HTTP 401: invalid api key");
+});
+
+test("a request too large says what to do, whatever else the provider calls it", () => {
+  for (const raw of ["provider error: chat/completions 413 Payload Too Large: {}", 'provider error: messages 413 : {"type":"request_too_large"}',
+    'provider error: chat/completions 413 Payload Too Large: {"error":{"message":"Request too large on tokens per minute","code":"rate_limit_exceeded"}}'])
+    assert.match(errorText(raw), /too large\. Shorten your message, remove a file or picture, or start a new chat/);
+});
+
+test("a one-line place words a provider's reply and leaves the app's own words alone", () => {
+  assert.equal(replyWords('step 2: provider error: chat/completions 400 Bad Request: {"error":{"message":"bad tool"}}'), "The provider said “bad tool”");
+  assert.equal(replyWords("provider error: chat/completions 401 Unauthorized: {}"), "The provider rejected your API key");
+  assert.equal(replyWords("Skipped: the folder [in] was not there"), "Skipped: the folder [in] was not there");
 });
