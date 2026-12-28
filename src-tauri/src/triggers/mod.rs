@@ -1155,6 +1155,13 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
             .await?;
         if why.is_none() {
             start.push(id.clone());
+            if let Mark::Call { delivery, body } = &mark {
+                if !delivery.is_empty() {
+                    let mut calls = calls();
+                    calls.retain(|_, (_, at)| *at > now - 86_400_000);
+                    calls.insert(call_key(&t.id, delivery, body), (id.clone(), now));
+                }
+            }
         }
         ids.push(id);
     }
@@ -2752,14 +2759,31 @@ pub fn private_address(ip: std::net::IpAddr) -> bool {
     }
 }
 
+/// (automation, delivery id, hash of the body) → the run it started and when.
+type Calls = std::collections::HashMap<(String, String, u64), (String, i64)>;
+
+/// A locked chat seals its run's copy of the body, and nothing readable of it may be stored to compare instead, so this is
+/// kept in memory only. shortcut: gone when the app closes, so a sealed run's call made again after that runs again.
+fn calls() -> std::sync::MutexGuard<'static, Calls> {
+    static MAP: std::sync::LazyLock<std::sync::Mutex<Calls>> = std::sync::LazyLock::new(Default::default);
+    MAP.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn call_key(trigger: &str, delivery: &str, body: &str) -> (String, String, u64) {
+    let mut h = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(body, &mut h);
+    (trigger.to_string(), delivery.to_string(), std::hash::Hasher::finish(&h))
+}
+
 /// The run this same call started before, when the caller never got the answer (a crash, a lost connection) and calls
 /// again. One that failed is not in the way of a new one, nor is one that said something else under the same id.
 async fn delivered(db: impl sqlx::SqliteExecutor<'_>, id: &str, delivery: &str, body: &str) -> AppResult<Option<String>> {
     if delivery.is_empty() {
         return Ok(None);
     }
-    Ok(sqlx::query_scalar("SELECT id FROM trigger_runs WHERE trigger_id = ?1 AND fired_at > ?2 AND status NOT IN ('failed', 'skipped') AND json_extract(event, '$.deliveryId') = ?3 AND json_extract(event, '$.body') = ?4 LIMIT 1")
-        .bind(id).bind(now_ts() - 86_400_000).bind(delivery).bind(body).fetch_optional(db).await?)
+    let kept = calls().get(&call_key(id, delivery, body)).map(|(run, _)| run.clone());
+    Ok(sqlx::query_scalar("SELECT id FROM trigger_runs WHERE trigger_id = ?1 AND fired_at > ?2 AND status NOT IN ('failed', 'skipped') AND (id = ?5 OR (json_extract(event, '$.deliveryId') = ?3 AND json_extract(event, '$.body') = ?4)) LIMIT 1")
+        .bind(id).bind(now_ts() - 86_400_000).bind(delivery).bind(body).bind(kept).fetch_optional(db).await?)
 }
 
 /// A webhook arrived. Checks the token and where it came from, then fires.
@@ -3196,8 +3220,12 @@ mod tests {
         };
         let (ids, start) = call("d1", "a").await;
         assert_eq!((ids.len(), start.len()), (1, 1));
-        assert_eq!(call("d1", "a").await, (ids, vec![]), "answered with the first one's run");
+        assert_eq!(call("d1", "a").await, (ids.clone(), vec![]), "answered with the first one's run");
         assert_eq!(call("d1", "b").await.1.len(), 1, "the same id on another message");
+        // Its chat locked: the run's copy of what was said is sealed, with the id left for SQL (chat_lock/results.rs).
+        sqlx::query("UPDATE trigger_runs SET event = json_object('sealed', 'x', 'deliveryId', json_extract(event, '$.deliveryId'))").execute(&db).await.unwrap();
+        assert_eq!(call("d1", "a").await, (ids.clone(), vec![]), "still the first one's run");
+        assert_eq!(call("d1", "c").await.1.len(), 1, "another message under that id still runs");
         assert_eq!((call("d2", "a").await.1.len(), call("", "a").await.1.len(), call("", "a").await.1.len()), (1, 1, 1));
         sqlx::query("UPDATE trigger_runs SET status = 'failed'").execute(&db).await.unwrap();
         assert_eq!(call("d1", "a").await.1.len(), 1, "the app closed on it: the second call runs");
