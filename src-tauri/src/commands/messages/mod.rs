@@ -374,6 +374,7 @@ pub enum StreamPayload<'a> {
     /// UI can show a live countdown instead of the app silently stalling — or,
     /// as it used to, refusing to send at all for thirty seconds. The turn's
     /// existing stop button ends it; see `llm::client::RetryHook`.
+    /// `attempt` 0 is a server still loading the model.
     Retrying { attempt: u32, max: u32, seconds_left: u64 },
     /// An unattended run is waiting for its provider's free slot (`provider_queue`): the provider's
     /// name, or `None` once it has one. Chat-level, like `Retrying`.

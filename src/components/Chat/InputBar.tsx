@@ -723,11 +723,13 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
           <div className="mx-auto mb-2 flex w-fit max-w-full items-center gap-2 rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-xs text-[var(--color-text-muted)]">
             <Loader2 size={11} className="shrink-0 animate-spin text-amber-500" />
             <span className="shrink-0">
-              Provider busy — retrying{retry.secondsLeft > 0 ? ` in ${retry.secondsLeft}s` : "…"}
+              {retry.attempt === 0 ? "The model is still loading…" : `Provider busy — retrying${retry.secondsLeft > 0 ? ` in ${retry.secondsLeft}s` : "…"}`}
             </span>
-            <span className="shrink-0 tabular-nums opacity-60">
-              {retry.attempt}/{retry.max}
-            </span>
+            {retry.attempt > 0 && (
+              <span className="shrink-0 tabular-nums opacity-60">
+                {retry.attempt}/{retry.max}
+              </span>
+            )}
           </div>
         )}
         {/* Only once there is something to send: the choice between "now" and

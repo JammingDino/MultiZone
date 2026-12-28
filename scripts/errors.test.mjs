@@ -125,3 +125,11 @@ test("a one-line place words a provider's reply and leaves the app's own words a
   assert.equal(replyWords("Skipped: the folder [in] was not there"), "Skipped: the folder [in] was not there");
   assert.equal(replyWords("invalid input: unlock the chat first"), "Unlock the chat first.");
 });
+
+test("your own server with too little room says how much, and names its setting, not \"start a new chat\" (T464)", () => {
+  const f = friendlyError("provider error: qwen3-8b.gguf has room for 2048 tokens and this needs about 8300. Start llama.cpp with a larger --ctx-size, shorten the message, or give the zone fewer tools.");
+  assert.equal(f.headline, "qwen3-8b.gguf has room for 2048 tokens and this needs about 8300");
+  assert.equal(f.hint, "Start llama.cpp with a larger --ctx-size, shorten the message, or give the zone fewer tools.");
+  // Its own words, when how much room it has isn't known.
+  assert.equal(friendlyError('provider error: 400: {"error":{"code":400,"message":"request (9000 tokens) exceeds the available context size (8192 tokens), try increasing it"}}').headline, "The conversation is too long for this model");
+});

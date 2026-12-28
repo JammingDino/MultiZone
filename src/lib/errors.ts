@@ -61,7 +61,12 @@ const rule = (headline: string, hint: string, action: ErrorAction = null): Fallb
  */
 const FROM_PROVIDER = /^provider error: |invalid_api_key|insufficient_quota|model_not_found|rate_limit_exceeded/;
 
+/** A request the user's own server has no room for (messages/mod.rs `no_room`): the numbers, then what to do about it there. */
+const NO_ROOM = /^(?:provider error: )?(.+ has room for \d+ tokens and this needs about \d+)\. (.+)$/;
+
 function classify(s: string, body: string): Fallback | null {
+  const room = NO_ROOM.exec(body);
+  if (room) return rule(room[1], room[2], "retry");
   if (FROM_PROVIDER.test(s)) {
     const known = classifyProvider(s);
     if (known) return known;
@@ -86,7 +91,7 @@ function classifyProvider(s: string): Fallback | null {
 }
 
 function classifyRest(s: string, body: string): Fallback | null {
-  if (/context length|context_length|too many tokens|maximum context/.test(s))
+  if (/context length|context_length|context size|too many tokens|maximum context/.test(s))
     return rule("The conversation is too long for this model", "Start a new chat, or switch to a model that can hold more.", "settings");
 
   // Windows file-system errors, by OS error code.

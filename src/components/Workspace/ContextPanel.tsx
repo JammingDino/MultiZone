@@ -278,6 +278,7 @@ const WINDOW_SOURCE: Record<NonNullable<ContextUsage["contextWindow"]>["source"]
   provider: "Reported by the provider.",
   ollama: "Reported by Ollama: the size set for this model, or its own limit.",
   lmstudio: "Reported by LM Studio for this model.",
+  koboldcpp: "Reported by KoboldCpp for this model.",
   catalog: "From the models.dev list; the provider doesn't say.",
   heuristic: "Guessed from the model's name — the usual figure for its family.",
 };
@@ -286,6 +287,7 @@ const WINDOW_SOURCE_SHORT: Record<NonNullable<ContextUsage["contextWindow"]>["so
   provider: "From the provider.",
   ollama: "From Ollama.",
   lmstudio: "From LM Studio.",
+  koboldcpp: "From KoboldCpp.",
   catalog: "From the models.dev list.",
   heuristic: "Guessed from the model's name.",
 };
