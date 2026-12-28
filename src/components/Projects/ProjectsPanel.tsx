@@ -644,7 +644,7 @@ function ProjectForm({
             </div>
             <label className="block">
               <span className="mz-pj-label">Tokens a chat may use</span>
-              <input value={spendLimit} onChange={(e) => setSpendLimit(e.target.value)} inputMode="numeric" placeholder="As in Settings" className="input" />
+              <input data-token-limit="" value={spendLimit} onChange={(e) => setSpendLimit(e.target.value)} inputMode="numeric" placeholder="As in Settings" className="input" />
               <p>For chats with no limit of their own. 0 is no limit.</p>
             </label>
           </Fold>

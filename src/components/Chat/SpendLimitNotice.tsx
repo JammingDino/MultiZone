@@ -114,9 +114,9 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
                   const s = useApp.getState();
                   if (from !== "project") return openSettingAt({ tab: "agents", heading: "Chat token limit" });
                   s.openProjectsPanel(projectId!);
-                  // The limit is in a folded group, which is drawn once the panel is.
+                  // The limit's field is in a folded group, which is drawn once the panel is.
                   const show = (el: HTMLElement) => el.scrollIntoView({ block: "center" });
-                  landOn("body", (root) => root.querySelector('[data-fold="approvals"]'), (el) => { (el as HTMLDetailsElement).open = true; show(el); }, show);
+                  landOn("body", (root) => root.querySelector("[data-token-limit]"), (el) => { el.closest("details")!.open = true; show(el); }, show);
                 }}
                 className="flex items-center gap-1.5 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:min-h-11"
               >
