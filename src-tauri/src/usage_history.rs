@@ -1567,6 +1567,14 @@ mod tests {
             let dated: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_daily_chat WHERE day <> ''").fetch_one(&db).await.unwrap();
             assert_eq!(dated, if off { 0 } else { 2 });
         }
+        // Deleted, it stays spent (a goal counts its deleted workers too), and its rows without a day are what says at which price.
+        let was = cost_of(&db, &["c".into()]).await;
+        assert!(crate::commands::chats::delete_row(&db, "c").await.unwrap());
+        crate::commands::chats::after_delete(&db, "c").await;
+        prune(&db, now_ts() + 100 * day).await.unwrap();
+        assert_eq!(cost_of(&db, &["c".into()]).await, was);
+        let left: Vec<(i64, i64)> = sqlx::query_as("SELECT (SELECT COUNT(*) FROM chat_usage), COUNT(*) FROM usage_daily_chat").fetch_all(&db).await.unwrap();
+        assert_eq!(left, [(1, 5)], "its own sum, and one row for each model, reported apart");
     }
 
     #[tokio::test]
