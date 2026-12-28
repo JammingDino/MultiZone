@@ -504,8 +504,6 @@ async fn still_in(db: &SqlitePool, ctx: &GuestCtx) -> bool {
 
 /// The guest whose message each running turn answers, by chat.
 static GUEST_TURNS: std::sync::LazyLock<Mutex<HashMap<String, GuestRef>>> = std::sync::LazyLock::new(Default::default);
-/// Guests some of whose use had no price (no reported cost, no `modelPrices`).
-static UNPRICED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 /// Marks a chat's turn as a guest's while it is held.
 pub struct GuestTurn(String);
@@ -565,13 +563,13 @@ pub async fn charge(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &s
             }
         }
     };
-    if cost.is_none() {
-        if let Ok(mut u) = UNPRICED.lock() {
-            u.get_or_insert_with(HashSet::new).insert(guest_id.clone());
+    let micros = (cost.unwrap_or(0.0).max(0.0) * 1e6).round() as i64;
+    let day = today();
+    if let Ok(row) = book(db, chat_id, &guest_id, &name, micros, &day).await {
+        if cost.is_none() {
+            let _ = note_unpriced(db, &row, &day).await;
         }
     }
-    let micros = (cost.unwrap_or(0.0).max(0.0) * 1e6).round() as i64;
-    let _ = book(db, chat_id, &guest_id, &name, micros, &today()).await;
 }
 
 /// What so many tokens usually cost on a model whose provider reports its costs: a reply cut off part-way ends before the
@@ -591,11 +589,12 @@ async fn usual_cost(db: &SqlitePool, provider_id: &str, model: &str, tokens: i64
 
 /// Book it to the share in force now. Someone who asked under an earlier share, or before ids were kept, isn't among its
 /// guests: they get a row there, already removed, so the share's total counts them like anyone who left.
-async fn book(db: &SqlitePool, chat_id: &str, guest_id: &str, name: &str, micros: i64, today: &str) -> AppResult<()> {
-    let Some(share) = active(db, chat_id).await? else { return add_spend(db, guest_id, micros, today).await };
+/// Returns the row it was booked to.
+async fn book(db: &SqlitePool, chat_id: &str, guest_id: &str, name: &str, micros: i64, today: &str) -> AppResult<String> {
+    let Some(share) = active(db, chat_id).await? else { return add_spend(db, guest_id, micros, today).await.map(|_| guest_id.to_string()) };
     let here: Option<i64> = sqlx::query_scalar("SELECT 1 FROM chat_guests WHERE id = ?1 AND share_id = ?2").bind(guest_id).bind(&share.id).fetch_optional(db).await?;
     if here.is_some() {
-        return add_spend(db, guest_id, micros, today).await;
+        return add_spend(db, guest_id, micros, today).await.map(|_| guest_id.to_string());
     }
     let row = format!("{}:{}", share.id, if guest_id.is_empty() { name } else { guest_id });
     // The hash of a token nobody was given.
@@ -607,7 +606,7 @@ async fn book(db: &SqlitePool, chat_id: &str, guest_id: &str, name: &str, micros
         .bind(now_ts())
         .execute(db)
         .await?;
-    add_spend(db, &row, micros, today).await
+    add_spend(db, &row, micros, today).await.map(|_| row)
 }
 
 async fn add_spend(db: &SqlitePool, guest_id: &str, micros: i64, today: &str) -> AppResult<()> {
@@ -679,8 +678,27 @@ pub async fn asked_again(db: &SqlitePool, chat_id: &str) -> AppResult<Option<Gue
     Ok(Some(GuestRef { id: id.unwrap_or_default(), name, icon, own_key: None }))
 }
 
-fn unpriced(guest_id: &str) -> bool {
-    UNPRICED.lock().ok().and_then(|u| u.as_ref().map(|s| s.contains(guest_id))).unwrap_or(false)
+/// Guest rows some of whose use had no price (no reported cost, no `modelPrices`), each with the last day it happened.
+/// Kept in the database, so a restart doesn't turn an unknown cost into "$0.00".
+async fn note_unpriced(db: &SqlitePool, row: &str, day: &str) -> AppResult<()> {
+    sqlx::query("INSERT INTO settings (key, value) VALUES ('guestUnpriced', json_object(?1, ?2)) ON CONFLICT(key) DO UPDATE SET value = json_patch(value, excluded.value)")
+        .bind(row)
+        .bind(day)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The share's guest rows with unpriced use on `day`.
+async fn unpriced(db: &SqlitePool, share_id: &str, day: &str) -> AppResult<HashSet<String>> {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT g.id FROM settings s, json_each(s.value) j JOIN chat_guests g ON g.id = j.key WHERE s.key = 'guestUnpriced' AND g.share_id = ?1 AND j.value = ?2",
+    )
+    .bind(share_id)
+    .bind(day)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 pub fn cap_message(cap_micros: i64) -> String {
@@ -788,6 +806,7 @@ pub async fn status(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
     let day = today();
     let together = share_spent(db, &share.id, &day).await?;
     let here: HashSet<String> = people(chat_id).iter().filter_map(|p| p["id"].as_str().map(str::to_string)).collect();
+    let no_price = unpriced(db, &share.id, &day).await?;
     let list: Vec<Value> = guests(db, &share.id)
         .await?
         .into_iter()
@@ -797,7 +816,7 @@ pub async fn status(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
                 "id": g.id, "name": g.name, "icon": g.icon, "joinedAt": g.created_at, "lastSeenAt": g.last_seen_at,
                 "here": here.contains(&g.id),
                 "spentUsd": spent as f64 / 1e6,
-                "unpriced": unpriced(&g.id),
+                "unpriced": no_price.contains(&g.id),
                 "canEdit": g.can_edit,
             })
         })
@@ -1309,7 +1328,7 @@ pub async fn board(State(db): State<SqlitePool>, Extension(ctx): Extension<Guest
     let Some(id) = ctx.board_id.as_deref() else { return Ok(not_a_board()) };
     let b = crate::commands::boards::get(&db, id).await?;
     let title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1").bind(&ctx.chat_id).fetch_one(&db).await.map_err(AppError::from)?;
-    let mut v = guest_view(&ctx, &title, share_spent(&db, &ctx.guest.share_id, &today()).await?);
+    let mut v = guest_view(&db, &ctx, &title).await?;
     v["board"] = guest_board_view(&b);
     let tokens = headers.get(CHATS_HEADER).and_then(|h| h.to_str().ok()).unwrap_or_default();
     v["openChats"] = open_cards(&db, &ctx, b.items.as_ref(), tokens).await;
@@ -1530,9 +1549,13 @@ pub async fn guest_mw(State(db): State<SqlitePool>, mut req: axum::extract::Requ
     next.run(req).await
 }
 
-fn guest_view(ctx: &GuestCtx, title: &str, together: i64) -> Value {
-    let spent = spent_today(ctx.guest.spent_day.as_deref(), ctx.guest.spent_micros, &today());
-    json!({
+async fn guest_view(db: &SqlitePool, ctx: &GuestCtx, title: &str) -> AppResult<Value> {
+    let day = today();
+    let spent = spent_today(ctx.guest.spent_day.as_deref(), ctx.guest.spent_micros, &day);
+    let together = share_spent(db, &ctx.guest.share_id, &day).await?;
+    // Only whether each sum lacks a price, never whose.
+    let no_price = unpriced(db, &ctx.guest.share_id, &day).await?;
+    Ok(json!({
         "chat": { "id": ctx.chat_id, "title": title },
         "me": { "id": ctx.guest.id, "name": ctx.guest.name, "icon": ctx.guest.icon, "canEdit": ctx.guest.can_edit },
         "boardId": ctx.board_id,
@@ -1540,13 +1563,15 @@ fn guest_view(ctx: &GuestCtx, title: &str, together: i64) -> Value {
         "capUsd": ctx.cap_micros as f64 / 1e6,
         "togetherUsd": together as f64 / 1e6,
         "capped": over_cap(together, ctx.cap_micros),
+        "unpriced": no_price.contains(&ctx.guest.id),
+        "togetherUnpriced": !no_price.is_empty(),
         "people": people(&ctx.chat_id),
-    })
+    }))
 }
 
 pub async fn me(State(db): State<SqlitePool>, State(running): State<ActiveStreams>, Extension(ctx): Extension<GuestCtx>) -> Result<Response, ApiError> {
     let title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1").bind(&ctx.chat_id).fetch_one(&db).await.map_err(AppError::from)?;
-    let mut v = guest_view(&ctx, &title, share_spent(&db, &ctx.guest.share_id, &today()).await?);
+    let mut v = guest_view(&db, &ctx, &title).await?;
     v["ownKey"] = json!(own_key_now(&db, &ctx.chat_id, &ctx.guest.id).await.is_some());
     // The page re-reads this after a dropped stream: a missed "done" must not leave it believing the agent is still answering.
     v["busy"] = json!(running.read().await.contains_key(&ctx.chat_id));
@@ -2048,6 +2073,25 @@ mod tests {
         add_spend(&db, &g.id, 100_000, "2026-12-13").await.unwrap();
         let row = &guests(&db, &share.id).await.unwrap()[0];
         assert_eq!(spent_today(row.spent_day.as_deref(), row.spent_micros, "2026-12-13"), 100_000);
+    }
+
+    #[tokio::test]
+    async fn a_guest_page_is_told_which_sums_lack_a_price_and_only_for_that_day() {
+        let db = db().await;
+        let share = start(&db, "c", Some(1.0), None).await.unwrap();
+        let (token, a, _) = join(&db, &share.code, "A \"na\".b", None, false).await.unwrap();
+        let (_, b, _) = join(&db, &share.code, "Bo", None, false).await.unwrap();
+        add_spend(&db, &a.id, 0, &today()).await.unwrap();
+        add_spend(&db, &b.id, 0, &today()).await.unwrap();
+        note_unpriced(&db, &b.id, "2026-01-01").await.unwrap();
+        let ctx = authenticate(&db, &token).await.unwrap();
+        let v = guest_view(&db, &ctx, "t").await.unwrap();
+        assert_eq!((v["unpriced"].as_bool(), v["togetherUnpriced"].as_bool()), (Some(false), Some(false)));
+        note_unpriced(&db, &b.id, &today()).await.unwrap();
+        let v = guest_view(&db, &ctx, "t").await.unwrap();
+        assert_eq!((v["unpriced"].as_bool(), v["togetherUnpriced"].as_bool()), (Some(false), Some(true)));
+        note_unpriced(&db, &a.id, &today()).await.unwrap();
+        assert_eq!(unpriced(&db, &share.id, &today()).await.unwrap().len(), 2, "one guest's note keeps another's");
     }
 
     #[tokio::test]
