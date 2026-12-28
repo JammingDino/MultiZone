@@ -61,11 +61,13 @@ pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) ->
 
     let (mut finished, mut failed, mut micros, mut active, mut fix, mut limit) = (0, 0, 0i64, 0i64, 0, 0);
     let (mut scored, mut in_range, mut over) = (0, 0, Vec::new());
+    let mut unpriced = false; // some of it has no price, so the sums are the least it cost
     let mut priciest: Option<(&Row, i64)> = None;
     let mut per: Vec<(String, String, i64, i64, i64, i64)> = Vec::new(); // goal, title, micros, ms, finished, failed
     for r in &rows {
         let ok = r.4 != "failed";
         let cost = r.7.unwrap_or(0);
+        unpriced |= r.7.is_none();
         if ok { finished += 1 } else { failed += 1 }
         micros += cost;
         active += r.6;
@@ -100,15 +102,17 @@ pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) ->
     // (shortcut: this week's share of them, so the weeks add up to the whole; a lead that spent unevenly shows evenly).
     let mut lead = 0i64;
     for p in per.iter_mut() {
-        let (cost, ended): (i64, i64) = sqlx::query_as(
-            "SELECT COALESCE((SELECT reported_cost_micros FROM chat_usage WHERE chat_id = g.lead_chat_id), 0),
+        let (chat, ended): (Option<String>, i64) = sqlx::query_as(
+            "SELECT g.lead_chat_id,
                     (SELECT COUNT(*) FROM goal_items WHERE goal_id = g.id AND status IN ('merged', 'done', 'failed') AND finished_at IS NOT NULL)
                FROM goals g WHERE g.id = ?1",
         )
         .bind(&p.0)
         .fetch_one(db)
         .await?;
-        let share = if ended > 0 { cost * (p.4 + p.5) / ended } else { 0 };
+        let cost = crate::usage_history::cost_of(db, &chat.into_iter().collect::<Vec<_>>()).await;
+        unpriced |= cost.unpriced;
+        let share = if ended > 0 { cost.micros * (p.4 + p.5) / ended } else { 0 };
         p.2 += share;
         lead += share;
     }
@@ -130,7 +134,7 @@ pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) ->
     Ok(json!({
         "week": label(start.iso_week()), "from": from, "to": to, "prev": prev, "next": (label(start.iso_week()) < this).then_some(next),
         "finished": finished, "failed": failed, "open": open, "goalsDone": done, "cardsWaiting": cards,
-        "spentUsd": usd(micros), "leadUsd": usd(lead), "activeMs": active, "fixRounds": fix, "hitTryLimit": limit,
+        "spentUsd": usd(micros), "unpriced": unpriced, "leadUsd": usd(lead), "activeMs": active, "fixRounds": fix, "hitTryLimit": limit,
         "priciest": priciest.map(|(r, c)| json!({ "goalId": r.0, "goal": if shut.contains(&r.0) { crate::chat_lock::results::GOAL_LOCKED } else { &r.1 }, "itemId": r.2, "title": if shut.contains(&r.0) { "Locked" } else { &r.3 }, "usd": usd(c) })),
         "estimate": { "scored": scored, "inRange": in_range, "timeOverPct": (!over.is_empty()).then(|| (over.iter().sum::<f64>() / over.len() as f64 * 100.0).round() as i64) },
         "goals": per.iter().map(|p| json!({ "goalId": p.0, "title": p.1, "spentUsd": usd(p.2), "activeMs": p.3, "finished": p.4, "failed": p.5 })).collect::<Vec<_>>(),
@@ -144,7 +148,10 @@ pub fn words(s: &Value) -> (String, String) {
     if n("failed") > 0 {
         body.push_str(&format!(", {} failed", n("failed")));
     }
-    body.push_str(&format!(", ${:.2} spent", s["spentUsd"].as_f64().unwrap_or(0.0)));
+    match (s["spentUsd"].as_f64().unwrap_or(0.0), s["unpriced"] == true) {
+        (0.0, true) => {}
+        (usd, more) => body.push_str(&format!(", ${usd:.2}{} spent", if more { "+" } else { "" })),
+    }
     if n("cardsWaiting") > 0 {
         body.push_str(&format!(". {} waiting for you", crate::goals::count(n("cardsWaiting"), "card")));
     }

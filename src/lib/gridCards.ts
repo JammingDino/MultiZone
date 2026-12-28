@@ -402,9 +402,9 @@ export type ItemStatus = "pending" | "working" | "merged" | "done" | "failed" | 
 /** What a goal frame needs of a goal (GET /api/goals/:id). */
 export interface GoalFacts {
   leadChatId: string | null;
-  items: { id: string; title: string; status: ItemStatus; chatId: string | null; attempts: number; spentUsd?: number; note?: string | null }[];
+  items: { id: string; title: string; status: ItemStatus; chatId: string | null; attempts: number; spentUsd?: number | null; note?: string | null }[];
 }
-export interface GoalSlot extends Box { id: string; i: number; chat: string; title: string; status: ItemStatus; above: boolean; attempts: number; spent: number; note: string; jx: number }
+export interface GoalSlot extends Box { id: string; i: number; chat: string; title: string; status: ItemStatus; above: boolean; attempts: number; spent?: number | null; note: string; jx: number }
 export interface GoalShape { head: Box; lead: Box | null; trunkY: number; x0: number; end: [number, number]; slots: GoalSlot[] }
 
 /** The goal frame's band at its top (name, state, progress, spend), and the room round what is in it, in board units. */
@@ -427,7 +427,7 @@ export function goalLayout(f: Box, g: GoalFacts): GoalShape {
     const col = Math.floor(i / 2), above = i % 2 === 0, w = Math.min(colW, 560);
     const h = Math.min(half, finishedStatus(it.status) ? 68 : it.status === "pending" ? 92 : it.status === "failed" ? 168 : Math.max(160, w * 0.8));
     const jx = sx0 + col * (colW + GAP) + colW / 2;
-    return { id: it.id, i, chat: it.chatId ?? "", title: it.title, status: it.status, above, attempts: it.attempts, spent: it.spentUsd ?? 0, note: it.note ?? "",
+    return { id: it.id, i, chat: it.chatId ?? "", title: it.title, status: it.status, above, attempts: it.attempts, spent: it.spentUsd, note: it.note ?? "",
       x: jx - w / 2, y: above ? trunkY - STEM - h : trunkY + STEM, w, h, jx };
   });
   return { head: { x: f.x, y: f.y, w: f.w, h: GOAL_HEAD }, lead, trunkY, x0, end: [endX, trunkY], slots };

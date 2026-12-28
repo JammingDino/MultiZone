@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { isolated } from "@/lib/scripts";
+import { filesAndFolders } from "@/lib/filesAndFolders";
 import { useKept } from "@/lib/kept";
 import {
   FilePlus2,
@@ -74,8 +75,8 @@ function counts(files: ChangedFile[]) {
   return { added, removed, any: files.some((f) => f.added !== undefined) };
 }
 
-function plural(n: number) {
-  return `${n} file${n === 1 ? "" : "s"} changed`;
+function plural(rows: Row[]) {
+  return `${filesAndFolders(rows.map((r) => r.file))} changed`;
 }
 
 export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds: string[] }) {
@@ -151,7 +152,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
         >
           {shown.length > 0 && <Disclosure open={open} size={12} />}
           <span>
-            {shown.length > 0 ? plural(shown.length) : `${plural(rows.length)}, shown under their tools`}
+            {shown.length > 0 ? plural(shown) : `${plural(rows)}, shown under their tools`}
             {changeSet?.truncated ? " (and more; big folder, partly checked)" : ""}
           </span>
           {total.any && (

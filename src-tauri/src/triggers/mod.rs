@@ -1244,7 +1244,7 @@ async fn claim(db: &SqlitePool, run_id: &str, capped: bool) -> AppResult<(String
         log[*at]["at"] = json!(now_ts());
     }
     let at_cap = match held.then_some(&t) {
-        Some(t) => Some(others_cap(&mut *tx, t).await?.map_or(AT_CAP.into(), |o| format!("{AT_OTHERS_CAP}\"{o}\". That was reached, so it was paused."))),
+        Some(t) => Some(at_cap_words(others_cap(&mut *tx, t).await?.as_deref())),
         None => None,
     };
     let (status, error) = match flow::status(&log) {
@@ -1339,10 +1339,14 @@ async fn at_work(db: &SqlitePool, run_id: &str, at: usize) -> bool {
     run_row(db, run_id).await.is_ok_and(|r| r.log().get(at).is_some_and(flow::working))
 }
 
-/// What a run says when the cap stopped it between two steps.
+/// What a run says when the cap stopped it, between two steps or in one.
 const AT_CAP: &str = "Stopped: this automation reached its daily spending limit and was paused.";
 /// The same, before the name of the one whose cap it counts towards.
 const AT_OTHERS_CAP: &str = "Stopped: it counts towards the daily spending limit of ";
+
+fn at_cap_words(other: Option<&str>) -> String {
+    other.map_or(AT_CAP.into(), |o| format!("{AT_OTHERS_CAP}\"{o}\". That was reached, so it was paused."))
+}
 
 /// The source text of a run started by "Run now": never held by a cap.
 pub const BY_HAND: &str = "it was run by hand";
@@ -1382,10 +1386,37 @@ pub(crate) async fn over_budget(db: &SqlitePool, chat_id: &str, before: i64, roo
     chat_cost_micros(db, chat_id).await - before >= room
 }
 
-/// What the tries of the steps a run is on have cost and is not booked yet: a step's cost is, when it ends.
-async fn not_booked(db: &SqlitePool, run_id: &str) -> i64 {
-    let log = run_row(db, run_id).await.map(|r| r.log()).unwrap_or_default();
-    log.iter().filter(|e| flow::working(e)).map(|e| e["attempts"].as_array().into_iter().flatten().filter_map(|a| a["costMicros"].as_i64()).sum::<i64>() - e["charged"].as_i64().unwrap_or(0)).sum()
+/// What the steps its runs are on have cost and is not booked yet: a step's cost is, when it ends.
+async fn not_booked(db: &SqlitePool, id: &str) -> i64 {
+    let runs: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE trigger_id = ?1 AND status IN ('running', 'waiting')")).bind(id).fetch_all(db).await.unwrap_or_default();
+    let mut sum = 0;
+    for e in runs.iter().flat_map(|r| r.log()).filter(flow::working) {
+        sum += e["attempts"].as_array().into_iter().flatten().filter_map(|a| a["costMicros"].as_i64()).sum::<i64>() - e["charged"].as_i64().unwrap_or(0);
+        if let Some(chat) = restart::cut_off_chat(&e) {
+            sum += (chat_cost_micros(db, &chat).await - e["costBefore"].as_i64().unwrap_or(0)).max(0);
+        }
+    }
+    sum
+}
+
+/// Why the turn of an automation's step, or of a sub-agent of it, must stop here, between its requests: the daily limit is
+/// used up, counting what the steps at work have spent so far. A run started by hand is never held.
+pub(crate) async fn step_over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    let run: RunRow = sqlx::query_as(&format!(
+        "WITH RECURSIVE up(id) AS (SELECT ?1 UNION SELECT c.parent_chat_id FROM chats c JOIN up ON c.id = up.id WHERE c.parent_chat_id IS NOT NULL)
+         SELECT {RUN_COLS} FROM trigger_runs WHERE status IN ('running', 'waiting') AND EXISTS (
+            SELECT 1 FROM json_each(CASE WHEN json_valid(steps_log) THEN steps_log ELSE '[]' END) s
+             WHERE json_extract(s.value, '$.status') = 'running' AND json_extract(s.value, '$.chatId') IN (SELECT id FROM up)) LIMIT 1"
+    ))
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await
+    .ok()??;
+    if run.by_hand() {
+        return None;
+    }
+    let cap = used_up(db, &run.trigger_id, not_booked(db, &run.trigger_id).await).await?;
+    Some(at_cap_words((cap.id != run.trigger_id).then_some(cap.name.as_str())))
 }
 
 /// A daily cap, whose it is, and what was spent towards it today.
@@ -1484,7 +1515,7 @@ async fn at_cap(db: &SqlitePool, run_id: &str) -> bool {
 }
 
 /// What a step's chat cost, with the sub-agents it started (a lead's workers
-/// spend too): each chat at what its provider said, else its tokens at `modelPrices`.
+/// spend too). Unpriced counts as free: the cap can only count what it can price.
 async fn chat_cost_micros(db: &SqlitePool, chat_id: &str) -> i64 {
     let ids: Vec<String> = sqlx::query_scalar(
         "WITH RECURSIVE d(id) AS (
@@ -1497,31 +1528,7 @@ async fn chat_cost_micros(db: &SqlitePool, chat_id: &str) -> i64 {
     .fetch_all(db)
     .await
     .unwrap_or_else(|_| vec![chat_id.to_string()]);
-    let mut total = 0;
-    for id in ids {
-        total += one_chat_cost_micros(db, &id).await;
-    }
-    total
-}
-
-/// One chat's cost (unpriced counts as free: the cap can only count what it can price).
-async fn one_chat_cost_micros(db: &SqlitePool, chat_id: &str) -> i64 {
-    let row: Option<(i64, i64, i64, i64, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT input_tokens, cached_input_tokens, output_tokens, COALESCE(cache_write_tokens, 0), COALESCE(cache_write_1h_tokens, 0), reported_cost_micros
-           FROM chat_usage WHERE chat_id = ?1",
-    )
-    .bind(chat_id)
-    .fetch_optional(db)
-    .await
-    .ok()
-    .flatten();
-    let Some((input, cached, output, writes, writes_1h, reported)) = row else { return 0 };
-    if let Some(r) = reported {
-        return r;
-    }
-    let Ok((zone, _)) = crate::commands::messages::effective_zone_and_provider(db, chat_id).await else { return 0 };
-    let prices = crate::limit_resume::app_setting(db, "modelPrices").await;
-    crate::tools::lead::priced(&prices, &zone.model, input, cached, (writes, writes_1h), output).map_or(0, |d| (d * 1e6).round() as i64)
+    crate::usage_history::cost_of(db, &ids).await.micros
 }
 
 /// Pause a trigger that reached its daily cap, or the one it counts towards, say so, and tell the user.
@@ -1753,7 +1760,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
             return Ok(false);
         }
         // Retries cost money too: a failing step can't spend past the cap, nor can two paths together.
-        let broke = !manual && used_up(&db, &t.id, not_booked(&db, &run.id).await).await.is_some();
+        let broke = !manual && used_up(&db, &t.id, not_booked(&db, &t.id).await).await.is_some();
         if broke {
             break (chat, answer, failed);
         }
@@ -2034,6 +2041,15 @@ async fn outcome(db: &SqlitePool, chat: String, since: i64, from: i64) -> AppRes
     let mut failed = crate::events::turn_error_since(db, &chat, since).await?;
     if failed.is_none() && crate::events::cancelled_since(db, &chat, since).await? {
         failed = Some(STOPPED.to_string());
+    }
+    // Stopped at the daily limit (`step_over_cap`): what it had written by then is no answer to go on with.
+    if failed.is_none() {
+        failed = sqlx::query_scalar("SELECT json_extract(detail, '$.error') FROM session_events WHERE chat_id = ?1 AND kind = 'spend_limit' AND zone_id IS NULL AND created_at >= ?2 ORDER BY rowid DESC LIMIT 1")
+            .bind(&chat)
+            .bind(since)
+            .fetch_optional(db)
+            .await?
+            .flatten();
     }
     let texts: Vec<String> = sqlx::query_scalar(
         "SELECT content FROM messages WHERE chat_id = ?1 AND role = 'assistant' AND zone_id IS NULL AND content IS NOT NULL AND created_at >= ?2

@@ -125,13 +125,9 @@ pub async fn history(db: &SqlitePool, kind: &str) -> Vec<Past> {
 
 /// What the lead usually costs per item: its spend over every goal's items, in micro-dollars.
 pub async fn lead_micros_per_item(db: &SqlitePool) -> i64 {
-    sqlx::query_as::<_, (i64, i64)>(
-        "SELECT COALESCE((SELECT SUM(u.reported_cost_micros) FROM chat_usage u WHERE u.chat_id IN (SELECT lead_chat_id FROM goals WHERE status IN ('done', 'capped'))), 0),
-                (SELECT COUNT(*) FROM goal_items i JOIN goals g ON g.id = i.goal_id WHERE g.status IN ('done', 'capped'))",
-    )
-    .fetch_one(db)
-    .await
-    .map_or(0, |(c, n)| if n > 0 { c / n } else { 0 })
+    let leads: Vec<String> = sqlx::query_scalar("SELECT lead_chat_id FROM goals WHERE status IN ('done', 'capped') AND lead_chat_id IS NOT NULL").fetch_all(db).await.unwrap_or_default();
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_items i JOIN goals g ON g.id = i.goal_id WHERE g.status IN ('done', 'capped')").fetch_one(db).await.unwrap_or(0);
+    if n > 0 { crate::usage_history::cost_of(db, &leads).await.micros / n } else { 0 }
 }
 
 /// The goal's total over the items still to do: time shared among `workers`, plus the lead's usual share.

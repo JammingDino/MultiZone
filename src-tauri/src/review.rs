@@ -662,21 +662,23 @@ async fn apply_row(
     if let Some(parent) = to.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Err(e) = crate::util::atomic::write(&to, final_content.as_bytes()) {
-        return Ok(ApplyOutcome {
-            id: id.to_string(),
-            display_path,
-            outcome: "failed".into(),
-            detail: Some(e.to_string()),
-        });
-    }
+    let written = crate::util::atomic::write(&to, final_content.as_bytes());
 
+    // Also when it wasn't written: a file that is as it was is no change to undo.
     if let Err(e) = crate::checkpoints::record_after(
         db, &chat_id, &turn, zone_id.as_deref(), "write", &args, None,
     )
     .await
     {
         tracing::warn!("checkpoint after applying staged edit failed: {e}");
+    }
+    if let Err(e) = written {
+        return Ok(ApplyOutcome {
+            id: id.to_string(),
+            display_path,
+            outcome: "failed".into(),
+            detail: Some(e.to_string()),
+        });
     }
 
     sqlx::query("UPDATE staged_edits SET applied_at = ?1 WHERE id = ?2")
@@ -1013,6 +1015,26 @@ mod tests {
             let shown = list(&db, "c").await.unwrap();
             assert!(shown[0].diverged && !format!("{:?}", shown[0].diff).contains("the user's"), "{tag}: {:?}", shown[0].diff);
         }
+    }
+
+    /// One that can't be written stays queued, and is no change to undo.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_change_that_cannot_be_written_leaves_no_record() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, db) = (workspace("unwritable"), pool().await);
+        crate::checkpoints::set_store_root(dir.join("store"));
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one\n").unwrap();
+        stage_call(&db, "c", None, "write", &json!({ "path": file.to_string_lossy(), "content": "two\n" }), &anywhere(), None).await.unwrap();
+        let id = list(&db, "c").await.unwrap()[0].id.clone();
+        let mode = |m| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o444);
+        assert_eq!(apply(&db, &id, None, false).await.unwrap().outcome, "failed");
+        mode(0o644);
+        assert!(crate::checkpoints::list_for_chat(&db, "c").await.unwrap().is_empty());
+        assert_eq!(apply(&db, &id, None, false).await.unwrap().outcome, "applied");
+        assert_eq!(crate::checkpoints::list_for_chat(&db, "c").await.unwrap().len(), 1);
     }
 
     /// However the model spells it, the queue holds the file itself, says where it is, and applying it can be undone.

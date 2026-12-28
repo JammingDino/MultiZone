@@ -1,4 +1,5 @@
 import { restoreSummary } from "@/lib/restoreSummary";
+import { filesAndFolders } from "@/lib/filesAndFolders";
 import { createContext, useContext, useMemo, useRef, useState } from "react";
 import { backToComposer } from "@/lib/keyboard";
 import { Copy, Check, RotateCcw, BarChart3, Pencil, GitBranch, History, Redo2, Volume2, Pause, Play, Square, TriangleAlert } from "lucide-react";
@@ -660,7 +661,7 @@ function RewindPrompt({
   onChoose: (restoreFiles: boolean) => void;
   onCancel: () => void;
 }) {
-  const paths = new Set((checkpoints ?? []).flatMap((c) => c.files.map((f) => f.path)));
+  const files = new Map((checkpoints ?? []).flatMap((c) => c.files.map((f) => [f.path, f])));
   const diverged = leftByRewind(checkpoints ?? []);
 
   return (
@@ -673,8 +674,7 @@ function RewindPrompt({
     >
       <div>
       <p className="text-[var(--color-text)]">
-        {(checkpoints ?? []).length} later turn{(checkpoints ?? []).length === 1 ? "" : "s"} changed {paths.size} file
-        {paths.size === 1 ? "" : "s"}.
+        {(checkpoints ?? []).length} later turn{(checkpoints ?? []).length === 1 ? "" : "s"} changed {filesAndFolders([...files.values()])}.
       </p>
       <p className="mt-1 text-[var(--color-text-muted)]">
         The branch copies the conversation to here. Put the files back to match?

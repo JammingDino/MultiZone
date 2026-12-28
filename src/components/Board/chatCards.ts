@@ -46,7 +46,7 @@ import { HEAD as FLOW_HEAD, NODE, anchor, fromTrigger, nameOf, places } from "./
 import { didOf } from "./flow/run";
 import { APPROVAL_ATTR } from "@/lib/approvalHere";
 import { leftOf } from "@/lib/approvalClock";
-import { cardOpen, doneWord, goalStatus, goalTone, waitsForYou, noPlan, nothingDone, readyWord, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
+import { cardOpen, doneWord, goalStatus, goalTone, waitsForYou, noPlan, nothingDone, readyWord, weekLines, costText, goalSpent, limitMisses, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
 import { zoneById } from "@/lib/zoneById";
@@ -552,7 +552,7 @@ export class ChatCards {
     const { g } = goalFor(f.goal), cards: BoardChat[] = [];
     if (g && !this.away) {
       const s = goalLayout(f, g), pg = f.pg ? { pg: f.pg } : {};
-      if (s.lead && g.leadChatId) cards.push({ t: "chat", chat: g.leadChatId, ...s.lead, ...pg, sub: { of: f, goal: f.goal, spent: g.leadSpentUsd ?? 0 } });
+      if (s.lead && g.leadChatId) cards.push({ t: "chat", chat: g.leadChatId, ...s.lead, ...pg, sub: { of: f, goal: f.goal, spent: g.leadSpentUsd } });
       for (const t of s.slots) if (t.chat) cards.push({ t: "chat", chat: t.chat, x: t.x, y: t.y, w: t.w, h: t.h, ...pg, sub: { of: f, goal: f.goal, item: t.id, status: t.status, title: t.title, attempts: t.attempts, spent: t.spent, note: t.note } });
     }
     this.subs.set(f, { v: goalVer, cards });
@@ -1063,7 +1063,7 @@ export class ChatCards {
     // What it asks, whole, before its last words: as many lines as the card has under a name of two (styles.css's heights).
     if (what && lv === 1) c.line.style.setProperty("--lines", String(Math.max(2, Math.floor((c.sh - (sub ? 108 : 90)) / 17)))); else c.line.style.removeProperty("--lines");
     // A goal's card: whose it is, its tries and what it has cost.
-    const meta = sub ? [sub.item ? `Try ${Math.max(1, sub.attempts ?? 1)}` : "Lead", money(sub.spent ?? 0)].join(" · ") : "";
+    const meta = sub ? [sub.item ? `Try ${Math.max(1, sub.attempts ?? 1)}` : "Lead", costText(sub.spent, false, money)].join(" · ") : "";
     if (sub) c.el.dataset.sub = sub.item ? "item" : "lead";
     drawFace(c, lv, { title, state: c.state, word: away ? "On your computer" : word, zone: c.state === "locked" ? null : zoneById(s, row?.zoneId)?.accentColor, at: c.state === "locked" || c.state === "gone" ? 0 : row?.updatedAt,
       line: lv < 2 ? what || (lv && c.state === "working" ? word : "") : "", meta }, c.sw, c.sh);
@@ -1219,7 +1219,7 @@ export class ChatCards {
       return;
     }
     const n = plannedCount(g.items), inn = g.items.filter((i) => i.status === "merged" || i.status === "done").length, working = g.status === "running" ? g.items.filter((i) => i.status === "working").length : 0, ready = g.cards.filter(cardOpen).length;
-    const state = working ? `${working} working` : goalStatus(g), spent = `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}`;
+    const state = working ? `${working} working` : goalStatus(g), spent = goalSpent(g, money) + limitMisses(g);
     e.dataset.tone = working ? "working" : ready || g.status === "capped" || waitsForYou(g) ? "needs" : "idle";
     if (ge.far) {
       const wants = ask.length ? { text: `${ask.length} need${ask.length > 1 ? "" : "s"} you`, run: () => { const c = this.askingIn(ge)[0]; if (c) this.opts.look?.(c.it); } /* as it is when pressed: the button stays while its words do */ } : ready ? { text: readyWord(g.cards), run: () => this.lookAtGoal(f.goal) } : undefined;
@@ -1565,7 +1565,7 @@ export class ChatCards {
         const n = plannedCount(g.items), inn = g.items.filter((i) => i.status === "merged" || i.status === "done").length, busy = g.status === "running" ? g.items.filter((i) => i.status === "working") : [], ready = g.cards.filter(cardOpen).length;
         tone = busy.length ? "working" : ready || waitsForYou(g) ? "needs" : "idle";
         face.chip = busy.length ? { state: "working", word: `${busy.length} working` } : ready ? { state: "needs", word: readyWord(g.cards, true) } : { state: goalTone(g, 0), word: goalStatus(g) };
-        const spent = `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""} spent`, look2 = readyWord(g.cards);
+        const spent = `${goalSpent(g, money)} spent${limitMisses(g)}`, look2 = readyWord(g.cards);
         if (n) {
           face.big = String(inn); face.of = `of ${n} ${doneWord(g)}`; face.steps = { done: inn, working: busy.length, of: n };
           face.sub = busy.length ? `Now: ${busy.map((i) => i.title).join(", ")}` : look2 || goalStatus(g);

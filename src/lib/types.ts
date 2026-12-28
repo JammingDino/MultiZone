@@ -3764,7 +3764,7 @@ export interface BoardChat { t: "chat"; id?: string; chat: string; x: number; y:
   /** Only on the cards a goal frame lays out in the window (never saved): the goal, which item (none: the lead) and how it is doing. */
   sub?: BoardSub }
 /** A goal frame's card, as laid out in the window from the goal (components/Board/chatCards.ts). */
-export interface BoardSub { of: BoardGoal; goal: string; item?: string; status?: import("./gridCards").ItemStatus; title?: string; attempts?: number; spent?: number; note?: string }
+export interface BoardSub { of: BoardGoal; goal: string; item?: string; status?: import("./gridCards").ItemStatus; title?: string; attempts?: number; spent?: number | null; note?: string }
 /** A goal shown on the board in detail (The Grid, step 3): which goal, where and how big. The window lays its lead and
  * sub-agents out inside it from the goal; a guest, a public link or a joined app gets it as an empty chat card box. */
 export interface BoardGoal { t: "goal"; id?: string; goal: string; x: number; y: number; w: number; h: number }

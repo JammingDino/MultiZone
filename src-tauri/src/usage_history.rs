@@ -785,6 +785,68 @@ fn priced(row: &DailyRow, prices: &Value) -> (Option<f64>, Option<&'static str>)
     (Some(cost), Some("price"))
 }
 
+/// What chats have cost together, and their tokens.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Cost {
+    pub micros: i64,
+    pub tokens: i64,
+    /// Some of it has no price, so `micros` is the least it cost.
+    pub unpriced: bool,
+}
+
+impl Cost {
+    pub fn usd(&self) -> f64 {
+        self.micros as f64 / 1e6
+    }
+    /// Dollars, unless nothing says what any of it cost.
+    pub fn known(&self) -> Option<i64> {
+        (!self.unpriced || self.micros > 0).then_some(self.micros)
+    }
+    /// "$1.20", "$1.20+" when some of it has no price, "not priced" when none has.
+    pub fn words(&self) -> String {
+        match (self.known(), self.unpriced) {
+            (None, _) => "not priced".into(),
+            (_, more) => format!("${:.2}{}", self.usd(), if more { "+" } else { "" }),
+        }
+    }
+}
+
+/// What these chats have cost: each at what its provider said, else its tokens at `modelPrices`. A model on the user's own
+/// computer or network without a price is free. The one count for goals, Compete and automations, and so for their limits.
+/// shortcut: a chat has one price, of the model it is on now; count by request if chats often change models.
+pub async fn cost_of(db: &SqlitePool, chats: &[String]) -> Cost {
+    let rows: Vec<(String, i64, i64, i64, i64, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT chat_id, input_tokens, cached_input_tokens, output_tokens, COALESCE(cache_write_tokens, 0), COALESCE(cache_write_1h_tokens, 0), reported_cost_micros
+           FROM chat_usage WHERE chat_id IN (SELECT value FROM json_each(?1))",
+    )
+    .bind(json!(chats).to_string())
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    let mut all = Cost::default();
+    let mut prices = None;
+    for (chat, input, cached, output, writes, writes_1h, reported) in rows {
+        all.tokens += input + output;
+        if let Some(r) = reported {
+            all.micros += r;
+            continue;
+        }
+        if input + output == 0 {
+            continue;
+        }
+        if prices.is_none() {
+            prices = Some(crate::limit_resume::app_setting(db, "modelPrices").await);
+        }
+        let on = crate::commands::messages::effective_zone_and_provider(db, &chat).await.ok();
+        let cost = on.as_ref().and_then(|(zone, _)| crate::tools::lead::priced(prices.as_ref()?, &zone.model, input, cached, (writes, writes_1h), output));
+        match cost {
+            Some(d) => all.micros += (d * 1e6).round() as i64,
+            None => all.unpriced |= !on.is_some_and(|(_, p)| crate::llm::context_window::is_private_host(&p.base_url)),
+        }
+    }
+    all
+}
+
 /// The last `days` days: `{since, plans: {claude: {samples, windows}}, daily}`.
 /// `since` is the first day anything was recorded (history starts at 0.23.3).
 pub async fn history(db: &SqlitePool, days: i64) -> AppResult<Value> {

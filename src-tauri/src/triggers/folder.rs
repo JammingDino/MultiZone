@@ -188,19 +188,33 @@ pub fn wanted(set: &GlobSet, root: &Path, path: &Path) -> bool {
 }
 
 /// Every file the trigger is about, by its path. A folder in it that can't be read is passed over; not the folder itself.
+/// A linked folder is gone into like any other, unless the link leads back to a folder the way there is already in.
+/// shortcut: folders that all link to each other are listed once for each way through them, a visited set if that is ever slow.
 fn list_files(root: &Path, recursive: bool, set: &GlobSet) -> std::io::Result<Vec<PathBuf>> {
     asks(root);
     std::fs::read_dir(root)?;
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let mut out = Vec::new();
-    let mut dirs = vec![root.to_path_buf()];
-    while let Some(d) = dirs.pop() {
+    // Each with the folder it really is, and those the links on the way to it were in.
+    let mut dirs = vec![(root.to_path_buf(), real(root), Vec::<PathBuf>::new())];
+    while let Some((d, here, links)) = dirs.pop() {
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
             let p = e.path();
             asks(&p);
             if p.is_dir() {
-                if recursive && out.len() < 100_000 {
-                    dirs.push(p);
+                if !recursive || out.len() >= 100_000 {
+                    continue;
+                }
+                if !e.file_type().is_ok_and(|t| t.is_symlink()) {
+                    dirs.push((p, here.join(e.file_name()), links.clone()));
+                    continue;
+                }
+                let (to, mut links) = (real(&p), links.clone());
+                links.push(here.clone());
+                // More links than a system follows in one path (32 on macOS, 40 on Linux) is a circle that couldn't be read.
+                if links.len() <= 32 && !links.iter().any(|l| l.starts_with(&to)) {
+                    dirs.push((p, to, links));
                 }
             } else if wanted(set, root, &p) {
                 out.push(p);
@@ -1283,6 +1297,44 @@ mod tests {
         assert!(wanted(&set, root, Path::new("/scans/in/x/b.png")));
         assert!(!wanted(&set, root, Path::new("/scans/a.txt")));
         assert!(!wanted(&set, root, Path::new("/scans/.a.pdf")), "editor temp files");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_that_go_in_a_circle_are_followed_once_and_other_links_as_ever() {
+        use std::os::unix::fs::symlink;
+        let (dir, far) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (root, away) = (dir.path().canonicalize().unwrap(), far.path().canonicalize().unwrap());
+        for d in ["a/deep", "b"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::create_dir(away.join("in")).unwrap();
+        for f in [root.join("a/deep/1.pdf"), root.join("b/2.pdf"), away.join("in/3.pdf")] {
+            std::fs::write(f, "x").unwrap();
+        }
+        // Folders linked in: one from elsewhere, and one of its own twice.
+        symlink(&away, root.join("far")).unwrap();
+        symlink(root.join("a"), root.join("b/again")).unwrap();
+        symlink("a/deep", root.join("short")).unwrap();
+        let set = globs(&["*.pdf".into()]);
+        let list = |set: &GlobSet| {
+            let mut l: Vec<_> = list_files(&root, true, set).unwrap().iter().map(|p| p.strip_prefix(&root).unwrap().to_string_lossy().into_owned()).collect();
+            l.sort();
+            l
+        };
+        let all = ["a/deep/1.pdf", "b/2.pdf", "b/again/deep/1.pdf", "far/in/3.pdf", "short/1.pdf"];
+        assert_eq!(list(&set), all);
+        // Back to the folder itself, to one above it, from the linked one back here, and two that point at each other.
+        symlink(&root, root.join("a/up")).unwrap();
+        symlink("..", root.join("a/deep/up")).unwrap();
+        symlink(&root, away.join("in/back")).unwrap();
+        symlink(root.join("b"), root.join("a/to-b")).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (r, none) = (root.clone(), globs(&["*.nothing".into()]));
+        std::thread::spawn(move || tx.send(list_files(&r, true, &none).map(|l| l.len())));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)).expect("it ends").unwrap(), 0);
+        let now = list(&set);
+        assert!(all.iter().all(|f| now.iter().any(|n| n == f)) && now.len() < 20, "{now:?}");
     }
 
     #[cfg(unix)]

@@ -11,8 +11,8 @@ export type GoalItem = {
   createdAt: number; updatedAt: number; finishedAt: number | null;
   /** This item's own model; null uses the worker zone's. */
   model: string | null;
-  /** What its worker has cost so far (USD). */
-  spentUsd?: number;
+  /** What its worker has cost so far (USD); null when nothing says. */
+  spentUsd?: number | null;
   /** The model that ran it, once a worker has begun. */
   modelUsed?: string | null;
   /** Not yet finished items only: a range from similar finished items, or just `basis` when fewer than 3 are like it. */
@@ -57,6 +57,18 @@ export function capWarning(e: GoalEstimate | null | undefined, cap: number | nul
   return `Likely ${usdSpan(e.lowUsd, e.highUsd)}; your limit is $${num(cap)}. It stops at the limit.`;
 }
 
+/** Dollars as the Usage page writes them: "$1.20+" when some of it has no price, "—" when none has. */
+export const costText = (usd: number | null | undefined, unpriced: boolean | undefined, money: (n: number) => string): string =>
+  usd === null || (unpriced && !usd) ? "—" : `${money(usd ?? 0)}${unpriced ? "+" : ""}`;
+
+/** What a goal has spent, of its limit. */
+export const goalSpent = (g: Pick<Goal, "spentUsd" | "unpriced" | "capUsd">, money: (n: number) => string): string =>
+  `${costText(g.spentUsd, g.unpriced, money)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}`;
+
+/** After it, where a limit can't count all of it; `NO_PRICE` says why. */
+export const limitMisses = (g: Pick<Goal, "unpriced" | "capUsd">): string => (g.unpriced && g.capUsd != null ? " · unpriced" : "");
+export const NO_PRICE = "Some of this goal's use has no price (set one in Settings → Usage), so the limit can't count it";
+
 type Kept = { kind?: string; folderCopy?: boolean };
 
 /** What Cancel does with the work, for the confirm. */
@@ -87,6 +99,8 @@ export type Goal = {
   testCommand: string | null; capUsd: number | null; deadlineAt: number | null; checkinMinutes: number;
   scheduleId: string | null; maxWorkers: number; sandboxed: boolean; status: GoalStatus; note: string | null;
   lastCheckinAt: number | null; createdAt: number; updatedAt: number; spentUsd: number;
+  /** Some of it has no price, so `spentUsd` is the least it cost, and the limit can't count the rest. */
+  unpriced?: boolean;
   /** `code` (a git folder) or `general` (research, writing, planning: results on `boardId`). */
   kind: GoalKind; finishLine: string | null; boardId: string | null; finishChecks: number;
   /** Its lead's chat is locked and not open here: how it stands, without its words, plan or cards. */
@@ -111,7 +125,7 @@ export const startNeeds = (g: { kind: GoalKind; description: string; folder: str
     : null;
 
 export type GoalSummary = Goal & { itemsTotal: number; itemsMerged: number; openCards: number; openQuestions?: number };
-export type GoalDetail = Goal & { estimate?: GoalEstimate | null; folderCopy?: boolean; tokens: number; items: GoalItem[]; cards: GoalCard[]; leadSpentUsd?: number };
+export type GoalDetail = Goal & { estimate?: GoalEstimate | null; folderCopy?: boolean; tokens: number; items: GoalItem[]; cards: GoalCard[]; leadSpentUsd?: number | null };
 
 export type GoalInput = {
   description: string; folder: string; title?: string; baseBranch?: string; projectId?: string; leadZoneId?: string; workerZoneId?: string;
@@ -211,7 +225,7 @@ export function ownModel(g: { workerModel: string | null }, it: { model: string 
 export type WeekSummary = {
   week: string; from: number; to: number; prev: string; next: string | null;
   finished: number; failed: number; open: number; goalsDone: number; cardsWaiting: number;
-  spentUsd: number; leadUsd?: number; activeMs: number; fixRounds: number; hitTryLimit: number;
+  spentUsd: number; unpriced?: boolean; leadUsd?: number; activeMs: number; fixRounds: number; hitTryLimit: number;
   priciest: { goalId: string; goal: string; itemId: string; title: string; usd: number } | null;
   estimate: { scored: number; inRange: number; timeOverPct: number | null };
   goals: { goalId: string; title: string; spentUsd: number; activeMs: number; finished: number; failed: number }[];
@@ -222,7 +236,9 @@ export function weekLines(s: WeekSummary): string[] {
   const out: string[] = [];
   const counts = [s.finished && `${s.finished} finished`, s.failed && `${s.failed} failed`, s.open && `${s.open} still open`, s.goalsDone && `${s.goalsDone} goal${s.goalsDone === 1 ? "" : "s"} done`].filter(Boolean);
   out.push(counts.join(", ") || "Nothing finished yet");
-  if (s.spentUsd > 0 || s.activeMs > 0) out.push(`$${s.spentUsd.toFixed(2)}${s.leadUsd ? ` ($${s.leadUsd.toFixed(2)} of it the lead)` : ""} spent over ${s.activeMs >= 5_400_000 ? `${(s.activeMs / 3_600_000).toFixed(1)} h` : `${Math.max(1, Math.round(s.activeMs / 60_000))} min`} of work`);
+  const time = s.activeMs >= 5_400_000 ? `${(s.activeMs / 3_600_000).toFixed(1)} h` : `${Math.max(1, Math.round(s.activeMs / 60_000))} min`;
+  if (s.unpriced && !s.spentUsd) out.push(`${time} of work, not priced`);
+  else if (s.spentUsd > 0 || s.activeMs > 0) out.push(`${costText(s.spentUsd, s.unpriced, (n) => `$${n.toFixed(2)}`)}${s.leadUsd ? ` ($${s.leadUsd.toFixed(2)} of it the lead)` : ""} spent over ${time} of work`);
   if (s.estimate.scored > 0) {
     const o = s.estimate.timeOverPct;
     out.push(`${s.estimate.inRange} of ${s.estimate.scored} finished within the estimated time range`);

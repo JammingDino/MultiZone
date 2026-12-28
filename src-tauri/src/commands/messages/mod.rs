@@ -4011,6 +4011,12 @@ async fn run_participant_turn_inner(
                 sink.emit_for(chat_id, persp, StreamPayload::Error { message: why });
                 return Ok(());
             }
+            // And an automation's step at the daily limit.
+            if let Some(why) = crate::triggers::step_over_cap(&ctx.db, chat_id).await {
+                crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "spend_limit", "Stopped: the automation's daily limit was reached", Some(serde_json::json!({ "error": why }))).await;
+                sink.emit_for(chat_id, persp, StreamPayload::Error { message: why });
+                return Ok(());
+            }
         }
 
         // Budget signalling. The wrap-up warning lands one step before the end so
