@@ -110,7 +110,7 @@ pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) ->
         .bind(&p.0)
         .fetch_one(db)
         .await?;
-        let cost = crate::usage_history::cost_of(db, &chat.into_iter().collect::<Vec<_>>()).await;
+        let cost = crate::goals::chat_spend(db, chat.as_deref().unwrap_or("")).await;
         lead_unpriced |= cost.unpriced;
         let share = if ended > 0 { cost.micros * (p.4 + p.5) / ended } else { 0 };
         p.2 += share;
@@ -263,7 +263,10 @@ mod tests {
     async fn the_lead_is_shared_by_the_weeks_items_and_done_uses_the_finish_time() {
         let db = db().await;
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('L', 't', 0, 0)").execute(&db).await.unwrap();
-        sqlx::query("INSERT INTO chat_usage (chat_id, reported_cost_micros, updated_at) VALUES ('L', 4000000, 0)").execute(&db).await.unwrap();
+        // A quarter of it by a sub-agent of the lead's.
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('L-sub', 't', 'L', 'z', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chat_usage (chat_id, reported_cost_micros, updated_at) VALUES ('L', 3000000, 0), ('L-sub', 1000000, 0)").execute(&db).await.unwrap();
         // Done in W51 although touched again in W52.
         sqlx::query("UPDATE goals SET lead_chat_id = 'L', status = 'done', finished_at = ?1, updated_at = ?2 WHERE id = 'g'").bind(at(2026, 12, 15, 9)).bind(at(2026, 12, 22, 9)).execute(&db).await.unwrap();
         item(&db, "a", "merged", at(2026, 12, 15, 12), 1, 1000, 1_000_000, None).await;
