@@ -478,7 +478,7 @@ END;";
 /// Once per database, after the start: give up the word index's copy of the passages, 39% of what Everything takes. Not a
 /// migration, which would hold up the start for seconds. Killed at any point, the next start goes on where it stopped;
 /// until the end a search finds less. The file keeps the freed space for what comes next ("Compact the database" returns it).
-/// shortcut: the swap wipes the old copy in one write (1.6 s for 200,000 messages); wipe it in parts if libraries grow to millions.
+/// shortcut: the swap wipes the old copy in one write (others wait 0.6 s with 200,000 messages); wipe it in parts if libraries grow to millions.
 pub async fn drop_words_copy(db: &SqlitePool) -> AppResult<()> {
     let sql: String = sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name = 'kb_chunks_fts'").fetch_one(db).await?;
     if !sql.contains("content='kb_chunks'") {
