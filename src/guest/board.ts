@@ -5,7 +5,7 @@
 // /api/guest/… only.
 import { bounds, PX, cleanItems, undrawn, eraseAt, fitView, hits, inlineTex, moveItem, toBoard, zoomAt, type Units, type View } from "@/lib/board";
 import { isLight } from "@/lib/ink";
-import { isUnreachable, LiveSync, merge3, mergePages, personColour, sameList, Unheard, withIds } from "@/lib/boardLive";
+import { isUnreachable, LiveSync, merge3, mergePages, personColour, personInk, sameList, Unheard, withIds } from "@/lib/boardLive";
 import { joinPages, newPageId, normPages, splitPages, type BoardPage } from "@/lib/boardPages";
 import { onImageLoaded, paintItem, paintPaper } from "@/components/Board/paint";
 import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/livePaint";
@@ -237,6 +237,7 @@ function renderPeople(people: Person[]) {
     const s = document.createElement("span");
     s.className = "person";
     s.style.background = personColour(p.id);
+    s.style.color = personInk(p.id);
     s.textContent = p.kind === "host" ? "Host" : p.id === me.id ? `${p.name} (you)` : p.name;
     return s;
   }));
