@@ -277,3 +277,51 @@ async fn an_answer_does_not_start_what_the_cap_it_counts_towards_stopped() {
     save(&db, "night", Some(9.0), false).await;
     assert!(!still_at_cap(&db, &r).await.unwrap(), "raised");
 }
+
+/// A step that is still at work: what it and its sub-agents have spent so far counts, with the other steps at work.
+#[tokio::test]
+async fn a_step_stops_in_the_middle_at_the_daily_limit() {
+    let db = db().await;
+    made(&db, "a", Some("night")).await;
+    let going = |trigger: &'static str, chat: &'static str, source: &'static str| {
+        let db = db.clone();
+        async move {
+            sqlx::query("INSERT OR IGNORE INTO chats (id, title, created_at, updated_at) VALUES (?1, ?1, 0, 0)").bind(chat).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, chat_id, steps_log) VALUES (?1, ?2, ?3, ?4, 'running', ?1, json_array(json_object('type', 'run', 'status', 'running', 'chatId', ?1, 'costBefore', 100000)))")
+                .bind(chat).bind(trigger).bind(now_ts()).bind(source).execute(&db).await.unwrap();
+        }
+    };
+    let costs = |chat: &'static str, micros: i64| {
+        let db = db.clone();
+        async move {
+            sqlx::query("INSERT INTO chat_usage (chat_id, reported_cost_micros, updated_at) VALUES (?1, ?2, 0) ON CONFLICT DO UPDATE SET reported_cost_micros = ?2").bind(chat).bind(micros).execute(&db).await.unwrap();
+        }
+    };
+    going("night", "one", "s").await;
+    going("night", "hand", BY_HAND).await;
+    going("a", "sched", "s").await;
+    sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('sub', 's', 'one', 'z', 0, 0)").execute(&db).await.unwrap();
+    costs("one", 1_500_000).await;
+    costs("sub", 400_000).await;
+    assert_eq!(step_over_cap(&db, "one").await, None, "$1.80 of $2: the chat had cost $0.10 before");
+    costs("hand", 300_000).await;
+    for chat in ["one", "sub"] {
+        assert_eq!(step_over_cap(&db, chat).await.as_deref(), Some(AT_CAP), "{chat}");
+    }
+    assert_eq!(step_over_cap(&db, "hand").await, None, "a run by hand is never held");
+    assert_eq!(step_over_cap(&db, "other").await, None);
+    // Another's limit, by its name; and with none, none.
+    ran(&db, "night", "done", 2_000_000).await;
+    assert!(step_over_cap(&db, "sched").await.unwrap().starts_with(&format!("{AT_OTHERS_CAP}\"night\"")));
+    save(&db, "night", None, false).await;
+    assert_eq!(step_over_cap(&db, "one").await, None);
+
+    // The step didn't do its work, whatever it had written by then.
+    assert_eq!(outcome(&db, "one".into(), 0, 0).await.unwrap().2, None);
+    crate::events::record(&db, "one", Some("t"), None, "spend_limit", "x", Some(json!({ "error": AT_CAP }))).await;
+    assert_eq!(outcome(&db, "one".into(), 0, 0).await.unwrap().2.as_deref(), Some(AT_CAP));
+    // The chat's own token limit ends a step as before.
+    crate::events::record(&db, "sub", Some("t"), None, "spend_limit", "x", Some(json!({ "spent": 5, "cap": 5 }))).await;
+    assert_eq!(outcome(&db, "sub".into(), 0, 0).await.unwrap().2, None);
+}
