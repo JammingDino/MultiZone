@@ -1391,7 +1391,7 @@ pub async fn run_regenerate_entry(
     if let Err(e) = &result {
         sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
     }
-    flush_pending_after(ctx, sink, chat_id, turn_failed(chat_id, &result)).await;
+    flush_pending_after(ctx, sink, chat_id, turn_failed(chat_id, &result).is_some()).await;
     result
 }
 
@@ -1519,7 +1519,7 @@ pub async fn run_regenerate_participant_entry(
     }
     // This path bypasses run_turn, so mirror here too (0.7.2).
     crate::commands::mirror::mirror_chat_best_effort(&ctx.db, chat_id).await;
-    flush_pending_after(ctx, sink, chat_id, turn_failed(chat_id, &result)).await;
+    flush_pending_after(ctx, sink, chat_id, turn_failed(chat_id, &result).is_some()).await;
     result
 }
 
@@ -1696,10 +1696,11 @@ pub async fn run_send_entry(
 
         let stopped = held.end(ctx, sink).await;
         if !stopped && !ov.agent_driven && !ov.unattended {
-            match &result {
-                Ok(()) => crate::phone_notify::notify(sink.app(), &ctx.db, chat_id, crate::phone_notify::Kind::Finished, "Finished", "").await,
-                Err(e) => crate::phone_notify::notify(sink.app(), &ctx.db, chat_id, crate::phone_notify::Kind::Finished, "Couldn't finish the answer", &e.to_string().chars().take(160).collect::<String>()).await,
-            }
+            let (title, body) = match &failed {
+                None => ("Finished", String::new()),
+                Some(why) => ("Couldn't finish the answer", why.chars().take(160).collect()),
+            };
+            crate::phone_notify::notify(sink.app(), &ctx.db, chat_id, crate::phone_notify::Kind::Finished, title, &body).await;
         }
 
         if let Err(e) = &result {
@@ -1717,7 +1718,7 @@ pub async fn run_send_entry(
         // retrying on its own could fail the same way: hold it as chips with
         // Send now / Discard. (`cancel_chat` holds a stop's queue at the moment
         // of the stop, so what is here after a stop was sent after it.)
-        if failed {
+        if failed.is_some() {
             hold_after_failure(ctx, sink, chat_id, queued).await;
             return result;
         }
@@ -1758,10 +1759,13 @@ async fn joined_board(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> Opti
 }
 
 /// Chats whose running turn's main loop ended in an error (reported on the stream, not returned).
-static FAILED_TURNS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+static FAILED_TURNS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
 
-fn note_failed(chat_id: &str) {
-    FAILED_TURNS.lock().unwrap().insert(chat_id.to_string());
+fn note_failed(chat_id: &str, why: &AppError) {
+    let mut why = why.to_string();
+    // As on the stream: it may quote the key a guest's turn sent.
+    crate::remote::share::scrub_key(chat_id, &mut why);
+    FAILED_TURNS.lock().unwrap().insert(chat_id.to_string(), why);
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1780,9 +1784,10 @@ async fn hold_after_failure(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, q
     sink.emit(chat_id, held_event(&held));
 }
 
-/// Whether a turn that just ended failed: an error returned, or one reported on the stream.
-fn turn_failed<T>(chat_id: &str, result: &AppResult<T>) -> bool {
-    FAILED_TURNS.lock().unwrap().remove(chat_id) || result.is_err()
+/// Why a turn that just ended failed, if it did: an error returned, or one reported on the stream.
+fn turn_failed<T>(chat_id: &str, result: &AppResult<T>) -> Option<String> {
+    let reported = FAILED_TURNS.lock().unwrap().remove(chat_id);
+    result.as_ref().err().map(ToString::to_string).or(reported)
 }
 
 fn held_event(queued: &[crate::commands::pending::Pending]) -> StreamPayload<'static> {
@@ -2641,7 +2646,7 @@ async fn run_turn_inner(
     // No perspective zones → ordinary single-zone turn.
     if persp_ids.is_empty() {
         if let Err(e) = run_agentic_loop(ctx, sink, chat_id, ov, cancel).await {
-            note_failed(chat_id);
+            note_failed(chat_id, &e);
             sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
         }
         return;
@@ -2663,7 +2668,7 @@ async fn run_turn_inner(
             // `carry`: the turn's tools check locks as whoever started it.
             handles.push(tokio::spawn(crate::chat_lock::carry(async move {
                 if let Err(e) = run_agentic_loop(&ctx, &sink, &chat_id, &ov, cancel).await {
-                    note_failed(&chat_id);
+                    note_failed(&chat_id, &e);
                     sink.emit(&chat_id, StreamPayload::Error { message: e.to_string() });
                 }
             })));
@@ -2691,7 +2696,7 @@ async fn run_turn_inner(
         // Sequential: primary first, then one perspective at a time (gentler on
         // local model VRAM). Each still only sees prior rounds.
         if let Err(e) = run_agentic_loop(ctx, sink, chat_id, ov, cancel.clone()).await {
-            note_failed(chat_id);
+            note_failed(chat_id, &e);
             sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
         }
         for zone_id in persp_ids {
