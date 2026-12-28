@@ -214,6 +214,12 @@ async fn loaded_now(http: &reqwest::Client, dir: &Path, provider: &Provider, mod
     let base = provider.base_url.trim_end_matches('/');
     let read_at = || lookup_cache(dir).models.get(&cache_key(base, model)).map(|c| c.at);
     let before = read_at();
+    {
+        // One that didn't answer may only have been loading.
+        let mut cache = lookup_cache(dir);
+        cache.models.retain(|k, c| c.kept || *k != cache_key(base, model));
+        cache.providers.retain(|k, l| l.answered || k != base);
+    }
     lookup(http, dir, provider, model).await;
     let known = loaded_in(dir, base, model)?;
     if read_at() != before {
@@ -996,6 +1002,26 @@ mod tests {
                 assert_eq!((loaded_now(&http, &dir, &p, model).await, loaded_in(&dir, &p.base_url, model)), (has.clone(), has));
             }
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// llama.cpp says nothing of itself while it loads the model, and refuses the request that waited for that if it is too long.
+    #[tokio::test]
+    async fn a_server_that_was_loading_is_asked_again_at_once() {
+        let loading = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let l2 = loading.clone();
+        let app = axum::Router::new().route("/v1/models", axum::routing::get(move || async move {
+            use axum::response::IntoResponse;
+            if l2.load(std::sync::atomic::Ordering::SeqCst) { axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response() } else { axum::Json(json!({"data": [{"id": "qwen3-8b.gguf", "meta": {"n_ctx": 4096}}]})).into_response() }
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let p = own(format!("http://{}/v1", l.local_addr().unwrap()));
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let (http, dir) = (reqwest::Client::new(), std::env::temp_dir().join(format!("mz-loading-{}", crate::commands::new_id())));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(loaded_now(&http, &dir, &p, "qwen3-8b.gguf").await, None, "a guess from its name is not its word");
+        loading.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(loaded_now(&http, &dir, &p, "qwen3-8b.gguf").await.map(|w| w.tokens), Some(4096));
         let _ = std::fs::remove_dir_all(dir);
     }
 

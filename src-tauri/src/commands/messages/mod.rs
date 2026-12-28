@@ -4171,8 +4171,9 @@ async fn run_participant_turn_inner(
         if refused_long && !asked_room_again {
             // The user's own server may only have loaded the model for this request, and with less room than it could take.
             asked_room_again = true;
+            let before = room.clone();
             room = or_stopped(&cancel, crate::llm::context_window::loaded_soon(&ctx.http, &provider, &zone.model)).await.flatten().or(room);
-            if outgrown(&req, &room) {
+            if room != before && outgrown(&req, &room) {
                 api_messages.truncate(api_messages.len() - nudges);
                 steps.start = step;
                 continue;
