@@ -32,7 +32,7 @@ use crate::error::{AppError, AppResult};
 use crate::goal_wait::{self, Trouble};
 use crate::llm::types::{Tool, ToolFunction};
 use crate::state::AppState;
-use crate::usage_history::{cost_of, Cost};
+use crate::usage_history::{cost_of, moved_by, Cost};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
@@ -582,6 +582,21 @@ pub async fn spend(db: &SqlitePool, goal: &Goal) -> Cost {
         };
     }
     all
+}
+
+/// What each goal at work under a limit must leave out from now on, to have spent what it had before `cost_of` knew the model of each part.
+pub(crate) async fn kept_sums(db: &SqlitePool) -> AppResult<Vec<(String, i64)>> {
+    let mut out = vec![];
+    for g in list(db).await? {
+        let (Some(before), Some(_), false) = (g.uncounted_micros, g.cap_usd, matches!(g.status.as_str(), "done" | "cancelled")) else { continue };
+        let chats = chats_of(db, &g).await;
+        let (now, moved) = (cost_of(db, &chats).await.micros, moved_by(db, &chats).await);
+        if moved != 0 {
+            let had = (now - moved - before).max(reported_only(db, &g).await);
+            out.push((g.id, now - had));
+        }
+    }
+    Ok(out)
 }
 
 /// Once for each goal from before 0.23.16: what its limit hasn't counted is left out of it from now on too, and a card says so.

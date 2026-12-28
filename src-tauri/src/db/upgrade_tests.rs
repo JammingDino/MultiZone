@@ -603,3 +603,48 @@ async fn an_update_leaves_locked_chats_out_of_the_search_index_whole() {
     assert_eq!(count(&db, held).await, 0);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'delivery'").await, 1);
 }
+
+/// 805 prices each part of a chat at its own model. What is at work under a limit then goes on from the sum it had: it
+/// doesn't stop for the update, nor get more to spend.
+#[tokio::test]
+async fn what_is_at_work_keeps_its_sum_when_costs_are_counted_by_model() {
+    let db = memory().await;
+    up_to(804).run(&db).await.unwrap();
+    // Each chat used 1M tokens at $10 and 1M at $1. `up` is on the cheap one now, so it counted as $2; `down` on the dear one: $20.
+    sqlx::raw_sql(
+        r#"INSERT INTO settings (key, value) VALUES ('app_settings', '{"modelPrices":{"dear":{"input":10,"output":10},"cheap":{"input":1,"output":1}}}');
+        INSERT INTO providers (id, name, base_url, created_at) VALUES ('p', 'P', 'https://a.example.com', 1);
+        INSERT INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES ('dear', 'D', 'p', 'dear', 1, 1), ('cheap', 'C', 'p', 'cheap', 1, 1);
+        INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('up', 'u', 'cheap', 1, 1), ('down', 'd', 'dear', 1, 1), ('own', 'o', 'cheap', 1, 1), ('there', 't', 'cheap', 1, 1);
+        INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, updated_at) SELECT id, 2000000, 0, 1 FROM chats;
+        INSERT INTO usage_daily_chat (day, chat_id, provider_id, model, input_tokens) SELECT '2026-12-25', c.id, 'p', z.id, 1000000 FROM chats c, zones z;
+        INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_chat_id, status, cap_usd, uncounted_micros, created_at, updated_at) VALUES
+          ('g-up', 'u', 'd', '/f', 'main', 'b', 'up', 'running', 2.5, 0, 1, 1), ('g-down', 'd', 'd', '/f', 'main', 'b', 'down', 'running', 20, 1000000, 1, 1),
+          ('g-old', 'o', 'd', '/f', 'main', 'b', 'up', 'running', 2.5, NULL, 1, 1);
+        INSERT INTO triggers (id, name, kind, prompt, config, steps, enabled, daily_cap_micros, created_at, updated_at) VALUES ('t', 'T', 'webhook', 'p', '{}', '[]', 1, 3600000, 1, 1);
+        INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, step, chat_id, steps_log) VALUES
+          ('r', 't', unixepoch() * 1000, 's', 'running', 0, 'own', '[{"type":"run","status":"running","chatId":"own"},{"type":"run","status":"running","chatId":"there","costBefore":500000},{"type":"run","status":"done","chatId":"up","costMicros":7}]');"#,
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    MIGRATOR.run(&db).await.unwrap();
+    for _ in 0..2 {
+        crate::usage_history::keep_sums(&db).await.unwrap();
+    }
+    let spent = |id: &'static str| { let db = db.clone(); async move { crate::goals::spend(&db, &crate::goals::get(&db, id).await.unwrap()).await.micros } };
+    assert_eq!((spent("g-up").await, spent("g-down").await, spent("g-old").await), (2_000_000, 19_000_000, 0));
+    let log: String = sqlx::query_scalar("SELECT steps_log FROM trigger_runs").fetch_one(&db).await.unwrap();
+    let log: serde_json::Value = serde_json::from_str(&log).unwrap();
+    assert_eq!((&log[0]["charged"], &log[0]["costBefore"], &log[1]["costBefore"], &log[1]["charged"]), (&json!(9_000_000), &json!(null), &json!(9_500_000), &json!(null)));
+    assert!(log[2].get("charged").is_none(), "that one is over");
+    assert_eq!(crate::triggers::step_over_cap(&db, "own").await, None, "$2 and $1.50 of $3.60");
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM settings WHERE key = 'costs_by_model'").await, 0);
+    // What they use from here counts, at its own price.
+    for chat in ["up", "down", "own"] {
+        let used = crate::llm::types::Usage { prompt_tokens: 200_000, ..Default::default() };
+        crate::llm::tokens::record_request(&db, chat, "p", "cheap", &Default::default(), Some(&used)).await;
+    }
+    assert_eq!((spent("g-up").await, spent("g-down").await), (2_200_000, 19_200_000));
+    assert!(crate::triggers::step_over_cap(&db, "own").await.is_some());
+}

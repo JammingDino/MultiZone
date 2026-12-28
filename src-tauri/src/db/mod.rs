@@ -200,6 +200,9 @@ pub async fn init(app_data_dir: &Path) -> AppResult<SqlitePool> {
     upgrade_copy::make(&pool, &db_path).await;
     MIGRATOR.run(&pool).await?;
     crate::sandbox::store_real_folders(&pool).await?;
+    if let Err(e) = crate::usage_history::keep_sums(&pool).await {
+        tracing::warn!("spending limits after the update: {e}"); // tried again at the next start
+    }
     upgrade_copy::finished(&db_path);
     words::install(&pool).await?;
 
