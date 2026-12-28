@@ -1022,6 +1022,8 @@ interface AppStore {
 
   projectsPanelOpen: boolean;
   projectsPanelInitId: string | null;
+  /** Bumped when a project is asked for by name: an open panel starts over on it. */
+  projectsPanelAsked: number;
   openProjectsPanel: (projectId?: string) => void;
   closeProjectsPanel: () => void;
 
@@ -1729,6 +1731,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   setResearchArmed: (on) => set({ researchArmed: on }),
   projectsPanelOpen: false,
   projectsPanelInitId: null,
+  projectsPanelAsked: 0,
   newChatProjectId: null,
   newChatZoneId: null,
   newChatTimestamp: 0,
@@ -3401,7 +3404,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     }
   },
 
-  openProjectsPanel: (projectId?: string) => set({ projectsPanelOpen: true, projectsPanelInitId: projectId ?? null }),
+  openProjectsPanel: (projectId?: string) => set((s) => ({ projectsPanelOpen: true, projectsPanelInitId: projectId ?? null, projectsPanelAsked: s.projectsPanelAsked + (projectId ? 1 : 0) })),
   closeProjectsPanel: () => set({ projectsPanelOpen: false, projectsPanelInitId: null }),
   triggerNewChat: (projectId, opts) => {
     // A zone or a prompt is for a chat, whatever the home screen started last; and New chat never makes a board, a goal or a recording.
