@@ -101,7 +101,7 @@ fn stated_reset(m: &str, now: i64) -> Option<i64> {
 }
 
 /// "2h13m", "2 hours and 5 minutes", "90s", in ms. A number with no unit is not a length.
-fn stated_length(mut r: &str) -> Option<i64> {
+pub(crate) fn stated_length(mut r: &str) -> Option<i64> {
     let mut total = None;
     loop {
         let digits = r.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(r.len());
@@ -113,6 +113,7 @@ fn stated_length(mut r: &str) -> Option<i64> {
             "h" | "hr" | "hrs" | "hour" | "hours" => 3_600_000.0,
             "m" | "min" | "mins" | "minute" | "minutes" => 60_000.0,
             "s" | "sec" | "secs" | "second" | "seconds" => 1000.0,
+            "ms" => 1.0,
             _ => break,
         };
         total = Some(total.unwrap_or(0i64).saturating_add((n * unit) as i64));

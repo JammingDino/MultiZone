@@ -168,6 +168,21 @@ fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
     Some(Duration::from_secs(secs).min(MAX_RETRY_AFTER))
 }
 
+/// A wait said only in the error's words (Google's `retryDelay`, "try again in 6m0s"), for when no header says it.
+/// One longer than all the retries together could sit out is a quota, left to fail as before (`limit_resume` reads it);
+/// so is a day's quota, whatever short wait comes with it.
+fn stated_wait(body: &str) -> Option<Duration> {
+    let m = body.to_lowercase();
+    if m.contains("perday") || m.contains("per day") {
+        return None;
+    }
+    let ms = ["retrydelay", "try again in", "retry in"].iter().find_map(|lead| {
+        m.split(lead).skip(1).find_map(|r| crate::limit_resume::stated_length(r.trim_start_matches([' ', ':', '"', '\\'])))
+    })?;
+    let wait = Duration::from_millis(u64::try_from(ms).ok()?);
+    (!wait.is_zero() && wait <= MAX_RETRY_AFTER * MAX_RETRIES).then(|| wait.min(MAX_RETRY_AFTER))
+}
+
 /// Sleep out a backoff, telling `on_retry` how long is left once a second and
 /// stopping early if it says to. A second's granularity keeps the event stream
 /// quiet and still answers a stop button faster than anyone can notice.
@@ -781,7 +796,7 @@ impl<'a> LlmClient<'a> {
             let body = res.text().await.unwrap_or_default();
             return Err((
                 Some(status),
-                wait,
+                wait.or_else(|| stated_wait(&body)),
                 AppError::Provider(format!("{} {status}: {body}{later}", &path[1..])),
             ));
         }
@@ -975,6 +990,26 @@ mod tests {
 
     #[test]
     fn retry_after_is_read_and_clamped() {
+        let secs = |s: f64| Some(Duration::from_secs_f64(s));
+        for (body, want) in [
+            (r#"{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay": "1.5s"}]}"#, secs(1.5)),
+            (r#"{"error":{"details":[{"retryDelay":"12s"}]}}"#, secs(12.0)),
+            ("Rate limit reached. Please try again in 300ms.", secs(0.3)),
+            ("Please try again in 6.5s. Visit the page", secs(6.5)),
+            ("Please retry in 42.5s.", Some(MAX_RETRY_AFTER)),
+            ("try again in 1m30s", Some(MAX_RETRY_AFTER)),
+            // Longer than every retry together, a day's quota, and nonsense.
+            ("try again in 6m0s", None),
+            (r#"quotaId: "GenerateRequestsPerDayPerProjectPerModel", "retryDelay": "30s""#, None),
+            ("on requests per day (RPD). Please try again in 8s", None),
+            ("try again in -5s", None),
+            ("try again in 99999999999999999999h", None),
+            ("try again in 0s", None),
+            (r#"{"retryDelay":"soon"}"#, None),
+            ("try again later", None),
+        ] {
+            assert_eq!(stated_wait(body), want, "{body}");
+        }
         let mut h = reqwest::header::HeaderMap::new();
         h.insert(reqwest::header::RETRY_AFTER, "7".parse().unwrap());
         assert_eq!(retry_after(&h), Some(Duration::from_secs(7)));
