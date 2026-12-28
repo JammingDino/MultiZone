@@ -44,6 +44,9 @@ pub fn set_store_root(dir: PathBuf) {
     let _ = STORE_ROOT.set(dir);
 }
 
+/// Copies are taken beside each other (read); one is removed only while none is being taken (write).
+static STORE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
 fn blob_path(hash: &str) -> Option<PathBuf> {
     let root = STORE_ROOT.get()?;
     // Two-character shard, so a store with many thousands of blobs doesn't put
@@ -214,6 +217,8 @@ fn is_folder(path: &Path) -> bool {
 /// Take `path` as it is now into a checkpoint (`insert`: what to do when it holds the path already), `folder`: as one an agent
 /// made. Some: why it can't be put back.
 async fn store_state(db: &SqlitePool, insert: &'static str, checkpoint_id: &str, path: &str, display: &str, folder: bool) -> AppResult<Option<String>> {
+    // Held until the row that names the copy is written.
+    let _taking = STORE.read().await;
     let (existed, hash, size, mode, unstorable) = match snapshot(Path::new(path)) {
         Snapshot::Absent => (0i64, None, None, folder.then_some(FOLDER), None),
         _ if folder && is_folder(Path::new(path)) => (1, None, None, Some(FOLDER), None),
@@ -1419,6 +1424,8 @@ async fn drop_checkpoints(db: &SqlitePool, doomed: Vec<String>) -> AppResult<Pru
     let mut removed_blobs = 0i64;
     let mut freed_bytes = 0i64;
     for (hash, size) in candidates {
+        // One at a time, so a big clean-up doesn't hold up an edit.
+        let _alone = STORE.write().await;
         let still: Option<(i64,)> =
             sqlx::query_as("SELECT 1 FROM checkpoint_files WHERE before_hash = ?1 LIMIT 1")
                 .bind(&hash)
@@ -2649,6 +2656,34 @@ mod tests {
             restore(&db, &id, None, true).await.unwrap();
         }
         assert!(to.is_dir());
+    }
+
+    /// A clean-up while the same content is being kept for another turn.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_copy_being_made_is_not_cleaned_away() {
+        let dir = workspace("race");
+        let file = tempfile::tempdir().unwrap();
+        let how = sqlx::sqlite::SqliteConnectOptions::new().filename(file.path().join("t.db")).create_if_missing(true).journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+        let db = SqlitePool::connect_with(how).await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let mut lost = 0;
+        for i in 0..150 {
+            let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+            std::fs::write(&a, format!("same {i}")).unwrap();
+            std::fs::write(&b, format!("same {i}")).unwrap();
+            let of = |p: &Path| json!({ "path": p.to_string_lossy() });
+            let (old, new) = (format!("old{i}"), format!("new{i}"));
+            capture(&db, "gone", &old, None, "write", &of(&a), None).await.unwrap();
+            let id = find_checkpoint(&db, "gone", &old, None).await.unwrap().unwrap();
+            let (d1, d2, args) = (db.clone(), db.clone(), of(&b));
+            let clean = tokio::spawn(async move { drop_checkpoints(&d1, vec![id]).await.unwrap() });
+            let take = tokio::spawn(async move { capture(&d2, "c", &new, None, "write", &args, None).await.unwrap() });
+            clean.await.unwrap();
+            take.await.unwrap();
+            let hash = hex(&Sha256::digest(format!("same {i}").as_bytes()));
+            lost += !blob_path(&hash).unwrap().exists() as i32;
+        }
+        assert_eq!(lost, 0, "of 150");
     }
 
     /// Forty turns on one file read it forty times, each time the list was drawn.
