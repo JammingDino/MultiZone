@@ -51,7 +51,7 @@
 //! hidden, the screen locked, a restart). In between the data is in the clear
 //! for every holder — the phone and the window share one database — and the
 //! access checks in `chat_lock` decide who may read it, as before. The
-//! encrypting is [`super::seal_closed`], run by a sweeper every minute and
+//! encrypting is [`super::seal_closed_with`], run by a sweeper every minute and
 //! woken by every close; it waits while a turn is still running in the chat.
 
 use super::{b64, derive, ITERATIONS, LOCKED_TITLE};
@@ -342,6 +342,7 @@ pub(super) const QUOTES: &[(&str, &str, &[&str])] = &[
     ("goals", "lead_chat_id IN t", &["title", "description", "goal_branch", "test_command", "finish_line", "note"]),
     ("goal_items", "goal_id IN (SELECT id FROM goals WHERE lead_chat_id IN t)", &["title", "detail", "branch", "note"]),
     ("goal_cards", "goal_id IN (SELECT id FROM goals WHERE lead_chat_id IN t)", &["title", "body", "question", "comment"]),
+    ("checkpoint_files", "checkpoint_id IN (SELECT id FROM checkpoints WHERE chat_id IN t)", &["path", "display_path", "link", "led_to"]),
 ];
 
 /// Pass the pictures of the agent browser's steps (`browser_shots.image`, bytes marked like a file) through `f`, one at a
@@ -374,17 +375,18 @@ async fn pass_quotes(
 ) -> AppResult<()> {
     for (table, members, cols) in QUOTES {
         let any = cols.iter().map(|c| which(c)).collect::<Vec<_>>().join(" OR ");
-        let rows = sqlx::query(&format!("{MEMBERS} SELECT id, {} FROM {table} WHERE {members} AND ({any})", cols.join(", ")))
+        let rows = sqlx::query(&format!("{MEMBERS} SELECT rowid, {} FROM {table} WHERE {members} AND ({any})", cols.join(", ")))
             .bind(root)
             .fetch_all(&mut *tx)
             .await?;
         let n = cols.len();
         let set = cols.iter().enumerate().map(|(i, c)| format!("{c} = ?{}", i + 2)).collect::<Vec<_>>().join(", ");
         let same = cols.iter().enumerate().map(|(i, c)| format!("{c} IS ?{}", i + 2 + n)).collect::<Vec<_>>().join(" AND ");
-        let update = format!("UPDATE {table} SET {set} WHERE id = ?1 AND {same}");
+        // A value that is unique in its table and was written again meanwhile stays encrypted: it must not keep the whole chat shut.
+        let update = format!("UPDATE OR IGNORE {table} SET {set} WHERE rowid = ?1 AND {same}");
         for row in rows {
             let old = (1..=n).map(|i| row.try_get::<Option<String>, _>(i)).collect::<Result<Vec<_>, _>>()?;
-            let mut q = sqlx::query(&update).bind(row.try_get::<String, _>(0)?);
+            let mut q = sqlx::query(&update).bind(row.try_get::<i64, _>(0)?);
             for v in &old {
                 q = q.bind(f(v)?);
             }

@@ -341,21 +341,26 @@ fn kick() {
     KICK.notify_one();
 }
 
-/// Encrypt every lock root nobody has open, except one with a turn still
-/// running in it (`busy`: chat ids), which would read back ciphertext; the
-/// sweep after the turn ends gets it.
+/// [`seal_closed_with`] while these chats are answering.
+#[cfg(test)]
 pub async fn seal_closed(db: &SqlitePool, busy: &HashSet<String>) {
-    seal_closed_with(db, async { busy.clone() }).await;
+    seal_closed_with(db, async { busy.iter().cloned().chain(at_work()).collect() }).await;
 }
 
-/// [`seal_closed`], reading `busy` once the lock is held, so a turn that starts
+/// The chats at work without an answer under way: a goal's step, an undo, a file being changed.
+fn at_work() -> impl Iterator<Item = String> {
+    results::held_chats().into_iter().chain(crate::checkpoints::changing())
+}
+
+/// Encrypt every lock root nobody has open, except one with a turn still
+/// running in it (`busy`: chat ids), which would read back ciphertext; the
+/// sweep after the turn ends gets it. `busy` is read once the lock is held, so a turn that starts
 /// while the sweep waits on an unlock still holds the encrypting off.
 /// Answers with the closed lock roots it could not encrypt whole, and whether a full disk was why.
 async fn seal_closed_with(db: &SqlitePool, busy: impl std::future::Future<Output = HashSet<String>>) -> HashMap<String, bool> {
     let mut readable = HashMap::new();
     let _g = CRYPT.lock().await;
-    let mut busy = busy.await;
-    busy.extend(results::held_chats());
+    let busy = busy.await;
     let Ok(locked) = locked_chats(db).await else { return readable };
     let mut roots: HashMap<&str, bool> = HashMap::new();
     for (id, root) in &locked {
@@ -406,7 +411,7 @@ pub fn start_sealer(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             let state = app.state::<AppState>();
-            let readable = seal_closed_with(&state.db, async { state.active_streams.read().await.keys().cloned().collect() }).await;
+            let readable = seal_closed_with(&state.db, async { state.active_streams.read().await.keys().cloned().chain(at_work()).collect() }).await;
             if not_encrypted(|n| std::mem::replace(n, readable.clone())) != readable {
                 let _ = app.emit("chats-changed", serde_json::json!({})); // the window reads the lock status again
             }
@@ -423,7 +428,13 @@ pub fn start_sealer(app: AppHandle) {
 /// Quitting closes every unlock: encrypt everything before the process goes.
 pub async fn seal_on_exit(db: &SqlitePool) {
     sessions(|s| s.by.clear());
-    seal_closed(db, &HashSet::new()).await;
+    seal_last(db).await;
+}
+
+async fn seal_last(db: &SqlitePool) {
+    // What is at work ends here, so it holds nothing open. Not on a phone, where the app may live on.
+    let busy = if cfg!(desktop) { HashSet::new() } else { at_work().collect() };
+    seal_closed_with(db, async { busy }).await;
 }
 
 /// Bumped whenever which chats are locked changes, so a cache of lock roots
@@ -768,6 +779,13 @@ pub async fn ensure_open(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
         Some(root) if !is_unlocked(&root) => Err(AppError::Invalid(LOCKED_MESSAGE.into())),
         _ => Ok(()),
     }
+}
+
+/// [`ensure_open`] for what reads and writes a chat's rows for longer than a moment: they stay readable until it is done.
+pub async fn hold_open(db: &SqlitePool, chat_id: &str) -> AppResult<results::Held> {
+    let _g = CRYPT.lock().await;
+    ensure_open(db, chat_id).await?;
+    Ok(results::Held::new(chat_id))
 }
 
 /// `rows` that each tell of a chat, as the caller may read them: none of a chat whose lock they have not opened.
@@ -1445,7 +1463,7 @@ mod tests {
                 let (name, rest) = command.split_once("fn ").unwrap().1.split_once('(').unwrap();
                 let takes = rest.split('{').next().unwrap();
                 let chat = takes.contains("chat_id: String") || takes.contains("chat_id: Option<String>") || (file.ends_with("chats.rs") && takes.contains(" id: String"));
-                if chat && !rest.contains("chat_lock::ensure_") && !left_open.contains(&name) {
+                if chat && !rest.contains("chat_lock::ensure_") && !rest.contains("chat_lock::hold_open") && !left_open.contains(&name) {
                     asks_not.push(name.to_string());
                 }
             }
@@ -1921,6 +1939,8 @@ mod tests {
             "INSERT INTO pending_messages (id, chat_id, text, hidden) VALUES ('queued-' || ?1, ?1, ?2, ?2)",
             "INSERT INTO work_notes (id, session_id, author_chat_id, author_name, text, created_at) VALUES ('note', ?1, 'someone', 'x', ?2, 0)",
             "INSERT INTO browser_shots (id, chat_id, action, url, title, image, created_at) VALUES ('shot', ?1, 'open', ?2, ?2, CAST(?2 AS BLOB), 0)",
+            "INSERT INTO checkpoints (id, chat_id, turn_id, created_at) VALUES ('undo', ?1, 't', 0)",
+            "INSERT INTO checkpoint_files (checkpoint_id, path, display_path, existed, link, led_to) VALUES ('undo', '/a/' || ?2, ?2, 0, ?2, ?2), ('undo', '/b/' || ?2, ?2, 0, NULL, NULL)",
         ] {
             sqlx::query(sql).bind(root).bind(&words).execute(&db).await.unwrap();
         }
@@ -1973,7 +1993,7 @@ mod tests {
         let kept: Vec<String> = chats.iter().flat_map(|c| crate::tools::outputs::files(&c.0)).map(|f| String::from_utf8_lossy(&std::fs::read(f).unwrap()).into()).collect();
         let mut more = Vec::new();
         for (table, _, cols) in seal::QUOTES.iter().filter(|q| q.0 != "plans") {
-            let v: Vec<String> = sqlx::query_scalar(&format!("SELECT json_array(id, {}) FROM {table} ORDER BY id", cols.join(", "))).fetch_all(db).await.unwrap();
+            let v: Vec<String> = sqlx::query_scalar(&format!("SELECT json_array(rowid, {}) FROM {table} ORDER BY rowid", cols.join(", "))).fetch_all(db).await.unwrap();
             more.extend(v);
         }
         let runs_and_specs = "SELECT json_array(id, source, event, output, error, in_call, steps_log) FROM trigger_runs UNION ALL SELECT json_array(id, agent_spec) FROM chats WHERE agent_spec IS NOT NULL ORDER BY 1";
@@ -2177,6 +2197,23 @@ mod tests {
         assert_eq!(readable, 0, "of {all}, {took:?}");
         assert_eq!(all, saved, "every step said to be saved is there");
         assert!(saved > 0 && took < Duration::from_millis(200), "{took:?}");
+    }
+
+    /// What a goal or an undo is at work on stays readable for it, but not once the app quits.
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn quitting_encrypts_what_is_still_at_work() {
+        let (db, dir) = enc_pool("atw").await;
+        lock_as_asked(&db, "atw", Some("pw".into())).await.unwrap();
+        close_everywhere("atw");
+        let plain = dump(&db, &dir).await;
+        let _held = results::Held::new("atw-branch");
+        seal_closed(&db, &HashSet::new()).await;
+        assert_eq!(dump(&db, &dir).await, plain);
+        assert!(hold_open(&db, "atw").await.is_err(), "nothing begins in a closed one");
+        seal_last(&db).await;
+        sealed_everywhere(&db, &dir).await;
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
