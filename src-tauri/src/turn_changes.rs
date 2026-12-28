@@ -398,17 +398,14 @@ fn usable_roots(dirs: Vec<String>) -> Vec<PathBuf> {
 
 /// Start tracking a turn. Nothing is scanned yet: [`before_tool`] takes the baseline just before the first tool
 /// that can write, so a turn that only reads or answers costs no walk, here or in [`finish`].
+/// Also without folders (a chat with only its zone's): [`finish`] links the turn's undo to its answer.
 ///
 /// Touches no disk: the folders are checked in the scan, off the runtime, since
 /// a guarded folder's first stat can sit on a macOS permission prompt.
 pub fn begin(turn_id: &str, dirs: Vec<String>) {
-    let roots = dirs;
-    if roots.is_empty() {
-        return;
-    }
     if let Ok(mut map) = TURNS.lock() {
         let tracker = Arc::new(tokio::sync::Mutex::new(None));
-        map.insert(turn_id.to_string(), Arc::new(Turn { tracker, dirs: roots, message_id: Mutex::new(None), started: std::time::Instant::now() }));
+        map.insert(turn_id.to_string(), Arc::new(Turn { tracker, dirs, message_id: Mutex::new(None), started: std::time::Instant::now() }));
     }
 }
 
@@ -967,6 +964,21 @@ mod tests {
         let (db, files) = turn_of(d, "tdel", || std::fs::remove_dir_all(d.join("sub")).unwrap()).await;
         let got = file_diff(&db, "c", "tdel", &files[0].path).await.unwrap();
         assert_eq!((got.change.as_str(), got.removed, got.note), ("delete", 2, None));
+    }
+
+    /// A chat with only its zone's folders: nothing to compare, and its stopped answer is still the one its undo belongs to.
+    #[tokio::test]
+    async fn a_turn_without_folders_of_its_own_still_links_its_undo() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO checkpoints (id, chat_id, turn_id, created_at, label) VALUES ('cp', 'c', 't-zone-only', 0, 'write')").execute(&db).await.unwrap();
+        begin("t-zone-only", vec![]);
+        before_tool("t-zone-only").await;
+        note_message("t-zone-only", "m");
+        after_tool("t-zone-only", "call").await;
+        assert!(finish(&db, "c", "t-zone-only", None).await.is_empty());
+        assert_eq!(sqlx::query_scalar::<_, Option<String>>("SELECT message_id FROM checkpoints").fetch_one(&db).await.unwrap().as_deref(), Some("m"));
     }
 
     #[tokio::test]
