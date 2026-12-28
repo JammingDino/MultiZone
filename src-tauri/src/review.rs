@@ -652,13 +652,13 @@ async fn apply_row(
     let to = crate::checkpoints::named(&path, &display_path);
     let changes = crate::checkpoints::literal("write", &json!({ "path": to.to_string_lossy() }), None);
     // Also when it can't be written: a file that is as it was is no change to undo.
-    let (written, _) = crate::checkpoints::around(db, &chat_id, &turn, zone_id.as_deref(), "write", changes, async {
+    let write = crate::checkpoints::step(move || {
         if let Some(parent) = to.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         crate::util::atomic::write(&to, final_content.as_bytes())
-    })
-    .await;
+    });
+    let (written, _) = crate::checkpoints::around(db, &chat_id, &turn, zone_id.as_deref(), "write", changes, write).await;
     if let Err(e) = written {
         return Ok(ApplyOutcome {
             id: id.to_string(),
