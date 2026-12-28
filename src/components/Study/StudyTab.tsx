@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { when } from "@/lib/automationRows";
+import { usePoll } from "@/lib/usePoll";
 import { useApp } from "@/store/app";
 import { studyOf } from "@/lib/tabLayout";
 import { usePersistentChoice } from "@/lib/uiState";
@@ -502,7 +503,9 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
   const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
   const deck = order.map((id) => byId.get(id)).filter((c): c is StudyCard => !!c);
   const card = deck[Math.min(pos, deck.length - 1)];
-  const now = Date.now();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => setNow(Date.now()), [cards]);
+  usePoll(() => setNow(Date.now()), 60_000);
   const due = cards.filter((c) => c.dueAt <= now).length;
 
   const go = (to: number) => {

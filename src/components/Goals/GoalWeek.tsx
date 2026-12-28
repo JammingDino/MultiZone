@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { whenSeen } from "../../lib/appActivity";
 import * as api from "../../lib/tauri";
+import { useToday } from "../../lib/today";
 import { weekLines, type WeekSummary } from "../../lib/goals";
 
 const ARROW = "rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-panel-hover)] disabled:opacity-30 coarse:flex coarse:h-11 coarse:w-11 coarse:items-center coarse:justify-center";
@@ -10,12 +11,13 @@ const ARROW = "rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--co
 export function GoalWeek({ goal }: { goal?: string }) {
   const [week, setWeek] = useState<string | undefined>();
   const [s, setS] = useState<WeekSummary | null>(null);
+  const today = useToday(); // a new week begins
   const load = useCallback(() => { api.goalsWeek(week, goal).then(setS, () => {}); }, [week, goal]);
   useEffect(() => {
     load();
     const off = api.onGoalsChanged(whenSeen(load));
     return () => { void off.then((f) => f()); };
-  }, [load]);
+  }, [load, today]);
   if (!s) return null;
   const when = s.next === null && !week ? "This week" : `Week of ${new Date(s.from).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
   const empty = s.finished + s.failed === 0;

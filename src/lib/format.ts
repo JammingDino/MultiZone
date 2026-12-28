@@ -50,3 +50,10 @@ function trimDecimal(v: number): string {
 
 /** A cost as the Usage page writes it: small ones keep their digits. */
 export const usageMoney = (n: number) => (n === 0 ? "$0.00" : n >= 100 ? `$${Math.round(n).toLocaleString("en-US")}` : n >= 0.1 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`);
+
+/** Made once: making a formatter costs more than all else in a list of thousands. One keeps the time zone it was made in, so it
+ *  is given the wall clock's own time as if that were UTC: a laptop travels with the app open. */
+export function wallFormat(options: Intl.DateTimeFormatOptions): (at: number) => string {
+  const f = new Intl.DateTimeFormat(undefined, { ...options, timeZone: "UTC" });
+  return (at) => f.format(at - new Date(at).getTimezoneOffset() * 60_000);
+}

@@ -14,6 +14,7 @@ import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle, ToggleRow } from "@/components/common/Toggle";
 import { useApp } from "@/store/app";
 import { whenSeen } from "@/lib/appActivity";
+import { useToday } from "@/lib/today";
 import { COST_UNKNOWN, NO_PRICE, runCost, spentToday } from "@/lib/goals";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
@@ -67,6 +68,7 @@ export function newAutomation(kind: TriggerKind) {
 export function AutomationsTab() {
   const [triggers, setTriggers] = useState<Trigger[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const today = useToday(); // "next tomorrow 09:00" and what was spent today
   const [waiting, setWaiting] = useState<TriggerRun[]>([]);
   const [running, setRunning] = useState<TriggerRun[]>([]);
   const { draft, changed, open: setDraft, edit, look, gone, save: send } = useEditForm<TriggerInput>("automation");
@@ -103,7 +105,7 @@ export function AutomationsTab() {
     const soon = () => { clearTimeout(due); due = setTimeout(load, 60); };
     const un = [api.onTriggersChanged(whenSeen(soon)), api.onSchedulesChanged(whenSeen(soon))];
     return () => { clearTimeout(due); un.forEach((u) => void u.then((f) => f()).catch(() => {})); };
-  }, []);
+  }, [today]);
 
   // A job ends without a word from the automations, so a list that names one is read again.
   const jobs = history?.runs.some((r) => r.background?.length) ? history.id : null;

@@ -8,6 +8,9 @@ export const dayKey = (ms: number) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
+/** Noon of the day the server says it is, or here: a phone abroad has another date than the computer whose days these are. */
+export const noonOf = (today?: string) => (today ? new Date(`${today}T12:00`).getTime() : Date.now());
+
 /** The last `n` days, oldest first. Counted from noon: 24 hours back from just after midnight skips the day the clocks went forward. */
 export const lastDays = (n: number, now = Date.now()) => Array.from({ length: n }, (_, i) => dayKey(new Date(now).setHours(12) - (n - 1 - i) * DAY_MS));
 

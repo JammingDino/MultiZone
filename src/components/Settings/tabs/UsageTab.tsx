@@ -10,7 +10,8 @@ import { ChartBlock } from "@/components/Renderers/ChartBlock";
 import type { ChartData } from "@/lib/chart";
 import type { LifetimeUsage, ModelPrice, ProjectUsage, UsageDay, UsageHistory, UsageTrends } from "@/lib/types";
 import { UsageNudgeCard } from "../UsageNudge";
-import { dayKey, lastDays, projection } from "@/lib/usagePace";
+import { dayKey, lastDays, noonOf, projection } from "@/lib/usagePace";
+import { useToday } from "@/lib/today";
 import { reportError } from "@/lib/reportError";
 import { ErrorNote } from "@/components/common/ErrorNote";
 
@@ -71,8 +72,8 @@ function planCharts(plan: UsageHistory["plans"][string] | undefined, t: UsageTre
 }
 
 /** Tokens (input + output) per day for the last 30 days, one stacked series per provider. Days before the first use are left off, down to a week. */
-function tokensChart(daily: UsageDay[]): ChartData {
-  const all = lastDays(30);
+function tokensChart({ daily, today }: UsageHistory): ChartData {
+  const all = lastDays(30, noonOf(today));
   const first = all.findIndex((day) => daily.some((d) => d.day === day));
   const days = all.slice(Math.min(first < 0 ? 0 : first, 23));
   const providers = [...new Set(daily.map((d) => d.providerName ?? d.providerId))];
@@ -99,11 +100,11 @@ function Headline({ label, value, hint }: { label: string; value: string; hint: 
 }
 
 /** Today, the last week and the last 30 days, before any chart or table. */
-function Sums({ daily }: { daily: UsageDay[] }) {
+function Sums({ of: { daily, today } }: { of: UsageHistory }) {
   return (
     <div data-usage-sums className="mb-3 grid max-w-xl grid-cols-3 gap-3">
       {([["Today", 1], ["Last 7 days", 7], ["Last 30 days", 30]] as const).map(([label, n]) => {
-        const from = lastDays(n)[0], rows = daily.filter((d) => d.day >= from);
+        const from = lastDays(n, noonOf(today))[0], rows = daily.filter((d) => d.day >= from);
         const sum = (of: (d: UsageDay) => number) => rows.reduce((t, d) => t + of(d), 0);
         const requests = sum((d) => d.requests), cost = sum((d) => d.cost ?? 0), unpriced = rows.some((d) => d.cost === null);
         return (
@@ -520,6 +521,7 @@ export function UsageTab() {
   const [history, setHistory] = useState<UsageHistory | null>(null);
   const [lifetime, setLifetime] = useState<LifetimeUsage | null>(null);
   const [nonce, setNonce] = useState(0);
+  const today = useToday(); // left open past midnight, "Today" was yesterday
   const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
@@ -527,8 +529,8 @@ export function UsageTab() {
     api.usageTrends().then(setTrends).catch(setError);
     api.usageHistory(30).then(setHistory).catch(setError);
     api.lifetimeTokenUsage().then(setLifetime).catch(() => setLifetime(null));
-  }, [nonce]);
-  const spend = useMemo(() => (history?.daily.length ? tokensChart(history.daily) : null), [history]);
+  }, [nonce, today]);
+  const spend = useMemo(() => (history?.daily.length ? tokensChart(history) : null), [history]);
 
   const clis = Object.entries(trends ?? {});
   const days = [...(history?.daily ?? [])].reverse();
@@ -630,7 +632,7 @@ export function UsageTab() {
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           The last 30 days by provider, zone and model. Cost is the provider's figure, else your price, else $0.00 for a model on your own computer or network.
         </p>
-        {spend && <Sums daily={history.daily} />}
+        {spend && <Sums of={history} />}
         {spend && <ChartBlock data={spend} height={260} />}
         {days.length === 0 ? (
           <p className="text-xs text-[var(--color-text-muted)]">Nothing recorded yet.</p>
@@ -642,7 +644,7 @@ export function UsageTab() {
             {lifetime && <AllTime lifetime={lifetime} />}
           </>
         )}
-        <ByProject nonce={nonce} />
+        <ByProject nonce={nonce + today} />
       </section>
 
       {clis.length === 0 && plans}

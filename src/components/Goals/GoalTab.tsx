@@ -17,6 +17,7 @@ import { isNotFound } from "@/lib/goneIsDone";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
+import { useToday } from "@/lib/today";
 import { useGoalDraft } from "./goalDraft";
 import { SaveAsTemplate, TemplateList, plainName, TemplateToggle, useTemplatesAsked } from "./GoalTemplates";
 import { capWarning, cardOpen, readyWord, stuckLine, waitWord, finishedItems, fillBlanks, startNeeds, cardsByDay, estimateText, totalNote, goalStatus, ownModel, goalSpent, limitMisses, NO_PRICE, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
@@ -384,6 +385,7 @@ function GoalView({ id }: { id: string }) {
   const [ask, askDialog] = useConfirmDelete();
   const [raise, setRaise] = useState<string | null>(null); // the new cap being typed, when a capped goal is resumed
   const [retrying, setRetrying] = useState<string | null>(null); // the item waiting for that cap, when Try again meets the limit
+  useToday(); // the cards' "Today" and "Yesterday"
   const [askedAfter, setAskedAfter] = useState<string | null>(null); // the lead's last report when "Check in now" was pressed
   const [allGood, setAllGood] = useState<string[]>([]); // what "Looks good to all" just marked, for Undo
   const [menu, setMenu] = useState<"more" | "board" | null>(null);

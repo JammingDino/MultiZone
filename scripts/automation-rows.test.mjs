@@ -83,3 +83,18 @@ test("the old name schedules opens Automations", () => {
   assert.match(readFileSync(new URL("../src-tauri/src/commands/layout.rs", import.meta.url), "utf8"), /\("@settings", Some\("schedules"\)\) => None/);
   assert.match(src("components/Settings/AutomationSource.tsx"), /aria-pressed=\{on\}/);
 });
+
+test("read in another time zone, a clock says whose time it is", () => {
+  const zone = process.env.TZ, nine = Date.UTC(2026, 11, 29, 20); // 09:00 on the 30th in Auckland
+  const says = (over) => describe(row("x", { nextRunAt: nine, ...over }));
+  try {
+    process.env.TZ = "Pacific/Auckland";
+    assert.doesNotMatch(says(), /computer/);
+    assert.doesNotMatch(says({ config: { repeat: "daily", timeOfDay: "9:00" } }), /computer/, "as a script may write it");
+    process.env.TZ = "Europe/London";
+    assert.match(says(), /^Every day at 09.00.* \(your computer's time\)$/);
+    assert.match(says({ config: { repeat: "weekly", weekdays: [3], timeOfDay: "09:00" } }), /^Wed at 09.00.* \(your computer's time\)$/);
+    assert.doesNotMatch(says({ config: { repeat: "interval", intervalMinutes: 5 } }), /computer/);
+    assert.doesNotMatch(says({ nextRunAt: null }), /computer/, "off, and never read as wrong");
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+});

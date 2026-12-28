@@ -36,6 +36,8 @@ import { reportError } from "@/lib/reportError";
 import { reuseRows } from "@/lib/byId";
 import { textOf } from "@/lib/grouping";
 import { appActivity, onAppActivity, whenSeen } from "@/lib/appActivity";
+import { onNewDay } from "@/lib/today";
+import { noonOf } from "@/lib/usagePace";
 import { WIDGET_ICON, drawChip, drawFace, drawFar, drawWidgetFace, el, makeFace, makeWidgetFace, mark, type Act, type Ask, type Face, type FarWords, type WidgetFace, type WidgetWords } from "./cardFace";
 import { threadIn } from "./CardThread";
 import { STATUS, busy, gist, isRec, lasts, lengthOf, noTranscriber, tierOf, writtenUp } from "@/lib/notebookCard";
@@ -349,16 +351,15 @@ export const inputOf = (t: Trigger): TriggerInput => ({ id: t.id, name: t.name, 
 export const RUN_WORD: Record<string, string> = { running: "Running", waiting: "Waiting for you", done: "Done", failed: "Failed", rejected: "Turned down", skipped: "Skipped", stopped: "Stopped" };
 
 // ── Today's spend (step 7), read once for every board that shows it and again a moment after a chat stops writing ──
-type Spend = ReturnType<typeof spendToday> & { days: number[] };
+type Spend = ReturnType<typeof spendToday> & { days: number[]; at: number };
 let spend: { day: string; v: Spend | null; asked: boolean; stale: boolean } | null = null;
 const spendWatch = new Set<() => void>();
 function spendNow(): Spend | null {
   const day = localDay();
   if (spend && spend.day === day && (!spend.stale || spend.asked)) return spend.v;
-  // shortcut: the day turns over only when something else redraws the widget after midnight; add a timer if that matters
   const was = spend?.v ?? null;
   spend = { day, v: was, asked: true, stale: false };
-  api.usageHistory(7).then((h) => { spend = { day, v: { ...spendToday(h.daily, day), days: spendDays(h.daily, new Date()) }, asked: false, stale: false }; spendWatch.forEach((f) => f()); }, () => { if (spend) spend.asked = false; spendStale(RETRY_MS); });
+  api.usageHistory(7).then((h) => { spend = { day, v: { ...spendToday(h.daily, h.today ?? day), days: spendDays(h.daily, new Date(noonOf(h.today))), at: noonOf(h.today) }, asked: false, stale: false }; spendWatch.forEach((f) => f()); }, () => { if (spend) spend.asked = false; spendStale(RETRY_MS); });
   return was;
 }
 let spendSoon = 0;
@@ -504,6 +505,12 @@ export class ChatCards {
     const onStaged = () => { this.revSig = null; this.changed(); };
     stagedWatch.add(onStaged);
     this.unsub.push(() => stagedWatch.delete(onStaged));
+    this.unsub.push(onNewDay(() => { // "21:40" is yesterday's now, and so is what was spent
+      for (const c of this.cards.values()) { c.want = true; this.dirty.add(c); }
+      onSpend();
+      if (this.widgets.size) weeks.forEach((_, goal) => readWeek(goal));
+      if (this.autoEls.size) autosAgain(150);
+    }));
     const onRows = (chat: string) => { for (const c of this.cards.values()) if (c.it.chat === chat) { c.want = true; this.dirty.add(c); } this.kick(); };
     readWatch.add(onRows);
     this.unsub.push(() => readWatch.delete(onRows));
@@ -1540,7 +1547,7 @@ export class ChatCards {
         // Never "$0.00" for what has no price, as on goals and automations; "+" where only some of it has one.
         face.big = v.priced ? `${money(v.total)}${v.part ? "+" : ""}` : v.requests ? "—" : "$0.00";
         face.sub = v.priced && was > 0 ? `${money(Math.abs(v.total - was))} ${v.total < was ? "less" : "more"} than yesterday` : `${asked}${v.requests && !v.priced ? ", not priced" : ""}`;
-        const now = new Date();
+        const now = new Date(v.at);
         face.days = v.days.map((n, i) => ({ v: n, money: money(n), name: new Date(now.getFullYear(), now.getMonth(), now.getDate() - (v.days.length - 1 - i)).toLocaleDateString(undefined, { weekday: "long" }) }));
         lines = [...(v.priced && was > 0 ? [asked] : []), ...v.zones.map((z) => `${z.name}\t${money(z.cost)}`)];
       }

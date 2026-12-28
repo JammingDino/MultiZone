@@ -4,6 +4,8 @@ import { ArrowRight, AudioLines, Columns2, Flag, GraduationCap, MessageSquare, M
 import { useApp } from "@/store/app";
 import { phoneNow } from "@/lib/mobileLayout";
 import { whenSeen } from "@/lib/appActivity";
+import { usePoll } from "@/lib/usePoll";
+import { useToday } from "@/lib/today";
 import * as api from "@/lib/tauri";
 import { lockRoot } from "@/lib/chatLock";
 import { getZoneIcon } from "@/lib/zoneIcons";
@@ -45,7 +47,9 @@ export function useHomeFeed(on: boolean) {
   const [ready, setReady] = useState(false);
   const { news: runs } = useAutomationRuns();
   const [study, setStudy] = useState<{ projectId: string; due: number; at: number }[]>([]);
-  // Cards come due on a clock: read on each visit and when a card or deck changes, never on a timer.
+  // Cards come due on a clock: read on each visit, when a card or deck changes, and now and then while this is in sight.
+  const [ticks, setTicks] = useState(0);
+  usePoll(() => setTicks((n) => n + 1), 300_000, on);
   useEffect(() => {
     if (!on) return;
     let live = true;
@@ -57,7 +61,7 @@ export function useHomeFeed(on: boolean) {
     load();
     const off = api.onStudyChanged(whenSeen(load));
     return () => { live = false; void off.then((f) => f()); };
-  }, [on, projects]);
+  }, [on, projects, ticks]);
 
   // A turn ending, a rename or a new chat replaces the store's list: read the lines again, once it settles.
   const first = useRef(true), readLines = useCallback(() => { api.homeChats(24).then(setHomeChats, () => setHomeChats(null)).finally(() => setReady(true)); }, []), again = useMemo(() => whenSeen(readLines), [readLines]);
@@ -164,8 +168,8 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
   onLeave: (key: string | null) => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
-  // Times are read once per visit and when the rows change, not ticked.
   useEffect(() => setNow(Date.now()), [rows]);
+  usePoll(() => setNow(Date.now()), 60_000); // left open, "5 min" stood there for hours
   const [menu, setMenu] = useState<{ x: number; y: number; row: HomeRow } | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
@@ -326,7 +330,7 @@ function Ring({ done, total }: { done: number; total: number }) {
  */
 export function DaySoFar({ all, goals }: { all: { needs: HomeRow[]; rest: HomeRow[] }; goals: GoalSummary[] }) {
   const [cards, setCards] = useState<Parameters<typeof dayLog>[1]>([]);
-  const now = useMemo(() => Date.now(), [all]);
+  const today = useToday(), now = useMemo(() => Date.now(), [all, today]);
   useEffect(() => {
     let live = true;
     const recent = goals.filter((g) => g.openCards > 0 || now - g.updatedAt < 3 * 86_400_000).slice(0, 4);

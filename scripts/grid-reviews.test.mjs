@@ -17,6 +17,7 @@ const stubs = { // what draws or asks the app
   "@/lib/notebooks": "export const noteOf = () => ({}), noteWatch = new Set(), seenNote = () => {};",
   "@/lib/notebookRec": "export const pageRecs = () => new Map();",
   "@/components/Goals/openGoals": "export const openGoals = () => {};",
+  "@/lib/today": "export const onNewDay = () => () => {};", // its timer would keep the test from ending
   "./CardThread": "export const threadIn = () => null;",
 };
 globalThis.window ??= globalThis; globalThis.document ??= { activeElement: null };

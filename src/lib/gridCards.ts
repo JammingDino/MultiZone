@@ -3,6 +3,7 @@ import { bounds, type Clear, type View } from "./board.ts";
 
 // Chats as live cards on a board (The Grid, step 1: docs/designs/grid-on-boards.md, docs/designs/r29-grid.md): what a
 import { cut } from "./scripts.ts";
+import { wallFormat } from "./format.ts";
 // card shows and how it looks. No DOM here, so it is tested on its own; components/Board/chatCards.ts puts it on screen.
 
 /** How a card's chat is doing. "private": a box a guest gets; "gone": the chat was deleted; "locked": behind its lock. */
@@ -139,13 +140,12 @@ export function chipWord(state: CardState, word: string): string {
     default: return word.replace(/^✓ /, "").split(" · ")[0]!;
   }
 }
-// Made once: making one costs more than all else in a card's head.
-const CLOCK = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" }), WEEKDAY = new Intl.DateTimeFormat([], { weekday: "short" }), DAY = new Intl.DateTimeFormat([], { day: "numeric", month: "short" });
+const CLOCK = wallFormat({ hour: "2-digit", minute: "2-digit" }), WEEKDAY = wallFormat({ weekday: "short" }), DAY = wallFormat({ day: "numeric", month: "short" });
 /** When a chat last moved on, as a card has it: the time today, the day this week, else the date. Never "2m ago": a card that
  * nothing changes is not drawn again, so that would go stale. */
 export function whenWord(at: number, now = new Date()): string {
-  const d = new Date(at), days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
-  return (days <= 0 ? CLOCK : days < 7 ? WEEKDAY : DAY).format(d);
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
+  return (days <= 0 ? CLOCK : days < 7 ? WEEKDAY : DAY)(at);
 }
 
 /** What a card knows of its chat, from the store: enough to say its state in a word. */
