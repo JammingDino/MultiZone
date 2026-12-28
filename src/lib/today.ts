@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { appActivity, onAppActivity } from "@/lib/appActivity";
+import { usePoll } from "@/lib/usePoll";
 
 /** The day, and how far the clock is from UTC: another one after midnight, and after a journey. */
 const dayNow = () => { const d = new Date(); return `${d.toDateString()} ${d.getTimezoneOffset()}`; };
@@ -27,4 +28,10 @@ export function useToday(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => onNewDay(() => setNow(Date.now())), []);
   return now;
+}
+
+/** Draws again each minute, so "just now" gets older on a page where nothing else happens. */
+export function useMinute(on = true) {
+  const tick = useState(0)[1];
+  usePoll(() => tick((n) => n + 1), 60_000, on);
 }

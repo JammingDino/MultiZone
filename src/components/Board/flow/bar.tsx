@@ -5,6 +5,7 @@ import { Popover } from "@/components/common/Popover";
 import { Toggle } from "@/components/common/Toggle";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { IS_MAC } from "@/lib/shortcuts";
+import { useMinute } from "@/lib/today";
 import { replyWords } from "@/lib/errors";
 import { cardScale } from "@/store/app";
 import type { TriggerRun } from "@/lib/types";
@@ -47,6 +48,7 @@ function useInView(on: boolean) {
 export function FlowBar({ rows, phone, tidy }: { rows: 1 | 2; phone?: boolean; tidy?: () => void }) {
   const F = useF(), s = useFlow((x) => x), { t, flow: f, runs } = s, run = useRun(), wrong = useMemo(F.wrong, [f, t, F])[0];
   const bar = useInView(!phone && !!t);
+  useMinute(runs.length > 0);
   if (!t) return null;
   const cap = t.dailyCapUsd, on = t.enabled;
   const still = (!s.back.length && !s.fwd.length && !Object.keys(f.at).length) || undefined; // nothing to undo, redo or tidy yet: together, so none of them moves under the hand
