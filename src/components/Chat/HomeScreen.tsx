@@ -250,6 +250,8 @@ export function HomeScreen() {
   const projectMenuBtnRef = useRef<HTMLButtonElement>(null);
   const tagMenuBtnRef = useRef<HTMLButtonElement>(null);
   const [sending, setSending] = useState(false);
+  // The box still holds the message that is leaving: "New chat" empties it, once.
+  const leaving = useRef(false);
   // Initialize project from any pending new-chat context set by the sidebar.
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(newChatProjectId);
   // Start in a project that does not exist yet: the model names it, picks its
@@ -417,8 +419,13 @@ export function HomeScreen() {
     // A run's zone wins over the project's.
     const projZone = newChatZoneId ?? proj?.defaultZoneId;
     // The store's draft is this box's own text unless a run just staged its prompt there.
-    // While a send is still leaving, the draft is that message: the new chat starts empty.
-    setText(sending ? "" : useApp.getState().homeScreenDraft);
+    // While a send is still leaving, the draft and the files are that message's: the new chat starts empty.
+    setText(leaving.current ? "" : useApp.getState().homeScreenDraft);
+    if (leaving.current) {
+      tray.clear();
+      setResearchArmed(false);
+      leaving.current = false;
+    }
     setMode(projZone && zones.some((z) => z.id === projZone)
       ? { type: "zone", id: projZone }
       : quickAvailable ? { type: "quick" } : zones[0] ? { type: "zone", id: zones[0].id } : { type: "quick" });
@@ -566,6 +573,7 @@ export function HomeScreen() {
     if (dictated === false) return;
     if (!(dictated ?? text).trim() && pending.length === 0) return; // nothing was said: not worth a chat
     setSending(true);
+    leaving.current = true;
     // "New chat" pressed before this one has left: that box is the user's, so nothing below opens or empties it.
     const askedAt = useApp.getState().newChatTimestamp;
     const movedOn = () => useApp.getState().newChatTimestamp !== askedAt;
@@ -736,19 +744,26 @@ export function HomeScreen() {
       if (!movedOn()) {
         setText("");
         setHomeScreenDraft("");
+        setResearchArmed(false);
+        tray.clear();
+        setPendingPaths([]);
+        pasteOffers.clear();
       }
-      setResearchArmed(false);
-      tray.clear();
-      setPendingPaths([]);
-      pasteOffers.clear();
     } catch (e) {
       reportError("Couldn't start the chat")(e);
       for (const undo of made) await undo().catch(console.error);
       if (made.length) void Promise.all([refreshProjects(), refreshChats()]).catch(console.error);
-      if (dictated !== null) setText(dictated);
-      if (movedOn()) setText((cur) => cur || typed); // the box was emptied for the new chat: what didn't leave comes back
+      if (movedOn()) {
+        // The box was emptied for the new chat: what didn't leave comes back, beside what is there now.
+        const words = [typed, useApp.getState().homeScreenDraft].filter((t) => t.trim()).join("\n\n");
+        setText(words);
+        setHomeScreenDraft(words); // also when the box is not on screen now
+        tray.setPending((now) => [...currentPending, ...now]);
+        setPendingPaths((now) => [...currentPendingPaths, ...now.filter((p) => !currentPendingPaths.some((c) => c.ctx.path === p.ctx.path))]);
+      } else if (dictated !== null) setText(dictated);
     } finally {
       // Also when it was sent and the chat could not be opened: then this page is still the one shown.
+      if (!movedOn()) leaving.current = false;
       setSending(false);
     }
   }
