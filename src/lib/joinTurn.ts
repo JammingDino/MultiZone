@@ -10,6 +10,11 @@ export const joinsStep = (eventType: string): boolean => JOINS_STEP.has(eventTyp
 export const joinsFromTurnState = (running: boolean, live: boolean, endedAt: number | undefined, askedAt: number): boolean =>
   running && !live && (endedAt ?? 0) < askedAt;
 
+/** After a lost link: did this lane's turn end meanwhile? `answered`: its last saved words are a whole answer, which may be the one to an
+ * earlier question, so one the computer says still runs goes on. */
+export const endedInGap = (st: { running: boolean; lanes?: string[] }, zone: string, answered: boolean): boolean =>
+  !st.running || (answered && !st.lanes?.includes(zone));
+
 /** What the computer knows of a lane's running turn (`partial::Timing`). */
 export interface Timing { zoneId: string | null; ageMs: number; waitMs: number; idleMs: number; chars: number }
 

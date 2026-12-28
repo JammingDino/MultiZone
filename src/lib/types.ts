@@ -3532,6 +3532,8 @@ export interface TurnState {
   writing?: import("./catchUp").Writing[];
   /** How long each running lane's turn has been writing (ages, not clock times). */
   timings?: import("./joinTurn").Timing[];
+  /** The zones beside the chat's own whose turns run now. Not said by an older version. */
+  lanes?: string[];
 }
 
 /** A chat waiting out a usage limit: the continue message goes at `resetsAt` + 1 min. */

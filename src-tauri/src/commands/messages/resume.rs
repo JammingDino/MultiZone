@@ -116,6 +116,8 @@ pub struct TurnState {
     pub writing: Vec<super::partial::Writing>,
     /// How long each running lane's turn has been writing: empty like `writing`.
     pub timings: Vec<super::partial::Timing>,
+    /// The zones beside the chat's own whose turns run now: empty like `writing`.
+    pub lanes: Vec<String>,
 }
 
 /// Has this turn written its ending?
@@ -551,8 +553,8 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
     };
     let answering = running && !answered(&ctx.db, chat_id).await;
     let open = running && crate::chat_lock::ensure_open(&ctx.db, chat_id).await.is_ok();
-    let (writing, timings) = if open { (super::partial::writing(chat_id), super::partial::timings(chat_id)) } else { Default::default() };
-    TurnState { running, answering, interrupted, failed, runaway, spend_stop, stop_note, limit_resume, queued_for, asks_first, writing, timings }
+    let (writing, timings, lanes) = if open { (super::partial::writing(chat_id), super::partial::timings(chat_id), super::partial::lanes(chat_id)) } else { Default::default() };
+    TurnState { running, answering, interrupted, failed, runaway, spend_stop, stop_note, limit_resume, queued_for, asks_first, writing, timings, lanes }
 }
 
 /// The chat's own latest answer ended and nothing was sent since.
@@ -892,6 +894,10 @@ mod tests {
         crate::events::record(&ctx.db, "c", Some("s1"), Some("z"), "turn_start", "", None).await;
         crate::events::record(&ctx.db, "c", Some("s1"), Some("z"), "turn_end", "", None).await;
         assert!(answering().await, "the other zone was done first");
+        let clock = super::super::partial::turn_began("c", Some("z"));
+        assert!(turn_state(&ctx, "c").await.lanes.contains(&"z".to_string()), "at work before its first word");
+        drop(clock);
+        assert!(!turn_state(&ctx, "c").await.lanes.contains(&"z".to_string()));
         crate::events::record(&ctx.db, "c", Some("t1"), None, "turn_end", "", None).await;
         let st = turn_state(&ctx, "c").await;
         assert!(st.running && !st.answering);
