@@ -368,13 +368,14 @@ pub async fn record(
 
 /// A primary turn failed: if on a usage limit, wait for the reset (setting
 /// `autoResumeOnLimit`, on by default). `attempt` is the continue this turn
-/// was (0 for any other turn). `for_lead`: an agent asked for it. `goal_turn`: one a goal runs, which waits and goes on by itself (`goal_wait`).
+/// was (0 for any other turn). `(zone_id, base_url)`: the chat's zone and its provider; `by`: the ones that refused, which
+/// are its fallback's when that was answering. `for_lead`: an agent asked for it. `goal_turn`: one a goal runs, which waits and goes on by itself (`goal_wait`).
 pub async fn on_turn_error(
     ctx: &EngineCtx,
     sink: &StreamSink,
     chat_id: &str,
-    zone_id: &str,
-    base_url: &str,
+    (zone_id, base_url): (&str, &str),
+    by: (&str, &str),
     error: &str,
     attempt: i64,
     goal_turn: bool,
@@ -385,12 +386,12 @@ pub async fn on_turn_error(
     let info = |url: &str| crate::llm::cli::Cli::from_base_url(url).and_then(crate::llm::cli::plan_usage_of);
     let own = reset_of(error, info(base_url).as_ref(), now);
     // Already on its fallback: that one refused, so its reset counts, or the chat's own zone's if that comes first.
-    let (answering, first) = crate::fallback::answering(zone_id, now);
-    let refused = if answering == zone_id {
+    let main_refused = by.0 == zone_id;
+    let refused = if main_refused {
         own
     } else {
-        let other = crate::commands::messages::load_zone_and_provider(&ctx.db, &answering).await.ok();
-        soonest(other.and_then(|(_, p)| reset_of(error, info(&p.base_url).as_ref(), now)), first, own, now + UNKNOWN_RESET_MS, attempt + 1 >= MAX_ATTEMPTS)
+        let (_, first) = crate::fallback::answering(zone_id, now);
+        soonest(reset_of(error, info(by.1).as_ref(), now), first, own, now + UNKNOWN_RESET_MS, attempt + 1 >= MAX_ATTEMPTS)
     };
     let Some(resets_at) = refused else {
         return;
@@ -402,7 +403,7 @@ pub async fn on_turn_error(
     // probe finds the limit lifted, and the fallback carries on from the
     // partial answer (0.23.0). It counts as a try: a provider that answers the
     // probe and still refuses the turn was asked over and over, without end.
-    if let Some((zone, fz)) = fallback_for(&ctx.db, zone_id).await.filter(|_| attempt < MAX_ATTEMPTS) {
+    if let Some((zone, fz)) = fallback_for(&ctx.db, zone_id).await.filter(|_| main_refused && attempt < MAX_ATTEMPTS) {
         crate::fallback::mark_down(
             sink.app(),
             &ctx.db,

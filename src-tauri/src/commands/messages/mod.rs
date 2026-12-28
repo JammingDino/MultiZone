@@ -2766,6 +2766,17 @@ struct TurnParticipant {
     journal: Option<String>,
     replay: bool,
     cost_stop: Option<(i64, i64, i64)>,
+    /// Kept up to date for whoever started the turn: a usage limit is put down to these.
+    on: Arc<std::sync::Mutex<Answering>>,
+}
+
+/// Who a turn is with, by zone id and provider address.
+#[derive(Clone, Default)]
+struct Answering {
+    /// The chat's zone, which `change_zone` moves.
+    chats: (String, String),
+    /// The one answering: that zone, or its fallback.
+    now: (String, String),
 }
 
 /// Primary-zone wrapper: resolves the turn's mode (override → chat state →
@@ -2805,7 +2816,8 @@ async fn run_agentic_loop(
             zone_name: zone.name.clone(),
         });
     }
-    let (zone_id, base_url) = (zone.id.clone(), provider.base_url.clone());
+    let who = (zone.id.clone(), provider.base_url.clone());
+    let on = Arc::new(std::sync::Mutex::new(Answering { chats: who.clone(), now: who }));
     let participant = TurnParticipant {
         zone,
         provider,
@@ -2818,6 +2830,7 @@ async fn run_agentic_loop(
         journal: ov.journal.clone(),
         replay: ov.replay,
         cost_stop: ov.cost_stop,
+        on: on.clone(),
     };
     let result = run_participant_turn(ctx, sink, chat_id, participant, cancel.clone()).await;
     // An unattended run's browser goes with it, profile and all (docs/BROWSER.md).
@@ -2833,7 +2846,8 @@ async fn run_agentic_loop(
         if !cancel.load(Ordering::Relaxed) && ov.guest.is_none() {
             let e = e.to_string();
             let goal_turn = ov.autonomous && crate::goals::is_goal_chat(&ctx.db, chat_id).await;
-            crate::limit_resume::on_turn_error(ctx, sink, chat_id, &zone_id, &base_url, &e, ov.limit_attempt, goal_turn, ov.agent_driven || ov.for_lead).await;
+            let Answering { chats, now } = on.lock().unwrap().clone();
+            crate::limit_resume::on_turn_error(ctx, sink, chat_id, (&chats.0, &chats.1), (&now.0, &now.1), &e, ov.limit_attempt, goal_turn, ov.agent_driven || ov.for_lead).await;
         }
     }
     result
@@ -3507,6 +3521,7 @@ async fn run_participant_turn_inner(
         journal,
         replay,
         cost_stop,
+        on,
     } = participant;
     let persp = persp_zone_id.as_deref();
     // A sub-agent follows the run that started it; a perspective or consult, its chat's turn.
@@ -3541,6 +3556,7 @@ async fn run_participant_turn_inner(
             .await;
             zone = fz;
             provider = fp;
+            on.lock().unwrap().now = (zone.id.clone(), provider.base_url.clone());
             routed_to_fallback = true;
         }
     }
@@ -3593,7 +3609,7 @@ async fn run_participant_turn_inner(
         None => crate::tools::ask_zone::offer(&ctx.db, chat_id, &zone.id).await,
         Some(_) => None,
     };
-    let extras = TurnExtras {
+    let mut extras = TurnExtras {
         knowledge: knowledge_available,
         ask_zone: ask_zone_tool,
         rolling: rolling_limit > 0,
@@ -4236,6 +4252,10 @@ async fn run_participant_turn_inner(
                 used_fallback = true;
                 zone = fz;
                 provider = fp;
+                on.lock().unwrap().now = (zone.id.clone(), provider.base_url.clone());
+                if consult_id.is_none() {
+                    extras.ask_zone = crate::tools::ask_zone::offer(&ctx.db, chat_id, &zone.id).await;
+                }
                 tool_ctx.vision_capable = model_vision_capable(&ctx.db, &zone.model).await;
                 (tools, planning) =
                     turn_toolset(&ctx.db, chat_id, &zone, &tool_ctx, &extras, persp.is_some()).await;
@@ -5912,6 +5932,9 @@ async fn run_participant_turn_inner(
                         chats_zone = new_zone_id.clone();
                         zone = new_zone;
                         provider = new_provider;
+                        let who = (zone.id.clone(), provider.base_url.clone());
+                        *on.lock().unwrap() = Answering { chats: who.clone(), now: who };
+                        extras.ask_zone = crate::tools::ask_zone::offer(&ctx.db, chat_id, &zone.id).await;
                         tool_ctx.vision_capable =
                             model_vision_capable(&ctx.db, &zone.model).await;
                         (tools, planning) =
@@ -6133,6 +6156,7 @@ async fn run_perspective(
         journal: None,
         replay: false,
         cost_stop: None,
+        on: Default::default(),
     };
     run_participant_turn(ctx, sink, chat_id, participant, cancel).await
 }
@@ -6163,6 +6187,7 @@ pub fn run_consult<'a>(
             journal: None,
             replay: false,
         cost_stop: None,
+        on: Default::default(),
         };
         run_participant_turn(ctx, sink, chat_id, participant, cancel).await
     })
