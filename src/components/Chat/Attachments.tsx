@@ -12,7 +12,7 @@
  * this owns the staging state around it.
  */
 
-import { isolated } from "@/lib/scripts";
+import { isolated, titled } from "@/lib/scripts";
 import { BoardPreviewBody } from "@/components/Chat/BoardCard";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -485,7 +485,7 @@ export function AttachmentChip({
       {/* Its press is the chip's own, which takes the click from here. */}
       <button type="button" disabled={!canPreview} aria-label={canPreview ? `Open ${attachment.fileName}` : undefined} className={`flex min-w-0 items-center gap-1.5 ${canPreview ? "" : "cursor-default"}`}>
         {icon}
-        <span className="max-w-[10rem] truncate">{isolated(attachment.fileName, true)}</span>
+        <span className="max-w-[10rem] truncate">{titled(isolated(attachment.fileName, true))}</span>
       </button>
       {large && (
         <span className="flex shrink-0 items-center gap-1 text-amber-500">
@@ -629,7 +629,7 @@ export function AttachmentPreview({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between gap-6">
-          <span className="max-w-[25rem] truncate text-sm font-medium">{isolated(attachment.fileName, true)}</span>
+          <span className="max-w-[25rem] truncate text-sm font-medium">{titled(isolated(attachment.fileName, true))}</span>
           <button
             onClick={onClose}
             aria-label="Close"

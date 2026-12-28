@@ -8,6 +8,7 @@ import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { GUEST_ICONS } from "@/lib/guestIcons";
 import { emptyAsk, onStream, refused, reread, sent, type HostAsk, HOST_LIMIT } from "@/lib/hostAsk";
 import { plainError } from "@/lib/errors";
+import { costText } from "@/lib/goals";
 import { imeEnter, sendsMessage } from "@/lib/keyboard";
 import { paintTheme } from "@/lib/themeDom";
 import type { SharePerson } from "@/lib/types";
@@ -28,11 +29,12 @@ const API = (import.meta.env.DEV && new URLSearchParams(location.search).get("ap
 const BOARD = fromBoard() && (import.meta.env.DEV ? `/guest-board.html${location.search}` : "/guest/board");
 const GONE = "The host has stopped sharing this chat with you.";
 let token = "";
+const dollars = (n: number) => `$${n.toFixed(2)}`;
 
 interface Me { id: string; name: string; icon: string | null; canEdit: boolean }
 interface Room {
   chat: { id: string; title: string }; me: Me; people: SharePerson[]; theme?: ThemePrefs; busy: boolean;
-  spentUsd: number; togetherUsd: number; capUsd: number; capped: boolean; limited: boolean; ownKey: boolean; keyFor?: { provider: string; host: string };
+  spentUsd: number; togetherUsd: number; unpriced?: boolean; togetherUnpriced?: boolean; capUsd: number; capped: boolean; limited: boolean; ownKey: boolean; keyFor?: { provider: string; host: string };
 }
 
 async function call<T = any>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T & { error?: string } }> {
@@ -196,7 +198,7 @@ function You({ room, reload }: { room: Room; reload: () => void }) {
           <button type="submit" id="whoSave" disabled={!changed || !me.name.trim()} className={`mt-4 w-full ${BUTTON}`}>Save</button>
         </form>
         <div className="mt-4 border-t border-[var(--color-border)] pt-3 text-sm">
-          <p id="spend">{room.ownKey ? "Your own API key pays for your messages." : `You've used $${room.spentUsd.toFixed(2)} today. All guests together: $${room.togetherUsd.toFixed(2)} of $${room.capUsd.toFixed(2)}. The host pays.`}</p>
+          <p id="spend">{room.ownKey ? "Your own API key pays for your messages." : `You've used ${costText(room.spentUsd, room.unpriced, dollars)} today. All guests together: ${costText(room.togetherUsd, room.togetherUnpriced, dollars)} of ${dollars(room.capUsd)}. The host pays.`}</p>
           {room.ownKey && <button type="button" id="keyOff" className="mt-2 underline underline-offset-2" onClick={() => void pay()}>Stop using my key</button>}
           {!room.ownKey && room.keyFor && (
             <details className="mt-2">

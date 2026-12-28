@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { isolated } from "@/lib/scripts";
+import { isolated, titled } from "@/lib/scripts";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { File as FileIcon, Folder, FolderPlus, Lock, X } from "lucide-react";
@@ -85,7 +85,7 @@ export function GrantedStrip({ chatId, notice, onDismissNotice, children }: {
             onClick={() => focusWorkspace("files")}
           >
             {p.isDir ? <Folder size={11} className="shrink-0" /> : <FileIcon size={11} className="shrink-0" />}
-            <span className="max-w-[13.75rem] truncate">{isolated(baseName(p.path), true)}</span>
+            <span className="max-w-[13.75rem] truncate">{titled(isolated(baseName(p.path), true))}</span>
           </button>
           {p.inherited ? (
             <Lock size={10} className="shrink-0 opacity-60" />
@@ -191,7 +191,7 @@ export function PathOffers({ offers, actions, onDismiss }: {
       {shown.map(({ o, acts }) => (
         <span key={o.path} className={CHIP_ACCENT} title={o.path}>
           {o.isDir ? <Folder size={11} className="shrink-0" /> : <FileIcon size={11} className="shrink-0" />}
-          <span className="max-w-[13.75rem] truncate">{isolated(baseName(o.path), true)}</span>
+          <span className="max-w-[13.75rem] truncate">{titled(isolated(baseName(o.path), true))}</span>
           {acts.map((a) => (
             <button
               key={a.label}
@@ -250,7 +250,7 @@ export function PendingPaths({ items, onChange, canChooseProject }: {
       {items.map(({ ctx, mode }) => (
         <span key={ctx.path} className={mode === "grant" ? CHIP_NEUTRAL : CHIP_ACCENT} title={ctx.path}>
           {ctx.isDir ? <Folder size={11} className="shrink-0" /> : <FileIcon size={11} className="shrink-0" />}
-          <span className="max-w-[12.5rem] truncate">{isolated(baseName(ctx.path), true)}</span>
+          <span className="max-w-[12.5rem] truncate">{titled(isolated(baseName(ctx.path), true))}</span>
           {mode === "project" && ctx.project && (
             <>
               <span className="opacity-70">→ in {ctx.project.name}</span>
