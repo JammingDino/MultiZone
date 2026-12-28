@@ -459,6 +459,7 @@ impl<'a> LlmClient<'a> {
                             obj.remove("reasoning_content");
                         }
                     }
+                    join_user_messages(msgs);
                 }
                 ("/chat/completions", v)
             }
@@ -839,6 +840,27 @@ pub struct LlmStream {
     pub dialect: Dialect,
     /// How long it may go silent; no limit unless the caller sets one.
     pub quiet: crate::llm::streaming::Quiet,
+}
+
+/// User messages in a row, as one. The app's own notes go as user messages, so there often are some, and a server that wants
+/// user and assistant to take turns (Perplexity, Mistral's chat templates) refuses the whole request.
+fn join_user_messages(msgs: &mut Vec<serde_json::Value>) {
+    use serde_json::Value;
+    let parts = |content: Value| match content {
+        Value::Array(parts) => parts,
+        Value::Null => vec![],
+        text => vec![serde_json::json!({ "type": "text", "text": text })],
+    };
+    msgs.dedup_by(|next, kept| {
+        if next["role"] != "user" || kept["role"] != "user" || next.get("name") != kept.get("name") {
+            return false;
+        }
+        kept["content"] = match (kept["content"].take(), next["content"].take()) {
+            (Value::String(a), Value::String(b)) => format!("{a}\n\n{b}").into(),
+            (a, b) => [parts(a), parts(b)].concat().into(),
+        };
+        true
+    });
 }
 
 /// Did the provider reject the request itself, as opposed to failing to serve
@@ -1241,6 +1263,25 @@ mod tests {
         disabled.thinking_extra.insert("thinking".into(), serde_json::json!({"type": "disabled"}));
         let (_, dis_body) = ds.wire(&disabled);
         assert!(dis_body["messages"][1].get("reasoning_content").is_none());
+    }
+
+    /// Mistral's templates and Perplexity refuse two user messages in a row, which the app's own notes are.
+    #[test]
+    fn user_messages_in_a_row_go_as_one() {
+        let msg = |role: &str, content: MessageContent| ChatMessage { role: role.into(), content: Some(content), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None };
+        let text = |role: &str, t: &str| msg(role, MessageContent::Text(t.into()));
+        let picture = || MessageContent::Parts(vec![ContentPart::ImageUrl { image_url: crate::llm::types::ImageUrl { url: "data:x".into(), detail: None } }]);
+        let req = ChatRequest {
+            model: "m".into(),
+            messages: vec![text("system", "s"), text("user", "a"), text("user", "b"), text("user", "c"), text("assistant", "d"), text("assistant", "e"), msg("user", picture()), text("user", "f")],
+            temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None, reasoning_effort: None, chat_template_kwargs: None,
+            thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: true,
+        };
+        let (_, body) = LlmClient::new(&reqwest::Client::new(), "http://127.0.0.1:1/v1", None).wire(&req);
+        let sent = body["messages"].as_array().unwrap();
+        assert_eq!(sent.iter().map(|m| m["role"].as_str().unwrap()).collect::<Vec<_>>(), ["system", "user", "assistant", "assistant", "user"]);
+        assert_eq!(sent[1]["content"], "a\n\nb\n\nc");
+        assert_eq!((&sent[4]["content"][0]["image_url"]["url"], &sent[4]["content"][1]), (&serde_json::json!("data:x"), &serde_json::json!({ "type": "text", "text": "f" })));
     }
 
     #[test]
