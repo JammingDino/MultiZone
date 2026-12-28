@@ -452,6 +452,18 @@ INSERT INTO session_events (id, chat_id, turn_id, zone_id, kind, label, detail, 
   ('two-e16', 'two', 'b3', 'gone2', 'tool_call', '', '{"tool":"read"}', 820),
   ('two-e17', 'two', 'a3', 'gone', 'turn_end', '', NULL, 832);
 
+-- Two deleted zones again, in a chat with calls and a log line that can't be read: left as it is.
+INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('odd', 'O', 'main', 1, 1);
+INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, zone_id, created_at) VALUES
+  ('odd-q', 'odd', 'user', '[]', NULL, NULL, NULL, 100),
+  ('odd-a', 'odd', 'assistant', '[]', '["x", 5, null, {"id":"o1","type":"function","function":{"name":"read","arguments":"{}"}}, {"id":"o2","function":"read"}]', NULL, 'gone', 110),
+  ('odd-b', 'odd', 'assistant', '[]', '"x"', NULL, 'gone2', 111),
+  ('odd-a-r', 'odd', 'tool', '[]', NULL, 'o1', 'gone', 151);
+INSERT INTO session_events (id, chat_id, turn_id, zone_id, kind, label, detail, created_at) VALUES
+  ('odd-e1', 'odd', 'oa', 'gone', 'turn_start', '', NULL, 101), ('odd-e2', 'odd', 'ob', 'gone2', 'turn_start', '', NULL, 101),
+  ('odd-e3', 'odd', 'oa', 'gone', 'tool_call', '', 'not JSON', 149), ('odd-e4', 'odd', 'ob', 'gone2', 'tool_call', '', '{"tool":', 150),
+  ('odd-e5', 'odd', 'oa', 'gone', 'turn_end', '', NULL, 160), ('odd-e6', 'odd', 'ob', 'gone2', 'turn_end', '', NULL, 161);
+
 UPDATE sync_meta SET origin = 'phone1';
 INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('synced-main', 'synced', 'assistant', '[]', 105);
 UPDATE sync_meta SET origin = NULL;

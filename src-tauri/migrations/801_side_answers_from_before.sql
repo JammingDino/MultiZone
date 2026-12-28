@@ -67,12 +67,11 @@ WITH signs AS MATERIALIZED ( -- else each sign is worked out twice
                ELSE
                  (SELECT SUM(COALESCE((SELECT MIN(a.created_at - e.created_at) FROM session_events e
                            WHERE e.chat_id = m.chat_id AND e.turn_id = t.turn_id AND e.zone_id = t.zone_id AND e.created_at BETWEEN m.created_at AND a.created_at
-                             AND e.kind IN ('tool_call', 'tool_error', 'denial') AND json_valid(e.detail)
-                             AND json_extract(e.detail, '$.tool') = json_extract(c.value, '$.function.name')), 1000000000))
+                             AND e.kind IN ('tool_call', 'tool_error', 'denial')
+                             AND CASE WHEN json_valid(e.detail) THEN json_extract(e.detail, '$.tool') END = CASE WHEN c.type = 'object' THEN json_extract(c.value, '$.function.name') END), 1000000000))
                     FROM json_each(CASE WHEN json_valid(m.tool_calls) THEN m.tool_calls ELSE '[]' END) c
                     JOIN messages a ON a.chat_id = m.chat_id AND a.role = 'tool' AND a.created_at BETWEEN m.created_at AND COALESCE(t.ended, m.created_at + 86400000)
-                     AND a.tool_call_id = json_extract(c.value, '$.id')
-                   WHERE c.type = 'object')
+                     AND a.tool_call_id = CASE WHEN c.type = 'object' THEN json_extract(c.value, '$.id') END) -- CASE: on anything else json_extract is an error
                END AS sign
           FROM side_rows s JOIN side_rivals v ON v.turn = s.turn JOIN side_turns t ON t.id = v.rival JOIN messages m ON m.id = s.id
          WHERE t.began <= m.created_at AND COALESCE(t.ended, m.created_at) >= m.created_at
