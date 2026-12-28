@@ -209,6 +209,31 @@ const FOLDER: u32 = 0o040000;
 /// What such a row says of a folder that is there, where a file's has its hash. No file name, and no hash.
 const THERE: &str = "/";
 
+/// Where the link at `path` points, as it is written in it.
+fn link_at(path: &Path) -> Option<String> {
+    std::fs::read_link(path).ok()?.into_os_string().into_string().ok()
+}
+
+/// The file a path is, through the links on the way. In small letters where a name is found in any.
+fn leads_to(path: &Path) -> String {
+    // A link to a file that isn't there yet: where that will be.
+    let to = std::fs::read_link(path).ok().filter(|_| !path.exists()).and_then(|to| Some(path.parent()?.join(to)));
+    let s = key(&crate::own_data::real(to.as_deref().unwrap_or(path)));
+    if cfg!(target_os = "macos") { s.to_lowercase() } else { s }
+}
+
+/// Put a link at `path`, in the place of the file there if there is one.
+fn link_back(to: &str, path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
+    let tmp = path.with_file_name(format!(".mz-link-{}.tmp", new_id()));
+    path.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+    symlink(to, &tmp)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| _ = std::fs::remove_file(&tmp))
+}
+
 /// The folder itself, not a link to one.
 fn is_folder(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_dir())
@@ -225,14 +250,12 @@ async fn store_state(db: &SqlitePool, insert: &'static str, checkpoint_id: &str,
         Snapshot::Stored { hash, size, mode } => (1, Some(hash), Some(size as i64), mode, None),
         Snapshot::Unstorable(why) => (1, None, None, None, Some(why)),
     };
-    #[cfg(unix)]
-    let link = std::fs::read_link(path).ok().filter(|_| hash.is_some()).and_then(|l| l.into_os_string().into_string().ok());
-    #[cfg(not(unix))]
-    let link: Option<String> = None;
+    // Also of a link to a file that isn't there yet, which the turn may make through it.
+    let link = link_at(Path::new(path)).filter(|_| hash.is_some() || existed == 0);
     sqlx::query(&format!(
         "{insert} INTO checkpoint_files
-           (checkpoint_id, path, display_path, existed, before_hash, before_size, unstorable, mode, link)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+           (checkpoint_id, path, display_path, existed, before_hash, before_size, unstorable, mode, link, led_to)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
     ))
     .bind(checkpoint_id)
     .bind(path)
@@ -243,6 +266,7 @@ async fn store_state(db: &SqlitePool, insert: &'static str, checkpoint_id: &str,
     .bind(&unstorable)
     .bind(mode)
     .bind(link)
+    .bind(leads_to(Path::new(path)))
     .execute(db)
     .await?;
     Ok(unstorable)
@@ -281,6 +305,9 @@ const MIXED: &str = "+";
 
 /// What [`current_hash`] says of a file that is there and can't be read: equal to no recorded state.
 const UNREAD: &str = "?";
+
+/// With `after_hash` (?1), where the path leads now (?4), unless nothing is left there.
+const LED_TO: &str = "led_to = IIF(?1 = '-', led_to, ?4)";
 
 /// What a path is left as, for `after_hash`.
 fn after_of(path: &Path, folder: bool) -> String {
@@ -393,10 +420,11 @@ pub async fn record_files(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id
     for (_, key) in paths {
         let mode: Option<Option<u32>> = sqlx::query_scalar("SELECT mode FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2").bind(&checkpoint_id).bind(key).fetch_optional(db).await?;
         let after = after_of(Path::new(key), mode.flatten() == Some(FOLDER));
-        sqlx::query("UPDATE checkpoint_files SET after_hash = ?1 WHERE checkpoint_id = ?2 AND path = ?3 AND after_hash IS NOT ?4")
+        sqlx::query(&format!("UPDATE checkpoint_files SET after_hash = ?1, {LED_TO} WHERE checkpoint_id = ?2 AND path = ?3 AND after_hash IS NOT ?5"))
             .bind(&after)
             .bind(&checkpoint_id)
             .bind(key)
+            .bind(leads_to(Path::new(key)))
             .bind(MIXED)
             .execute(db)
             .await?;
@@ -693,12 +721,22 @@ struct FileRow {
     undone: bool,
     mode: Option<u32>,
     link: Option<String>,
+    led_to: Option<String>,
 }
 
 impl FileRow {
     /// Of a folder an agent made, not of a file.
     fn folder(&self) -> bool {
         self.mode == Some(FOLDER)
+    }
+
+    /// Whether the path leads to another file than the turn changed: a link on the way, or in its place, is new or points elsewhere.
+    fn elsewhere(&self) -> bool {
+        let p = Path::new(&self.path);
+        let Some(led_to) = &self.led_to else { return false };
+        // A link that is gone, or has a file in its place, is put back.
+        let lost = self.link.is_some() && !p.is_symlink();
+        !lost && ((self.link.is_some() && self.link != link_at(p)) || *led_to != leads_to(p))
     }
 
     /// Whether `now` is a state the app left the file in; `None` when that was never recorded.
@@ -710,18 +748,18 @@ impl FileRow {
 /// What a swap's turn id adds to the id of the turn that applied the change it swaps (Compete's "Use this one instead").
 pub const SWAP: &str = "+swap-";
 
-type StoredRow = (String, String, i64, Option<String>, Option<String>, Option<String>, bool, Option<u32>, Option<String>);
+type StoredRow = (String, String, i64, Option<String>, Option<String>, Option<String>, bool, Option<u32>, Option<String>, Option<String>);
 
 /// A checkpoint's paths, with any later swap of its change folded in: without that, undoing the turn after a swap
 /// read the app's own write as an edit of the user's. A swap only counts for a file it found as the app had left it,
 /// so an edit made by hand (or a later turn's change) is still refused. A file only the swapped-in change touches
 /// joins the turn's. Also the swaps' own ids, ordered by path.
 async fn rows_of(db: &SqlitePool, checkpoint_id: &str) -> AppResult<(Vec<FileRow>, Vec<String>)> {
-    const COLS: &str = "f.path, f.display_path, f.existed, f.before_hash, f.after_hash, f.unstorable, f.undone_by IS NOT NULL, f.mode, f.link";
-    let row = |(path, display_path, existed, before_hash, after_hash, unstorable, undone, mode, link): StoredRow| {
+    const COLS: &str = "f.path, f.display_path, f.existed, f.before_hash, f.after_hash, f.unstorable, f.undone_by IS NOT NULL, f.mode, f.link, f.led_to";
+    let row = |(path, display_path, existed, before_hash, after_hash, unstorable, undone, mode, link, led_to): StoredRow| {
         // The database holds hashes there, which name stored copies.
         let before_hash = before_hash.or_else(|| (mode == Some(FOLDER) && existed == 1).then(|| THERE.into()));
-        FileRow { path, display_path, existed, before_hash, after_hash, swapped: Vec::new(), unstorable, undone, mode, link }
+        FileRow { path, display_path, existed, before_hash, after_hash, swapped: Vec::new(), unstorable, undone, mode, link, led_to }
     };
     let own: Vec<StoredRow> = sqlx::query_as(&format!("SELECT {COLS} FROM checkpoint_files f WHERE f.checkpoint_id = ?1"))
         .bind(checkpoint_id)
@@ -809,6 +847,9 @@ pub async fn restore(
         let folder = r.folder();
         let now = state_of(Path::new(&r.path), folder);
         let as_left = r.as_left(now.as_deref());
+        let elsewhere = r.elsewhere();
+        // It was a file of its own, and the turn (or the app, putting a link back) left a link there.
+        let was_plain = r.link.is_none() && r.led_to.is_some() && Path::new(&r.path).is_symlink();
         let FileRow { path, display_path, existed, before_hash, unstorable, undone: was_undone, mode, link, .. } = r;
         if gone.as_ref().is_some_and(|dir| path.starts_with(dir)) {
             files.push(RestoredFile { path, display_path, outcome: "skipped".into(), detail: Some(COPY_GONE.into()) });
@@ -829,6 +870,17 @@ pub async fn restore(
         // A folder that is there again is not the one that was removed.
         if was_undone && (as_left != Some(true) || folder) {
             files.push(RestoredFile { path, display_path, outcome: "unchanged".into(), detail: None });
+            continue;
+        }
+
+        // Whatever is asked: that file isn't one the assistant changed.
+        if elsewhere {
+            files.push(RestoredFile {
+                path,
+                display_path,
+                outcome: "skipped".into(),
+                detail: Some("a link there now leads to another file than the one the assistant changed, so nothing was written".into()),
+            });
             continue;
         }
 
@@ -871,8 +923,20 @@ pub async fn restore(
             continue;
         }
 
+        // A file made through a link that led nowhere yet: the file goes, and the link stays.
+        let through = p.is_symlink() && link.is_some();
+        if existed == 0 && through && as_left != Some(true) {
+            files.push(RestoredFile {
+                path,
+                display_path,
+                outcome: "skipped".into(),
+                detail: Some("it is a link, and the file it points to has changed since, so both were left".into()),
+            });
+            continue;
+        }
         if existed == 0 {
-            let outcome = match std::fs::remove_file(p) {
+            let made = if through { p.canonicalize() } else { Ok(p.to_path_buf()) };
+            let outcome = match made.and_then(std::fs::remove_file) {
                 Ok(()) => "deleted",
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => "unchanged",
                 Err(e) => {
@@ -902,20 +966,16 @@ pub async fn restore(
             files.push(RestoredFile { path, display_path, outcome: "unchanged".into(), detail: None });
             continue;
         }
-        // A link that went comes back as one. The file it points to is a path of its own, and is left as it is.
-        #[cfg(unix)]
-        if let Some(to) = link.filter(|_| now.is_none() && p.symlink_metadata().is_err()) {
-            let made = p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::os::unix::fs::symlink(&to, p));
-            let (outcome, detail) = match made {
-                Err(e) => ("skipped", Some(format!("could not be written: {e}"))),
+        // A link that went, or that a file has taken the place of, comes back as one. The file it points to is a path of its own, and is left as it is.
+        if let Some(to) = link.filter(|_| !p.is_symlink()) {
+            let (outcome, detail) = match link_back(&to, p) {
+                Err(e) => ("skipped", Some(format!("it was a link to {to}, which could not be made again: {e}"))),
                 Ok(()) if current_hash(p).as_deref() == Some(hash.as_str()) => ("restored", None),
                 Ok(()) => ("restored", Some(format!("the link is back; {to}, which it points to, has changed since and was left as it is"))),
             };
             files.push(RestoredFile { path, display_path, outcome: outcome.into(), detail });
             continue;
         }
-        #[cfg(not(unix))]
-        let _ = link;
         let Some(blob) = blob_path(&hash).filter(|b| b.exists()) else {
             files.push(RestoredFile {
                 path,
@@ -933,7 +993,13 @@ pub async fn restore(
             if let Some(parent) = to.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            crate::util::atomic::write(&to, &bytes)?;
+            if was_plain {
+                let tmp = to.with_file_name(format!(".mz-{}.tmp", new_id()));
+                crate::util::atomic::write(&tmp, &bytes)?;
+                std::fs::rename(&tmp, &to).inspect_err(|_| _ = std::fs::remove_file(&tmp))?;
+            } else {
+                crate::util::atomic::write(&to, &bytes)?;
+            }
             // A file that is still there keeps its own permissions; one made again had lost them.
             #[cfg(unix)]
             if let Some(mode) = mode.filter(|_| now.is_none()) {
@@ -1162,11 +1228,12 @@ async fn seal_mark(db: &SqlitePool, mark_id: &str) -> AppResult<()> {
     for (path, mode) in paths {
         let after = after_of(Path::new(&path), mode == Some(FOLDER));
         sqlx::query(
-            "UPDATE checkpoint_files SET after_hash = ?1 WHERE checkpoint_id = ?2 AND path = ?3",
+            &format!("UPDATE checkpoint_files SET after_hash = ?1, {LED_TO} WHERE checkpoint_id = ?2 AND path = ?3"),
         )
         .bind(&after)
         .bind(mark_id)
         .bind(&path)
+        .bind(leads_to(Path::new(&path)))
         .execute(db)
         .await?;
     }
@@ -2686,6 +2753,94 @@ mod tests {
         assert_eq!(lost, 0, "of 150");
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_edit_made_through_a_link_is_undone_in_the_file_it_points_to() {
+        use std::os::unix::fs::symlink;
+        let (db, dir) = (pool().await, workspace("through-link"));
+        let (real, link, other) = (dir.join("real.txt"), dir.join("link.txt"), dir.join("other.txt"));
+        let args = json!({ "path": link.to_string_lossy() });
+        let edited = |turn: &'static str| {
+            let (db, args, link) = (db.clone(), args.clone(), link.clone());
+            async move {
+                capture(&db, "c", turn, None, "edit", &args, None).await.unwrap();
+                crate::util::atomic::write(&link, b"theirs").unwrap();
+                record_after(&db, "c", turn, None, "edit", &args, None).await.unwrap();
+                find_checkpoint(&db, "c", turn, None).await.unwrap().unwrap()
+            }
+        };
+        std::fs::write(&real, "mine").unwrap();
+        symlink("real.txt", &link).unwrap();
+        let id = edited("t1").await;
+        let done = restore(&db, &id, None, false).await.unwrap();
+        assert_eq!((done.files[0].outcome.as_str(), std::fs::read_to_string(&real).unwrap().as_str()), ("restored", "mine"));
+        assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("real.txt"), "still a link");
+
+        // It points somewhere else now: that file was never edited, so nothing is written, whatever is asked.
+        let id = edited("t2").await;
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(&other, "theirs").unwrap();
+        symlink("other.txt", &link).unwrap();
+        for force in [false, true] {
+            let done = restore(&db, &id, None, force).await.unwrap();
+            assert_eq!(done.files[0].outcome, "skipped", "{done:?}");
+            assert_eq!(std::fs::read_to_string(&other).unwrap(), "theirs");
+        }
+        // The same for a file that has become a link.
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(&link, "plain").unwrap();
+        let id = edited("t3").await;
+        std::fs::remove_file(&link).unwrap();
+        symlink("other.txt", &link).unwrap();
+        restore(&db, &id, None, true).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "theirs");
+
+        // A link to a file that wasn't there yet: the file made through it goes, the link stays.
+        std::fs::remove_file(&link).unwrap();
+        symlink("later.txt", &link).unwrap();
+        let id = edited("t4").await;
+        assert!(dir.join("later.txt").exists());
+        let done = restore(&db, &id, None, false).await.unwrap();
+        assert_eq!(done.files[0].outcome, "deleted");
+        assert!(link.is_symlink() && !dir.join("later.txt").exists(), "{done:?}");
+        restore(&db, &done.undo_checkpoint_id.unwrap(), None, false).await.unwrap();
+        assert!(link.is_symlink() && std::fs::read_to_string(dir.join("later.txt")).unwrap() == "theirs");
+
+        // Taken away and written anew as a plain file in one turn: the link is back.
+        std::fs::write(&real, "mine").unwrap();
+        std::fs::remove_file(&link).unwrap();
+        symlink("real.txt", &link).unwrap();
+        capture(&db, "c", "t5", None, "delete_file", &args, None).await.unwrap();
+        std::fs::remove_file(&link).unwrap();
+        record_after(&db, "c", "t5", None, "delete_file", &args, None).await.unwrap();
+        let id = edited("t5").await;
+        assert!(!link.is_symlink());
+        let done = restore(&db, &id, None, false).await.unwrap();
+        assert_eq!((std::fs::read_link(&link).unwrap().as_path(), std::fs::read_to_string(&real).unwrap().as_str()), (Path::new("real.txt"), "mine"));
+        // And undoing that puts the plain file in the link's place, not in the file it points to.
+        restore(&db, &done.undo_checkpoint_id.unwrap(), None, false).await.unwrap();
+        assert_eq!((link.is_symlink(), std::fs::read_to_string(&link).unwrap().as_str(), std::fs::read_to_string(&real).unwrap().as_str()), (false, "theirs", "mine"));
+
+        // A folder on the way that has become a link leads to another file as well.
+        let (sub, kept) = (dir.join("sub"), dir.join("kept"));
+        for d in [&sub, &kept] {
+            std::fs::create_dir(d).unwrap();
+            std::fs::write(d.join("a.txt"), "theirs").unwrap();
+        }
+        let args = json!({ "path": sub.join("a.txt").to_string_lossy() });
+        capture(&db, "c", "t6", None, "write", &args, None).await.unwrap();
+        std::fs::write(sub.join("a.txt"), "new").unwrap();
+        record_after(&db, "c", "t6", None, "write", &args, None).await.unwrap();
+        let id = find_checkpoint(&db, "c", "t6", None).await.unwrap().unwrap();
+        std::fs::rename(&sub, dir.join("sub-old")).unwrap();
+        std::fs::write(kept.join("a.txt"), "new").unwrap();
+        symlink(&kept, &sub).unwrap();
+        assert_eq!(restore(&db, &id, None, true).await.unwrap().files[0].outcome, "skipped");
+        assert_eq!(std::fs::read_to_string(kept.join("a.txt")).unwrap(), "new");
+        // One from before the update is undone as it was then.
+        sqlx::query("UPDATE checkpoint_files SET led_to = NULL").execute(&db).await.unwrap();
+        assert_eq!(restore(&db, &id, None, false).await.unwrap().files[0].outcome, "restored");
+    }
     /// Forty turns on one file read it forty times, each time the list was drawn.
     #[tokio::test]
     async fn listing_reads_a_file_once() {
