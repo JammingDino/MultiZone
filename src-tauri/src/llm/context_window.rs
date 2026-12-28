@@ -13,8 +13,8 @@
 //!    architecture's `context_length` (and a `num_ctx` override, when the
 //!    Modelfile set one — that is the figure it will actually honour). LM
 //!    Studio's `GET /api/v0/models` carries `max_context_length`, and KoboldCpp
-//!    has an address of its own for it. These are tried only against a private address, so a cloud provider never sees a
-//!    stray request.
+//!    has an address of its own for it. These are tried only against a private
+//!    address, so a cloud provider never sees a stray request.
 //! 3. **The models.dev catalogue** — the community-maintained database that
 //!    opencode reads: every model on every notable provider with its
 //!    `limit.context`. Kept on disk under the app data dir; fetched only for a
@@ -251,6 +251,12 @@ impl ContextWindow {
     /// Whether the server leaves out what it has no room for without a word, rather than refuse the request.
     pub fn cuts_silently(&self) -> bool {
         matches!(self.source, "ollama" | "lmstudio" | "koboldcpp")
+    }
+
+    /// Whether older messages of a request of `size` tokens are to be left out before it goes. Where one too long is refused,
+    /// only what surely would be: a chat that merely fills up is summed up after its answer, which keeps more of it.
+    pub fn outgrown(&self, size: i64) -> bool {
+        if self.cuts_silently() { crate::tools::rolling::outgrown(size, self.tokens) } else { size > self.tokens }
     }
 
     /// How its owner gives a model more room there, by the setting's own name. The two that say nothing of what they are
@@ -975,6 +981,13 @@ mod tests {
         tokio::spawn(async move { axum::serve(l, app).await });
         let http = reqwest::Client::new();
         assert_eq!((from_lmstudio(&http, &base, "loaded").await, from_lmstudio(&http, &base, "idle").await), (Some((8192, true)), Some((131072, false))));
+    }
+
+    #[test]
+    fn a_server_that_refuses_is_sent_all_that_fits() {
+        let at = |source| ContextWindow { tokens: 8_192, source };
+        assert_eq!((at("ollama").outgrown(7_000), at("provider").outgrown(7_000)), (true, false));
+        assert_eq!((at("ollama").outgrown(9_000), at("provider").outgrown(9_000)), (true, true));
     }
 
     fn own(base: String) -> Provider {

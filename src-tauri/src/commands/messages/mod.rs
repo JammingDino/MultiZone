@@ -3866,6 +3866,8 @@ async fn run_participant_turn_inner(
     let mut trimmed_for_overflow = false;
     // Whether this turn has asked the user's own server how much room it has: before its first request, and once more when that was refused.
     let (mut asked_room, mut asked_room_again) = (false, false);
+    // What the request came to before older messages were left out of it, for a chat that is then summed up after the answer.
+    let mut whole_context: i64 = 0;
     // An error a provider sent inside its stream before any words: a refusal like one it answers with, and handled as one.
     let mut refused: Option<String> = None;
     // Whether a model that went silent has been asked this step once more.
@@ -4100,14 +4102,17 @@ async fn run_participant_turn_inner(
         let room_cpt = cpt.min(crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN);
         let size = |req: &ChatRequest| crate::llm::tokens::measure_request(req, room_cpt).input_tokens;
         let mut room = crate::llm::context_window::loaded(&provider.base_url, &zone.model);
-        let outgrown = |req: &ChatRequest, room: &Option<crate::llm::context_window::ContextWindow>| room.as_ref().is_some_and(|w| crate::tools::rolling::outgrown(size(req), w.tokens));
+        let outgrown = |req: &ChatRequest, room: &Option<crate::llm::context_window::ContextWindow>| room.as_ref().is_some_and(|w| w.outgrown(size(req)));
         if (!asked_room && size(&req) > 2_000) || outgrown(&req, &room) {
             // It may never have been looked up, or been loaded anew since with more or less.
             asked_room = true;
             room = or_stopped(&cancel, crate::llm::context_window::loaded_soon(&ctx.http, &provider, &zone.model)).await.flatten().or(room);
-            let window = room.as_ref().map_or(i64::MAX, |w| w.tokens);
-            let left_out = crate::tools::rolling::make_room(&mut api_messages, size(&req), window, room_cpt);
+            let (window, whole) = (room.as_ref().map_or(i64::MAX, |w| w.tokens), size(&req));
+            let left_out = if outgrown(&req, &room) { crate::tools::rolling::make_room(&mut api_messages, whole, window, room_cpt) } else { 0 };
             if left_out > 0 {
+                if room.as_ref().is_some_and(|w| !w.cuts_silently()) {
+                    whole_context = whole;
+                }
                 req.messages = api_messages.clone();
                 let label = format!("Older messages left out: {left_out}. {} is loaded with room for {window} tokens", zone.model);
                 crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "compacted", label, None).await;
@@ -6138,6 +6143,7 @@ async fn run_participant_turn_inner(
     // summary sees the whole exchange, and the next turn is the first to send
     // it. Primary conversation only — perspectives and multi-model chats never
     // read the compacted prefix (see `build_message_history`).
+    let last_context_tokens = last_context_tokens.max(whole_context);
     if !cancelled_turn && persp.is_none() && crate::tools::compact::worth_checking(last_context_tokens, &provider.base_url) && !is_multi_model(&ctx.db, chat_id).await {
         let window = crate::tools::compact::context_window_tokens(&ctx.http, &provider, &zone.model).await;
         if crate::tools::compact::should_compact(last_context_tokens, window) {

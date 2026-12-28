@@ -134,7 +134,7 @@ fn no_stream_options() -> &'static Mutex<HashSet<String>> {
 const MAX_RETRIES: u32 = 10;
 /// Attempts after the first when the host can't be connected to at all.
 const MAX_UNREACHABLE_RETRIES: u32 = 2;
-/// How long a server of one's own may say it is still loading the model.
+/// How long a server may say it is still loading the model.
 const LONGEST_LOAD: Duration = Duration::from_secs(10 * 60);
 /// First backoff. Doubles each attempt, before jitter.
 const BASE_BACKOFF_MS: u64 = 500;
