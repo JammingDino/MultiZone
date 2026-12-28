@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { isolated, titled } from "@/lib/scripts";
 import { filesAndFolders, under } from "@/lib/filesAndFolders";
-import { useKept } from "@/lib/kept";
+import { KeptScope, useKept } from "@/lib/kept";
+import { changedTurns } from "@/lib/changedTurns";
 import {
   FilePlus2,
   FilePen,
@@ -12,7 +13,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { Disclosure } from "@/components/common/Disclosure";
-import type { ChangedFile, CheckpointFile, FileDiff, RestoreReport, TurnChangeSet } from "@/lib/types";
+import type { ChangedFile, Checkpoint, CheckpointFile, FileDiff, RestoreReport, TurnChangeSet } from "@/lib/types";
 import { useApp } from "@/store/app";
 import { openPath, turnChangeDiff } from "@/lib/tauri";
 import { DiffView } from "@/components/common/DiffView";
@@ -79,18 +80,18 @@ function plural(rows: Row[]) {
   return `${filesAndFolders(rows.map((r) => r.file))} changed`;
 }
 
+/** An answer carried on after Stop or a close was written in more than one turn, and each has its own changes to undo: a card each, in order. */
 export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds: string[] }) {
-  const checkpoint = useApp((s) =>
-    (s.checkpointsByChat[chatId] ?? []).find(
-      // A rewind mark is anchored to the message it was taken at so the way
-      // forward can be offered there — it is not a turn, and must not read as
-      // one turn's worth of file changes here.
-      (c) => c.label !== "rewind" && c.messageId !== null && messageIds.includes(c.messageId),
-    ),
-  );
-  const changeSet = useApp((s) =>
-    (s.turnChangesByChat[chatId] ?? []).find((t) => t.messageId !== null && messageIds.includes(t.messageId)),
-  );
+  const checkpoints = useApp((s) => s.checkpointsByChat[chatId]);
+  const changeSets = useApp((s) => s.turnChangesByChat[chatId]);
+  return changedTurns(messageIds, checkpoints, changeSets).map((t) => (
+    <KeptScope key={t.turnId} id={t.turnId}>
+      <TurnCard chatId={chatId} checkpoint={t.checkpoint} changeSet={t.changeSet} />
+    </KeptScope>
+  ));
+}
+
+function TurnCard({ chatId, checkpoint, changeSet }: { chatId: string; checkpoint?: Checkpoint; changeSet?: TurnChangeSet }) {
   const underTools = useApp((s) => s.appSettings.changedFilesShow === "tool");
   const revert = useApp((s) => s.revertCheckpoint);
 

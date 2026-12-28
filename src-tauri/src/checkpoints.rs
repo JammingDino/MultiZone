@@ -740,6 +740,8 @@ pub struct CheckpointFile {
 pub struct Checkpoint {
     pub id: String,
     pub chat_id: String,
+    /// The turn it was taken in: an answer carried on after Stop or a close has more than one.
+    pub turn_id: String,
     pub message_id: Option<String>,
     pub zone_id: Option<String>,
     pub created_at: i64,
@@ -756,9 +758,9 @@ pub struct Checkpoint {
 pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Checkpoint>> {
     settled(Some(chat_id)).await;
     let gone = gone_copy(db, chat_id).await?;
-    let heads: Vec<(String, String, Option<String>, Option<String>, i64, Option<String>, Option<i64>)> =
+    let heads: Vec<(String, String, String, Option<String>, Option<String>, i64, Option<String>, Option<i64>)> =
         sqlx::query_as(
-            "SELECT id, chat_id, message_id, zone_id, created_at, label, restored_at
+            "SELECT id, chat_id, turn_id, message_id, zone_id, created_at, label, restored_at
                FROM checkpoints WHERE chat_id = ?1 ORDER BY created_at DESC",
         )
         .bind(chat_id)
@@ -770,20 +772,25 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
     // How each file would stand once the newer turns are undone, as [`restore`] goes about it.
     let mut rewound: std::collections::HashMap<(String, bool), Option<String>> = std::collections::HashMap::new();
     let mut out = Vec::with_capacity(heads.len());
-    for (id, chat_id, message_id, zone_id, created_at, label, restored_at) in heads {
+    for (id, chat_id, turn_id, message_id, zone_id, created_at, label, restored_at) in heads {
         let (mut rows, _) = rows_of(db, &id).await?;
         rows.sort_by(|a, b| a.display_path.cmp(&b.display_path));
 
-        let files = rows
+        let mark = matches!(label.as_deref(), Some(REWIND_MARK | REVERT));
+        let files: Vec<_> = rows
             .into_iter()
-            .map(|r| {
+            .filter_map(|r| {
                 let folder = r.folder();
                 let now = read.entry((r.path.clone(), folder)).or_insert_with(|| state_of(Path::new(&r.path), folder)).clone();
                 let as_left = r.as_left(now.as_deref()) == Some(true);
                 let asks = r.asks(now.as_deref());
                 let at_before = |state: Option<&str>| if r.existed == 0 { state.is_none() } else { r.before_hash.is_some() && state == r.before_hash.as_deref() };
+                // Cut off before it changed anything: no change to list.
+                if !mark && r.after_hash.is_none() && restored_at.is_none() && at_before(now.as_deref()) {
+                    return None;
+                }
                 let mut left_by_rewind = false;
-                if !matches!(label.as_deref(), Some(REWIND_MARK | REVERT)) && !gone.as_ref().is_some_and(|dir| r.path.starts_with(dir)) {
+                if !mark && !gone.as_ref().is_some_and(|dir| r.path.starts_with(dir)) {
                     let state = rewound.entry((r.path.clone(), folder)).or_insert_with(|| now.clone());
                     if !at_before(state.as_deref()) && r.asks(state.as_deref()) {
                         left_by_rewind = !r.undone;
@@ -794,7 +801,7 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                 let FileRow { path, display_path, existed, before_hash, after_hash, unstorable, undone: was_undone, .. } = r;
                 if gone.as_ref().is_some_and(|dir| path.starts_with(dir)) {
                     let change = if existed == 0 { "created" } else if after_hash.is_none() { "deleted" } else { "changed" };
-                    return CheckpointFile { path, display_path, change: change.into(), unstorable: Some(COPY_GONE.into()), undone: false, diverged: false, left_unknown: false, left_by_rewind: false, folder };
+                    return Some(CheckpointFile { path, display_path, change: change.into(), unstorable: Some(COPY_GONE.into()), undone: false, diverged: false, left_unknown: false, left_by_rewind: false, folder });
                 }
                 let change = match (existed == 1, now.is_some()) {
                     (false, _) => "created",
@@ -806,7 +813,7 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                         && after_hash != before_hash
                         && (existed == 0 || before_hash.is_some())
                         && (after_hash.is_some() || restored_at.is_some()));
-                CheckpointFile {
+                Some(CheckpointFile {
                     path,
                     display_path,
                     change: change.to_string(),
@@ -818,13 +825,17 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                     left_unknown: !undone && asks && now != before_hash && after_hash.is_none(),
                     left_by_rewind,
                     folder,
-                }
+                })
             })
             .collect();
+        if files.is_empty() && !mark {
+            continue;
+        }
 
         out.push(Checkpoint {
             id,
             chat_id,
+            turn_id,
             message_id,
             zone_id,
             created_at,
@@ -2205,6 +2216,7 @@ mod tests {
         capture(&db, "c", "t", None, "edit", &json!({ "path": file.to_string_lossy() }), None)
             .await
             .unwrap();
+        std::fs::write(&file, "after").unwrap();
 
         link_message(&db, "c", "t", None, "msg-step-1").await.unwrap();
         link_message(&db, "c", "t", None, "msg-step-2").await.unwrap();
@@ -2813,6 +2825,7 @@ mod tests {
         std::fs::create_dir(at("folder")).unwrap();
 
         let list = list_for_chat(&db, "c").await.unwrap();
+        assert!(list[0].files.len() == 4 && !list[0].files.iter().any(|f| f.display_path.ends_with("same.txt")), "cut off before it was changed: {list:?}");
         for f in &list[0].files {
             let asks = f.display_path.ends_with("changed.txt") || f.display_path.ends_with("new.txt");
             assert_eq!((f.diverged, f.left_unknown, f.left_by_rewind), (asks, asks, asks), "{f:?}");
