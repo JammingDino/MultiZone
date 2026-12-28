@@ -570,9 +570,6 @@ var RectSpring = class {`,
   [`    if (first) setFocus(first.selected, false);\n    render();\n`, `    if (first) setFocus(first.selected, false);\n    render();\n    if (mzFull) mzMark();\n`],
   [`      overview: () => nav.overview(),\n`, `      overview: () => mzFull ? mzMaximize(null) : nav.overview(),\n`],
   [`      get framed() {\n        return nav.framed;\n`, `      get framed() {\n        return mzFull ?? nav.framed;\n`],
-  // A tab's title runs the way its name does, so a narrow tab cuts an Arabic or Hebrew name at its end, not its start:
-  // the side the ellipsis is on goes by \`direction\`, which the stylesheet's \`unicode-bidi: plaintext\` does not change.
-  [`h("span", { "data-trellis-part": "tab-title" })`, `h("span", { "data-trellis-part": "tab-title", dir: "auto" })`],
 ];
 
 export function patchTrellis(code: string): string {

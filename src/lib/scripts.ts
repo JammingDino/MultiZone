@@ -17,6 +17,10 @@ const turns = /[\u202A-\u202E\u2066-\u2069]/; // characters that change the dire
 export const isolated = (name: string, ltr = false): string => !anyRtl.test(name) && !turns.test(name) ? name
   : `${ltr ? "\u2066" : "\u2068"}${name.replace(/[\u2066-\u2069]/g, "").replace(/(?=[\\/])/g, ltr ? "\u200E" : "")}\u2069`;
 
+/** A name by itself in a box that cuts it, such as a tab: a file's name is isolated left to right (above), so the box took
+ *  the line to read that way and cut an Arabic or Hebrew name's start. The mark in front says which way it is read. */
+export const titled = (name: string): string => (startsRtl(name) ? `\u200F${name}` : name);
+
 /** A command or path on one line, its words in the order typed. */
 export const inOrder = (line: string): string => anyRtl.test(line) ? line.split(runs).map((s, i) => (i % 2 ? `\u2068${s}\u2069` : s)).join("") : line;
 /** `inOrder` for a block that may be copied: every second piece goes in a `<bdi>`, with no character added. */

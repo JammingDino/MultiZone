@@ -12,7 +12,6 @@ test("the installed Trellis is the one the app's changes were written for", () =
   // Nothing else may hide a surface in the way every element inside inherits.
   assert.deepEqual(out.match(/set(Style|Attr)\([\w.]*shell, "(visibility|inert)"/g), ['setStyle(shell, "visibility"', 'setAttr(shell, "inert"']);
   assert.throws(() => patchTrellis(out), /is not the/);
-  assert.match(out, /"data-trellis-part": "tab-title", dir: "auto"/);
 });
 
 test("the build puts the changes in, and the stylesheet skips what they mark", () => {

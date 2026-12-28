@@ -1,5 +1,5 @@
 import { openConnections } from "@/lib/connections";
-import { isolated } from "@/lib/scripts";
+import { isolated, titled } from "@/lib/scripts";
 import { openFind } from "@/lib/chatFind";
 import "@danfessler/trellis/style.css";
 import { memo, startTransition, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -387,7 +387,7 @@ export function Tiles({ renderTab, renderBar }: {
         <ViewType
           key={k}
           id={k}
-          title={(v) => nameOf(v.id, useApp.getState())}
+          title={(v) => titled(nameOf(v.id, useApp.getState()))}
           icon={<TabIcon />}
           menu={MENUS[k]}
           accessory={(v) => <>{v.selected && <TabOverflow ws={v.workspace} tab={v.id} />}{k === "chat" && renderBar(v.id)}{v.selected && <MaximizeButton ws={v.workspace} tab={v.id} />}</>}
@@ -831,7 +831,7 @@ const firstFrame = (tab: string) => tab === SIDEBAR_TAB || tab === focusedGroup(
 
 function Tile({ render }: { render: (tab: string) => ReactNode }) {
   const view = useView();
-  const name = useApp((s) => nameOf(view.id, s));
+  const name = useApp((s) => titled(nameOf(view.id, s)));
   useViewTitle(name);
   if (!ending) { ending = true; afterPaint(() => { starting = false; }); }
   const [drawn, setDrawn] = useState(() => view.visible && (!starting || firstFrame(view.id)));
