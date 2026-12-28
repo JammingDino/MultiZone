@@ -59,6 +59,23 @@ fn thinking_learned() -> &'static Mutex<HashMap<(String, String, bool), Option<c
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// The (base URL, model, thinking on, setting) a provider said it does not take at all (Claude 4.7 on, asked directly,
+/// refuses `temperature` and `top_p`): left out from then on.
+fn refused_sampling() -> &'static Mutex<HashSet<(String, String, bool, &'static str)>> {
+    static SET: OnceLock<Mutex<HashSet<(String, String, bool, &'static str)>>> = OnceLock::new();
+    SET.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn thinking_on(req: &ChatRequest) -> bool {
+    req.thinking_ask.as_ref().is_some_and(|a| a.enabled)
+}
+
+/// Is it the setting itself that is refused? A value out of range, or two that can't go together, is this request's
+/// fault only: the next may be fine.
+fn says_unsupported(lower: &str) -> bool {
+    ["deprecated", "not supported", "unsupported", "does not support", "not permitted"].iter().any(|w| lower.contains(w))
+}
+
 /// Swap a request's thinking fields for another shape, or strip them.
 fn set_thinking(req: &mut ChatRequest, shape: Option<crate::llm::thinking::Control>) {
     req.reasoning_effort = None;
@@ -166,6 +183,21 @@ fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
     let raw = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?;
     let secs: u64 = raw.trim().parse().ok()?;
     Some(Duration::from_secs(secs).min(MAX_RETRY_AFTER))
+}
+
+/// A wait said only in the error's words (Google's `retryDelay`, "try again in 6m0s"), for when no header says it.
+/// One longer than all the retries together could sit out is a quota, left to fail as before (`limit_resume` reads it);
+/// so is a day's quota, whatever short wait comes with it.
+fn stated_wait(body: &str) -> Option<Duration> {
+    let m = body.to_lowercase();
+    if m.contains("perday") || m.contains("per day") {
+        return None;
+    }
+    let ms = ["retrydelay", "try again in", "retry in"].iter().find_map(|lead| {
+        m.split(lead).skip(1).find_map(|r| crate::limit_resume::stated_length(r.trim_start_matches([' ', ':', '"', '\\'])))
+    })?;
+    let wait = Duration::from_millis(u64::try_from(ms).ok()?);
+    (!wait.is_zero() && wait <= MAX_RETRY_AFTER * MAX_RETRIES).then(|| wait.min(MAX_RETRY_AFTER))
 }
 
 /// Sleep out a backoff, telling `on_retry` how long is left once a second and
@@ -593,7 +625,7 @@ impl<'a> LlmClient<'a> {
         let mut req = self.prepared(req);
         let mut token_field = default_token_field(&req.model);
         let mut tried_alt_token_field = false;
-        let mut dropped_temp = false;
+        let mut unsupported = Vec::new();
         let has_calls = req.messages.iter().any(|m| m.tool_calls.is_some());
         let mut strip_replay = false;
         // Kept once a request without them goes through: one refused for something else (too long for the model, a name
@@ -610,6 +642,9 @@ impl<'a> LlmClient<'a> {
                 Ok(res) => {
                     if let (Some(key), Some(shape), Ok(mut map)) = (learned_key, shape, thinking_learned().lock()) {
                         map.insert(key, shape);
+                    }
+                    if let Ok(mut set) = refused_sampling().lock() {
+                        set.extend(unsupported.iter().map(|&f| (self.base_url.clone(), req.model.clone(), thinking_on(&req), f)));
                     }
                     if let (true, Ok(mut set)) = (no_usage, no_stream_options().lock()) {
                         set.insert(self.base_url.clone());
@@ -653,10 +688,15 @@ impl<'a> LlmClient<'a> {
                         strip_replay = true;
                         continue;
                     }
-                    if req.temperature.is_some() && !dropped_temp && lower.contains("temperature") {
-                        tracing::debug!("{} refused temperature for {} ({body}); retrying without it", self.base_url, req.model);
-                        req.temperature = None;
-                        dropped_temp = true;
+                    let sampling = [("temperature", &mut req.temperature), ("top_p", &mut req.top_p)]
+                        .into_iter()
+                        .find(|(name, value)| value.is_some() && lower.contains(name));
+                    if let Some((name, value)) = sampling {
+                        *value = None;
+                        if says_unsupported(&lower) {
+                            unsupported.push(name);
+                        }
+                        tracing::debug!("{} refused {name} for {} ({body}); retrying without it", self.base_url, req.model);
                         continue;
                     }
                     if req.max_tokens.is_some() && (lower.contains("max_tokens") || lower.contains("max_completion_tokens")) {
@@ -725,6 +765,12 @@ impl<'a> LlmClient<'a> {
         {
             req.stream_options = None;
         }
+        if let Ok(set) = refused_sampling().lock() {
+            let key = |f| (self.base_url.clone(), req.model.clone(), thinking_on(&req), f);
+            let (temp, top_p) = (set.contains(&key("temperature")), set.contains(&key("top_p")));
+            req.temperature = req.temperature.filter(|_| !temp);
+            req.top_p = req.top_p.filter(|_| !top_p);
+        }
         // Only a guess is corrected from memory. A shape the user picked is
         // sent as picked every time — they may have picked it *because* the
         // guesses all failed.
@@ -781,7 +827,7 @@ impl<'a> LlmClient<'a> {
             let body = res.text().await.unwrap_or_default();
             return Err((
                 Some(status),
-                wait,
+                wait.or_else(|| stated_wait(&body)),
                 AppError::Provider(format!("{} {status}: {body}{later}", &path[1..])),
             ));
         }
@@ -893,6 +939,46 @@ mod tests {
         assert!(next.reasoning_effort.is_none() && next.stream_options.is_none(), "what the provider really refuses is not sent again");
     }
 
+    /// Claude through its API refuses `temperature` and `top_p` by name: left out, then remembered for that model. A
+    /// value merely out of range is dropped for that request only.
+    #[tokio::test]
+    async fn refused_sampling_settings_are_left_out_and_remembered() {
+        use axum::{http::StatusCode, response::IntoResponse, routing::post, Json};
+        static SENT: Mutex<Vec<(bool, bool)>> = Mutex::new(Vec::new());
+        let app = axum::Router::new().route("/v1/chat/completions", post(|Json(b): Json<serde_json::Value>| async move {
+            let (t, p) = (b.get("temperature").is_some(), b.get("top_p").is_some());
+            SENT.lock().unwrap().push((t, p));
+            match b["model"].as_str().unwrap() {
+                "new" if t => (StatusCode::BAD_REQUEST, "`temperature` is deprecated for this model.").into_response(),
+                "new" if p => (StatusCode::BAD_REQUEST, "`top_p` is deprecated for this model.").into_response(),
+                "picky" if t => (StatusCode::BAD_REQUEST, "temperature: range is 0 to 1").into_response(),
+                _ => "data: [DONE]\n\n".into_response(),
+            }
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let http = reqwest::Client::new();
+        let client = LlmClient::new(&http, &base, None);
+        let req = |model: &str| ChatRequest {
+            model: model.into(), messages: vec![], temperature: Some(1.5), max_tokens: None, top_p: Some(0.9), tools: None, tool_choice: None,
+            reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: true,
+        };
+        let ask = |model: &'static str| {
+            let (client, req) = (&client, req(model));
+            async move {
+                SENT.lock().unwrap().clear();
+                client.chat_stream(&req, &|_, _, _| false).await.unwrap();
+                SENT.lock().unwrap().clone()
+            }
+        };
+        assert_eq!(ask("new").await, [(true, true), (false, true), (false, false)], "first request as asked");
+        assert_eq!(ask("new").await, [(false, false)]);
+        for _ in 0..2 {
+            assert_eq!(ask("picky").await, [(true, true), (false, true)]);
+        }
+    }
+
     /// A refusal that doesn't say what it refuses costs the token counts only where they were at fault.
     #[tokio::test]
     async fn thinking_refused_without_a_name_keeps_the_token_counts() {
@@ -975,6 +1061,26 @@ mod tests {
 
     #[test]
     fn retry_after_is_read_and_clamped() {
+        let secs = |s: f64| Some(Duration::from_secs_f64(s));
+        for (body, want) in [
+            (r#"{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay": "1.5s"}]}"#, secs(1.5)),
+            (r#"{"error":{"details":[{"retryDelay":"12s"}]}}"#, secs(12.0)),
+            ("Rate limit reached. Please try again in 300ms.", secs(0.3)),
+            ("Please try again in 6.5s. Visit the page", secs(6.5)),
+            ("Please retry in 42.5s.", Some(MAX_RETRY_AFTER)),
+            ("try again in 1m30s", Some(MAX_RETRY_AFTER)),
+            // Longer than every retry together, a day's quota, and nonsense.
+            ("try again in 6m0s", None),
+            (r#"quotaId: "GenerateRequestsPerDayPerProjectPerModel", "retryDelay": "30s""#, None),
+            ("on requests per day (RPD). Please try again in 8s", None),
+            ("try again in -5s", None),
+            ("try again in 99999999999999999999h", None),
+            ("try again in 0s", None),
+            (r#"{"retryDelay":"soon"}"#, None),
+            ("try again later", None),
+        ] {
+            assert_eq!(stated_wait(body), want, "{body}");
+        }
         let mut h = reqwest::header::HeaderMap::new();
         h.insert(reqwest::header::RETRY_AFTER, "7".parse().unwrap());
         assert_eq!(retry_after(&h), Some(Duration::from_secs(7)));

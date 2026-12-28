@@ -249,6 +249,10 @@ pub fn is_context_overflow(error: &str) -> bool {
         "reduce the length",
         "exceeds the limit",
         "request too large",
+        "maximum prompt length",       // Grok
+        "exceeded model token limit",  // Kimi
+        "input token length too long", // Kimi
+        "prompt exceeds max length",   // GLM
     ]
     .iter()
     .any(|p| e.contains(p))
@@ -735,6 +739,20 @@ mod tests {
         assert!(is_context_overflow("the request exceeds the model's context window"));
         assert!(is_context_overflow("request (16717 tokens) exceeds the available context size (16384 tokens), try increasing it"), "llama.cpp");
         assert!(is_context_overflow("The input token count (131601) exceeds the maximum number of tokens allowed (131072)."), "Gemini");
+        assert!(is_context_overflow("This model's maximum prompt length is 131072 but the request contains 136973 tokens."), "Grok");
+        assert!(is_context_overflow("Invalid request: Your request exceeded model token limit: 262144"), "Kimi");
+        assert!(is_context_overflow("Input token length too long"), "Kimi");
+        assert!(is_context_overflow(r#"{"error":{"code":"1261","message":"Prompt exceeds max length"}}"#), "GLM");
+        for not_too_long in [
+            "429 rate_limit_reached_error: Organization-level TPM limit reached",
+            "429 Too Many Requests: Rate limit reached for requests",
+            "400 max_tokens is too large: 200000. This model supports at most 16384 completion tokens",
+            "400 max_tokens exceeds max length for output",
+            "413 Request Entity Too Large",
+            "400 metadata.user_id exceeds max length",
+        ] {
+            assert!(!is_context_overflow(not_too_long), "{not_too_long}");
+        }
         assert!(!is_context_overflow("401 Unauthorized"));
         assert!(!is_context_overflow("connection refused"));
     }
