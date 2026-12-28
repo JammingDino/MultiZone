@@ -559,7 +559,11 @@ pub async fn charge(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &s
             let prices = crate::limit_resume::app_setting(db, "modelPrices").await;
             match crate::tools::lead::priced(&prices, model, input, cached, writes, output) {
                 Some(c) => Some(c),
-                None => usual_cost(db, provider_id, model, input + output).await,
+                None => match usual_cost(db, provider_id, model, input + output).await {
+                    Some(c) => Some(c),
+                    // On the host's own computer or network: free, as in `usage_history::cost_of`.
+                    None => at_home(db, provider_id).await.then_some(0.0),
+                },
             }
         }
     };
@@ -570,6 +574,11 @@ pub async fn charge(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &s
             let _ = note_unpriced(db, &row, &day).await;
         }
     }
+}
+
+async fn at_home(db: &SqlitePool, provider_id: &str) -> bool {
+    let url: Option<String> = sqlx::query_scalar("SELECT base_url FROM providers WHERE id = ?1").bind(provider_id).fetch_optional(db).await.ok().flatten();
+    url.is_some_and(|u| crate::llm::context_window::is_private_host(&u))
 }
 
 /// What so many tokens usually cost on a model whose provider reports its costs: a reply cut off part-way ends before the
@@ -679,13 +688,16 @@ pub async fn asked_again(db: &SqlitePool, chat_id: &str) -> AppResult<Option<Gue
 }
 
 /// Guest rows some of whose use had no price (no reported cost, no `modelPrices`), each with the last day it happened.
-/// Kept in the database, so a restart doesn't turn an unknown cost into "$0.00".
+/// Kept in the database, so a restart doesn't turn an unknown cost into "$0.00". Days gone by are dropped.
 async fn note_unpriced(db: &SqlitePool, row: &str, day: &str) -> AppResult<()> {
-    sqlx::query("INSERT INTO settings (key, value) VALUES ('guestUnpriced', json_object(?1, ?2)) ON CONFLICT(key) DO UPDATE SET value = json_patch(value, excluded.value)")
-        .bind(row)
-        .bind(day)
-        .execute(db)
-        .await?;
+    sqlx::query(
+        "INSERT INTO settings (key, value) VALUES ('guestUnpriced', json_object(?1, ?2)) ON CONFLICT(key) DO UPDATE SET
+           value = json_patch((SELECT json_group_object(j.key, j.value) FROM json_each(settings.value) j WHERE j.value >= ?2), excluded.value)",
+    )
+    .bind(row)
+    .bind(day)
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -2092,6 +2104,32 @@ mod tests {
         assert_eq!((v["unpriced"].as_bool(), v["togetherUnpriced"].as_bool()), (Some(false), Some(true)));
         note_unpriced(&db, &a.id, &today()).await.unwrap();
         assert_eq!(unpriced(&db, &share.id, &today()).await.unwrap().len(), 2, "one guest's note keeps another's");
+        // Days gone by are dropped; a note written just after midnight is not, by a request from just before it.
+        note_unpriced(&db, &b.id, "2999-01-01").await.unwrap();
+        note_unpriced(&db, &a.id, "2998-12-31").await.unwrap();
+        let kept: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'guestUnpriced'").fetch_one(&db).await.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({ &a.id: "2998-12-31", &b.id: "2999-01-01" }));
+        note_unpriced(&db, "x", "2999-01-01").await.unwrap();
+        let kept: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'guestUnpriced'").fetch_one(&db).await.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({ "x": "2999-01-01", &b.id: "2999-01-01" }));
+    }
+
+    #[tokio::test]
+    async fn a_model_on_the_hosts_own_computer_is_free_for_guests() {
+        let db = db().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-home', 't', 0, 0)").execute(&db).await.unwrap();
+        for (id, url) in [("home", "http://127.0.0.1:1234/v1"), ("lan", "http://192.168.1.20:8000/v1"), ("away", "https://api.example.com/v1")] {
+            sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES (?1, ?1, ?2, 0)").bind(id).bind(url).execute(&db).await.unwrap();
+        }
+        let share = start(&db, "c-home", Some(1.0), None).await.unwrap();
+        let (token, g, _) = join(&db, &share.code, "Sam", None, false).await.unwrap();
+        let ctx = authenticate(&db, &token).await.unwrap();
+        let _turn = GuestTurn::enter("c-home", Some(&GuestRef { id: g.id.clone(), name: g.name.clone(), icon: None, own_key: None }));
+        for (provider, unpriced) in [("home", false), ("lan", false), ("away", true)] {
+            charge(&db, "c-home", provider, "m", 10, 0, (0, 0), 10, None).await;
+            let v = guest_view(&db, &ctx, "t").await.unwrap();
+            assert_eq!((v["spentUsd"].as_f64(), v["unpriced"].as_bool()), (Some(0.0), Some(unpriced)), "{provider}");
+        }
     }
 
     #[tokio::test]

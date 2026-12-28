@@ -170,41 +170,38 @@ struct ProjectRow {
 }
 
 /// Tokens and cost by project over the last `days` days (1: today), or over all time. Costs as `history` prices them.
-/// All time comes from `chat_usage`, which keeps no model: there only what the provider reported is a cost.
+/// All time has what each chat used before it was kept by model too: of that, only what the provider reported is a cost.
 /// Highest cost first, then most tokens; chats in no project last.
 pub async fn by_project(db: &SqlitePool, days: Option<i64>) -> AppResult<Value> {
-    let rows: Vec<ProjectRow> = match days {
-        Some(days) => {
-            let from = day_before(&Local, now_ts(), days.clamp(1, 366) - 1);
-            // Reported and unreported rows apart: a reported sum stands for its own requests only.
-            sqlx::query_as(
-                "SELECT p.id AS project_id, p.name, u.model, SUM(u.input_tokens) AS input_tokens,
-                        SUM(u.cached_input_tokens) AS cached_input_tokens, SUM(u.output_tokens) AS output_tokens,
-                        SUM(u.cache_write_tokens) AS cache_write_tokens, SUM(u.cache_write_1h_tokens) AS cache_write_1h_tokens,
-                        SUM(u.reported_cost_micros) AS reported_cost_micros
-                   FROM usage_daily_chat u
-                   LEFT JOIN chats c ON c.id = u.chat_id
-                   LEFT JOIN projects p ON p.id = c.project_id
-                  WHERE u.day >= ?1
-                  GROUP BY p.id, u.model, u.reported_cost_micros IS NULL",
-            )
-            .bind(from)
-            .fetch_all(db)
-            .await?
-        }
-        None => sqlx::query_as(
-            "SELECT p.id AS project_id, p.name, '' AS model, SUM(u.input_tokens) AS input_tokens, 0 AS cached_input_tokens,
-                    SUM(u.output_tokens) AS output_tokens, 0 AS cache_write_tokens, 0 AS cache_write_1h_tokens,
-                    SUM(u.reported_cost_micros) AS reported_cost_micros
-               FROM chat_usage u
-               LEFT JOIN chats c ON c.id = u.chat_id
-               LEFT JOIN projects p ON p.id = c.project_id
-              GROUP BY p.id, u.reported_cost_micros IS NULL",
-        )
-        .fetch_all(db)
-        .await?,
-    };
-    let prices = if days.is_some() { crate::limit_resume::app_setting(db, "modelPrices").await } else { Value::Null };
+    let from = days.map(|days| day_before(&Local, now_ts(), days.clamp(1, 366) - 1));
+    // Reported and unreported rows apart: a reported sum stands for its own requests only.
+    let rows: Vec<ProjectRow> = sqlx::query_as(
+        "WITH kept AS (
+           SELECT chat_id, model, SUM(input_tokens) AS input_tokens, SUM(cached_input_tokens) AS cached_input_tokens, SUM(output_tokens) AS output_tokens,
+                  SUM(cache_write_tokens) AS cache_write_tokens, SUM(cache_write_1h_tokens) AS cache_write_1h_tokens, SUM(reported_cost_micros) AS reported_cost_micros
+             FROM usage_daily_chat WHERE ?1 IS NULL OR day >= ?1
+            GROUP BY chat_id, provider_id, model, reported),
+         used AS (
+           SELECT * FROM kept
+           UNION ALL
+           SELECT t.chat_id, '', MAX(t.input_tokens - COALESCE(k.input, 0), 0), 0, MAX(t.output_tokens - COALESCE(k.output, 0), 0), 0, 0,
+                  CASE WHEN k.reported IS NULL OR t.reported_cost_micros > k.reported THEN t.reported_cost_micros - COALESCE(k.reported, 0) END
+             FROM chat_usage t
+             LEFT JOIN (SELECT chat_id, SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(reported_cost_micros) AS reported FROM kept GROUP BY chat_id) k ON k.chat_id = t.chat_id
+            WHERE ?1 IS NULL AND (t.input_tokens > COALESCE(k.input, 0) OR t.output_tokens > COALESCE(k.output, 0) OR t.reported_cost_micros > COALESCE(k.reported, 0)))
+         SELECT p.id AS project_id, p.name, u.model, SUM(u.input_tokens) AS input_tokens,
+                SUM(u.cached_input_tokens) AS cached_input_tokens, SUM(u.output_tokens) AS output_tokens,
+                SUM(u.cache_write_tokens) AS cache_write_tokens, SUM(u.cache_write_1h_tokens) AS cache_write_1h_tokens,
+                SUM(u.reported_cost_micros) AS reported_cost_micros
+           FROM used u
+           LEFT JOIN chats c ON c.id = u.chat_id
+           LEFT JOIN projects p ON p.id = c.project_id
+          GROUP BY p.id, u.model, u.reported_cost_micros IS NULL",
+    )
+    .bind(from)
+    .fetch_all(db)
+    .await?;
+    let prices = crate::limit_resume::app_setting(db, "modelPrices").await;
     let mut by: std::collections::HashMap<Option<String>, ProjectUsage> = Default::default();
     for r in rows {
         let row = DailyRow {
@@ -898,10 +895,10 @@ async fn add_up(db: &SqlitePool, chats: &[String], by_model: bool) -> Cost {
     let (parts, totals): (Vec<Part>, Vec<Part>) = rows.into_iter().partition(|p| p.model.is_some());
     let mut all = Cost::default();
     // What the record doesn't have of each chat, and what is reported in it.
-    let mut rest: std::collections::HashMap<String, (Part, i64)> = Default::default();
+    let mut rest: std::collections::HashMap<String, (Part, Option<i64>)> = Default::default();
     for t in totals {
         all.tokens += t.input + t.output;
-        rest.insert(t.chat_id.clone(), (t, 0));
+        rest.insert(t.chat_id.clone(), (t, None));
     }
     for p in parts {
         let Some((t, reported)) = rest.get_mut(&p.chat_id) else { continue };
@@ -910,7 +907,7 @@ async fn add_up(db: &SqlitePool, chats: &[String], by_model: bool) -> Cost {
         }
         if let Some(r) = p.reported {
             all.micros += r;
-            *reported += r;
+            *reported = Some(reported.unwrap_or(0) + r);
         } else if p.input + p.output > 0 {
             match p.cost_at(&prices, p.model.as_deref().unwrap_or("")) {
                 Some(m) => all.micros += m,
@@ -920,8 +917,8 @@ async fn add_up(db: &SqlitePool, chats: &[String], by_model: bool) -> Cost {
     }
     for (chat, (t, booked)) in rest {
         // Some of the rest was reported: which of its tokens isn't known, so that is taken for all of it.
-        if let Some(r) = t.reported.filter(|r| *r > booked || booked == 0) {
-            all.micros += r - booked;
+        if let Some(r) = t.reported.filter(|r| booked.is_none_or(|b| *r > b)) {
+            all.micros += r - booked.unwrap_or(0);
             continue;
         }
         if t.input + t.output == 0 {
@@ -1053,9 +1050,21 @@ mod tests {
         let total: i64 = sqlx::query_scalar("SELECT SUM(input_tokens + output_tokens) FROM usage_daily").fetch_one(&db).await.unwrap();
         assert_eq!(rows.iter().map(|r| r["tokens"].as_i64().unwrap()).sum::<i64>(), total);
 
-        sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, reported_cost_micros, updated_at) VALUES ('a', 7, 3, 500000, 0), ('b', 2, 0, NULL, 0)").execute(&db).await.unwrap();
-        let all = by_project(&db, None).await.unwrap();
-        assert_eq!((all["projects"][0]["tokens"].as_i64(), all["projects"][0]["cost"].as_f64(), all["projects"][1]["tokens"].as_i64()), (Some(10), Some(0.5), Some(2)));
+    }
+
+    #[tokio::test]
+    async fn all_time_by_project_prices_what_is_kept_by_model() {
+        let db = models().await;
+        let all = || async { by_project(&db, None).await.unwrap()["projects"][0].clone() };
+        ask(&db, "dear", 1_000_000, None).await;
+        sqlx::query("UPDATE usage_daily_chat SET day = ''").execute(&db).await.unwrap(); // its days are gone
+        ask(&db, "says", 1_000_000, Some(0.5)).await;
+        assert_eq!(all().await, json!({ "projectId": null, "name": null, "tokens": 2_000_000, "cost": 10.5, "unpriced": false }));
+        // From before the record: its tokens count, and only what the provider said of its cost.
+        sqlx::query("UPDATE chat_usage SET input_tokens = input_tokens + 7").execute(&db).await.unwrap();
+        assert_eq!(all().await, json!({ "projectId": null, "name": null, "tokens": 2_000_007, "cost": 10.5, "unpriced": true }));
+        sqlx::query("UPDATE chat_usage SET reported_cost_micros = reported_cost_micros + 250000").execute(&db).await.unwrap();
+        assert_eq!(all().await, json!({ "projectId": null, "name": null, "tokens": 2_000_007, "cost": 10.75, "unpriced": false }));
     }
 
     #[tokio::test]
@@ -1589,6 +1598,11 @@ mod tests {
         assert_eq!((on("cheap", db.clone()).await, on("dear", db.clone()).await), ("$2.00".into(), "$11.00".into()));
         ask(&db, "says", 1_000_000, Some(0.5)).await;
         assert_eq!((on("dear", db.clone()).await, on("says", db.clone()).await), ("$11.50".into(), "$1.50+".into()));
+        // A provider that then says $0.00 says it of its own request only.
+        let db = models().await;
+        unrecorded(&db, 1_000_000, None).await;
+        ask(&db, "says", 1_000_000, Some(0.0)).await;
+        assert_eq!((on("dear", db.clone()).await, on("says", db.clone()).await), ("$10.00".into(), "not priced".into()));
         // Some of it was reported: that is taken for all of it, and counted once.
         let db = models().await;
         unrecorded(&db, 1_000_000, Some(3_000_000)).await;
@@ -1642,6 +1656,9 @@ mod tests {
         let t = std::time::Instant::now();
         by_project(&db, Some(30)).await.unwrap();
         println!("by project: {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+        let t = std::time::Instant::now();
+        by_project(&db, None).await.unwrap();
+        println!("by project, all time: {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
         let t = std::time::Instant::now();
         prune(&db, now_ts()).await.unwrap();
         println!("prune: {:.1} ms", t.elapsed().as_secs_f64() * 1e3);

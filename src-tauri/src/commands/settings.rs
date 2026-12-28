@@ -461,9 +461,8 @@ pub(crate) async fn vacuum(db: &SqlitePool, db_path: &Path) -> AppResult<VacuumR
     // The word index may be on its move just after the start; refused with "database is locked" otherwise.
     let _one = crate::db::words::ONE.lock().await;
     let bytes_before = on_disk(db_path);
-    // The second brain's word index goes by the passages' row numbers. SQLite keeps those of a table with an index, but doesn't
-    // promise it: `compacting_keeps_the_word_index_right` tells if a newer SQLite no longer does.
     sqlx::query("VACUUM").execute(db).await?;
+    crate::knowledge::fit_words(db).await?;
     // In WAL mode the rewritten pages sit in the -wal file until a checkpoint;
     // without this the main file doesn't shrink and the log grows instead.
     sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(db).await?;
@@ -610,17 +609,12 @@ mod merge_tests {
 #[cfg(test)]
 mod vacuum_tests {
     use super::*;
-    use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
     #[tokio::test]
     async fn vacuum_shrinks_a_file_with_deleted_rows() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("multizone.db");
-        let opts = SqliteConnectOptions::new()
-            .filename(&path)
-            .create_if_missing(true)
-            .journal_mode(SqliteJournalMode::Wal);
-        let db = SqlitePoolOptions::new().max_connections(2).connect_with(opts).await.unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
         sqlx::query("CREATE TABLE t (v TEXT)").execute(&db).await.unwrap();
         for _ in 0..200 {
             sqlx::query("INSERT INTO t VALUES (?1)").bind("x".repeat(10_000)).execute(&db).await.unwrap();
@@ -629,8 +623,7 @@ mod vacuum_tests {
         sqlx::query("DELETE FROM t").execute(&db).await.unwrap();
 
         let r = vacuum(&db, &path).await.unwrap();
-        assert!(r.bytes_before > 1_000_000, "before: {}", r.bytes_before);
-        assert!(r.bytes_after < r.bytes_before / 10, "{r:?}");
+        assert!(r.bytes_after + 2_000_000 < r.bytes_before, "{r:?}");
         let (left,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM t").fetch_one(&db).await.unwrap();
         assert_eq!(left, 0);
     }

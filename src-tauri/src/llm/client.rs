@@ -848,7 +848,6 @@ fn join_user_messages(msgs: &mut Vec<serde_json::Value>) {
     use serde_json::Value;
     let parts = |content: Value| match content {
         Value::Array(parts) => parts,
-        Value::Null => vec![],
         text => vec![serde_json::json!({ "type": "text", "text": text })],
     };
     msgs.dedup_by(|next, kept| {
@@ -857,6 +856,7 @@ fn join_user_messages(msgs: &mut Vec<serde_json::Value>) {
         }
         kept["content"] = match (kept["content"].take(), next["content"].take()) {
             (Value::String(a), Value::String(b)) => format!("{a}\n\n{b}").into(),
+            (Value::Null, one) | (one, Value::Null) => one,
             (a, b) => [parts(a), parts(b)].concat().into(),
         };
         true
@@ -1282,6 +1282,15 @@ mod tests {
         assert_eq!(sent.iter().map(|m| m["role"].as_str().unwrap()).collect::<Vec<_>>(), ["system", "user", "assistant", "assistant", "user"]);
         assert_eq!(sent[1]["content"], "a\n\nb\n\nc");
         assert_eq!((&sent[4]["content"][0]["image_url"]["url"], &sent[4]["content"][1]), (&serde_json::json!("data:x"), &serde_json::json!({ "type": "text", "text": "f" })));
+    }
+
+    #[test]
+    fn a_user_message_without_content_leaves_the_other_ones_text_plain() {
+        let (none, text) = (|| serde_json::json!({ "role": "user", "content": null }), || serde_json::json!({ "role": "user", "content": "a" }));
+        for mut msgs in [vec![none(), text()], vec![text(), none()], vec![serde_json::json!({ "role": "user" }), text(), none()]] {
+            join_user_messages(&mut msgs);
+            assert_eq!(msgs, [text()]);
+        }
     }
 
     #[test]

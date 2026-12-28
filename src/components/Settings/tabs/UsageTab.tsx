@@ -455,7 +455,7 @@ function ByProject({ nonce }: { nonce: number }) {
       )}
       <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
         A chat counts under the project it is in now; deleted chats count under No project.
-        {days === null ? " All time shows only costs the provider reported." : short_of ? ` Counted by project since ${short(short_of)}.` : ""}
+        {days === null ? " For the oldest use (mostly before 0.23.13), All time has only costs the provider reported." : short_of ? ` Counted by project since ${short(short_of)}.` : ""}
       </p>
     </div>
   );

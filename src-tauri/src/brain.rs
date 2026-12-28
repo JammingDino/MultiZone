@@ -2279,6 +2279,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_goes_from_a_chat_in_the_index_leaves_both_word_indexes() {
+        use crate::db::words;
+        let db = db().await;
+        chat(&db, "a", "t", None, &[("user", "keep qzvxone here"), ("assistant", "and qzvxlima there")]).await;
+        chat(&db, "b", "t", None, &[("user", "qzvxdelta")]).await;
+        chat(&db, "c", "t", None, &[("user", "qzvxfour")]).await;
+        let http = reqwest::Client::new();
+        pass(&db, &http).await.unwrap();
+        words::install(&db).await.unwrap();
+        words::clear(&db, now_ts(), None).await.unwrap();
+        // The indexes' own rows that hold the word, from its fifth letter (as in `db::words`).
+        let held = |word: &'static str| {
+            sqlx::query_as::<_, (i64, i64)>("SELECT (SELECT COUNT(*) FROM messages_fts_data WHERE instr(block, CAST(?1 AS BLOB))), (SELECT COUNT(*) FROM kb_chunks_fts_data WHERE instr(block, CAST(?1 AS BLOB)))")
+                .bind(&word[4..]).fetch_one(&db)
+        };
+        for (word, gone) in [
+            ("qzvxone", r#"UPDATE messages SET content = '[{"type":"text","text":"another"}]' WHERE id = 'a-m0'"#),
+            ("qzvxlima", "DELETE FROM messages WHERE id = 'a-m1'"),
+            ("qzvxdelta", "DELETE FROM chats WHERE id = 'b'"),
+        ] {
+            sqlx::query(gone).execute(&db).await.unwrap();
+            let was = held(word).await.unwrap();
+            assert!(was.0 > 0 && was.1 > 0, "{word}: {was:?}");
+            // The messages' index may well be done before the pass comes by.
+            words::clear(&db, now_ts() + words::SOON, None).await.unwrap();
+            pass(&db, &http).await.unwrap();
+            words::clear(&db, now_ts() + words::SOON, None).await.unwrap();
+            assert_eq!(held(word).await.unwrap(), (0, 0), "{word}");
+        }
+        set_optout(&db, "chat", "c", true).await.unwrap();
+        words::clear(&db, now_ts() + words::SOON, None).await.unwrap();
+        let is = held("qzvxfour").await.unwrap();
+        assert!(is.0 > 0 && is.1 == 0, "left out of Everything, still a message: {is:?}");
+    }
+
+    #[tokio::test]
     async fn filters_narrow_by_kind_date_and_project_and_no_words_is_a_timeline() {
         let db = db().await;
         chat(&db, "a", "Old", None, &[("user", "printer jam fix")]).await;
