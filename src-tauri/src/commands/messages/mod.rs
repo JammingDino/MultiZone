@@ -4754,7 +4754,8 @@ async fn run_participant_turn_inner(
         // Push assistant turn into history. Two layers of thinking-token
         // hygiene apply here:
         //   1. `reasoning_content` (the protocol-level field for DeepSeek-R1 etc.)
-        //      is never echoed back — most providers reject it in inputs.
+        //      is kept on the message; the client sends it back only to the
+        //      providers that want it.
         //   2. Inline `<think>…</think>` blocks (Qwen QwQ style) live inside
         //      `content`. We drop them by default unless the zone opts in via
         //      `include_thinking_in_context`, so long multi-step chats don't
