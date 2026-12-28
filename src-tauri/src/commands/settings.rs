@@ -457,7 +457,11 @@ pub async fn delete_old_results(state: State<'_, AppState>, files: usize) -> App
 }
 
 pub(crate) async fn vacuum(db: &SqlitePool, db_path: &Path) -> AppResult<VacuumResult> {
+    // The word index may be on its move just after the start; refused with "database is locked" otherwise.
+    let _one = crate::db::words::ONE.lock().await;
     let bytes_before = on_disk(db_path);
+    // The second brain's word index goes by the passages' row numbers. SQLite keeps those of a table with an index, but doesn't
+    // promise it: `compacting_keeps_the_word_index_right` tells if a newer SQLite no longer does.
     sqlx::query("VACUUM").execute(db).await?;
     // In WAL mode the rewritten pages sit in the -wal file until a checkpoint;
     // without this the main file doesn't shrink and the log grows instead.

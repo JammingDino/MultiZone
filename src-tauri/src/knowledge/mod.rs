@@ -460,7 +460,7 @@ pub async fn build_knowledge_block(db: &SqlitePool, project_id: &str) -> Option<
 /// The word index as migration 060 made it keeps its own copy of every passage. This one reads them from `kb_chunks`.
 /// A row not in it yet (`fill_words`) must not be taken out of it: that would spoil the index, hence the WHEN. Before the
 /// delete, while the text is still there to read: the 'delete' command, for afterwards, does not note that words were wiped
-/// (`db::wipe_search_words`), and SQLite's own check then calls the index damaged.
+/// (FTS5's secure-delete, which older versions turn on for a delete), and SQLite's own check then calls the index damaged.
 const WORDS_WITHOUT_COPY: &str = "
 DROP TRIGGER IF EXISTS kb_chunks_fts_ai;
 DROP TRIGGER IF EXISTS kb_chunks_fts_ad;
@@ -480,6 +480,7 @@ END;";
 /// until the end a search finds less. The file keeps the freed space for what comes next ("Compact the database" returns it).
 /// shortcut: the swap wipes the old copy in one write (others wait 0.6 s with 200,000 messages); wipe it in parts if libraries grow to millions.
 pub async fn drop_words_copy(db: &SqlitePool) -> AppResult<()> {
+    let _one = crate::db::words::ONE.lock().await;
     let sql: String = sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name = 'kb_chunks_fts'").fetch_one(db).await?;
     if !sql.contains("content='kb_chunks'") {
         // Read before the write lock is taken: wiping it is then mostly from memory, and others wait less.
@@ -527,6 +528,7 @@ pub(crate) async fn leave_out(db: &SqlitePool, document_id: &str) -> AppResult<b
         .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM kb_chunks WHERE document_id = ?1").bind(document_id).execute(&mut *tx).await?;
+    crate::db::words::note(&mut tx, crate::db::words::SOON).await?;
     tx.commit().await?;
     Ok(r.rows_affected() > 0)
 }
@@ -787,10 +789,9 @@ pub async fn index_project(
             if taken_out {
                 continue;
             }
-            sqlx::query("DELETE FROM kb_chunks WHERE document_id = ?1")
-                .bind(&doc_id)
-                .execute(&mut *tx)
-                .await?;
+            if sqlx::query("DELETE FROM kb_chunks WHERE document_id = ?1").bind(&doc_id).execute(&mut *tx).await?.rows_affected() > 0 {
+                crate::db::words::note(&mut tx, crate::db::words::DAILY).await?;
+            }
             sqlx::query(
                 "INSERT INTO kb_documents (id, project_id, path, title, hash, chunk_count, status, error, indexed_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'indexed', NULL, ?7)
@@ -1142,13 +1143,81 @@ mod fusion_tests {
         add(2503).await;
         // As when a chat is deleted: the last row came in by itself, so its part of the index is left empty.
         let mut tx = db.begin_with(crate::db::WRITE).await.unwrap();
-        crate::db::wipe_search_words(&mut tx, true).await.unwrap();
+        let wipe = "INSERT INTO kb_chunks_fts(kb_chunks_fts, rank) VALUES ('secure-delete', ?1)"; // as older versions do
+        sqlx::query(wipe).bind(true).execute(&mut *tx).await.unwrap();
         sqlx::query("DELETE FROM kb_chunks WHERE id IN ('c9', 'c2503')").execute(&mut *tx).await.unwrap();
-        crate::db::wipe_search_words(&mut tx, false).await.unwrap();
+        sqlx::query(wipe).bind(false).execute(&mut *tx).await.unwrap();
         tx.commit().await.unwrap();
         assert!(found("word9").await.is_empty() && found("word8").await.is_empty());
         assert_eq!(found("word2502").await, [2501]);
         assert!(sqlx::query("SELECT 1 FROM kb_chunks_fts_content").execute(&db).await.is_err(), "no second copy");
+    }
+
+    /// Passages 1 to 3000 but for every seventh, in the word index as migration 060 made it.
+    async fn library(dir: &Path) -> SqlitePool {
+        let db = crate::db::init(dir).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p','p',0,0);
+             INSERT INTO kb_documents (id, project_id, path, title, hash, indexed_at) VALUES ('d','p','a.md','a','h',0);
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+             INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at) SELECT 'c' || i, 'p', 'd', i, 'common word' || i, x'', 0 FROM n;
+             DELETE FROM kb_chunks WHERE ordinal % 7 = 0;",
+        ).execute(&db).await.unwrap();
+        db
+    }
+
+    /// Every passage is found by its own word and no other, and SQLite's comparison of the index with the passages is content.
+    async fn sound(db: &SqlitePool) {
+        sqlx::query("INSERT INTO kb_chunks_fts(kb_chunks_fts, rank) VALUES ('integrity-check', 1)").execute(db).await.unwrap();
+        for i in [1, 8, 1501, 2999] {
+            let hit: Vec<String> = sqlx::query_scalar("SELECT c.id FROM kb_chunks_fts f JOIN kb_chunks c ON c.rowid = f.rowid WHERE kb_chunks_fts MATCH ?1").bind(format!("word{i}")).fetch_all(db).await.unwrap();
+            assert_eq!(hit, [format!("c{i}")]);
+        }
+        let n: (i64, i64) = sqlx::query_as("SELECT (SELECT COUNT(*) FROM kb_chunks), (SELECT COUNT(*) FROM kb_chunks_fts WHERE kb_chunks_fts MATCH 'common')").fetch_one(db).await.unwrap();
+        assert_eq!(n.0, n.1);
+    }
+
+    #[tokio::test]
+    async fn compacting_keeps_the_word_index_right() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = library(dir.path()).await;
+        drop_words_copy(&db).await.unwrap();
+        let rows = || sqlx::query_as::<_, (i64, String)>("SELECT rowid, id FROM kb_chunks ORDER BY rowid").fetch_all(&db);
+        let was = rows().await.unwrap();
+        crate::commands::settings::vacuum(&db, &dir.path().join("multizone.db")).await.unwrap();
+        assert_eq!(rows().await.unwrap(), was, "SQLite gave the passages new row numbers: the word index must be built again after VACUUM");
+        sound(&db).await;
+        sqlx::query("DELETE FROM kb_chunks WHERE ordinal % 11 = 0").execute(&db).await.unwrap();
+        sound(&db).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_move_goes_on_after_a_busy_database_and_beside_compacting() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = library(dir.path()).await;
+        let file = dir.path().join("multizone.db");
+        // Swapped, and then somebody else writes for longer than it waits.
+        sqlx::raw_sql(WORDS_WITHOUT_COPY).execute(&db).await.unwrap();
+        let hasty = sqlx::sqlite::SqlitePoolOptions::new().connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&file).busy_timeout(std::time::Duration::from_millis(50))).await.unwrap();
+        let busy = db.begin_with(crate::db::WRITE).await.unwrap();
+        assert!(drop_words_copy(&hasty).await.is_err());
+        busy.rollback().await.unwrap();
+        drop_words_copy(&hasty).await.unwrap();
+        sound(&db).await;
+
+        // Compact pressed at any moment of the move.
+        for ms in [0, 3, 10, 30] {
+            sqlx::raw_sql("DROP TRIGGER kb_chunks_fts_bd").execute(&db).await.unwrap();
+            sqlx::raw_sql(WORDS_WITHOUT_COPY).execute(&db).await.unwrap();
+            let compact = async {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                crate::commands::settings::vacuum(&hasty, &file).await
+            };
+            let (moved, compacted) = tokio::join!(drop_words_copy(&hasty), compact);
+            moved.unwrap();
+            compacted.unwrap();
+            sound(&db).await;
+        }
     }
 }
 

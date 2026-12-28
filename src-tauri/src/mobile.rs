@@ -212,6 +212,7 @@ pub fn run() {
                         // Deleted, and the app was closed by force before the time for Undo was over.
                         tauri::async_runtime::spawn(async move { crate::undelete::finish(&h, None).await });
                         crate::chat_lock::start_sealer(handle.clone());
+                        crate::db::words::start(st.db.clone());
                         // The phone's own HTTP API, off unless switched on: how an
                         // agent sets this phone up, as on a computer.
                         crate::commands::api::start_if_enabled(&handle).await;
