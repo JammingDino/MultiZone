@@ -3465,7 +3465,12 @@ mod tests {
     /// Forgotten, or sync switched off, in the middle of one: it ends there, and the rest comes when it is on again, once.
     #[tokio::test]
     async fn a_sync_ends_when_its_computer_is_forgotten_and_goes_on_later() {
-        let (p, c) = (pool().await, pool().await);
+        // The phone's in a file, as it is: a cut may close a connection, and one in memory would be gone with it.
+        let file = std::env::temp_dir().join(format!("mz-cut-{}.db", uuid::Uuid::new_v4()));
+        let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(&file).create_if_missing(true).foreign_keys(true);
+        let p = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.unwrap();
+        crate::db::MIGRATOR.run(&p).await.unwrap();
+        let c = pool().await;
         crate::util::TEST_PHONE.set(true);
         let pair = |v: &'static str| sqlx::query("INSERT INTO settings (key, value) VALUES ('sync_peer', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(v).execute(&p);
         pair(r#"{"baseUrl":"http://127.0.0.1:1","token":"t","id":"phone1"}"#).await.unwrap();
@@ -3491,6 +3496,8 @@ mod tests {
             assert_eq!(ids(db, "SELECT CAST(COUNT(*) AS TEXT) FROM messages").await, ["2501"]);
             assert_eq!(ids(db, "SELECT id FROM chats").await, ["k", "own"], "no copy");
         }
+        p.close().await;
+        let _ = std::fs::remove_file(&file);
         crate::util::TEST_PHONE.set(false);
     }
 
