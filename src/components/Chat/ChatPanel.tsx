@@ -74,7 +74,7 @@ import { windowOf } from "@/lib/windowOf";
 
 /** Not loaded by a phone before it has drawn: main.tsx waits for it in a wide window. */
 export const Tiles = part("The main view", () => import("./Tiles").then((m) => m.Tiles));
-const SettingsModal = part("Settings", () => import("@/components/Settings/SettingsModal").then((m) => m.SettingsModal), () => useApp.getState().closeSettings());
+const SettingsModal = part("Settings", () => import("@/components/Settings/SettingsModal").then((m) => m.SettingsModal), () => useApp.getState().closeSettings(), () => useApp.getState().openSettings());
 const BoardTab = part("The board", () => import("@/components/Board/BoardTab").then((m) => m.BoardTab));
 const FileViewer = part("The file", () => import("@/components/Workspace/FileViewer").then((m) => m.FileViewer));
 const GoalTab = part("The goal", () => import("@/components/Goals/GoalTab").then((m) => m.GoalTab));
@@ -82,7 +82,7 @@ const StudyTab = part("The study set", () => import("@/components/Study/StudyTab
 const AutomationsTab = part("Automations", () => import("@/components/Settings/tabs/AutomationsTab").then((m) => m.AutomationsTab));
 const EverythingView = part("Everything", () => import("@/components/Everything/EverythingView").then((m) => m.default));
 const PlanTab = part("The plan", () => import("./PlanTab").then((m) => m.PlanTab));
-const ProjectsPanel = part("Projects", () => import("@/components/Projects/ProjectsPanel").then((m) => m.ProjectsPanel), () => useApp.getState().closeProjectsPanel());
+const ProjectsPanel = part("Projects", () => import("@/components/Projects/ProjectsPanel").then((m) => m.ProjectsPanel), () => useApp.getState().closeProjectsPanel(), () => useApp.getState().openProjectsPanel());
 const ReplayView = part("Replay", () => import("@/components/Chat/ReplayView").then((m) => m.ReplayView), () => useApp.getState().closeReplay());
 
 

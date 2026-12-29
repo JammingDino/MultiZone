@@ -10,12 +10,21 @@ const far = <T,>(load: () => Promise<T>) => (browserRemoteOrigin() || isLocalBro
 
 const waiting: (() => Promise<unknown>)[] = [];
 
+/** The dialog being waited for, in case the page has to be loaded again for it (lib/insist.ts): it opens then. */
+const AWAITED = "mz.awaited";
+const openers = new Map<string, () => void>();
+
 /** In a screen's place while it loads: nothing at first, as it mostly takes no time. `cancel`: over the page, for a dialog. */
-function Coming({ cancel }: { cancel?: () => void }) {
+function Coming({ name, cancel }: { name: string; cancel?: () => void }) {
   const [late, setLate] = useState(false);
   const away = useSyncExternalStore(onAway, unanswered);
   useLayoutEffect(() => (cancel ? holdKeys(window, cancel) : undefined), []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const t = setTimeout(() => setLate(true), 300); return () => clearTimeout(t); }, []);
+  useEffect(() => {
+    if (!openers.has(name)) return;
+    sessionStorage.setItem(AWAITED, name);
+    return () => sessionStorage.removeItem(AWAITED); // not run when the page goes
+  }, [name]);
   if (!late) return null;
   const sign = (
     <span role="status" className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
@@ -38,9 +47,10 @@ function Coming({ cancel }: { cancel?: () => void }) {
  * A screen kept out of the start-up script. It loads when first shown or, long before that as a rule, in a spare moment
  * after the app has started (`warmParts`); once loaded it draws at once, in the same frame as any other component.
  * `name`: what it is called when it doesn't open; null for one nobody asked for, which then just isn't there.
- * `dialog`: for one that opens over the box being typed in, what closes it. Keys are held until it is there.
+ * `dialog`: for one that opens over the box being typed in, what closes it. Keys are held until it is there. `open`: opens it.
  */
-export function part<P extends object>(name: string | null, load: () => Promise<ComponentType<P>>, dialog?: () => void) {
+export function part<P extends object>(name: string | null, load: () => Promise<ComponentType<P>>, dialog?: () => void, open?: () => void) {
+  if (name && open) openers.set(name, open);
   let ready: ComponentType<P> | null = null, again = false;
   const get = () => load().then((c) => { ready = c; return { default: c }; });
   // React keeps a failure for good, so the next to show the screen gets a new one.
@@ -57,7 +67,7 @@ export function part<P extends object>(name: string | null, load: () => Promise<
     const [C, setC] = useState<ComponentType<P>>(() => ready ?? Later);
     return (
       <ErrorBoundary label={name} close={dialog} retry={() => { again = true; setC(() => ready ?? Later); }}>
-        <Suspense fallback={name === null ? null : <Coming cancel={dialog} />}><C {...props} /></Suspense>
+        <Suspense fallback={name === null ? null : <Coming name={name} cancel={dialog} />}><C {...props} /></Suspense>
       </ErrorBoundary>
     );
   } as FC<P>, { load: get, loaded: () => !!ready });
@@ -69,8 +79,11 @@ export function later<T>(load: () => Promise<T>): () => Promise<T> {
   return () => far(load);
 }
 
-/** Loads every part, one per idle moment. */
+/** The app is up: loads every part, one per idle moment. */
 export function warmParts() {
+  const awaited = sessionStorage.getItem(AWAITED);
+  sessionStorage.removeItem(AWAITED);
+  if (awaited) openers.get(awaited)?.();
   // Half a megabyte of screens that may never be opened: each still loads when it is.
   if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
   const idle = window.requestIdleCallback ?? ((f: () => void) => window.setTimeout(f, 50));

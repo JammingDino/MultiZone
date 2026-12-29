@@ -41,9 +41,9 @@ import { useAppData } from "./lib/useAppData";
 const NotebookElsewhere = part(null, () => import("./components/Board/notebook/now").then((m) => m.NotebookElsewhere)); // a recording with its board out of view
 const Onboarding = part("Setup", () => import("./components/Onboarding/Onboarding").then((m) => m.Onboarding));
 const ImportSettingsDialog = part("Import settings", () => import("./components/Settings/ImportSettingsDialog").then((m) => m.ImportSettingsDialog), () => useApp.getState().clearImport());
-const ShortcutsHelpModal = part("Keyboard shortcuts", () => import("./components/common/ShortcutsHelpModal").then((m) => m.ShortcutsHelpModal), () => useApp.getState().closeShortcutsHelp());
-const HelpModal = part("Help", () => import("./components/common/HelpModal").then((m) => m.HelpModal), () => useApp.getState().closeHelp());
-const CommandPalette = part("The command palette", () => import("@/components/CommandPalette").then((m) => m.CommandPalette), () => useApp.getState().closeCommandPalette());
+const ShortcutsHelpModal = part("Keyboard shortcuts", () => import("./components/common/ShortcutsHelpModal").then((m) => m.ShortcutsHelpModal), () => useApp.getState().closeShortcutsHelp(), () => useApp.getState().openShortcutsHelp());
+const HelpModal = part("Help", () => import("./components/common/HelpModal").then((m) => m.HelpModal), () => useApp.getState().closeHelp(), () => useApp.getState().openHelp());
+const CommandPalette = part("The command palette", () => import("@/components/CommandPalette").then((m) => m.CommandPalette), () => useApp.getState().closeCommandPalette(), () => useApp.getState().openCommandPalette());
 const PairingScreen = part("Pairing", () => import("@/components/Remote/PairingScreen").then((m) => m.PairingScreen));
 
 /**

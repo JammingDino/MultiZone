@@ -55,21 +55,21 @@ export class ErrorBoundary extends React.Component<Props, State> {
           {label ? `${label} didn't open` : "Something here couldn't be shown"}
         </div>
         <p className="text-xs text-[var(--color-text-muted)]">
-          {missing ? "Its files couldn't be loaded. The rest of MultiZone still works." : "This is a bug in MultiZone, not something you did. Try again; if it keeps happening, report the details."}
+          {missing ? `Its files couldn't be loaded.${retry ? " The rest of MultiZone still works." : ""}` : "This is a bug in MultiZone, not something you did. Try again; if it keeps happening, report the details."}
         </p>
+        <button
+          // React keeps a screen file that couldn't be fetched, so without `retry` only loading the page again asks for it anew.
+          onClick={() => { if (missing && !retry) location.reload(); else { if (missing) retry!(); this.setState({ error: null }); } }}
+          className="mz-hit rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+        >
+          Try again
+        </button>
         <details className="w-full text-left">
           <summary className="cursor-pointer text-center text-2xs text-[var(--color-text-muted)]">Details</summary>
           <pre className="mt-1.5 max-h-40 w-full overflow-auto rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-2 font-mono text-2xs text-[var(--color-text-muted)]">
             {error.message || String(error)}
           </pre>
         </details>
-        <button
-          // React keeps a screen file that couldn't be fetched, so only loading the page again asks for it anew.
-          onClick={() => { if (missing && !retry) location.reload(); else { if (missing) retry!(); this.setState({ error: null }); } }}
-          className="mz-hit rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
-        >
-          Try again
-        </button>
       </div>
     );
     return close ? <Modal size="dialog" className="w-[26rem]" onClose={close} header={<ModalTitle>{label}</ModalTitle>}>{said}</Modal> : said;
