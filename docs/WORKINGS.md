@@ -335,7 +335,7 @@ click (menu, as the original; it was erase) and smoothing (0.5, the original's d
   handles: drag one off its item, or onto another.
 - *Calculator:* `POST /api/calc {text}` -> `{lines: [{src, out, err?}]}` and a `calc` mark in `board_write`
   (`{type:"calc", x, y, text}` writes `sum = answer` lines as text and returns the answers). It is a Rust port of
-  `lib/calc.ts` (`src-tauri/src/calc.rs`): two copies, so change both. Also fixed `2^-2`, which failed in the board's own calculator.
+  `lib/calc.ts` (`src-tauri/src/calc.rs`): two copies, held to the same answers by `src/lib/calc-cases.json`, which both sides' tests read: change both, and add a sum there. Also fixed `2^-2`, which failed in the board's own calculator.
 - One-letter tools: V select, P or B pen, H highlighter, E eraser, T text, K note, G lasso; 1-6 pick a pen colour.
 
 ## Differences from the original (draw-plan-order, read 10 Dec)

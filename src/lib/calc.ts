@@ -2,7 +2,8 @@
  * The units calculator (Workings phase 5, after its `calc.js`): sums with units
  * that check and convert themselves. `5 km + 300 m` is `5.3 km`, `F = 2 kN`
  * then `M = F*3 m` is `6 kN·m`, `1 h to min` is `60 min`. The same evaluator
- * draws a graph's curves (`sin(x)`, `x^2/4 - 3`, x in a scope).
+ * draws a graph's curves (`sin(x)`, `x^2/4 - 3`, x in a scope). Agents and the API use the copy in src-tauri/src/calc.rs:
+ * a change here goes there too, with a line in `calc-cases.json`, which the tests of both read.
  *
  * Complex numbers (`i`, `3+4i`, `10∠30°`, re/im/arg/conj) and matrices
  * (`[1, 2; 3, 4]`, det/inv/transpose/trace, `Aᵀ`, `A \ b`) work too; a matrix holds plain numbers.
@@ -125,7 +126,7 @@ function add(a: Q, b: Q, sub: boolean): Q {
   if (!same(a.d, b.d)) throw new Error(`can't ${sub ? "subtract" : "add"} ${dimStr(b.d)} ${sub ? "from" : "to"} ${dimStr(a.d)}`);
   return cplx(sub ? a.v - b.v : a.v + b.v, (a.im ?? 0) + (sub ? -1 : 1) * (b.im ?? 0), a.d, a.h ?? b.h);
 }
-const neg = (a: Q): Q => (a.m ? mat(a.m.map((r) => r.map((x) => -x))) : { ...a, v: -a.v, ...(a.im ? { im: -a.im } : {}) });
+const neg = (a: Q): Q => (a.m ? mat(a.m.map((r) => r.map((x) => -x))) : { ...a, v: -a.v, ...(a.im ? { im: -a.im } : {}), roots: undefined }); // of several answers, the first
 /** e^z and ln z for a complex z (a plain number). */
 const cexp = (z: Q): Q => { const r = Math.exp(z.v); return cplx(r * Math.cos(z.im ?? 0), r * Math.sin(z.im ?? 0)); };
 const cln = (z: Q): Q => cplx(Math.log(Math.hypot(z.v, z.im ?? 0)), Math.atan2(z.im ?? 0, z.v));
@@ -229,8 +230,8 @@ class Parser {
   /** `a`, to the power that follows it if one does; 2^3^2 is 2^(3^2). */
   private raised(a: Q): Q {
     if (!this.eat("^")) return a;
-    const neg = this.eat("-"), e = this.raised(this.atom());
-    return pow(a, neg ? { ...e, v: -e.v } : e);
+    const minus = this.eat("-"), e = this.raised(this.atom());
+    return pow(a, minus ? neg(e) : e);
   }
   /** The arguments of a call as raw token runs, split at its top-level commas; the parser moves past its ")". */
   private rawArgs(): Tok[][] {
@@ -330,7 +331,7 @@ class Parser {
       if ((t.s === "exp" || t.s === "ln") && isC(a)) return t.s === "exp" ? cexp(a) : cln(a);
       if (t.s === "ln" && a.v < 0 && same(a.d, Z)) return cln(a);
       if (isC(a)) throw new Error(`${t.s} needs a real number`);
-      if (t.s === "abs" || t.s === "floor" || t.s === "ceil" || t.s === "round") return { ...a, v: f(a.v) };
+      if (t.s === "abs" || t.s === "floor" || t.s === "ceil" || t.s === "round") return { v: f(a.v), d: a.d, h: a.h };
       if (!same(a.d, Z)) throw new Error(`${t.s} needs a plain number, not ${dimStr(a.d)}`);
       const deg = this.sc.deg;
       return plain(TRIG.has(t.s) && deg ? f((a.v * Math.PI) / 180) : INVTRIG.has(t.s) && deg ? (f(a.v) * 180) / Math.PI : f(a.v));
@@ -489,7 +490,7 @@ const trim = (v: number) => String(+v.toPrecision(6));
 
 /** An answer as text: in the unit the sum was written in, else a named SI unit, else base units. */
 export function fmtQ(q: Q, target?: string): string {
-  if (q.roots) return `${q.roots.name} = ${q.roots.xs.map((x) => fmtQ({ v: x, d: q.d }, target)).join(", ")}${q.roots.more ? ` (+${q.roots.more} more)` : ""}`;
+  if (q.roots) return `${q.roots.name} = ${q.roots.xs.map((x) => fmtQ({ v: x, d: q.d, h: q.h }, target)).join(", ")}${q.roots.more ? ` (+${q.roots.more} more)` : ""}`;
   if (q.m) return `[${q.m.map((r) => r.map(trim).join(", ")).join("; ")}]`;
   if (isC(q)) { // re + im i, in the sum's unit when it has one
     const f = q.h?.f ?? 1, [re, im] = [q.v / f, q.im! / f], u = same(q.d, Z) ? "" : ` ${target ?? q.h?.s ?? dimStr(q.d)}`;
