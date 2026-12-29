@@ -1,3 +1,4 @@
+import { wholeNumber } from "@/lib/wholeNumber";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Search } from "lucide-react";
 import type { ApprovalCategory, ApprovalPolicy } from "@/lib/types";
@@ -352,9 +353,10 @@ export function NumberField({
   onCommit: (v: number) => void;
   width?: string;
 }) {
+  const read = (text: string) => wholeNumber(text) ?? NaN;
   const ok = (v: number) => Number.isFinite(v) && v >= min && (max === undefined || v <= max);
-  const field = useTyped(String(value), (text) => { const v = parseInt(text, 10); if (ok(v)) onCommit(v); });
-  const invalid = !ok(parseInt(field.value, 10));
+  const field = useTyped(String(value), (text) => { const v = read(text); if (ok(v)) onCommit(v); });
+  const invalid = !ok(read(field.value));
 
   return (
     <div>

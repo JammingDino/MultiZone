@@ -17,6 +17,7 @@ import { errorText, rawError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { useNewDraft } from "@/lib/kept";
 import { goneIsDone } from "@/lib/goneIsDone";
+import { wholeNumber } from "@/lib/wholeNumber";
 import { keepInStep, keepKeys } from "@/lib/rebase";
 import { keyOf } from "@/lib/boardLive";
 import { ProblemNote } from "../ProblemNote";
@@ -254,7 +255,9 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
     return () => { cancelled = true; };
   }, [value.id]);
 
-  const form = () => asSent({ name, baseUrl, apiKey, defaultModel, maxParallel: /^\d+$/.test(maxParallel.trim()) ? Number(maxParallel) : null });
+  // Blank is automatic. What can't be read leaves the stored number as it is: the box says so.
+  const badParallel = !!maxParallel.trim() && wholeNumber(maxParallel) === null;
+  const form = () => asSent({ name, baseUrl, apiKey, defaultModel, maxParallel: maxParallel.trim() ? wholeNumber(maxParallel) ?? useApp.getState().providers.find((p) => p.id === id)?.maxParallel ?? null : null });
   // A change made elsewhere comes into the form, under what is typed and not saved yet (the next save would undo it).
   const [kept, setKept] = useState(false);
   const [step] = useState(() => keepInStep<ReturnType<typeof asSent>>(keepKeys(["apiKey"], ["baseUrl"], () => setKept(true))));
@@ -467,7 +470,8 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
         />
       </Field>
       <Field label="Requests at once">
-        <input value={maxParallel} onChange={(e) => setMaxParallel(e.target.value)} inputMode="numeric" className="input" placeholder="Automatic" />
+        <input value={maxParallel} onChange={(e) => setMaxParallel(e.target.value)} inputMode="numeric" aria-invalid={badParallel} className="input" placeholder="Automatic" />
+        {badParallel && <p role="alert" className="mt-1 text-2xs text-[var(--color-danger-ink)]">Not saved. Write a whole number.</p>}
       </Field>
       <p className="-mt-1 mb-2 text-2xs text-[var(--color-text-muted)]">
         How many automations, schedules and goals may send together; the rest wait. Blank: 1 for a local model, else no limit. Your chats never wait.

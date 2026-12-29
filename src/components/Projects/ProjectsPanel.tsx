@@ -4,6 +4,7 @@ import { ArchivedLine } from "@/components/common/ArchivedLine";
 import { archiveProject, deleteProject, setProjectArchived } from "@/lib/archiveActions";
 import { chatsIn, liveProjects } from "@/lib/archive";
 import { keepInStep } from "@/lib/rebase";
+import { wholeNumber } from "@/lib/wholeNumber";
 import { useMaker, type Makes } from "@/lib/useMaker";
 import { create } from "zustand";
 import { useEffect, useState, type ReactNode } from "react";
@@ -361,6 +362,8 @@ function ProjectForm({
   const [spendLimit, setSpendLimit] = useKept("spendLimit", "");
   // The reviewer (0.24): null follows Settings → Runs → Reviewer.
   const [review, setReview] = useKept<ReviewSetting | null>("review", null);
+  const tokens = wholeNumber(spendLimit);
+  const badTokens = !!spendLimit.trim() && tokens === null;
   const drawn = useDrawing((s) => (project ? s[project.id] : undefined));
   const drawError = drawn?.error;
   const drawing = !!drawn && !drawError;
@@ -418,8 +421,8 @@ function ProjectForm({
       testCommand: f.testCommand.trim() || null,
       studyMode: f.studyMode,
       approvals: serializeApprovals(f.approvals),
-      // Blank inherits the global limit; anything not a whole number is too.
-      spendLimit: /^\d+$/.test(f.spendLimit.trim()) ? Number(f.spendLimit.trim()) : null,
+      // Blank inherits the global limit. What can't be read leaves the limit as it is: the box says so.
+      spendLimit: f.spendLimit.trim() ? wholeNumber(f.spendLimit) ?? project?.spendLimit ?? null : null,
       review: f.review ? JSON.stringify(f.review) : null,
     };
   }
@@ -427,7 +430,7 @@ function ProjectForm({
   const made = (p: Project) => { forgetKept([NEW_PROJECT]); onSaved(p); };
   const make = useMaker(project ? null : form, (f, id) => api.upsertProject({ ...payload(f), id }), useKept<Makes | null>("makes", null), useApp((s) => s.projects), made);
   async function onCreate() {
-    if (!name.trim()) return;
+    if (!name.trim() || badTokens) return;
     setSaving(true);
     try {
       made(await make());
@@ -646,7 +649,7 @@ function ProjectForm({
               Shown so whatever an agent set through app_control is visible. */}
           <Fold id="approvals" title="Approvals and limits" now={[
             serializeApprovals(approvals) ? "Its own rules" : "As in Settings",
-            /^\d+$/.test(spendLimit.trim()) && (Number(spendLimit) ? `${Number(spendLimit).toLocaleString()} tokens a chat` : "no token limit"),
+            badTokens ? "token limit not saved" : tokens !== null && (tokens ? `${tokens.toLocaleString()} tokens a chat` : "no token limit"),
           ].filter(Boolean).join(" · ")}>
             <div>
               <ApprovalsEditor value={approvals} onChange={setApprovals} withPlanEntry />
@@ -654,7 +657,8 @@ function ProjectForm({
             </div>
             <label className="block">
               <span className="mz-pj-label">Tokens a chat may use</span>
-              <input data-token-limit="" value={spendLimit} onChange={(e) => setSpendLimit(e.target.value)} inputMode="numeric" placeholder="As in Settings" className="input" />
+              <input data-token-limit="" value={spendLimit} onChange={(e) => setSpendLimit(e.target.value)} inputMode="numeric" placeholder="As in Settings" aria-invalid={badTokens} className="input" />
+              {badTokens && <p role="alert" className="!text-[var(--color-danger-ink)]">Not saved. Write a whole number, like 50000.</p>}
               <p>For chats with no limit of their own. 0 is no limit.</p>
             </label>
           </Fold>
@@ -676,7 +680,7 @@ function ProjectForm({
           {!!saveError && <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger-ink)]" />}
           {!project && !name.trim() && <span role="status" className="text-2xs text-[var(--color-text-muted)]">Give it a name.</span>}
           {!project && (
-            <button onClick={onCreate} disabled={saving || !name.trim()} className={`rounded-md px-4 py-2 text-sm disabled:opacity-50 coarse:min-h-11 ${PRIMARY_ACTION}`}>
+            <button onClick={onCreate} disabled={saving || !name.trim() || badTokens} className={`rounded-md px-4 py-2 text-sm disabled:opacity-50 coarse:min-h-11 ${PRIMARY_ACTION}`}>
               Create project
             </button>
           )}
