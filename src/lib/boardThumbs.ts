@@ -4,8 +4,7 @@
  * changes.
  */
 import type { Board, BoardItem } from "@/lib/types";
-import { boardColours, boardToDraw } from "@/lib/useBoardSnapshotBridge";
-import { boardPng } from "@/components/Board/exportPng";
+import { boardColours, boardPng, boardToDraw } from "@/lib/boardDraw";
 import { printBox } from "@/components/Board/paint";
 import { lookColours, worn, wornLook } from "@/lib/gridTheme";
 import { thumbBox, tileNote } from "@/lib/thumbBox";

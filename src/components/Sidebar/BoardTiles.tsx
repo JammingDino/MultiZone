@@ -3,11 +3,15 @@ import { PenLine, Plus } from "lucide-react";
 import { useApp } from "@/store/app";
 import type { Board } from "@/lib/types";
 import { boardTab } from "@/lib/tabLayout";
-import { boardThumb, thumbNow } from "@/lib/boardThumbs";
+import { later } from "@/lib/part";
 import { shortTime, type SideRow } from "@/lib/sideList";
 import { renameBoard, useBoardOpen, useBoardPress } from "./BoardRow";
 import { openBoardMenu } from "./BoardOptions";
 import { PinMark, RowMore, TitleInput } from "./rows";
+
+// The drawing of a board comes with the parts, not before the first screen.
+let loaded: typeof import("@/lib/boardThumbs") | undefined;
+const thumbs = later(() => import("@/lib/boardThumbs").then((m) => (loaded = m)));
 
 /** The Boards tab: every board as a small picture of itself, the pinned ones then the newest first, and a new one last. */
 export function BoardTiles({ rows, now, onNew }: { rows: SideRow[]; now: number; onNew: () => void }) {
@@ -52,7 +56,7 @@ function Tile({ board, when, editing, setEditing }: { board: Board; when: string
 /** Its picture, once the tile is on screen. `still`: it is the board being drawn on, whose picture waits until it is left. */
 function Picture({ board, still }: { board: Board; still: boolean }) {
   const el = useRef<HTMLDivElement>(null);
-  const [url, setUrl] = useState(() => thumbNow(board.id));
+  const [url, setUrl] = useState(() => loaded?.thumbNow(board.id) ?? null);
   const [seen, setSeen] = useState(false), seenNow = useRef(false);
   const theme = useApp((s) => s.theme);
   useEffect(() => {
@@ -66,7 +70,7 @@ function Picture({ board, still }: { board: Board; still: boolean }) {
     if (!seen || wait) return;
     let gone = false;
     // A frame later: a theme just picked is on the page by then, and its colours are what the picture is drawn in.
-    const t = requestAnimationFrame(() => void boardThumb(board, () => !gone && seenNow.current).then((u) => { if (!gone && u !== undefined) setUrl(u); }, () => {}));
+    const t = requestAnimationFrame(() => void thumbs().then((m) => m.boardThumb(board, () => !gone && seenNow.current)).then((u) => { if (!gone && u !== undefined) setUrl(u); }, () => {}));
     return () => { gone = true; cancelAnimationFrame(t); };
   }, [seen, wait, board.id, board.updatedAt, board.paperColor, theme]); // eslint-disable-line react-hooks/exhaustive-deps
   return (

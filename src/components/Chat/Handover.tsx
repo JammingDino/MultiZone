@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FileText, Image, Link2, MessageSquare, PenLine, StickyNote, X } from "lucide-react";
 import * as api from "@/lib/tauri";
-import { boardPng } from "@/components/Board/exportPng";
+import { later } from "@/lib/part";
 import { materialNote, type Given, type Handover } from "@/lib/handover";
 import type { InputPart } from "@/lib/types";
+
+// Drawing a board comes with the parts, not before the first screen.
+const drawing = later(() => import("@/components/Board/exportPng"));
 
 /**
  * What arrows on boards hand this chat with its next message (The Grid, step 4), kept fresh as boards change. The server
@@ -77,7 +80,7 @@ export async function handoverParts(chatId: string): Promise<{ parts: InputPart[
     if (g.state !== "ready") continue;
     if (g.text !== undefined) parts.push({ type: "hidden_text", text: materialNote(g, nonce) });
     else if (g.items?.length) {
-      const png = await boardPng(g.items, "plain", "#ffffff", "#1f2937", undefined, { maxSide: 1568 }).catch(() => null); // the board's own look, on white paper
+      const png = await drawing().then((m) => m.boardPng(g.items!, "plain", "#ffffff", "#1f2937", undefined, { maxSide: 1568 })).catch(() => null); // the board's own look, on white paper
       if (!png) continue;
       parts.push({ type: "hidden_text", text: materialNote({ ...g, text: undefined }, nonce) }, { type: "hidden_image", data_url: await asDataUrl(png) });
     } else continue;
