@@ -1,3 +1,5 @@
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use std::rc::Rc;
 use crate::checkpoints::step;
 use crate::commands::messages::StreamSink;
 use crate::error::AppResult;
@@ -734,7 +736,8 @@ pub fn search_definitions(_project_dir: Option<&str>) -> Vec<Tool> {
                     "properties": {
                         "pattern": { "type": "string", "description": "Glob matched against the file path, e.g. \"**/*.rs\", \"src/**/*.ts\", \"*config*\"." },
                         "path": { "type": "string", "description": "Directory to search under. Defaults to the working directory." },
-                        "max_results": { "type": "integer", "description": "Cap on paths returned.", "default": 100 }
+                        "max_results": { "type": "integer", "description": "Cap on paths returned.", "default": 100 },
+                        "include_ignored": { "type": "boolean" }
                     },
                     "required": ["pattern"]
                 }),
@@ -758,7 +761,8 @@ pub fn search_definitions(_project_dir: Option<&str>) -> Vec<Tool> {
                         "case_sensitive": { "type": "boolean", "default": false },
                         "glob": { "type": "string", "description": "Only search paths matching this glob, e.g. \"**/*.rs\"." },
                         "path": { "type": "string", "description": "Directory to search under, or one file to search. Defaults to the working directory." },
-                        "max_results": { "type": "integer", "description": "Cap on matching lines returned.", "default": 50 }
+                        "max_results": { "type": "integer", "description": "Cap on matching lines returned.", "default": 50 },
+                        "include_ignored": { "type": "boolean" }
                     },
                     "required": ["query"]
                 }),
@@ -1967,22 +1971,68 @@ const MAX_WHOLE_BYTES: u64 = 256 << 20;
 /// always binaries or build artifacts, and reading them would blow the budget.
 const MAX_SEARCHABLE_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Collect every file under `root` (breadth-unbounded, depth-first), skipping
-/// noise directories and stopping at `MAX_WALK_ENTRIES` so a search over a huge
-/// tree terminates. Returns paths only.
-fn walk_files(root: &Path) -> Vec<PathBuf> {
+/// One folder's `.gitignore` and `.ignore`.
+fn rules_in(dir: &Path) -> Option<Rc<Gitignore>> {
+    let mut b = GitignoreBuilder::new(dir);
+    let mut any = false;
+    for name in [".gitignore", ".ignore"] {
+        let file = dir.join(name);
+        // `is_file`: opening a pipe of that name would wait for ever.
+        if file.is_file() {
+            let _ = b.add(file);
+            any = true;
+        }
+    }
+    any.then(|| b.build().ok()).flatten().map(Rc::new)
+}
+
+/// The nearest folder's rule wins, and a `!` rule brings a file back.
+fn ignored(rules: &[Rc<Gitignore>], path: &Path, is_dir: bool) -> bool {
+    rules.iter().rev().map(|r| r.matched(path, is_dir)).find(|m| !m.is_none()).is_some_and(|m| m.is_ignore())
+}
+
+/// The rules that reach `root` from the folders between it and `base`. `None` when `root` is itself left out:
+/// a search aimed straight at an ignored folder searches it.
+fn rules_above(root: &Path, base: &Path) -> Option<Vec<Rc<Gitignore>>> {
+    let mut rules = Vec::new();
+    let mut dir = base.to_path_buf();
+    for part in root.strip_prefix(base).unwrap_or(Path::new("")).components() {
+        rules.extend(rules_in(&dir));
+        dir.push(part);
+        if ignored(&rules, &dir, true) {
+            return None;
+        }
+    }
+    // `dist/*`, or a venv's own `*`: the folder isn't named, everything in it is.
+    let mut own = rules.clone();
+    own.extend(rules_in(&dir));
+    (dir == base || !ignored(&own, &dir.join("mz-probe"), false)).then_some(rules)
+}
+
+#[derive(Default)]
+struct Walk {
+    files: Vec<PathBuf>,
+    /// Files and folders the ignore files name. Not walked.
+    left_out: Vec<PathBuf>,
+    cut: bool,
+}
+
+/// Collect every file under `root` (depth-first), skipping noise directories and,
+/// with a `base`, what the ignore files between `base` and the file name (the
+/// rule `knowledge::collect_files` uses: none from above the project, no global
+/// excludes). Stops at `MAX_WALK_ENTRIES` so a search over a huge tree terminates.
+fn walk_files(root: &Path, base: Option<&Path>) -> Walk {
     // A file as the root is searched itself: read_dir failed on it, and grep
     // reported "0 files searched, no matches" for a file that had them.
     if root.is_file() {
-        return vec![root.to_path_buf()];
+        return Walk { files: vec![root.to_path_buf()], ..Walk::default() };
     }
+    let above = base.and_then(|b| rules_above(root, b));
+    let use_rules = above.is_some();
     let held = crate::own_data::held();
-    let mut out: Vec<PathBuf> = Vec::new();
-    let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        if out.len() >= MAX_WALK_ENTRIES {
-            break;
-        }
+    let mut out = Walk::default();
+    let mut stack = vec![(root.to_path_buf(), above.unwrap_or_default())];
+    'walk: while let Some((dir, mut rules)) = stack.pop() {
         if held.whole(&dir) {
             continue;
         }
@@ -1990,24 +2040,86 @@ fn walk_files(root: &Path) -> Vec<PathBuf> {
             Ok(rd) => rd,
             Err(_) => continue,
         };
+        if use_rules {
+            rules.extend(rules_in(&dir));
+        }
         for entry in rd.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
             let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            if is_dir {
-                if SKIP_DIRS.contains(&name.as_str()) {
-                    continue;
-                }
-                stack.push(path);
+            if is_dir && SKIP_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+            if ignored(&rules, &path, is_dir) {
+                out.left_out.push(path);
+            } else if is_dir {
+                stack.push((path, rules.clone()));
             } else {
-                out.push(path);
-                if out.len() >= MAX_WALK_ENTRIES {
-                    break;
+                out.files.push(path);
+                if out.files.len() >= MAX_WALK_ENTRIES {
+                    out.cut = true;
+                    break 'walk;
                 }
             }
         }
     }
+    // A `*` in the project's own ignore file would otherwise leave nothing to search.
+    if out.files.is_empty() && !out.left_out.is_empty() {
+        return walk_files(root, None);
+    }
+    out.files.sort_unstable_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
+    out.left_out.sort();
     out
+}
+
+/// The most of what was left out that is looked through to say whether it matches too.
+const PROBE_FILES: usize = 2_000;
+const PROBE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// The line that says a search left out something that would have matched, or could have.
+/// `matches` answers for one file, and adds to the bytes it read.
+fn left_out_note(left_out: Vec<PathBuf>, root: &Path, mut matches: impl FnMut(&Path, &mut u64) -> bool) -> Option<String> {
+    let (mut todo, mut seen, mut read) = (left_out, 0usize, 0u64);
+    todo.reverse();
+    while let Some(path) = todo.pop() {
+        if seen >= PROBE_FILES || read >= PROBE_BYTES {
+            return Some("Not all files that .gitignore/.ignore leave out were checked. include_ignored: true searches them.".into());
+        }
+        if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            let walk = walk_files(&path, None);
+            todo.extend(walk.files.into_iter().rev());
+            continue;
+        }
+        seen += 1;
+        if matches(&path, &mut read) {
+            let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+            return Some(format!("Files that .gitignore/.ignore leave out match too (e.g. {rel}). include_ignored: true, or their folder as `path`, searches them."));
+        }
+    }
+    None
+}
+
+/// The folder whose ignore files count for a search of `root`: the given folder it is in.
+fn rules_base(args: &Value, root: &Path, zone_config: &Value, project_dir: Option<&str>) -> Option<PathBuf> {
+    if args.get("include_ignored").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return None;
+    }
+    let plain = !root.components().any(|c| c == std::path::Component::ParentDir);
+    let given = project_dir.filter(|d| !d.trim().is_empty()).map(PathBuf::from).into_iter().chain(given_roots(zone_config, project_dir));
+    Some(given.into_iter().find(|b| plain && root.starts_with(b)).unwrap_or_else(|| root.to_path_buf()))
+}
+
+/// At most 300 characters of a line, around the match: a minified file is one line, and its start says nothing.
+fn excerpt(line: &str, re: &regex::Regex) -> String {
+    let line = line.trim();
+    let len = line.chars().count();
+    if len <= 300 {
+        return line.to_string();
+    }
+    let at = re.find(line).map_or(0, |m| line[..m.start()].chars().count());
+    let from = at.saturating_sub(100).min(len - 300);
+    let cut: String = line.chars().skip(from).take(300).collect();
+    format!("{}{cut}{}", if from > 0 { "…" } else { "" }, if from + 300 < len { "…" } else { "" })
 }
 
 fn walk_cut_note() -> String {
@@ -2074,35 +2186,45 @@ pub async fn find_files(
         Err(e) => return Ok(json!({ "error": format!("invalid glob pattern: {e}") }).to_string()),
     };
 
+    let base = rules_base(args, &root, zone_config, project_dir);
     let root_for_walk = root.clone();
-    let files = tokio::task::spawn_blocking(move || walk_files(&root_for_walk))
-        .await
-        .unwrap_or_default();
+    let (matches, total, cut, left) = tokio::task::spawn_blocking(move || {
+        let walk = walk_files(&root_for_walk, base.as_deref());
+        let hit = |f: &Path| {
+            let rel = f.strip_prefix(&root_for_walk).unwrap_or(f).to_string_lossy().replace('\\', "/");
+            let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            (glob.is_match(rel.as_str()) || glob.is_match(name.as_str())).then_some(rel)
+        };
+        let mut matches: Vec<String> = walk.files.iter().filter_map(|f| hit(f)).collect();
+        matches.sort();
+        let total = matches.len();
+        matches.truncate(max);
+        let left = left_out_note(walk.left_out, &root_for_walk, |f, _| hit(f).is_some());
+        (matches, total, walk.cut, left)
+    })
+    .await
+    .unwrap_or_default();
 
-    let mut matches: Vec<String> = Vec::new();
-    let cut = files.len() >= MAX_WALK_ENTRIES;
-    let mut truncated = cut;
-    for f in &files {
-        let rel = f.strip_prefix(&root).unwrap_or(f);
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
-        let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        if glob.is_match(rel_str.as_str()) || glob.is_match(name.as_str()) {
-            if matches.len() >= max {
-                truncated = true;
-                break;
-            }
-            matches.push(rel_str);
-        }
+    let mut notes: Vec<String> = Vec::new();
+    if total > max {
+        notes.push(format!("{total} files match; these are the first {max} by path. Narrow `pattern` or `path`, or raise max_results (up to 1000)."));
     }
-    matches.sort();
+    if cut {
+        notes.push(walk_cut_note());
+    }
+    if let Some(left) = left {
+        notes.push(left);
+    } else if total == 0 && !cut {
+        notes.push("No files matched. Try a looser pattern, e.g. \"*name*\".".to_string());
+    }
 
     Ok(json!({
         "root": root.to_string_lossy(),
         "pattern": pattern,
         "count": matches.len(),
-        "truncated": truncated,
+        "truncated": cut || total > max,
         "files": matches,
-        "note": if cut { Some(walk_cut_note()) } else if matches.is_empty() { Some("No files matched. Try a looser pattern, e.g. \"*name*\".".to_string()) } else { None },
+        "note": (!notes.is_empty()).then(|| notes.join(" ")),
     })
     .to_string())
 }
@@ -2158,50 +2280,65 @@ pub async fn search_file_text(
         None => None,
     };
 
+    let base = rules_base(args, &root, zone_config, project_dir);
     let root_for_walk = root.clone();
     let root_for_scan = root.clone();
     let guard = crate::key_guard::Guard::new(zone_config);
     let roots = allowed_roots(zone_config, project_dir);
     let scan = tokio::task::spawn_blocking(move || {
-        let files = walk_files(&root_for_walk);
+        let walk = walk_files(&root_for_walk, base.as_deref());
         let shut = guard.passes_over(&root_for_walk);
         let mut passed_over = 0usize;
         let mut hits: Vec<Value> = Vec::new();
-        let cut = files.len() >= MAX_WALK_ENTRIES;
+        let cut = walk.cut;
         let mut truncated = cut;
+        let mut full = false;
+        let mut too_big = 0usize;
         let mut files_searched = 0usize;
         let held = crate::own_data::held();
 
-        for f in files {
+        let rel_of = |f: &Path| {
+            let rel = f.strip_prefix(&root_for_scan).unwrap_or(f);
+            let rel = if rel.as_os_str().is_empty() { f.file_name().map(Path::new).unwrap_or(f) } else { rel };
+            rel.to_string_lossy().replace('\\', "/")
+        };
+        let wanted = |f: &Path| {
+            file_glob.as_ref().is_none_or(|g| {
+                let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                g.is_match(rel_of(f).as_str()) || g.is_match(name.as_str())
+            })
+        };
+        let openable = |f: &Path| !held.has_file(f) && !(f.is_symlink() && !is_within_roots(f, &roots));
+        // Binary sniff: a NUL byte in the first block means don't treat it as text.
+        let binary = |bytes: &[u8]| bytes.iter().take(1024).any(|b| *b == 0) && encoding_rs::Encoding::for_bom(bytes).is_none();
+
+        for f in &walk.files {
             if hits.len() >= max {
-                truncated = true;
+                full = true;
                 break;
             }
-            let rel = f.strip_prefix(&root_for_scan).unwrap_or(&f);
-            let rel = if rel.as_os_str().is_empty() { f.file_name().map(Path::new).unwrap_or(&f) } else { rel };
-            let rel_str = rel.to_string_lossy().replace('\\', "/");
-            if let Some(g) = &file_glob {
-                let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                if !g.is_match(rel_str.as_str()) && !g.is_match(name.as_str()) {
-                    continue;
-                }
-            }
-            let unsearchable = std::fs::metadata(&f)
-                .map(|m| !m.is_file() || m.len() > MAX_SEARCHABLE_BYTES)
-                .unwrap_or(true);
-            if unsearchable || held.has_file(&f) || (f.is_symlink() && !is_within_roots(&f, &roots)) {
+            if !wanted(f) {
                 continue;
             }
-            if shut(&f) {
+            let Ok(meta) = std::fs::metadata(f) else { continue };
+            if !meta.is_file() || !openable(f) {
+                continue;
+            }
+            if shut(f) {
                 passed_over += 1;
                 continue;
             }
-            let bytes = match read_whole(&f) {
+            if meta.len() > MAX_SEARCHABLE_BYTES {
+                let mut head = Vec::new();
+                let read = std::fs::File::open(f).and_then(|file| std::io::Read::read_to_end(&mut std::io::Read::take(file, 1024), &mut head));
+                too_big += usize::from(read.is_ok() && !binary(&head));
+                continue;
+            }
+            let bytes = match read_whole(f) {
                 Ok(b) => b,
                 Err(_) => continue,
             };
-            // Binary sniff: a NUL byte in the first block means don't treat it as text.
-            if bytes.iter().take(1024).any(|b| *b == 0) && encoding_rs::Encoding::for_bom(&bytes).is_none() {
+            if binary(&bytes) {
                 continue;
             }
             files_searched += 1;
@@ -2209,28 +2346,43 @@ pub async fn search_file_text(
             for (i, line) in content.lines().enumerate() {
                 if re.is_match(line) {
                     if hits.len() >= max {
-                        truncated = true;
+                        full = true;
                         break;
                     }
-                    let trimmed = line.trim();
-                    let text: String = if trimmed.chars().count() > 300 {
-                        trimmed.chars().take(300).collect::<String>() + "…"
-                    } else {
-                        trimmed.to_string()
-                    };
                     hits.push(json!({
-                        "file": rel_str,
+                        "file": rel_of(f),
                         "line": i + 1,
-                        "text": text,
+                        "text": excerpt(line, &re),
                     }));
                 }
             }
         }
-        (hits, truncated, cut, files_searched, passed_over)
+        truncated |= full;
+        let left = left_out_note(walk.left_out, &root_for_scan, |f, read| {
+            let searchable = wanted(f)
+                && openable(f)
+                && !shut(f)
+                && std::fs::metadata(f).is_ok_and(|m| m.is_file() && m.len() <= MAX_SEARCHABLE_BYTES);
+            let Some(bytes) = searchable.then(|| read_whole(f).ok()).flatten() else { return false };
+            *read += bytes.len() as u64;
+            !binary(&bytes) && bytes_to_string(bytes).lines().any(|l| re.is_match(l))
+        });
+        let mut notes: Vec<String> = Vec::new();
+        if full {
+            notes.push(format!("Stopped at {max} matches. Narrow `path` or `glob`, or raise max_results (up to 500)."));
+        }
+        if cut {
+            notes.push(walk_cut_note());
+        }
+        if too_big > 0 {
+            notes.push(format!("{too_big} files over 2 MB were not searched; use `bash` for those."));
+        }
+        notes.extend(left);
+        (hits, truncated, notes, files_searched, passed_over)
     })
     .await;
 
-    let (hits, truncated, cut, files_searched, passed_over) = match scan {
+    let (hits, truncated, notes, files_searched, passed_over) = match scan {
         Ok(v) => v,
         Err(e) => return Ok(json!({ "error": format!("search task failed: {e}") }).to_string()),
     };
@@ -2243,8 +2395,8 @@ pub async fn search_file_text(
         "truncated": truncated,
         "matches": hits,
     });
-    if cut {
-        out["note"] = json!(walk_cut_note());
+    if !notes.is_empty() {
+        out["note"] = json!(notes.join(" "));
     }
     if passed_over > 0 {
         out["not_searched"] = json!(format!("{passed_over} files in places where keys or passwords are saved were passed over. To search one, give its path as `path`: the user is asked first"));
@@ -4623,5 +4775,102 @@ mod tests {
         std::os::unix::fs::symlink(sb.root.join("in.txt"), sb.root.join("same.txt")).unwrap();
         let v = said(search_file_text(&json!({ "query": "needle" }), &sb.zone_config(), sb.dir())).await;
         assert_eq!(v["count"], 2, "{v}");
+    }
+
+    fn found(out: &str) -> Vec<String> {
+        let v: Value = serde_json::from_str(out).unwrap();
+        let list = v.get("matches").or(v.get("files")).and_then(|a| a.as_array()).unwrap_or_else(|| panic!("{out}"));
+        list.iter().map(|m| m.as_str().or(m["file"].as_str()).unwrap().to_string()).collect()
+    }
+
+    async fn grep(sb: &Sandbox, args: Value) -> String {
+        search_file_text(&args, &sb.zone_config(), sb.dir()).await.unwrap()
+    }
+
+    async fn glob(sb: &Sandbox, args: Value) -> String {
+        find_files(&args, &sb.zone_config(), sb.dir()).await.unwrap()
+    }
+
+    /// What `.gitignore` names is left out, said so, and had by asking or by naming it. No git is needed.
+    #[tokio::test]
+    async fn searches_leave_out_what_gitignore_names_and_say_so() {
+        let sb = Sandbox::new("ignored");
+        sb.write(".gitignore", "bundles/\n*.log\n!keep.log\nout/*\n");
+        sb.write("sub/.ignore", "gen.js\n");
+        for f in ["src/a.js", "bundles/min.js", "run.log", "keep.log", "out/o.js", "sub/gen.js", "sub/own.js"] {
+            sb.write(f, "needle\n");
+        }
+        let out = grep(&sb, json!({ "query": "needle" })).await;
+        assert_eq!(found(&out), ["keep.log", "src/a.js", "sub/own.js"], "{out}");
+        assert!(out.contains("leave out match too") && out.contains("include_ignored"), "{out}");
+        let out = glob(&sb, json!({ "pattern": "*.js" })).await;
+        assert_eq!(found(&out), ["src/a.js", "sub/own.js"], "{out}");
+        assert!(out.contains("leave out match too"), "{out}");
+
+        assert_eq!(found(&grep(&sb, json!({ "query": "needle", "include_ignored": true })).await).len(), 7);
+        assert_eq!(found(&glob(&sb, json!({ "pattern": "*.js", "include_ignored": true })).await).len(), 5);
+        // Aimed straight at it: the folder, a folder whose contents are named, and one file.
+        for (path, hit) in [("bundles", "min.js"), ("out", "o.js"), ("run.log", "run.log"), ("sub/gen.js", "gen.js")] {
+            let out = grep(&sb, json!({ "query": "needle", "path": path })).await;
+            assert_eq!(found(&out), [hit], "{path}: {out}");
+        }
+        // A folder inside the project still has the project's rules.
+        let out = grep(&sb, json!({ "query": "needle", "path": "sub" })).await;
+        assert_eq!(found(&out), ["own.js"], "{out}");
+        // Nothing left out would match, so nothing is said.
+        let out = grep(&sb, json!({ "query": "zzz" })).await;
+        assert!(!out.contains("include_ignored"), "{out}");
+    }
+
+    /// A `*` of the project's own, a venv that ignores itself, and ignore files above the project.
+    #[tokio::test]
+    async fn ignore_rules_never_leave_a_search_with_nothing_to_look_at() {
+        let sb = Sandbox::new("star");
+        sb.write(".gitignore", "*\n");
+        sb.write("a.txt", "needle\n");
+        assert_eq!(found(&grep(&sb, json!({ "query": "needle" })).await), ["a.txt"]);
+
+        let sb = Sandbox::new("venv");
+        sb.write("app/a.py", "needle\n");
+        sb.write("snake_house/.gitignore", "*\n");
+        sb.write("snake_house/lib/x.py", "needle\n");
+        assert_eq!(found(&grep(&sb, json!({ "query": "needle" })).await), ["app/a.py"]);
+        assert_eq!(found(&grep(&sb, json!({ "query": "needle", "path": "snake_house" })).await), ["lib/x.py"]);
+
+        let sb = Sandbox::new("above");
+        sb.write(".gitignore", "*.py\n");
+        sb.write("proj/a.py", "needle\n");
+        sb.write("proj/b.txt", "needle\n");
+        let dir = sb.root.join("proj").to_string_lossy().into_owned();
+        let out = search_file_text(&json!({ "query": "needle" }), &json!({}), Some(&dir)).await.unwrap();
+        assert_eq!(found(&out), ["a.py", "b.txt"], "{out}");
+    }
+
+    /// A cut result says so and how to get the rest, and is the same files every time.
+    #[tokio::test]
+    async fn a_cut_search_says_how_to_get_the_rest() {
+        let sb = Sandbox::new("cutsearch");
+        for f in ["z.txt", "b/c.txt", "a.txt", "m/n.txt"] {
+            sb.write(f, "needle\n");
+        }
+        let out = glob(&sb, json!({ "pattern": "*.txt", "max_results": 2 })).await;
+        assert_eq!(found(&out), ["a.txt", "b/c.txt"], "{out}");
+        assert!(out.contains("4 files match") && out.contains("max_results"), "{out}");
+        let out = grep(&sb, json!({ "query": "needle", "max_results": 2 })).await;
+        assert_eq!(found(&out), ["a.txt", "b/c.txt"], "{out}");
+        assert!(out.contains("Stopped at 2 matches"), "{out}");
+    }
+
+    /// A minified file is one line: what comes back has the match in it. A file too big to search is counted.
+    #[tokio::test]
+    async fn a_long_line_is_cut_around_the_match() {
+        let sb = Sandbox::new("minified");
+        sb.write("min.js", &format!("{}needle{}", "é;".repeat(2000), ";b".repeat(2000)));
+        sb.write("big.txt", &"x\n".repeat(1_100_000));
+        let out = grep(&sb, json!({ "query": "needle" })).await;
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let text = v["matches"][0]["text"].as_str().unwrap();
+        assert!(text.contains("needle") && text.chars().count() == 302, "{text}");
+        assert!(out.contains("1 files over 2 MB"), "{out}");
     }
 }
