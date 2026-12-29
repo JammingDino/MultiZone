@@ -213,6 +213,8 @@ export interface StreamingState {
   runningTool: string | null;
   /** Every tool executing now: reads run side by side. */
   runningTools?: string[];
+  /** This step's calls that are done, but whose results wait for the ones before them. */
+  readyCalls?: string[];
   /** Wall-clock time when the assistant turn started (request kicked off). */
   startedAt: number;
   /** Wall-clock time when we received the first content/reasoning token, or
@@ -2219,6 +2221,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
             pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], perspectiveZoneId);
             if (event.name === "ask_user") dropQuestion(questionsByChat, chatId, perspectiveZoneId);
             break;
+          case "tool_call_ready":
+            if (current) chatPersp[perspectiveZoneId] = { ...current, readyCalls: [...(current.readyCalls ?? []), event.id] };
+            break;
           case "tool_message_saved":
             addMessage(messagesByChat, chatId, event.message);
             break;
@@ -2441,6 +2446,10 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           // Also clear any lingering approval state (e.g. denied tool).
           pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], undefined);
           if (event.name === "ask_user") dropQuestion(questionsByChat, chatId);
+          break;
+
+        case "tool_call_ready":
+          if (current) streaming[chatId] = { ...current, readyCalls: [...(current.readyCalls ?? []), event.id] };
           break;
 
         case "tool_message_saved":

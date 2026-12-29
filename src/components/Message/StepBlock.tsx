@@ -196,7 +196,9 @@ function ToolStepView({
         })
       : null;
 
-  const status = baseStatus === "done" && mermaidFailed ? "error" : baseStatus;
+  // Read beside a slower call: done, though its result is saved only after that one's.
+  const ready = useApp((s) => baseStatus === "running" && [s.streamingByChat[chatId], ...Object.values(s.perspectiveStreamsByChat[chatId] ?? {})].some((l) => l?.readyCalls?.includes(toolCall.id)));
+  const status = ready ? "done" : baseStatus === "done" && mermaidFailed ? "error" : baseStatus;
   const shown = useToolName(name);
   const words = useAppWords(toolCall, chatId);
   const changedCount = useToolChangeCount(chatId, toolCall.id);

@@ -99,6 +99,19 @@ test("back after a gap, a step saved in it isn't shown as being written too", as
   assert.equal(app().streamingByChat[c].content, "");
 });
 
+test("a read done beside a slower one says so in its lane, until its step is over", () => {
+  const c = chat([]);
+  for (const lane of [undefined, "z"]) {
+    const live = () => (lane ? app().perspectiveStreamsByChat[c][lane] : app().streamingByChat[c]);
+    app().applyStreamEvent(c, { type: "assistant_start", messageId: `a${lane}` }, lane);
+    app().applyStreamEvent(c, { type: "tool_call_ready", id: "call_1" }, lane);
+    app().applyStreamEvent(c, { type: "tool_call_ready", id: "call_2" }, lane);
+    assert.deepEqual(live().readyCalls, ["call_1", "call_2"]);
+    app().applyStreamEvent(c, { type: "assistant_start", messageId: `b${lane}` }, lane);
+    assert.equal(live().readyCalls, undefined, "the next step's calls may have the same names");
+  }
+});
+
 test("one lane's end leaves another lane's question", () => {
   const c = chat([]);
   app().applyStreamEvent(c, { type: "assistant_start", messageId: "a" });

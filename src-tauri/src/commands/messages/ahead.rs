@@ -86,6 +86,14 @@ impl<'a, T: Send + 'a> Ahead<'a, T> {
         }
         self.done.remove(id)
     }
+
+    /// This call's answer if it is there already.
+    pub fn ready(&mut self, id: &str) -> Option<T> {
+        while let Some(Some((id, out))) = self.going.next().now_or_never() {
+            self.done.insert(id, out);
+        }
+        self.done.remove(id)
+    }
 }
 
 #[cfg(test)]
@@ -168,6 +176,24 @@ mod tests {
         assert_eq!(ended.load(SeqCst), 2);
         drop(ahead);
         assert_eq!(ended.load(SeqCst), 3, "nothing goes on behind the turn's back");
+    }
+
+    #[tokio::test]
+    async fn at_a_stop_those_that_are_done_have_their_answer() {
+        let mut ahead = Ahead::start((0..3).map(|i| {
+            (i.to_string(), on(""), async move {
+                match i {
+                    0 => std::future::pending().await,
+                    1 => sleep(Duration::from_millis(5)).await,
+                    _ => {}
+                }
+                i
+            })
+        }));
+        assert!(tokio::time::timeout(Duration::from_millis(1), ahead.take("0")).await.is_err());
+        assert_eq!((ahead.ready("0"), ahead.ready("2")), (None, Some(2)));
+        sleep(Duration::from_millis(20)).await;
+        assert_eq!((ahead.ready("1"), ahead.ready("2")), (Some(1), None), "done while nobody looked; and given once");
     }
 
     /// A locked chat's reads run as the person who opened it, and each hides the saved secrets in what it writes.
