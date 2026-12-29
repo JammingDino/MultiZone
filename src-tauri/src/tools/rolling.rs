@@ -327,7 +327,7 @@ pub async fn apply(db: &SqlitePool, chat_id: &str, model: &str, rows: &mut Vec<M
             // call it answered is gone, and a bare tool message would be
             // rejected by every provider.
             if let Some(m) = p.message_id.as_ref().and_then(|id| forgotten.iter().find(|m| &m.id == id)) {
-                let text: String = text_of(&m.content).chars().take(4_000).collect();
+                let text = crate::util::names::marked(&text_of(&m.content), 4_000);
                 block.push_str(&format!("  Kept result:\n  ```\n{text}\n  ```\n"));
             }
         }

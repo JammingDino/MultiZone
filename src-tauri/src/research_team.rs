@@ -29,6 +29,17 @@ pub const PARALLEL: usize = 3;
 /// A part's answer, as the lead is given it, is cut to this.
 const PART_ANSWER_CHARS: usize = 3000;
 
+/// A part's answer as the lead reads it. A research turn has no tool to read the part's chat, so the lead is only told
+/// where the whole of it is.
+fn part_answer(answer: &str) -> String {
+    let all = answer.chars().count();
+    if all <= PART_ANSWER_CHARS {
+        return answer.to_string();
+    }
+    let head = crate::util::names::cut(answer, PART_ANSWER_CHARS);
+    format!("{head}…\n(Cut: these are the first {PART_ANSWER_CHARS} of its {all} characters. The whole answer is in that part's own chat, which you can't read from here.)")
+}
+
 /// Run `jobs`, at most `cap` at once, and return their results in order.
 pub async fn capped<T, F: Future<Output = T>>(jobs: Vec<F>, cap: usize) -> Vec<T> {
     use futures_util::StreamExt;
@@ -160,8 +171,7 @@ async fn run(ctx: &EngineCtx, sink: &StreamSink, lead: &ResearchRun, zone: &str,
         let answer = crate::tools::subchat::last_response(db, sub).await.unwrap_or_default();
         let answer = research::renumber(research::without_own_sources(&answer).trim(), &map);
         if !answer.is_empty() {
-            let clipped: String = answer.chars().take(PART_ANSWER_CHARS).collect();
-            report.push_str(&format!("Its answer: {clipped}\n"));
+            report.push_str(&format!("Its answer: {}\n", part_answer(&answer)));
         }
         spent_s += part.searches;
         spent_f += part.fetches;
@@ -221,6 +231,14 @@ mod tests {
         let out = capped(jobs, PARALLEL).await;
         assert_eq!(out, vec![0, 1, 2, 3], "results keep the parts' order");
         assert_eq!(peak.load(Ordering::SeqCst), 3, "three at once, the fourth waits");
+    }
+
+    #[test]
+    fn a_long_answer_says_that_it_was_cut() {
+        let short = "é".repeat(PART_ANSWER_CHARS);
+        assert_eq!(part_answer(&short), short);
+        let long = part_answer(&"é".repeat(PART_ANSWER_CHARS + 5));
+        assert!(long.starts_with(&short) && long.contains("Cut: these are the first 3000 of its 3005 characters"), "{long}");
     }
 
     #[test]

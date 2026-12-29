@@ -25,7 +25,7 @@ pub fn text_holds(kind: &str, needle: &str, answer: &str) -> bool {
 
 /// What the cheap model is asked for "only if the model says yes to: …".
 pub fn model_prompt(question: &str, answer: &str) -> String {
-    let text: String = answer.chars().take(8000).collect();
+    let text = crate::util::names::marked(answer, 8000);
     format!("Answer with one word, yes or no.\n\nQuestion: {}\n\nText:\n{text}\n\n[trigger-condition]", question.trim())
 }
 

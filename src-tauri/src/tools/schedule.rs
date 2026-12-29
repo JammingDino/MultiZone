@@ -160,7 +160,7 @@ pub async fn list(db: &SqlitePool) -> AppResult<String> {
                 "enabled": r.enabled,
                 "next_run": r.next_run_at.and_then(|t| Local.timestamp_millis_opt(t).single())
                     .map(|t| t.format("%Y-%m-%d %H:%M").to_string()),
-                "prompt": r.prompt.chars().take(200).collect::<String>(),
+                "prompt": crate::util::names::marked(&r.prompt, 200),
             })
         })
         .collect();

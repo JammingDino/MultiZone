@@ -253,7 +253,7 @@ async fn judge(db: &SqlitePool, http: &reqwest::Client, s: &McpServer, t: &trust
     let Some((provider, model)) = model(db).await else {
         return Err("no model is set up for it to check with.".into());
     };
-    let clip = |x: &str| x.chars().take(300).collect::<String>();
+    let clip = |x: &str| crate::util::names::marked(x, 300);
     let input = json!({
         "serverName": clip(&s.name),
         "program": t.program,

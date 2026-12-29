@@ -349,9 +349,9 @@ fn resend_hint(raw: &str, schema: &Value) -> String {
     out
 }
 
-/// The first `max` characters of `s`, for event details and nudges.
+/// The first `max` characters of `s`, marked where that is not all of it: for event details and nudges.
 pub fn clip(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
+    crate::util::names::marked(s, max)
 }
 
 fn required(schema: &Value) -> Vec<&str> {

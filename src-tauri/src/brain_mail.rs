@@ -414,7 +414,7 @@ pub async fn extract_facts(db: &SqlitePool, http: &reqwest::Client, s: &crate::b
     };
     let mut n = 0;
     for (id, subject, from, body, at) in rows {
-        let text = format!("From: {from}\nSubject: {subject}\n\n{}", body.chars().take(12_000).collect::<String>());
+        let text = format!("From: {from}\nSubject: {subject}\n\n{}", crate::util::names::marked(&body, 12_000));
         let key = format!("facts:mail:{id}"); // its own: one the model refuses must not hold up the rest
         let answer = match crate::brain::complete(db, http, &pid, &model, PROMPT, text).await {
             Ok(a) => a,

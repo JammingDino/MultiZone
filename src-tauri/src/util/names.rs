@@ -57,6 +57,12 @@ pub fn cut(s: &str, max: usize) -> &str {
     &s[..if at == 0 { hard } else { at }] // a pile of marks longer than the room is cut anyway
 }
 
+/// [`cut`] for what a model reads: what was cut says so, or it passes for the whole.
+pub fn marked(s: &str, max: usize) -> String {
+    let head = cut(s, max);
+    if head.len() == s.len() { head.to_string() } else { format!("{head}… [cut]") }
+}
+
 /// The last `max` characters of `s`, never starting inside one.
 pub fn cut_tail(s: &str, max: usize) -> &str {
     let mut at = s.char_indices().rev().take(max).last().map_or(s.len(), |(i, _)| i);

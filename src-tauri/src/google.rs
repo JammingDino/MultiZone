@@ -699,7 +699,7 @@ pub async fn run_tool(name: &str, args: &Value, db: &SqlitePool, http: &reqwest:
         Err(e) => json!({ "error": e.to_string() }).to_string(),
     };
     // The same cap as MCP results.
-    Ok(text.chars().take(30_000).collect())
+    Ok(crate::util::names::marked(&text, 30_000))
 }
 
 #[cfg(test)]

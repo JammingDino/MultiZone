@@ -240,7 +240,7 @@ pub async fn setup(
     colors: &[String],
 ) -> AppResult<Project> {
     let project = load_project(db, project_id).await?;
-    let excerpt: String = prompt.chars().take(PROMPT_EXCERPT_CHARS).collect();
+    let excerpt = crate::util::names::marked(prompt, PROMPT_EXCERPT_CHARS);
     let kind = if project.study_mode { "a study project — material the user wants to learn" } else { "a project" };
     let ask = format!(
         "The user is starting {kind} with this message:\n\n<message>\n{excerpt}\n</message>\n\n\
