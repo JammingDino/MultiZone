@@ -13,8 +13,9 @@
 //!    architecture's `context_length` (and a `num_ctx` override, when the
 //!    Modelfile set one — that is the figure it will actually honour). LM
 //!    Studio's `GET /api/v0/models` carries `max_context_length`, and KoboldCpp
-//!    has an address of its own for it. These are tried only against a private
-//!    address, so a cloud provider never sees a stray request.
+//!    has an address of its own for it; llama.cpp and TabbyAPI say it at
+//!    `/props`. These are tried only against a private address, so a cloud
+//!    provider never sees a stray request.
 //! 3. **The models.dev catalogue** — the community-maintained database that
 //!    opencode reads: every model on every notable provider with its
 //!    `limit.context`. Kept on disk under the app data dir; fetched only for a
@@ -225,15 +226,23 @@ async fn loaded_now(http: &reqwest::Client, dir: &Path, provider: &Provider, mod
     if read_at() != before {
         return Some(known); // looked up just now
     }
+    let key = provider.api_key.as_deref();
     let said = match known.source {
-        "ollama" => from_ollama(http, base, model).await,
-        "lmstudio" => from_lmstudio(http, base, model).await,
-        "koboldcpp" => from_koboldcpp(http, base).await,
-        _ => models_entry(http, base, provider.api_key.as_deref(), model).await.and_then(|e| Some((window_field(&e)?, true))),
+        "ollama" => from_ollama(http, base, key, model).await,
+        "lmstudio" => from_lmstudio(http, base, key, model).await,
+        "koboldcpp" => from_koboldcpp(http, base, key).await,
+        _ => match models_entry(http, base, key, model).await.and_then(|e| window_field(&e)) {
+            Some(n) => Some((n, true)),
+            None => from_props(http, base, key).await,
+        },
     };
     let Some((tokens, true)) = said else { return Some(known) };
     let entry = Cached { at: unix_now(), tokens: Some(tokens), source: known.source.into(), kept: true };
-    lookup_cache(dir).models.insert(cache_key(base, model), entry);
+    let mut cache = lookup_cache(dir);
+    cache.models.insert(cache_key(base, model), entry);
+    if tokens != known.tokens {
+        save_lookups(dir, &cache);
+    }
     Some(ContextWindow { tokens, ..known })
 }
 
@@ -335,14 +344,18 @@ async fn resolve(
     if is_private_host(base) {
         // Not loaded yet, it said what the model could take: asked again in a minute, when a request may have loaded it with less.
         let read = |loaded| Some(if loaded { unix_now() } else { unanswered(base) });
-        if let Some((tokens, loaded)) = from_ollama(http, base, model).await {
+        let key = provider.api_key.as_deref();
+        if let Some((tokens, loaded)) = from_ollama(http, base, key, model).await {
             return (Some(ContextWindow { tokens, source: "ollama" }), read(loaded));
         }
-        if let Some((tokens, loaded)) = from_lmstudio(http, base, model).await {
+        if let Some((tokens, loaded)) = from_lmstudio(http, base, key, model).await {
             return (Some(ContextWindow { tokens, source: "lmstudio" }), read(loaded));
         }
-        if let Some((tokens, loaded)) = from_koboldcpp(http, base).await {
+        if let Some((tokens, loaded)) = from_koboldcpp(http, base, key).await {
             return (Some(ContextWindow { tokens, source: "koboldcpp" }), read(loaded));
+        }
+        if let Some((tokens, loaded)) = from_props(http, base, key).await {
+            return (Some(ContextWindow { tokens, source: "provider" }), read(loaded));
         }
     }
     if let Some(t) = kept_catalog(app_data_dir).and_then(|c| c.find(base, model)) {
@@ -401,13 +414,17 @@ fn positive(v: &Value) -> Option<i64> {
     (n > 0).then_some(n)
 }
 
+/// The provider's own key or password goes with every question to its address. Sent on to another one, a request loses it.
+pub(crate) fn with_key(req: reqwest::RequestBuilder, key: Option<&str>) -> reqwest::RequestBuilder {
+    match key.filter(|k| !k.is_empty()) {
+        Some(k) => req.bearer_auth(k),
+        None => req,
+    }
+}
+
 /// `GET {base}/models`, or None if it couldn't be had.
 async fn models_listed(http: &reqwest::Client, base: &str, api_key: Option<&str>) -> Option<Value> {
-    let mut req = http.get(format!("{base}/models")).timeout(PROBE_TIMEOUT);
-    if let Some(k) = api_key.filter(|k| !k.is_empty()) {
-        req = req.bearer_auth(k);
-    }
-    req.send().await.ok()?.error_for_status().ok()?.json().await.ok()
+    with_key(http.get(format!("{base}/models")).timeout(PROBE_TIMEOUT), api_key).send().await.ok()?.error_for_status().ok()?.json().await.ok()
 }
 
 fn find_model(list: &Value, model: &str) -> Option<Value> {
@@ -492,15 +509,14 @@ pub(crate) fn host_of(base: &str) -> String {
 }
 
 /// The window, and whether the model is loaded with it (`/api/ps`); otherwise it is what the model could take.
-async fn from_ollama(http: &reqwest::Client, base: &str, model: &str) -> Option<(i64, bool)> {
-    let ps = http.get(format!("{}/api/ps", origin_of(base))).timeout(PROBE_TIMEOUT).send().await.ok()?;
-    let running: Value = if ps.status().is_success() { ps.json().await.unwrap_or_default() } else { Value::Null };
+async fn from_ollama(http: &reqwest::Client, base: &str, key: Option<&str>, model: &str) -> Option<(i64, bool)> {
+    // Without this one it is no Ollama, and isn't asked for more.
+    let running = beside(http, base, key, "/api/ps").await?;
+    running.get("models")?;
     if let Some(n) = ollama_loaded(&running, model) {
         return Some((n, true));
     }
-    let url = format!("{}/api/show", origin_of(base));
-    let body: Value = http
-        .post(url)
+    let body: Value = with_key(http.post(format!("{}/api/show", origin_of(base))), key)
         .timeout(PROBE_TIMEOUT)
         .json(&serde_json::json!({ "model": model }))
         .send()
@@ -546,31 +562,43 @@ fn ollama_window(show: &Value) -> Option<i64> {
 }
 
 /// `GET {path}` beside the OpenAI-compatible API, or None if the server has no such thing.
-async fn beside(http: &reqwest::Client, base: &str, path: &str) -> Option<Value> {
-    http.get(format!("{}{path}", origin_of(base))).timeout(PROBE_TIMEOUT).send().await.ok()?.error_for_status().ok()?.json().await.ok()
+async fn beside(http: &reqwest::Client, base: &str, key: Option<&str>, path: &str) -> Option<Value> {
+    with_key(http.get(format!("{}{path}", origin_of(base))), key).timeout(PROBE_TIMEOUT).send().await.ok()?.error_for_status().ok()?.json().await.ok()
 }
 
-async fn from_lmstudio(http: &reqwest::Client, base: &str, model: &str) -> Option<(i64, bool)> {
-    let body = find_model(&beside(http, base, "/api/v0/models").await?, model)?;
+async fn from_lmstudio(http: &reqwest::Client, base: &str, key: Option<&str>, model: &str) -> Option<(i64, bool)> {
+    let older = match beside(http, base, key, "/api/v0/models").await {
+        Some(list) => Some(find_model(&list, model)?),
+        None => None,
+    };
     // What it was loaded with is what a request must fit in; the other is what the model could take.
-    if let Some(n) = body.get("loaded_context_length").and_then(positive) {
+    if let Some(n) = older.as_ref().and_then(|m| positive(m.get("loaded_context_length")?)) {
         return Some((n, true));
     }
-    if body["state"] == "loaded" {
-        // Only its newer list is documented to say (https://lmstudio.ai/docs/developer/rest/list).
-        let list = beside(http, base, "/api/v1/models").await.unwrap_or_default();
-        let ours = list["models"].as_array().into_iter().flatten().filter_map(|m| m["loaded_instances"].as_array().map(|l| (m, l)));
-        let n = ours.flat_map(|(m, l)| l.iter().filter(move |i| m["key"] == model || i["id"] == model)).find_map(|i| positive(&i["config"]["context_length"]));
-        if let Some(n) = n {
-            return Some((n, true));
-        }
+    let most = older.as_ref().and_then(|m| positive(m.get("max_context_length")?));
+    if older.as_ref().is_some_and(|m| m["state"] != "loaded") {
+        return Some((most?, false));
     }
-    Some((positive(body.get("max_context_length")?)?, false))
+    // Only its newer list is documented to say (https://lmstudio.ai/docs/developer/rest/list), and it may be the only one left.
+    let list = beside(http, base, key, "/api/v1/models").await.unwrap_or_default();
+    let every = || list["models"].as_array().into_iter().flatten();
+    let loaded = every().flat_map(|m| m["loaded_instances"].as_array().into_iter().flatten().filter(move |i| m["key"] == model || i["id"] == model));
+    if let Some(n) = loaded.filter_map(|i| positive(&i["config"]["context_length"])).next() {
+        return Some((n, true));
+    }
+    let most = most.or_else(|| positive(&every().find(|m| m["key"] == model)?["max_context_length"]));
+    Some((most?, false))
+}
+
+/// What llama.cpp gives each chat, for one too old to say so in its list; TabbyAPI answers the same.
+async fn from_props(http: &reqwest::Client, base: &str, key: Option<&str>) -> Option<(i64, bool)> {
+    let said = beside(http, base, key, "/props").await?;
+    Some((positive(&said["default_generation_settings"]["n_ctx"])?, true))
 }
 
 /// It serves the one model it was started with, whatever name it is asked for.
-async fn from_koboldcpp(http: &reqwest::Client, base: &str) -> Option<(i64, bool)> {
-    let said = beside(http, base, "/api/extra/true_max_context_length").await?;
+async fn from_koboldcpp(http: &reqwest::Client, base: &str, key: Option<&str>) -> Option<(i64, bool)> {
+    let said = beside(http, base, key, "/api/extra/true_max_context_length").await?;
     Some((positive(&said["value"])?, true))
 }
 
@@ -980,7 +1008,7 @@ mod tests {
         let base = format!("http://{}/v1", l.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(l, app).await });
         let http = reqwest::Client::new();
-        assert_eq!((from_lmstudio(&http, &base, "loaded").await, from_lmstudio(&http, &base, "idle").await), (Some((8192, true)), Some((131072, false))));
+        assert_eq!((from_lmstudio(&http, &base, None, "loaded").await, from_lmstudio(&http, &base, None, "idle").await), (Some((8192, true)), Some((131072, false))));
     }
 
     #[test]
@@ -1064,7 +1092,7 @@ mod tests {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/v1", l.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(l, app).await });
-        assert_eq!(from_lmstudio(&reqwest::Client::new(), &base, "qwen/qwen3-8b").await, Some((4096, true)));
+        assert_eq!(from_lmstudio(&reqwest::Client::new(), &base, None, "qwen/qwen3-8b").await, Some((4096, true)));
     }
 
     /// Ollama loads a model with 4,096 tokens or so unless told more, whatever it was made for, and drops what doesn't fit without a word.
@@ -1078,7 +1106,107 @@ mod tests {
         let base = format!("http://{}/v1", l.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(l, app).await });
         let http = reqwest::Client::new();
-        assert_eq!((from_ollama(&http, &base, "qwen3").await, from_ollama(&http, &base, "qwen3:8b").await), (Some((4096, true)), Some((262144, false))));
+        assert_eq!((from_ollama(&http, &base, None, "qwen3").await, from_ollama(&http, &base, None, "qwen3:8b").await), (Some((4096, true)), Some((262144, false))));
+    }
+
+    /// A made-up server that answers `paths`, wants `key` where there is one, and notes what it was asked and with which key.
+    async fn made_up(key: Option<&'static str>, paths: Vec<(&'static str, Value)>) -> (Provider, std::sync::Arc<Mutex<Vec<(String, Option<String>)>>>) {
+        use axum::{extract::Request, http::StatusCode, response::IntoResponse};
+        let asked = std::sync::Arc::new(Mutex::new(vec![]));
+        let seen = asked.clone();
+        let app = axum::Router::new().fallback(move |r: Request| {
+            let path = r.uri().path().to_string();
+            let said = r.headers().get("authorization").and_then(|v| v.to_str().ok()).map(String::from);
+            seen.lock().unwrap().push((path.clone(), said.clone()));
+            let answer = match paths.iter().find(|(p, _)| *p == path) {
+                _ if key.is_some_and(|k| said != Some(format!("Bearer {k}"))) => StatusCode::UNAUTHORIZED.into_response(),
+                Some((_, Value::String(to))) => axum::response::Redirect::temporary(to).into_response(),
+                Some((_, v)) => axum::Json(v.clone()).into_response(),
+                None => StatusCode::NOT_FOUND.into_response(),
+            };
+            async move { answer }
+        });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let p = Provider { api_key: key.map(String::from), ..own(format!("http://{}/v1", l.local_addr().unwrap())) };
+        tokio::spawn(async move { axum::serve(l, app).await });
+        (p, asked)
+    }
+
+    fn fresh_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mz-{name}-{}", crate::commands::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// T467: with a key or password set on it, a server answered only what came with that, so its room was never found out.
+    #[tokio::test]
+    async fn a_server_with_a_key_is_asked_everything_with_it_and_no_other_server_gets_it() {
+        let bare = json!({"data": [{"id": "m"}]});
+        let v1 = json!({"models": [{"key": "m", "max_context_length": 131072, "loaded_instances": [{"id": "m", "config": {"context_length": 4096}}], "capabilities": {"reasoning": {"allowed_options": ["low", "high"]}}}]});
+        let show = json!({"capabilities": ["thinking"], "model_info": {"q.context_length": 4096}});
+        for (source, paths) in [
+            ("ollama", vec![("/api/ps", json!({"models": [{"name": "m:latest", "context_length": 4096}]})), ("/api/show", show.clone())]),
+            ("ollama", vec![("/api/ps", json!({"models": []})), ("/api/show", show)]),
+            ("lmstudio", vec![("/api/v0/models", json!({"data": [{"id": "m", "state": "loaded"}]})), ("/api/v1/models", v1)]),
+            ("koboldcpp", vec![("/api/extra/true_max_context_length", json!({"value": 4096}))]),
+        ] {
+            let thinks = source != "koboldcpp";
+            let (p, _) = made_up(Some("made-up-key"), [vec![("/v1/models", bare.clone())], paths].concat()).await;
+            let dir = fresh_dir("key");
+            assert_eq!(loaded_now(&reqwest::Client::new(), &dir, &p, "m").await, Some(ContextWindow { tokens: 4096, source }));
+            assert_eq!(crate::llm::thinking::detect(&p.base_url, p.api_key.as_deref(), "m").await.is_some(), thinks, "{source}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        // Sent on to another address, the question goes there without it.
+        let (other, asked) = made_up(None, vec![("/taken", json!({"value": 4096}))]).await;
+        let there = other.base_url.replace("/v1", "/taken");
+        let (p, _) = made_up(Some("made-up-key"), vec![("/v1/models", bare), ("/api/extra/true_max_context_length", json!(there))]).await;
+        let dir = fresh_dir("key-away");
+        assert!(loaded_now(&reqwest::Client::new(), &dir, &p, "m").await.is_some());
+        assert_eq!(*asked.lock().unwrap(), [("/taken".to_string(), None)]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// T467: LM Studio without its older list, older llama.cpp and TabbyAPI, which say their room only beside the list.
+    #[tokio::test]
+    async fn a_server_is_asked_where_it_says_its_room_and_no_more() {
+        let lm = json!({"models": [{"key": "m", "max_context_length": 131072, "loaded_instances": [{"id": "m", "config": {"context_length": 4096}}]}, {"key": "idle", "max_context_length": 32768, "loaded_instances": []}]});
+        let (p, asked) = made_up(None, vec![("/v1/models", json!({"data": [{"id": "m"}, {"id": "idle"}]})), ("/api/v1/models", lm)]).await;
+        let (http, dir) = (reqwest::Client::new(), fresh_dir("newer"));
+        assert_eq!(loaded_now(&http, &dir, &p, "m").await, Some(ContextWindow { tokens: 4096, source: "lmstudio" }));
+        assert_eq!(loaded_now(&http, &dir, &p, "idle").await, Some(ContextWindow { tokens: 32768, source: "lmstudio" }));
+        assert!(!asked.lock().unwrap().iter().any(|(p, _)| p == "/api/show"), "it is no Ollama");
+
+        let props = |n: i64| json!({"default_generation_settings": {"n_ctx": n}, "total_slots": 1});
+        let old = json!({"data": [{"id": "m", "owned_by": "llamacpp", "meta": {"n_ctx_train": 131072}}]});
+        let (p, asked) = made_up(None, vec![("/v1/models", old.clone()), ("/props", props(4096))]).await;
+        assert_eq!(loaded_now(&http, &dir, &p, "m").await, Some(ContextWindow { tokens: 4096, source: "provider" }));
+        // Asked again before the next message, and it goes to the one address that knew.
+        asked.lock().unwrap().clear();
+        assert_eq!(loaded_now(&http, &dir, &p, "m").await.map(|w| w.tokens), Some(4096));
+        let again: Vec<String> = asked.lock().unwrap().iter().map(|(p, _)| p.clone()).collect();
+        assert_eq!(again, ["/v1/models", "/props"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// T467: what a server said just before a message was lost with the app, and an older size came back.
+    #[tokio::test]
+    async fn the_room_last_read_survives_a_restart() {
+        use axum::routing::get;
+        let room = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(8192));
+        let says = room.clone();
+        let app = axum::Router::new().route("/v1/models", get(move || async move { axum::Json(json!({"data": [{"id": "m", "meta": {"n_ctx": says.load(std::sync::atomic::Ordering::SeqCst)}}]})) }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let p = own(format!("http://{}/v1", l.local_addr().unwrap()));
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let (http, dir) = (reqwest::Client::new(), fresh_dir("restart"));
+        for window in [8192, 4096] {
+            room.store(window, std::sync::atomic::Ordering::SeqCst);
+            loaded_now(&http, &dir, &p, "m").await;
+            let kept: Lookups = serde_json::from_slice(&std::fs::read(dir.join(LOOKUP_FILE)).unwrap()).unwrap();
+            assert_eq!(kept.models[&cache_key(&p.base_url, "m")].tokens, Some(window));
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -135,7 +135,14 @@ const MAX_RETRIES: u32 = 10;
 /// Attempts after the first when the host can't be connected to at all.
 const MAX_UNREACHABLE_RETRIES: u32 = 2;
 /// How long a server may say it is still loading the model.
-const LONGEST_LOAD: Duration = Duration::from_secs(10 * 60);
+const LONGEST_LOAD: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 * 60 });
+const STILL_LOADING: &str = "The server is still loading the model after ten minutes. It may not have enough memory for it: look at what it says there, then try again.";
+
+/// Is this llama.cpp saying that it loads, or [`STILL_LOADING`]?
+pub fn is_loading(error: &str) -> bool {
+    error.contains("Loading model") || error.contains(STILL_LOADING)
+}
+
 /// First backoff. Doubles each attempt, before jitter.
 const BASE_BACKOFF_MS: u64 = 500;
 /// Ceiling for a single wait. Long enough to let a busy provider recover,
@@ -246,6 +253,8 @@ pub struct LlmClient<'a> {
     /// the zone has a fallback to hand the turn to, so a dead local server
     /// costs nothing instead of the whole retry budget.
     pub fail_fast: bool,
+    /// See [`LlmClient::waits_for_load`].
+    patient: bool,
     /// The chat's project folder, for a CLI provider to run in (see `llm::cli`).
     pub workdir: Option<String>,
 }
@@ -266,6 +275,7 @@ impl<'a> LlmClient<'a> {
             api_key: api_key.map(|s| s.to_string()),
             session: process_session().to_string(),
             fail_fast: false,
+            patient: false,
             workdir: None,
         }
     }
@@ -279,6 +289,12 @@ impl<'a> LlmClient<'a> {
     /// See [`LlmClient::fail_fast`].
     pub fn fail_fast(mut self, on: bool) -> Self {
         self.fail_fast = on;
+        self
+    }
+
+    /// For a request nobody sits waiting for (a title, a summary): `chat_completion` too waits while the model is loaded.
+    pub fn waits_for_load(mut self) -> Self {
+        self.patient = true;
         self
     }
 
@@ -517,7 +533,18 @@ impl<'a> LlmClient<'a> {
             let answer = crate::llm::cli::complete(cli, req, &self.session, self.workdir.as_deref());
             return tokio::time::timeout(LONGEST, answer).await.unwrap_or_else(|_| Err(AppError::Provider("no answer within an hour".into())));
         }
-        let (res, dialect) = self.send_with_fallbacks(req, Some(LONGEST)).await.map_err(|(_, _, e)| e)?;
+        let asked = std::time::Instant::now();
+        let (res, dialect) = loop {
+            match self.send_with_fallbacks(req, Some(LONGEST)).await {
+                Err((_, _, e)) if self.patient && is_loading(&e.to_string()) => {
+                    if asked.elapsed() >= LONGEST_LOAD {
+                        return Err(AppError::Provider(STILL_LOADING.into()));
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                sent => break sent.map_err(|(_, _, e)| e)?,
+            }
+        };
         match dialect {
             Dialect::ChatCompletions => Ok(crate::llm::types::lenient(&res.text().await?)?),
             Dialect::Responses => {
@@ -557,9 +584,15 @@ impl<'a> LlmClient<'a> {
                     return Ok(LlmStream { response, dialect, quiet: crate::llm::streaming::Quiet::new(None) });
                 }
                 Err((status, wait, e)) => {
-                    // llama.cpp, while it loads: it will answer, so no try is spent on it (0 says so to the page).
-                    let loading = status == Some(reqwest::StatusCode::SERVICE_UNAVAILABLE) && e.to_string().contains("Loading model");
-                    if loading && !self.fail_fast && asked.elapsed() < LONGEST_LOAD {
+                    // llama.cpp, while it loads: it will answer, so no try is spent on it (0 says so to the page). A zone
+                    // that can stand in answers now instead (T467).
+                    if status == Some(reqwest::StatusCode::SERVICE_UNAVAILABLE) && is_loading(&e.to_string()) {
+                        if self.fail_fast {
+                            return Err(e);
+                        }
+                        if asked.elapsed() >= LONGEST_LOAD {
+                            return Err(AppError::Provider(STILL_LOADING.into()));
+                        }
                         if !wait_out(Duration::from_secs(1), 0, on_retry).await {
                             return Err(e);
                         }
@@ -951,6 +984,39 @@ mod tests {
         assert!(r.is_ok());
         let tries = tries.into_inner().unwrap();
         assert!(!tries.is_empty() && tries.iter().all(|n| *n == 0), "{tries:?}");
+        // T467: a title or a summary waits too.
+        asked.store(0, std::sync::atomic::Ordering::Relaxed);
+        let _ = LlmClient::new(&reqwest::Client::new(), &base, None).waits_for_load().chat_completion(&req).await;
+        assert_eq!(asked.load(std::sync::atomic::Ordering::Relaxed), 3);
+    }
+
+    /// T467: a server that never finishes loading ends the wait once, in plain words, not with ten tries more; and where
+    /// another zone can answer, that isn't waited for at all.
+    #[tokio::test]
+    async fn a_load_that_never_ends_is_given_up_once() {
+        use axum::{http::StatusCode, routing::post};
+        let app = axum::Router::new().route("/v1/chat/completions", post(|| async { (StatusCode::SERVICE_UNAVAILABLE, r#"{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}"#) }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let req = ChatRequest {
+            model: "m".into(), messages: vec![], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
+            reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: true,
+        };
+        let http = reqwest::Client::new();
+        let t = std::time::Instant::now();
+        let e = LlmClient::new(&http, &base, None).waits_for_load().chat_completion(&req).await.err().unwrap().to_string();
+        assert!(e.contains("still loading") && t.elapsed() >= LONGEST_LOAD, "{e}");
+        assert!(is_loading(&LlmClient::new(&http, &base, None).chat_completion(&req).await.err().unwrap().to_string()));
+        for stand_in in [false, true] {
+            let tries = std::sync::Mutex::new(vec![]);
+            let t = std::time::Instant::now();
+            let e = LlmClient::new(&http, &base, None).fail_fast(stand_in).chat_stream(&req, &|n, _, _| { tries.lock().unwrap().push(n); true }).await.err().unwrap().to_string();
+            let tries = tries.into_inner().unwrap();
+            assert!(tries.iter().all(|n| *n == 0), "{tries:?}");
+            assert_eq!((tries.is_empty(), t.elapsed() < LONGEST_LOAD), (stand_in, stand_in));
+            assert_eq!(e.contains("still loading"), !stand_in, "{e}");
+        }
     }
 
     /// A message too long for the model is refused whatever fields it carries: the next one still asks for thinking and counts.

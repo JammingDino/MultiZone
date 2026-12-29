@@ -897,7 +897,7 @@ pub struct TriggerRun {
     /// Some of what it used has no price, so `costMicros` is the least it cost. So on each step and try too.
     pub unpriced: bool,
     /// A running run's chat is queued behind its provider's other runs ("Waiting for <provider>"), or it waits for its
-    /// locked chat ([`results::WAITS`]).
+    /// locked chat ([`results::waits`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub queued_for: Option<String>,
     /// Background jobs started during an ended run and still going now, by the chat whose terminals hold them.
@@ -906,6 +906,9 @@ pub struct TriggerRun {
     /// One of its chats is locked: what it did, and what set it off, is left out.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// Then: "Unlock its chat to see this", or which of its chats.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unlock: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -973,21 +976,22 @@ pub async fn runs(db: &SqlitePool, trigger_id: Option<&str>, status: Option<&str
     for r in out.iter_mut() {
         r.background = background(db, r).await;
         if parked.contains(&r.row.id) {
-            r.queued_for = Some(results::WAITS.into());
+            let shut = results::closed(db, r, &crate::chat_lock::locked_chats(db).await?).await?;
+            r.queued_for = Some(results::waits(&shut));
         }
     }
     crate::chat_lock::results::hide_runs(db, &mut out).await?;
     Ok(out)
 }
 
-fn as_run(row: RunRow, trigger_name: String) -> TriggerRun {
+pub(crate) fn as_run(row: RunRow, trigger_name: String) -> TriggerRun {
     let steps = row.log();
     let says = |s: &Value| s["message"].as_str().unwrap_or("Approve to carry on.").to_string();
     let waiting: Vec<Value> = steps.iter().enumerate().filter(|(_, s)| row.status == "waiting" && flow::asking(s))
         .map(|(i, s)| json!({ "step": i + 1, "message": says(s), "cutOff": s["status"] == "cut_off", "canRepeat": s["canRepeat"] == true })).collect();
     let waiting_for = (row.status == "waiting").then(|| waiting.first().map_or_else(|| "Approve to carry on.".into(), says));
     let unpriced = steps.iter().any(|s| s["unpriced"] == true || s["handedUnpriced"] == true);
-    TriggerRun { unpriced, event: serde_json::from_str(&row.event).unwrap_or_default(), steps, waiting_for, waiting, queued_for: None, background: vec![], locked: false, trigger_name, row }
+    TriggerRun { unpriced, event: serde_json::from_str(&row.event).unwrap_or_default(), steps, waiting_for, waiting, queued_for: None, background: vec![], locked: false, unlock: None, trigger_name, row }
 }
 
 pub(crate) async fn run_row(db: &SqlitePool, id: &str) -> AppResult<RunRow> {
@@ -1783,6 +1787,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         };
         let Some(who) = who else {
             results::park(&run.id, Some(at));
+            changed(app, json!({ "id": t.id, "runId": run.id }));
             return Ok(false);
         };
         let (chat, answer, failed) = match cannot {

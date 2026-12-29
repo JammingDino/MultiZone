@@ -2102,7 +2102,7 @@ head -c 300000 /dev/zero | tr '\0' 'x' >&2; echo ' the reason' >&2
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let agg = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            crate::llm::streaming::consume_stream(s, cancel, false, true, |_| {}),
+            crate::llm::streaming::consume_stream(s, cancel, crate::llm::thinking::InText::Nothing, true, |_| {}),
         )
         .await
         .expect("cut off, not streamed forever")
@@ -2136,7 +2136,7 @@ head -c 300000 /dev/zero | tr '\0' 'x' >&2; echo ' the reason' >&2
         let response = stream(Cli::Claude, &req, session, None).await.unwrap();
         let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions, quiet: crate::llm::streaming::Quiet::new(None) };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let agg = crate::llm::streaming::consume_stream(s, cancel, false, true, |_| {}).await.unwrap();
+        let agg = crate::llm::streaming::consume_stream(s, cancel, crate::llm::thinking::InText::Nothing, true, |_| {}).await.unwrap();
         assert!(agg.error.is_none(), "{:?}", agg.error);
         assert_eq!(agg.finish_reason.as_deref(), Some("tool_calls"));
         let key = run_key(session, Cli::Claude, &req, None);
@@ -2155,7 +2155,7 @@ head -c 300000 /dev/zero | tr '\0' 'x' >&2; echo ' the reason' >&2
         let response = stream(Cli::Claude, &next, session, None).await.unwrap();
         let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions, quiet: crate::llm::streaming::Quiet::new(None) };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let agg = crate::llm::streaming::consume_stream(s, cancel, false, true, |_| {}).await.unwrap();
+        let agg = crate::llm::streaming::consume_stream(s, cancel, crate::llm::thinking::InText::Nothing, true, |_| {}).await.unwrap();
         assert!(agg.error.is_none(), "{:?}", agg.error);
         assert!(agg.tool_calls.is_empty(), "called again: {:?}", agg.tool_calls);
         assert!(agg.content.contains("-3") || agg.content.to_lowercase().contains("snow"), "{}", agg.content);
@@ -2172,7 +2172,7 @@ head -c 300000 /dev/zero | tr '\0' 'x' >&2; echo ' the reason' >&2
         let response = stream(Cli::Claude, &answered, session, None).await.unwrap();
         let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions, quiet: crate::llm::streaming::Quiet::new(None) };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let agg = crate::llm::streaming::consume_stream(s, cancel, false, true, |_| {}).await.unwrap();
+        let agg = crate::llm::streaming::consume_stream(s, cancel, crate::llm::thinking::InText::Nothing, true, |_| {}).await.unwrap();
         assert!(agg.error.is_none(), "{:?}", agg.error);
         assert!(agg.tool_calls[0].function.arguments.contains("Bergen"), "{:?}", agg.tool_calls);
         let u = agg.usage.clone().expect("usage");
@@ -2196,7 +2196,7 @@ head -c 300000 /dev/zero | tr '\0' 'x' >&2; echo ' the reason' >&2
         let response = stream(Cli::Claude, &req, "live-test", None).await.unwrap();
         let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions, quiet: crate::llm::streaming::Quiet::new(None) };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let agg = crate::llm::streaming::consume_stream(s, cancel, false, true, |_| {}).await.unwrap();
+        let agg = crate::llm::streaming::consume_stream(s, cancel, crate::llm::thinking::InText::Nothing, true, |_| {}).await.unwrap();
         assert!(agg.error.is_none(), "{:?}", agg.error);
         assert!(agg.content.contains("Paris"), "{}", agg.content);
         assert!(agg.usage.is_some());

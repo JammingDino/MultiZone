@@ -106,6 +106,8 @@ pub struct RequestMeasure {
     /// Characters measured, before the chars-per-token division. Kept so a
     /// request whose provider reports real usage can calibrate the ratio.
     pub payload_chars: i64,
+    /// Those of them in Chinese, Japanese or Korean, which say nothing about the ratio of the others.
+    pub dense_chars: i64,
     /// Images are priced flat, so their cost is excluded from `payload_chars`
     /// and must not be fed back into calibration.
     pub image_tokens: i64,
@@ -204,6 +206,7 @@ pub fn measure_request(req: &ChatRequest, chars_per_token: f64) -> RequestMeasur
         tool_count,
         message_count,
         payload_chars: system_chars.all + history_chars.all + tools_chars.all,
+        dense_chars: system_chars.dense + history_chars.dense + tools_chars.dense,
         image_tokens,
     }
 }
@@ -236,15 +239,18 @@ pub async fn chars_per_token(db: &SqlitePool, model: &str) -> f64 {
 
 /// Teach a model's ratio from one request the provider counted for us.
 ///
-/// Only the flat-priced image cost is subtracted before comparing; everything
-/// else in `payload_chars` is text the tokenizer actually saw. Best-effort, like
+/// Subtracted before comparing: the flat-priced image cost, and text in Chinese,
+/// Japanese or Korean, which is counted by the character (T467). Best-effort, like
 /// every other statistic here — a failed write costs accuracy on the next
 /// estimate and nothing else.
 pub async fn record_calibration(db: &SqlitePool, model: &str, measure: &RequestMeasure, usage: &Usage) {
     // A request that was mostly image has almost no text to learn from, and
     // dividing by what's left would teach the model a wild ratio.
     let text_tokens = usage.prompt_tokens - measure.image_tokens;
-    if measure.payload_chars <= 0 || text_tokens <= 0 {
+    // How many tokens a server makes of those scripts is only about known: with more than a little of them, what is left
+    // for the rest says nothing.
+    let (plain_chars, plain_tokens) = (measure.payload_chars - measure.dense_chars, text_tokens - measure.dense_chars);
+    if plain_chars <= 0 || plain_tokens <= 0 || measure.dense_chars * 10 > text_tokens {
         return;
     }
 
@@ -258,8 +264,8 @@ pub async fn record_calibration(db: &SqlitePool, model: &str, measure: &RequestM
            updated_at    = ?4",
     )
     .bind(model)
-    .bind(measure.payload_chars)
-    .bind(text_tokens)
+    .bind(plain_chars)
+    .bind(plain_tokens)
     .bind(chrono::Utc::now().timestamp())
     .execute(db)
     .await;
@@ -624,9 +630,26 @@ mod tests {
         assert_eq!((m.system_tokens, m.input_tokens, m.payload_chars), (1_700, 5_708, 10_800));
         let db = pool().await;
         record_calibration(&db, "m", &m, &Usage { prompt_tokens: 5_400, ..Default::default() }).await;
-        assert_eq!(chars_per_token(&db, "m").await, 2.0, "10,800 characters over 5,400 tokens, as before");
+        assert_eq!(chars_per_token(&db, "m").await, DEFAULT_CHARS_PER_TOKEN, "mostly Japanese: nothing to learn from");
         let reply = crate::llm::streaming::StreamAggregate { content: japanese, ..Default::default() };
         assert_eq!(reply_tokens(&reply, 4.0), 4_000);
+    }
+
+    /// T467: a chat in Chinese taught its model half the rate, and an English one on it was then counted twice as long as it is.
+    #[tokio::test]
+    async fn a_chat_in_chinese_teaches_no_rate_that_is_wrong_for_english() {
+        let (db, english) = (pool().await, "You are helpful. ".repeat(400));
+        for (model, chinese) in [("mostly", 500), ("a line", 4), ("none", 0)] {
+            let said = "昨天的会议决定。".repeat(chinese);
+            let m = measure_request(&request(vec![msg("system", &english), msg("user", &said)], None), 4.0);
+            // A server counts Chinese at two thirds of a token a character, or so.
+            let counted = Usage { prompt_tokens: 1_700 + said.chars().count() as i64 * 2 / 3, ..Default::default() };
+            record_calibration(&db, model, &m, &counted).await;
+            let learned = chars_per_token(&db, model).await;
+            assert!((learned - 4.0).abs() < 0.05, "{model}: {learned}");
+        }
+        let learned: Vec<String> = sqlx::query_scalar("SELECT model FROM model_token_calibration ORDER BY model").fetch_all(&db).await.unwrap();
+        assert_eq!(learned, ["a line", "none"]);
     }
 
     /// T462: English and code count to the token as they did.

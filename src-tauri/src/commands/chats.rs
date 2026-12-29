@@ -1400,7 +1400,8 @@ pub async fn generate_title(
     let model = req.model.clone();
 
     let client = LlmClient::new(&state.http, &provider.base_url, provider.api_key.as_deref())
-        .for_chat(&chat_id);
+        .for_chat(&chat_id)
+        .waits_for_load();
     // The automatic pass still names the chat when the provider will not answer
     // (a zone serving through its fallback, say): the empty reply falls through
     // to the opening message below. A regenerate the user asked for reports it.
@@ -1514,6 +1515,7 @@ pub(crate) async fn request_quietly(
     };
     match client.chat_completion(&quiet).await {
         Ok(resp) => Ok(resp),
+        Err(e) if crate::llm::client::is_loading(&e.to_string()) => Err(e),
         Err(e) => {
             tracing::debug!("title request refused with thinking disabled ({e}); retrying plain");
             client.chat_completion(&plain).await
@@ -1533,7 +1535,7 @@ pub(crate) async fn request_quietly(
 fn clean_title_candidate(raw: &str) -> Option<String> {
     // Tagged reasoning goes first, including an unterminated block (a truncated
     // response), which takes everything after the opening tag with it.
-    let stripped = strip_thinking_blocks(raw);
+    let stripped = crate::llm::thinking::strip_thinking_of_reply(raw);
     let line = stripped.lines().map(str::trim).filter(|l| !l.is_empty()).next_back()?;
 
     // Markdown decoration, a leading list marker, and the label a model reaches

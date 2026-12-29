@@ -61,12 +61,12 @@ const rule = (headline: string, hint: string, action: ErrorAction = null): Fallb
  */
 const FROM_PROVIDER = /^provider error: |invalid_api_key|insufficient_quota|model_not_found|rate_limit_exceeded/;
 
-/** A request the user's own server has no room for (messages/mod.rs `no_room`): the numbers, then what to do about it there. */
-const NO_ROOM = /^(?:provider error: )?(.+ has room for \d+ tokens and this needs about \d+)\. (.+)$/;
+/** The app's own words about the user's own server, which has no room for a request (messages/mod.rs `no_room`) or never finished loading (llm/client.rs): what is wrong, then what to do about it there. */
+const OWN_SERVER = /^(?:provider error: )?(.+ has room for \d+ tokens and this needs about \d+|The server is still loading the model after ten minutes)\. (.+)$/;
 
 function classify(s: string, body: string): Fallback | null {
-  const room = NO_ROOM.exec(body);
-  if (room) return rule(room[1], room[2], "retry");
+  const own = OWN_SERVER.exec(body);
+  if (own) return rule(own[1], own[2], "retry");
   if (FROM_PROVIDER.test(s)) {
     const known = classifyProvider(s);
     if (known) return known;

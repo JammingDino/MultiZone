@@ -267,7 +267,7 @@ async fn ask(
     // The lead's spend lands in the chat's usage and the usage history, on the lead's provider and model.
     crate::llm::tokens::record_request_on(db, chat_id, Some(&zone.id), &pid, &model, &measure, resp.usage.as_ref()).await;
     let answer = resp.choices.first().map(|c| text_of(&c.message)).unwrap_or_default();
-    let answer = crate::llm::thinking::strip_thinking_blocks(&answer).trim().to_string();
+    let answer = crate::llm::thinking::strip_thinking_of_reply(&answer).trim().to_string();
     let usage = resp.usage.unwrap_or_default();
     let prices = crate::limit_resume::app_setting(db, "modelPrices").await;
     let cost = usage.cost.or_else(|| priced(&prices, &model, usage.prompt_tokens, usage.cached_prompt_tokens(), usage.cache_write_tokens(), usage.completion_tokens));

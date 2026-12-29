@@ -6,6 +6,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { failedAnswer, friendlyError, lastRunProblem, midLine, rawError, errorText, plainError, replyWords } from "../src/lib/errors.ts";
 
 const headline = (e) => friendlyError(e).headline;
@@ -132,4 +133,12 @@ test("your own server with too little room says how much, and names its setting,
   assert.equal(f.hint, "Start llama.cpp with a larger --ctx-size, shorten the message, or give the zone fewer tools.");
   // Its own words, when how much room it has isn't known.
   assert.equal(friendlyError('provider error: 400: {"error":{"code":400,"message":"request (9000 tokens) exceeds the available context size (8192 tokens), try increasing it"}}').headline, "The conversation is too long for this model");
+});
+
+test("a server that never finishes loading its model says so, and what to look at (T467)", () => {
+  const rust = readFileSync(new URL("../src-tauri/src/llm/client.rs", import.meta.url), "utf8");
+  const said = /const STILL_LOADING: &str = "([^"]+)"/.exec(rust)[1];
+  const f = friendlyError(`provider error: ${said}`);
+  assert.equal(`${f.headline}. ${f.hint}`, said);
+  assert.equal(f.action, "retry");
 });

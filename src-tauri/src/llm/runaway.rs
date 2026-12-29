@@ -500,16 +500,43 @@ fn outside_code(text: &str) -> String {
     out
 }
 
+/// Mistral's and LM Studio's calls in a text, from the marker to the end of the arguments. A marker with no call behind it is
+/// only being talked about (T467).
+fn marked_calls(t: &str) -> Vec<std::ops::Range<usize>> {
+    static CALL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"\[TOOL_(?:CALLS|REQUEST)\]\s*(?:\[\s*|[\w.:-]+(?:\[[A-Z_]+\][\w.:-]*)*\s*)?(\{)\s*["}]"#).unwrap()
+    });
+    // A model breaks a line inside a string as it is, which JSON doesn't allow.
+    let one_line = t.replace(['\n', '\r', '\t'], " ");
+    let (mut calls, mut at) = (Vec::new(), 0);
+    while let Some(c) = CALL.captures_at(t, at) {
+        let json = c.get(1).unwrap().start();
+        let mut args = serde_json::Deserializer::from_str(&one_line[json..]).into_iter::<serde::de::IgnoredAny>();
+        let end = match args.next() {
+            Some(Ok(_)) => json + args.byte_offset(),
+            Some(Err(e)) if e.is_eof() => t.len(),
+            _ => t[json..].find('\n').map_or(t.len(), |n| json + n),
+        };
+        let start = c.get(0).unwrap().start();
+        let rest = t[end..].trim_start();
+        let end = if rest.starts_with("[END_TOOL_REQUEST]") { t.len() - rest.len() + "[END_TOOL_REQUEST]".len() } else { end };
+        calls.push(start..end);
+        at = end;
+    }
+    calls
+}
+
 /// Fake tool calls in a reply: how many, the tool names they give, and whether
 /// the markup is most of the reply (rather than a line at the end of an answer).
 fn pseudo_calls(text: &str) -> (usize, Vec<String>, bool) {
-    const OPENS: [&str; 6] = ["<invoke", "<tool_call>", "<tool_use>", "<function_calls>", "[TOOL_REQUEST]", "[TOOL_CALLS]"];
-    const CLOSES: [&str; 5] = ["</invoke>", "</tool_call>", "</tool_use>", "</function_calls>", "[END_TOOL_REQUEST]"];
+    const OPENS: [&str; 4] = ["<invoke", "<tool_call>", "<tool_use>", "<function_calls>"];
+    const CLOSES: [&str; 4] = ["</invoke>", "</tool_call>", "</tool_use>", "</function_calls>"];
     let t = outside_code(text);
+    let marked = marked_calls(&t);
     let count = |p: &str| t.matches(p).count();
     let invokes = count("<invoke");
     // `<function_calls>` wraps invokes; on its own (no invoke inside) it is one call.
-    let calls = invokes + count("<tool_call>") + count("<tool_use>") + count("[TOOL_REQUEST]") + count("[TOOL_CALLS]")
+    let calls = invokes + count("<tool_call>") + count("<tool_use>") + marked.len()
         + if invokes == 0 { count("<function_calls>") } else { 0 };
     if calls == 0 {
         return (0, Vec::new(), false);
@@ -527,8 +554,8 @@ fn pseudo_calls(text: &str) -> (usize, Vec<String>, bool) {
             }
         }
     }
-    let first = OPENS.iter().filter_map(|p| t.find(p)).min().unwrap_or(0);
-    let last = CLOSES.iter().filter_map(|p| t.rfind(p).map(|i| i + p.len())).max().unwrap_or(t.len()).max(first);
+    let first = OPENS.iter().filter_map(|p| t.find(p)).chain(marked.first().map(|m| m.start)).min().unwrap_or(0);
+    let last = CLOSES.iter().filter_map(|p| t.rfind(p).map(|i| i + p.len())).chain(marked.last().map(|m| m.end)).max().unwrap_or(t.len()).max(first);
     let markup = t[first..last].trim().len();
     let prose = t[..first].trim().len() + t[last..].trim().len();
     (calls, names, markup >= prose)
@@ -570,6 +597,12 @@ fn repeating(text: &str) -> bool {
     }
     let distinct: std::collections::HashSet<&str> = lines.iter().copied().collect();
     distinct.len() * 4 < lines.len()
+}
+
+/// What to say of a stopped reply whose calls would have run with the setting for that on (off, as text can quote anyone).
+pub fn could_have_run(reply: &str, tools: &[crate::llm::types::Tool]) -> Option<&'static str> {
+    let calls = crate::llm::repair::rescue_text_calls(&crate::llm::thinking::strip_thinking_blocks(reply), tools);
+    (!calls.is_empty()).then_some("To have such calls run, turn on \"Run tool calls written as text\" in Settings → Chat, under \"Fix broken tool calls\"")
 }
 
 /// Why a reply full of fake calls happened, when the zone's setup explains it
@@ -1009,6 +1042,39 @@ mod tests {
     fn lm_studios_and_mistrals_markers_are_fake_calls_too() {
         for text in [r#"[TOOL_REQUEST]{"name": "read", "arguments": {}}[END_TOOL_REQUEST]"#, r#"[TOOL_CALLS]read[ARGS]{"path": "a"}"#] {
             assert!(matches!(ReplyGuard::default().check(text, false, true), Runaway::PseudoCalls { .. }), "{text}");
+        }
+    }
+
+    /// T467: the setting that would have run it is named, where it would have.
+    #[test]
+    fn a_stopped_call_names_the_setting_that_runs_it() {
+        let read = crate::llm::types::Tool {
+            tool_type: "function".into(),
+            function: crate::llm::types::ToolFunction { name: "read".into(), description: String::new(), parameters: serde_json::json!({ "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] }) },
+        };
+        let said = could_have_run(r#"[TOOL_CALLS]read[ARGS]{"path": "a"}"#, std::slice::from_ref(&read)).unwrap();
+        let tab = include_str!("../../../src/components/Settings/tabs/ChatTab.tsx");
+        assert!(said.split('"').skip(1).step_by(2).all(|label| tab.contains(&format!("label=\"{label}\""))), "{said}");
+        for (text, tools) in [(r#"[TOOL_CALLS]write[ARGS]{"path": "a"}"#, vec![read]), (r#"[TOOL_CALLS]read[ARGS]{"path": "a"}"#, vec![])] {
+            assert_eq!(could_have_run(text, &tools), None, "{text}");
+        }
+    }
+
+    /// T467: an answer about the format was stopped as if it were a call, because nothing closes Mistral's.
+    #[test]
+    fn a_marker_an_answer_only_names_is_no_call() {
+        let named = "Mistral's models write [TOOL_CALLS] and then the call; LM Studio's write [TOOL_REQUEST] before it and [END_TOOL_REQUEST] after it. ".to_string();
+        let form = "[TOOL_CALLS]name[ARGS]{…} is the newer form, [TOOL_CALLS] [{…}] the older one, and [TOOL_REQUEST]{json}[END_TOOL_REQUEST] the other. ";
+        let after = "Each server reads them out of the text and gives you the call. ";
+        for text in ["[TOOL_CALLS]".into(), named.clone(), named.clone() + &after.repeat(3), (named + form + after).repeat(40)] {
+            assert_eq!(stream(&text).0, Runaway::None, "{text}");
+        }
+        // Shown once in an answer that goes on, as with the tags; and written in earnest, whatever comes after it.
+        let call = r#"[TOOL_CALLS]read[ARGS]{"path": "a [TOOL_CALLS] b"}"#;
+        assert_eq!(stream(&format!("Like this:\n{call}\n{}", after.repeat(3))).0, Runaway::None);
+        for call in [call, r#"[TOOL_CALLS] [{"name": "read", "arguments": {}}]"#, r#"[TOOL_CALLS]read[CALL_ID]a1b2[ARGS]{"path": "a"}"#, r#"[TOOL_CALLS]read{"path": "a"}"#, "[TOOL_REQUEST]\n{\"name\": \"read\"}\n[END_TOOL_REQUEST]", "[TOOL_CALLS]write[ARGS]{\"path\": \"a\",\n\"text\": \"one\ntwo and cut o"] {
+            assert!(matches!(stream(&format!("Let me look.\n{call}")).0, Runaway::PseudoCalls { .. }), "{call}");
+            assert!(matches!(ReplyGuard::default().check(&format!("{after}{call}\n{after}{call}\n{after}{call}\n{after}").repeat(9), false, false), Runaway::PseudoCalls { .. }), "{call}");
         }
     }
 

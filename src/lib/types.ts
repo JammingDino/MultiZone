@@ -246,6 +246,8 @@ export interface TriggerRun {
   event: Record<string, any>;
   /** One of its chats is locked and not open here: how it went, without what it read, wrote or asks. */
   locked?: boolean;
+  /** Then: "Unlock its chat to see this", or which of its chats. */
+  unlock?: string;
   status: "running" | "waiting" | "done" | "failed" | "rejected" | "skipped" | "stopped";
   step: number;
   chatId: string | null;
