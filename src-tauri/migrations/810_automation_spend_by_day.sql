@@ -7,24 +7,30 @@ CREATE TABLE trigger_spend_daily (
   PRIMARY KEY (trigger_id, day)
 ) WITHOUT ROWID;
 
--- Today's so far, as it was counted until now: today's runs, and the tries that older runs made today.
+-- Today's so far, as it was counted until now: today's runs, and the tries that older runs made today. No odd row may stop the
+-- update: a run whose automation is gone is left out, only objects are read as JSON, and TOTAL can't overflow.
 INSERT INTO trigger_spend_daily
-SELECT trigger_id, date('now', 'localtime'), SUM(micros) FROM (
+SELECT trigger_id, date('now', 'localtime'), CAST(TOTAL(micros) AS INTEGER) FROM (
   SELECT trigger_id, cost_micros AS micros FROM trigger_runs WHERE date(fired_at / 1000, 'unixepoch', 'localtime') = date('now', 'localtime')
   UNION ALL
-  SELECT r.trigger_id, json_extract(a.value, '$.costMicros')
-    FROM trigger_runs r, json_each(CASE WHEN json_valid(r.steps_log) THEN r.steps_log ELSE '[]' END) s, json_each(s.value, '$.attempts') a
-   WHERE date(r.fired_at / 1000, 'unixepoch', 'localtime') < date('now', 'localtime') AND json_extract(s.value, '$.status') NOT IN ('running', 'retrying')
-     AND date(json_extract(a.value, '$.at') / 1000, 'unixepoch', 'localtime') = date('now', 'localtime'))
- GROUP BY trigger_id HAVING SUM(micros) > 0;
+  SELECT r.trigger_id, json_extract(CASE WHEN a.type = 'object' THEN a.value ELSE '{}' END, '$.costMicros')
+    FROM trigger_runs r, json_each(CASE WHEN json_valid(r.steps_log) THEN r.steps_log ELSE '[]' END) s,
+         json_each(CASE WHEN s.type = 'object' THEN s.value ELSE '{}' END, '$.attempts') a
+   WHERE date(r.fired_at / 1000, 'unixepoch', 'localtime') < date('now', 'localtime')
+     AND json_extract(CASE WHEN s.type = 'object' THEN s.value ELSE '{}' END, '$.status') NOT IN ('running', 'retrying')
+     AND date(json_extract(CASE WHEN a.type = 'object' THEN a.value ELSE '{}' END, '$.at') / 1000, 'unixepoch', 'localtime') = date('now', 'localtime'))
+ WHERE trigger_id IN (SELECT id FROM triggers)
+ GROUP BY trigger_id HAVING TOTAL(micros) > 0;
 
-CREATE TRIGGER trigger_runs_spent_new AFTER INSERT ON trigger_runs WHEN new.cost_micros != 0
+CREATE TRIGGER trigger_runs_spent_new AFTER INSERT ON trigger_runs
+WHEN new.cost_micros != 0 AND EXISTS (SELECT 1 FROM triggers WHERE id = new.trigger_id)
 BEGIN
-  INSERT INTO trigger_spend_daily (trigger_id, day, micros) VALUES (new.trigger_id, date(new.fired_at / 1000, 'unixepoch', 'localtime'), new.cost_micros)
+  INSERT INTO trigger_spend_daily (trigger_id, day, micros) VALUES (new.trigger_id, COALESCE(date(new.fired_at / 1000, 'unixepoch', 'localtime'), date('now', 'localtime')), new.cost_micros)
     ON CONFLICT (trigger_id, day) DO UPDATE SET micros = micros + excluded.micros;
 END;
 
-CREATE TRIGGER trigger_runs_spent AFTER UPDATE OF cost_micros ON trigger_runs WHEN new.cost_micros != old.cost_micros
+CREATE TRIGGER trigger_runs_spent AFTER UPDATE OF cost_micros ON trigger_runs
+WHEN new.cost_micros != old.cost_micros AND EXISTS (SELECT 1 FROM triggers WHERE id = new.trigger_id)
 BEGIN
   INSERT INTO trigger_spend_daily (trigger_id, day, micros) VALUES (new.trigger_id, date('now', 'localtime'), new.cost_micros - old.cost_micros)
     ON CONFLICT (trigger_id, day) DO UPDATE SET micros = micros + excluded.micros;
@@ -44,7 +50,7 @@ CREATE TABLE trigger_aside (
 ALTER TABLE limit_resumes ADD COLUMN run_id TEXT;
 
 -- As migration 600 made it, with the day's sum from the table above.
-DROP TRIGGER triggers_limit_kept;
+DROP TRIGGER IF EXISTS triggers_limit_kept;
 CREATE TRIGGER triggers_limit_kept BEFORE DELETE ON triggers
 WHEN old.made_by IS NOT NULL OR EXISTS (SELECT 1 FROM triggers WHERE made_by = old.id)
 BEGIN

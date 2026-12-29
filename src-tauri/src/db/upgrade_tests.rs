@@ -675,3 +675,37 @@ async fn what_automations_spent_today_is_kept_by_the_day_ledger() {
     sqlx::query("DELETE FROM triggers WHERE id = 's'").execute(&db).await.unwrap();
     assert_eq!(today("t").await, 3631);
 }
+
+/// A migration that fails is an app that doesn't open: nothing a run's row may hold stops this one, and the good rows still count.
+#[tokio::test]
+async fn odd_runs_do_not_stop_the_day_ledgers_update() {
+    let db = memory().await;
+    up_to(807).run(&db).await.unwrap();
+    let today = "strftime('%s', 'now', 'localtime', 'start of day', '+12 hours', 'utc') * 1000";
+    let earlier = format!("{today} - 3 * 86400000");
+    sqlx::raw_sql(&format!(
+        r#"PRAGMA foreign_keys = OFF;
+        INSERT INTO triggers (id, name, kind, prompt, config, steps, enabled, created_at, updated_at) VALUES ('t', 'T', 'webhook', 'p', '{{}}', '[]', 1, 1, 1);
+        INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, cost_micros, steps_log) VALUES
+          ('orphan', 'gone', {today}, 's', 'done', 100, '[]'),
+          ('orphan2', 'gone', {earlier}, 's', 'done', 100, json_array(json_object('status', 'done', 'attempts', json_array(json_object('costMicros', 5, 'at', {today}))))),
+          ('object', 't', {earlier}, 's', 'done', 1, '{{"status": "done", "attempts": "x", "a": ["y"], "b": {{"status": "done", "attempts": {{"c": "z"}}}}}}'),
+          ('mixed', 't', {earlier}, 's', 'done', 1, '["text", 3, null, {{"attempts": "x"}}, {{"attempts": ["y", {{"at": "soon", "costMicros": "z"}}]}}, {{"status": "done", "attempts": "x"}}, {{"status": "done", "attempts": ["y", 4, null, {{"at": "soon", "costMicros": "z"}}]}}]'),
+          ('odd cost', 't', {earlier}, 's', 'done', 1, json_array(json_object('status', 'done', 'attempts', json_array(json_object('costMicros', 'z', 'at', {today}), json_object('costMicros', json('{{"n": 1}}'), 'at', {today}), json_object('at', {today}))))),
+          ('broken', 't', {earlier}, 's', 'done', 1, '[{{"status": "done", '),
+          ('sealed', 't', {earlier}, 's', 'done', 1, 'mzenc:v1:abc'),
+          ('odd time', 't', 'soon', 's', 'done', 1, '[]'),
+          ('good', 't', {today}, 's', 'done', 200, '["text"]'),
+          ('good, tried again', 't', {earlier}, 's', 'done', 7, json_array('text', json_object('status', 'done', 'attempts', json_array('y', json_object('costMicros', 30, 'at', {today})))));
+        PRAGMA foreign_keys = ON;"#
+    ))
+    .execute(&db)
+    .await
+    .unwrap();
+    MIGRATOR.run(&db).await.unwrap();
+    let kept: Vec<(String, i64)> = sqlx::query_as("SELECT trigger_id, micros FROM trigger_spend_daily").fetch_all(&db).await.unwrap();
+    assert_eq!(kept, [("t".to_string(), 230)]);
+    // Nor does such a row stop what is written later.
+    sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + 1").execute(&db).await.unwrap();
+    assert_eq!(count(&db, "SELECT SUM(micros) FROM trigger_spend_daily").await, 230 + 8);
+}
