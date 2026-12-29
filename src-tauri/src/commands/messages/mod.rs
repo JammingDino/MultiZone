@@ -1412,6 +1412,7 @@ async fn run_regenerate(
 ) -> AppResult<()> {
     let ov = TurnOverride { guest: crate::remote::share::asked_again(&ctx.db, chat_id).await?, ..TurnOverride::default() };
     let _guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
+    let _room = crate::remote::joined::RoomTurn::enter(&ctx.db, chat_id).await?;
     run_turn(ctx, sink, chat_id, &ov, cancel).await;
     Ok(())
 }
@@ -1467,8 +1468,8 @@ async fn require_participant(db: &SqlitePool, chat_id: &str, zone_id: &str) -> A
     if found { Ok(()) } else { Err(AppError::Invalid(format!("zone {zone_id} isn't answering in this chat"))) }
 }
 
-/// The ids of the messages an answer again replaces, and the guest whose question it answers.
-type Again = (Vec<String>, Option<crate::remote::share::GuestRef>);
+/// The ids of the messages an answer again replaces, the guest whose question it answers, and the joined board's room it is in.
+type Again = (Vec<String>, Option<crate::remote::share::GuestRef>, Option<crate::remote::joined::RoomTurn>);
 
 /// Claim the turn, then take out the answer it replaces, in that order: refused, nothing is gone. With the turn come
 /// the ids taken out, or why that failed (the turn is claimed, so the caller ends it).
@@ -1476,8 +1477,9 @@ async fn begin_again(ctx: &EngineCtx, chat_id: &str, zone_id: Option<&str>, keep
     let held = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
     let removed = async {
         let guest = crate::remote::share::asked_again(&ctx.db, chat_id).await?;
+        let room = crate::remote::joined::RoomTurn::enter(&ctx.db, chat_id).await?;
         let gone = if keep { Vec::new() } else { crate::commands::chats::remove_answer(&ctx.db, chat_id, zone_id).await? };
-        Ok((gone, guest))
+        Ok((gone, guest, room))
     };
     Ok((held, removed.await))
 }
@@ -1505,7 +1507,7 @@ pub async fn run_regenerate_participant_entry(
 
     let result = match removed {
         Err(e) => Err(e),
-        Ok((ids, guest)) => {
+        Ok((ids, guest, _room)) => {
             if !ids.is_empty() {
                 sink.emit_for(chat_id, zone_id.as_deref(), StreamPayload::AnswerRemoved { ids });
             }
@@ -1688,6 +1690,7 @@ pub async fn run_send_entry(
         held.heeds(ov.stops_before);
         let cancel = held.cancel.clone();
         crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
+        let room = crate::remote::joined::RoomTurn::enter(&ctx.db, chat_id).await;
         // With the chat claimed: the board's host may take long to answer, and only a claimed chat hears Stop.
         if std::mem::take(&mut first) {
             if let Some(Some(text)) = or_stopped(&cancel, joined_board(ctx, chat_id, &ov)).await {
@@ -1698,8 +1701,11 @@ pub async fn run_send_entry(
         // Held for this one turn: what it costs is the guest's (`share::charge`).
         let guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
         FAILED_TURNS.lock().unwrap().remove(chat_id);
-        let result = run_send(ctx, sink, chat_id, parts, &ov, cancel.clone()).await;
-        drop(guest_turn);
+        let result = match &room {
+            Ok(_) => run_send(ctx, sink, chat_id, parts, &ov, cancel.clone()).await,
+            Err(e) => Err(AppError::Other(e.to_string())),
+        };
+        drop((guest_turn, room));
         // A provider error is reported on the stream and the turn still returns Ok, so `result` alone misses it.
         let failed = turn_failed(chat_id, &result);
 
@@ -1764,7 +1770,7 @@ async fn joined_board(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> Opti
         let _ = crate::remote::joined::fetch(&ctx.db, &j).await;
     }
     let board = crate::commands::boards::get(&ctx.db, &bid).await.ok()?;
-    Some(format!("[The shared board this was asked from]\n{}", crate::tools::boards::read_text_for(chat_id, &board)))
+    Some(crate::handover::board_material(&crate::tools::boards::read_text_for(chat_id, &board)))
 }
 
 /// Chats whose running turn's main loop ended in an error (reported on the stream, not returned).
@@ -1827,10 +1833,10 @@ async fn stand_in(db: &SqlitePool, chat_id: &str, turn_id: &str, persp: Option<&
     Some((fz, fp))
 }
 
-/// Whether the app asks the zone's lead by itself when a turn repeats itself. Never on a guest's: the lead is shown the
+/// Whether the app asks the zone's lead by itself when a turn repeats itself. Never on a guest's, or in a joined board's room: the lead is shown the
 /// host's uncommitted changes, and its answer goes into the turn.
-fn asks_lead_itself(chat_id: &str, zone: &Zone) -> bool {
-    crate::tools::lead::setting(&zone.tool_config).is_some() && !crate::remote::share::is_guest_turn(chat_id)
+async fn asks_lead_itself(db: &SqlitePool, chat_id: &str, zone: &Zone) -> bool {
+    crate::tools::lead::setting(&zone.tool_config).is_some() && !crate::remote::share::as_a_guest(db, chat_id).await
 }
 
 /// The approved plan a running turn follows. The host's plans stay the host's on a guest's turn, whatever is done to them meanwhile.
@@ -2555,6 +2561,7 @@ async fn route_zone_id(
         crate::llm::tokens::measure_request(&req, cpt)
     };
 
+    crate::remote::share::refuse_cli(db, chat_id, &provider.base_url).await?;
     let client =
         LlmClient::new(http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider)?.as_deref()).for_chat(chat_id);
     let resp = client.chat_completion(&req).await?;
@@ -3712,7 +3719,7 @@ async fn run_participant_turn_inner(
     let latest = api_messages.last().filter(|m| m.role == "user").and_then(|_| last_user_text(&api_messages));
     let asked_for_plan = user_asked_for_plan(agent_driven, latest.as_deref())
         && app_flag(&ctx.db, "planAskedSkipsApproval", true).await;
-    let for_guest = crate::remote::share::is_guest_turn(chat_id);
+    let for_guest = crate::remote::share::as_a_guest(&ctx.db, chat_id).await;
     // What was recalled, kept on each answer row of this turn ("Used 2 memories").
     let mut recalled: Option<String> = None;
     // Memories relevant to this message, within `memoryBudgetTokens` (pinned
@@ -4103,14 +4110,8 @@ async fn run_participant_turn_inner(
         }
 
         let cli = crate::llm::cli::Cli::from_base_url(&provider.base_url).is_some();
-        // A guest's turn too: sharing may stop just as it starts, and a command-line agent brings its own tools.
-        if cli {
-            use crate::remote::share::{is_shared, CLI_REFUSAL, CLI_REFUSAL_UNSHARED};
-            let shared = is_shared(&ctx.db, chat_id).await;
-            if shared || for_guest {
-                return Err(AppError::Invalid(if shared { CLI_REFUSAL } else { CLI_REFUSAL_UNSHARED }.into()));
-            }
-        }
+        // At every step: the chat may be shared, or a fallback have taken over, part-way.
+        crate::remote::share::refuse_cli(&ctx.db, chat_id, &provider.base_url).await?;
         let (mut req, in_text) = step_request(
             &ctx.db,
             &zone,
@@ -5562,7 +5563,7 @@ async fn run_participant_turn_inner(
                 &tc.function.name,
                 &call_arguments,
                 &crate::secrets::allowed(&zone_config),
-                crate::remote::share::is_guest_turn(chat_id),
+                for_guest,
             );
             let result = if approved {
                 if !ahead.has(&tc.id) {
@@ -6027,7 +6028,7 @@ async fn run_participant_turn_inner(
             .await;
             push_system_note(&mut api_messages, note.clone());
             // A worker with a lead asks it here itself rather than hoping the model does.
-            if asks_lead_itself(chat_id, &zone) {
+            if asks_lead_itself(&ctx.db, chat_id, &zone).await {
                 let args = serde_json::json!({ "point": "stuck", "question": "The loop guard says I am repeating myself. What should I do instead?" }).to_string();
                 let result = or_stopped(&cancel, lead_call(ctx, chat_id, &zone, project_dir.as_deref(), &api_messages, &args, Some(&note), &mut lead_consults)).await;
                 let result = result.unwrap_or_else(|| stopped_result(None));
@@ -6900,7 +6901,7 @@ mod tests {
         assert!(left().await.contains(&"a3".to_string()));
         crate::remote::share::update(&db, "c", Some(1.0), None, false).await.unwrap();
         ctx.active_streams.write().await.clear();
-        let (gone, guest) = begin_again(&ctx, "c", None, false).await.unwrap().1.unwrap();
+        let (gone, guest, _) = begin_again(&ctx, "c", None, false).await.unwrap().1.unwrap();
         assert_eq!((gone, guest.unwrap().id.as_str()), (vec!["a3".to_string()], "g"));
     }
 
@@ -7782,10 +7783,10 @@ mod guest_busy_tests {
         let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None, updated_at: 0 };
         let zone = Zone { tool_config: r#"{"lead": {}}"#.into(), ..quick_zone(&host, "m".into()) };
         let steer = crate::commands::pending::Pending { id: "s".into(), text: "Shorter, please.".into(), hidden: vec!["SKILL".into()], mode: crate::commands::pending::Mode::Steer, pick: Default::default(), held: false, asks_first: false, from_agent: false, stops_before: None };
-        assert!(asks_lead_itself("c-mid", &zone) && turns_plan(&db, "c-mid", "z").await.is_some());
+        assert!(asks_lead_itself(&db, "c-mid", &zone).await && turns_plan(&db, "c-mid", "z").await.is_some());
         assert_eq!(steer_words(&steer, "c-mid"), "Shorter, please.\n\nSKILL");
         let _turn = GuestTurn::enter("c-mid", Some(&GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None }));
-        assert!(!asks_lead_itself("c-mid", &zone), "the lead would be shown the host's changes");
+        assert!(!asks_lead_itself(&db, "c-mid", &zone).await, "the lead would be shown the host's changes");
         assert!(turns_plan(&db, "c-mid", "z").await.is_none());
         assert_eq!(steer_words(&steer, "c-mid"), "Shorter, please.");
     }

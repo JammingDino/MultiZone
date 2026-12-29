@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter};
@@ -17,6 +17,10 @@ use crate::error::{AppError, AppResult};
 
 pub const ENDED: &str = "The share has ended: this copy is read-only.";
 pub const TOO_BIG: &str = "That picture is over 4 MB, the most the host takes from a guest. Make it smaller and add it again.";
+/// How a board too big to read here is said, before the sizes.
+const TOO_BIG_BOARD: &str = "This shared board is too big";
+/// The most a host's answer may weigh with its pictures, whatever the person allows their own boards.
+const MOST: usize = 512 << 20;
 const SETTINGS: &str = "A joined board's settings are the host's: change them there.";
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -76,13 +80,42 @@ pub async fn get(db: &SqlitePool, board_id: &str) -> Option<Joined> {
 
 /// What the window is told about a joined board (`Board.joined`).
 pub fn view(j: &Joined) -> Value {
-    json!({ "host": j.base, "name": j.name, "chatId": j.chat_id, "ended": j.ended, "unread": crate::secret_store::is_unread(&key(&j.board_id)) })
+    json!({ "host": j.base, "name": j.name, "chatId": j.chat_id, "ended": j.ended, "unread": crate::secret_store::is_unread(&key(&j.board_id)), "tooBig": too_big(&j.board_id) })
 }
 
 /// The joined board a chat is the local room of: your agent draws there, and only there,
 /// with the guest-safe tools (the board's text is someone else's). Still pinned after the share ends.
+/// So it is for a whole turn, also when the board is left while it runs.
 pub async fn room(db: &SqlitePool, chat_id: &str) -> Option<String> {
-    sqlx::query_scalar("SELECT board_id FROM joined_boards WHERE chat_id = ?1").bind(chat_id).fetch_optional(db).await.ok().flatten()
+    let running = ROOM_TURNS.lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).cloned();
+    if running.is_some() { return running; }
+    room_now(db, chat_id).await.ok().flatten()
+}
+
+async fn room_now(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT board_id FROM joined_boards WHERE chat_id = ?1").bind(chat_id).fetch_optional(db).await?)
+}
+
+/// The rooms answering now, each with its board.
+static ROOM_TURNS: std::sync::LazyLock<Mutex<std::collections::HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+
+/// Marks a chat's turn as one in a joined board's room while it is held.
+#[derive(Debug)]
+pub struct RoomTurn(String);
+
+impl RoomTurn {
+    /// `None` in any other chat. An error where that can't be told: such a turn doesn't begin.
+    pub async fn enter(db: &SqlitePool, chat_id: &str) -> AppResult<Option<RoomTurn>> {
+        let Some(board) = room_now(db, chat_id).await? else { return Ok(None) };
+        ROOM_TURNS.lock().unwrap_or_else(|e| e.into_inner()).insert(chat_id.to_string(), board);
+        Ok(Some(RoomTurn(chat_id.to_string())))
+    }
+}
+
+impl Drop for RoomTurn {
+    fn drop(&mut self) {
+        ROOM_TURNS.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
 }
 
 fn key(board_id: &str) -> String {
@@ -96,10 +129,31 @@ fn http() -> &'static reqwest::Client {
     C.get_or_init(|| reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default())
 }
 
-/// The host's answer, read no further than the biggest board could be.
-async fn answer(mut r: reqwest::Response) -> Option<Value> {
-    let (body, more) = crate::tools::web_util::read_up_to(&mut r, crate::api::board_body()).await.ok()?;
-    if more { None } else { serde_json::from_slice(&body).ok() }
+/// The host's answer, read no further than the biggest board could be (`None`: it can't be read).
+async fn answer(mut r: reqwest::Response) -> AppResult<Option<Value>> {
+    let most = crate::api::board_body().min(MOST);
+    let Ok((body, more)) = crate::tools::web_util::read_up_to(&mut r, most).await else { return Ok(None) };
+    if more {
+        return Err(AppError::Invalid(format!("{TOO_BIG_BOARD}: over {} MB with its pictures. Ask its host to make it smaller.", most >> 20)));
+    }
+    let Ok(text) = String::from_utf8(body) else { return Ok(None) };
+    // Before it is taken apart: that takes many times the room of its text. (A little over: `fit` says to the byte.)
+    fits(crate::commands::boards::stored_len(&text).saturating_sub(1 << 20))?;
+    Ok(serde_json::from_str(&text).ok())
+}
+
+/// Whether a board of so many bytes, its pictures not counted, is one the person's own limit has room for.
+fn fits(bytes: usize) -> AppResult<()> {
+    let most = crate::commands::boards::max_bytes();
+    if bytes <= most { return Ok(()); }
+    Err(AppError::Invalid(format!("{TOO_BIG_BOARD}: {:.1} MB, and your boards hold up to {} MB. Raise that in Settings → Boards, or ask its host to make it smaller.", bytes as f64 / 1048576.0, most >> 20)))
+}
+
+/// The boards the host made too big to read here, with what is said of it.
+static TOO_BIG_NOW: std::sync::LazyLock<Mutex<std::collections::HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+
+fn too_big(board_id: &str) -> Option<String> {
+    TOO_BIG_NOW.lock().unwrap_or_else(|e| e.into_inner()).get(board_id).cloned()
 }
 
 fn unreachable(base: &str) -> AppError {
@@ -132,7 +186,7 @@ async fn call_with(db: &SqlitePool, j: &Joined, method: reqwest::Method, path: &
     let rq = with(http().request(method, format!("{}{path}", j.base)).bearer_auth(token).timeout(Duration::from_secs(30)));
     let r = rq.send().await.map_err(|_| unreachable(&j.base))?;
     let status = r.status();
-    let v = answer(r).await.unwrap_or(Value::Null);
+    let v = answer(r).await?.unwrap_or(Value::Null);
     match status.as_u16() {
         200..=299 => Ok(v),
         401 => {
@@ -157,6 +211,7 @@ pub async fn end(db: &SqlitePool, board_id: &str) {
 
 /// Leaving: the token goes (the board row, and with it the join, is deleted by the caller).
 pub async fn forget(db: &SqlitePool, board_id: &str) {
+    TOO_BIG_NOW.lock().unwrap_or_else(|e| e.into_inner()).remove(board_id);
     let _ = crate::secret_store::delete(db, &key(board_id)).await;
 }
 
@@ -177,13 +232,27 @@ fn for_the_copy(i: &Value) -> Option<Value> {
     Some(o)
 }
 
-/// Write the local copy at the host's revision (no version kept, no event: the caller says).
-async fn mirror(db: &SqlitePool, board_id: &str, items: &Value, pages: Option<&Value>, title: Option<&str>, rev: i64) -> AppResult<()> {
+/// The items and pages as the copy keeps them, if they are no more than the person lets a board of their own be.
+fn fit(items: &Value, pages: Option<&Value>) -> AppResult<(String, Option<String>)> {
     let items = crate::commands::boards::items_text_over(&clean_items(items), usize::MAX)?;
+    fits(crate::commands::boards::stored_len(&items))?;
+    let (n, most) = (pages.and_then(Value::as_array).map_or(0, Vec::len), crate::commands::boards::max_pages());
+    if n > most {
+        return Err(AppError::Invalid(format!("{TOO_BIG_BOARD}: {n} pages, and your boards hold up to {most}. Raise that in Settings → Boards, or ask its host to make it smaller.")));
+    }
     let pages = match pages {
         Some(p) => crate::commands::boards::pages_text(&json!({ "pages": p }), usize::MAX)?,
         None => None,
     };
+    Ok((items, pages))
+}
+
+/// Write the local copy at the host's revision (no version kept, no event: the caller says).
+async fn mirror(db: &SqlitePool, board_id: &str, items: &Value, pages: Option<&Value>, title: Option<&str>, rev: i64) -> AppResult<()> {
+    keep(db, board_id, fit(items, pages)?, title, rev).await
+}
+
+async fn keep(db: &SqlitePool, board_id: &str, (items, pages): (String, Option<String>), title: Option<&str>, rev: i64) -> AppResult<()> {
     let title = title.map(str::trim).filter(|t| !t.is_empty()).map(|t| t.chars().take(200).collect::<String>());
     sqlx::query("UPDATE boards SET items = ?2, pages = COALESCE(?3, pages), title = COALESCE(?4, title), updated_at = ?5,
          drawn_at = CASE WHEN items = ?2 AND pages = COALESCE(?3, pages) THEN COALESCE(drawn_at, updated_at) END WHERE id = ?1")
@@ -200,6 +269,18 @@ async fn mirror(db: &SqlitePool, board_id: &str, items: &Value, pages: Option<&V
 /// Read the host's board into the local copy.
 pub async fn fetch(db: &SqlitePool, j: &Joined) -> AppResult<()> {
     ensure_relay(db, j);
+    let done = fetch_now(db, j).await;
+    let mut big = TOO_BIG_NOW.lock().unwrap_or_else(|e| e.into_inner());
+    match &done {
+        Ok(()) => { big.remove(&j.board_id); }
+        Err(AppError::Invalid(why)) if why.starts_with(TOO_BIG_BOARD) => { big.insert(j.board_id.clone(), why.clone()); }
+        Err(_) => {}
+    }
+    drop(big);
+    done
+}
+
+async fn fetch_now(db: &SqlitePool, j: &Joined) -> AppResult<()> {
     let v = call(db, j, reqwest::Method::GET, "/api/guest/board", None).await?;
     let b = &v["board"];
     let rev = b["updatedAt"].as_i64().ok_or_else(|| AppError::Invalid("The host sent no board".into()))?;
@@ -214,6 +295,10 @@ pub async fn save(db: &SqlitePool, j: &Joined, body: &Value) -> AppResult<()> {
     }
     if body.get("items").is_none() && body.get("pages").is_none() {
         return Err(AppError::Invalid(SETTINGS.into()));
+    }
+    // The copy is not the host's board as it is: a save from it would be refused as stale for ever.
+    if too_big(&j.board_id).is_some() {
+        fetch(db, j).await?;
     }
     let (items, pages, rev): (String, String, i64) =
         sqlx::query_as("SELECT items, pages, updated_at FROM boards WHERE id = ?1").bind(&j.board_id).fetch_one(db).await?;
@@ -230,9 +315,10 @@ pub async fn save(db: &SqlitePool, j: &Joined, body: &Value) -> AppResult<()> {
         fetch(db, j).await?; // the host's board now has them, under the same `u`: the window merges and saves again
         return Err(AppError::Conflict(crate::commands::boards::STALE.into()));
     }
+    let copy = fit(&items, Some(&pages))?; // before the host has it
     let v = call(db, j, reqwest::Method::PUT, "/api/guest/board", Some(json!({ "items": items, "pages": pages, "baseRev": base, "knows": body.get("knows") }))).await?;
     let rev = v["rev"].as_i64().ok_or_else(|| AppError::Invalid("The host sent no revision".into()))?;
-    mirror(db, &j.board_id, &items, Some(&pages), None, rev).await
+    keep(db, &j.board_id, copy, None, rev).await
 }
 
 /// A joined board's items without this app's own cards (a chat card, a goal, a widget, a window): the host keeps none of
@@ -333,7 +419,7 @@ pub async fn join(db: &SqlitePool, link: &str, name: &str) -> AppResult<Value> {
         .await
         .map_err(|_| unreachable(&l.base))?;
     let status = r.status();
-    let v = match answer(r).await {
+    let v = match answer(r).await? {
         Some(v) => v,
         None if status.is_success() => return Err(unreachable(&l.base)),
         None => Value::Null,
@@ -348,14 +434,15 @@ pub async fn join(db: &SqlitePool, link: &str, name: &str) -> AppResult<Value> {
     }
     let r = http().get(format!("{}/api/guest/board", l.base)).bearer_auth(token).timeout(Duration::from_secs(10)).send().await.map_err(|_| unreachable(&l.base))?;
     let status = r.status();
-    let v2 = answer(r).await.unwrap_or(Value::Null);
+    let v2 = answer(r).await?.unwrap_or(Value::Null);
     if !status.is_success() {
         heard(&once);
         return Err(host_error(&v2, status));
     }
     let b = &v2["board"];
     let rev = b["updatedAt"].as_i64().ok_or_else(|| AppError::Invalid("The host sent no board".into()))?;
-    let title = b["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("Shared board").to_string();
+    let copy = fit(&b["items"], b.get("pages").filter(|p| p.is_array()))?; // before anything is made for it
+    let title = b["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("Shared board").chars().take(200).collect::<String>();
     let board = crate::commands::boards::create(db, &json!({ "title": title })).await?.id;
     let mut chat = None;
     let kept = async {
@@ -367,12 +454,12 @@ pub async fn join(db: &SqlitePool, link: &str, name: &str) -> AppResult<Value> {
             .bind(&board)
             .bind(&l.base)
             .bind(guest_id)
-            .bind(v["name"].as_str().unwrap_or(name))
+            .bind(v["name"].as_str().unwrap_or(name).chars().take(200).collect::<String>())
             .bind(&*chat)
             .bind(crate::commands::now_ts())
             .execute(db)
             .await?;
-        mirror(db, &board, &b["items"], b.get("pages").filter(|p| p.is_array()), None, rev).await
+        keep(db, &board, copy, None, rev).await
     }
     .await;
     if let Err(e) = kept {
@@ -411,19 +498,51 @@ pub fn ensure_relay(db: &SqlitePool, j: &Joined) {
     }
     let (db, id) = (db.clone(), j.board_id.clone());
     tauri::async_runtime::spawn(async move {
-        let tell = |ev: &str, v: Value| drop(app.emit(ev, v));
         if let Ok(Some(token)) = crate::secret_store::get(&db, &key(&id)).await {
-            let (mut again, mut wait) = (false, 5);
-            while let Some(j) = get(&db, &id).await.filter(|j| !j.ended) {
-                let was_open = relay(&db, &j, &token, QUIET, again, &tell).await;
-                (again, wait) = (true, if was_open { 5 } else { (wait * 2).min(60) });
-                tokio::time::sleep(Duration::from_secs(wait)).await;
-            }
+            follow(&db, &id, &token, &|ev, v| drop(app.emit(ev, v))).await;
         }
         if let Ok(mut r) = relays().lock() {
             r.remove(&id);
         }
     });
+}
+
+/// Follow the host's stream, opened again when it drops, until the board is left or the share is over.
+/// Every `boards-changed` has the board read and written whole: the first goes on at once, those that come fast after it as one.
+async fn follow(db: &SqlitePool, id: &str, token: &str, tell: &(dyn Fn(&str, Value) + Sync)) {
+    let changes = tokio::sync::Notify::new();
+    let changed = || tell("boards-changed", json!({ "id": id, "deleted": false, "source": "host" }));
+    let heard = |ev: &str, v: Value| if ev == "boards-changed" { changes.notify_one() } else { tell(ev, v) };
+    let stream = async {
+        let (mut again, mut wait) = (false, 5);
+        while let Some(j) = get(db, id).await.filter(|j| !j.ended) {
+            let was_open = relay(db, &j, token, QUIET, again, &heard).await;
+            (again, wait) = (true, if was_open { 5 } else { (wait * 2).min(60) });
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+        }
+    };
+    let paced = async {
+        loop {
+            changes.notified().await;
+            changed();
+            tokio::time::sleep(CHANGES_APART).await;
+            tokio::time::sleep(rest(db, id).await).await;
+        }
+    };
+    tokio::select! { _ = stream => {}, () = paced => {} }
+    if changes.notified().now_or_never().is_some() {
+        changed(); // the last word, that the share is over, was still waiting its turn
+    }
+}
+
+/// The least time between two reads of a joined board that keeps changing.
+const CHANGES_APART: Duration = Duration::from_millis(250);
+
+/// What a heavy board waits longer, so that following it writes no more than some 16 MB a second; one too big to read, half a minute.
+async fn rest(db: &SqlitePool, id: &str) -> Duration {
+    if too_big(id).is_some() { return Duration::from_secs(30); }
+    let bytes: i64 = sqlx::query_scalar("SELECT octet_length(items) FROM boards WHERE id = ?1").bind(id).fetch_optional(db).await.ok().flatten().unwrap_or(0);
+    Duration::from_millis(bytes.max(0) as u64 / 16_000).saturating_sub(CHANGES_APART)
 }
 
 /// One server-sent event block → (event name, data).
@@ -772,6 +891,97 @@ mod tests {
         assert!(crate::commands::boards::update(&db, &b.id, &json!({ "items": [] })).await.unwrap_err().to_string().contains("ended"));
         // Still pinned after the end, so the agent never writes elsewhere.
         assert_eq!(crate::remote::share::room_board(&db, &c.id).await.as_deref(), Some(b.id.as_str()));
+        // Nor is it a command-line agent, live or ended; in a chat of one's own it may be.
+        use crate::remote::share::{refuse_cli, CLI_REFUSAL, CLI_REFUSAL_JOINED};
+        for ended in [None, Some(1)] {
+            sqlx::query("UPDATE joined_boards SET ended_at = ?1").bind(ended).execute(&db).await.unwrap();
+            for cli in ["cli://claude", "CLI://Codex/"] {
+                assert!(refuse_cli(&db, &c.id, cli).await.unwrap_err().to_string().contains(CLI_REFUSAL_JOINED));
+                assert!(refuse_cli(&db, "another", cli).await.is_ok());
+            }
+            assert!(refuse_cli(&db, &c.id, "http://127.0.0.1:1/v1").await.is_ok());
+        }
+        crate::commands::chats::insert_titled_chat(&db, None, None, None).await.map(|c| c.id).unwrap();
+        crate::remote::share::start(&db, &c.id, Some(1.0), None).await.unwrap();
+        assert!(refuse_cli(&db, &c.id, "cli://claude").await.unwrap_err().to_string().contains(CLI_REFUSAL));
+    }
+
+    /// A host on this computer that answers `/api/guest/board` with what `board` holds, and 200 to a save.
+    async fn host_of(board: std::sync::Arc<Mutex<Value>>) -> String {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let app = axum::Router::new()
+            .route("/api/guest/join", axum::routing::post(|| async { axum::Json(json!({ "token": "t", "guestId": "g", "boardId": "b" })) }))
+            .route("/api/guest/board", axum::routing::get(move || async move { axum::Json(json!({ "board": *board.lock().unwrap() })) }).put(|| async { axum::Json(json!({ "rev": 99 })) }));
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        at
+    }
+
+    #[tokio::test]
+    async fn a_board_over_the_persons_own_limit_is_not_joined_or_followed_and_says_so() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let of = |mb: usize, pages: usize, rev: i64| json!({ "title": "T".repeat(5000), "updatedAt": rev,
+            "items": [{ "t": "note", "u": "n", "x": 0, "y": 0, "w": 9, "h": 9, "s": "a".repeat(mb << 20), "bg": "#fff" }],
+            "pages": (0..pages).map(|n| json!({ "id": format!("p{n}"), "name": "" })).collect::<Vec<_>>() });
+        let board = std::sync::Arc::new(Mutex::new(of(25, 1, 5)));
+        let link = format!("{}/guest/board#ABCD", host_of(board.clone()).await);
+        let made = || async { sqlx::query_as::<_, (i64, i64)>("SELECT (SELECT COUNT(*) FROM boards), (SELECT COUNT(*) FROM chats)").fetch_one(&db).await.unwrap() };
+        for (big, says) in [(of(25, 1, 5), "MB, and your boards hold up to 24 MB"), (of(30, 1, 5), "MB, and your boards hold up to 24 MB"), (of(0, 101, 5), "101 pages, and your boards hold up to 100")] {
+            *board.lock().unwrap() = big;
+            let e = join(&db, &link, "Ben").await.unwrap_err().to_string();
+            assert!(e.contains(TOO_BIG_BOARD) && e.contains(says) && e.contains("Settings → Boards"), "{e}");
+            assert_eq!(made().await, (0, 0), "nothing is made for it");
+        }
+        *board.lock().unwrap() = of(1, 1, 6);
+        let id = join(&db, &link, "Ben").await.unwrap()["boardId"].as_str().unwrap().to_string();
+        let titles: Vec<String> = sqlx::query_scalar("SELECT title FROM boards UNION ALL SELECT title FROM chats").fetch_all(&db).await.unwrap();
+        assert!(titles.iter().all(|t| t.chars().count() < 250), "a title no longer than any board's");
+        let joined = || async { crate::commands::boards::get(&db, &id).await.unwrap() };
+        assert!(joined().await.joined.unwrap()["tooBig"].is_null());
+        // It grows past the limit while joined: the copy stays as it was, and says why. A save says so too, and isn't tried for ever as stale.
+        *board.lock().unwrap() = of(25, 1, 7);
+        let b = joined().await;
+        assert!(b.joined.unwrap()["tooBig"].as_str().unwrap().starts_with(TOO_BIG_BOARD));
+        assert_eq!((b.updated_at, b.items.unwrap()[0]["s"].as_str().unwrap().len()), (6, 1 << 20));
+        assert!(matches!(crate::commands::boards::update(&db, &id, &json!({ "items": [], "baseRev": 6 })).await, Err(AppError::Invalid(m)) if m.starts_with(TOO_BIG_BOARD)));
+        // Small enough again.
+        *board.lock().unwrap() = of(2, 1, 8);
+        let b = joined().await;
+        assert!(b.joined.unwrap()["tooBig"].is_null() && b.updated_at == 8);
+        // One's own drawing doesn't make it too big either: it isn't sent.
+        let e = crate::commands::boards::update(&db, &id, &json!({ "items": of(25, 1, 0)["items"], "baseRev": 8 })).await.unwrap_err().to_string();
+        assert!(e.contains(TOO_BIG_BOARD), "{e}");
+        assert_eq!(joined().await.updated_at, 8);
+    }
+
+    #[tokio::test]
+    async fn changes_that_come_fast_are_read_as_one_and_the_first_at_once() {
+        use axum::response::sse::{Event, Sse};
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        sqlx::query("INSERT INTO boards (id, title, created_at, updated_at) VALUES ('fast', 'B', 0, 5)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, created_at) VALUES ('fast', ?1, 'g', 'Ben', 1)").bind(format!("http://{}", l.local_addr().unwrap())).execute(&db).await.unwrap();
+        crate::secret_store::set(&db, &key("fast"), "tok").await.unwrap();
+        // 400 at once, one a second later, and the end with it.
+        let events = || {
+            let one = || Ok::<_, std::convert::Infallible>(Event::default().event("boards-changed").data("{}"));
+            let last = async move { tokio::time::sleep(Duration::from_secs(1)).await; one() };
+            Sse::new(futures_util::stream::iter((0..400).map(move |_| one())).chain(futures_util::stream::once(last)).chain(futures_util::stream::iter([Ok(Event::default().event("ended").data("{}"))])))
+        };
+        tokio::spawn(async move { axum::serve(l, axum::Router::new().route("/api/guest/events", axum::routing::get(move || async move { events() }))).await.unwrap() });
+        let (began, told) = (std::time::Instant::now(), Mutex::new(Vec::new()));
+        tokio::time::timeout(Duration::from_secs(20), follow(&db, "fast", "tok", &|ev, v| { assert_eq!((ev, &v["id"]), ("boards-changed", &json!("fast"))); told.lock().unwrap().push(began.elapsed()); })).await.expect("the share is over");
+        let told = told.into_inner().unwrap();
+        assert!((3..=8).contains(&told.len()), "{told:?}");
+        assert!(told[0] < Duration::from_millis(200), "the first waits for nothing: {told:?}");
+        assert!(told.iter().any(|t| *t >= Duration::from_secs(1)), "and the last is not lost: {told:?}");
+        assert!(get(&db, "fast").await.unwrap().ended);
+        // A heavy board is read less often.
+        assert_eq!(rest(&db, "fast").await, Duration::ZERO);
+        sqlx::query("UPDATE boards SET items = ?1").bind("x".repeat(32 << 20)).execute(&db).await.unwrap();
+        assert!((1500..2500).contains(&(rest(&db, "fast").await.as_millis() as u64)));
     }
 
     #[tokio::test]
