@@ -198,18 +198,22 @@ function step(back: boolean) {
   redraw();
 }
 
+const made = new Map<string, HTMLButtonElement>();
+/** The toolbar as it is now. A button stays the same element, so a screen reader and the keyboard keep their place on it. */
 function renderTools() {
-  const bar = $("tools"), pressed = [...bar.children].find((b) => b === document.activeElement)?.textContent;
-  bar.replaceChildren();
-  const b = (label: string, on: boolean, run: () => void, attrs: Record<string, string> = {}, off = false) => {
-    const el = document.createElement("button");
-    el.type = "button";
-    el.textContent = label;
-    el.setAttribute("aria-pressed", String(on));
-    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  const bar = $("tools"), now: HTMLButtonElement[] = [];
+  const b = (label: string, on: boolean, run: () => void, attrs: Record<string, string>, off = false) => {
+    const id = JSON.stringify(attrs), el = made.get(id) ?? document.createElement("button");
+    if (!made.has(id)) {
+      made.set(id, el);
+      el.type = "button";
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    }
+    if (el.textContent !== label) el.textContent = label;
+    if (el.getAttribute("aria-pressed") !== String(on)) el.setAttribute("aria-pressed", String(on));
     el.disabled = off;
     el.onclick = () => { letGo(); run(); }; // another finger on a button: what is being dragged ends on its own page first
-    bar.append(el);
+    now.push(el);
   };
   const edit = me.canEdit;
   for (const [t, label] of [["pen", "Pen"], ["select", "Select"], ["note", "Note"], ["text", "Text"], ["rect", "Box"], ["ellipse", "Ellipse"], ["arrow", "Arrow"], ["eraser", "Eraser"], ["pan", "Pan"]] as [Tool, string][])
@@ -223,8 +227,9 @@ function renderTools() {
   if (sel.length) b("Delete", false, () => { const ss = new Set(sel); sel = []; commit(withPage(pageItems().filter((i) => !ss.has(i.u!)))); }, { "data-delete": "" }, !edit);
   b("+ Page", false, () => { pages = [...pages, { id: newPageId(), name: "" }]; page = pages.length - 1; sel = []; sync.save(); renderTools(); redraw(); }, { "data-add-page": "" }, !edit);
   if (sel.length) b("Front", false, () => { const ss = new Set(sel), l = pageItems(); commit(withPage([...l.filter((i) => !ss.has(i.u!)), ...l.filter((i) => ss.has(i.u!))])); }, { "data-front": "" }, !edit);
-  if (pages.length > 1) for (let i = 0; i < pages.length; i++) b(pages[i].name || `Page ${i + 1}`, page === i, () => { page = i; sel = []; renderTools(); redraw(); });
-  if (pressed) ([...bar.children] as HTMLElement[]).find((b) => b.textContent === pressed)?.focus(); // or the next Tab starts from the top of the page
+  if (pages.length > 1) for (let i = 0; i < pages.length; i++) b(pages[i].name || `Page ${i + 1}`, page === i, () => { page = i; sel = []; renderTools(); redraw(); }, { "data-page": String(i) });
+  for (const el of [...bar.children]) if (!now.includes(el as HTMLButtonElement)) el.remove();
+  now.forEach((el, i) => { if (bar.children[i] !== el) bar.insertBefore(el, bar.children[i] ?? null); }); // only new ones: moved, one loses the focus
   const n = $("notice");
   n.classList.toggle("hidden", edit);
   n.textContent = edit ? "" : "The host made you view-only: you can watch and move around, but not draw or ask the agent.";
@@ -428,7 +433,9 @@ function pick(accept: string, what: "image" | "pdf") {
     try {
       if (what === "image") {
         const bm = await createImageBitmap(f), k = Math.min(1, 480 / Math.max(bm.width, bm.height));
-        await upload(f, bx - (bm.width * k) / 2, by - (bm.height * k) / 2, bm.width * k, bm.height * k);
+        const [w, h] = [bm.width * k, bm.height * k];
+        bm.close(); // the whole picture, unpacked: not left for the browser to clear up
+        await upload(f, bx - w / 2, by - h / 2, w, h);
       } else {
         if (f.size > 10 << 20) throw new Error("a PDF can be at most 10 MB");
         const { readPdfPages } = await import("@/lib/pdf");

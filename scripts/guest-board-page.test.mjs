@@ -21,9 +21,12 @@ class El extends Heard {
   classList = { add: (c) => this.classes.add(c), remove: (c) => this.classes.delete(c), contains: (c) => this.classes.has(c), toggle: (c, on = !this.classes.has(c)) => void (on ? this.classes.add(c) : this.classes.delete(c)) };
   setAttribute(k, v) { this.attrs[k] = v; }
   getAttribute(k) { return this.attrs[k] ?? null; }
-  append(...l) { this.children.push(...l); }
+  append(...l) { for (const e of l) { e.parent = this; this.children.push(e); } }
+  insertBefore(e, at) { e.remove(); e.parent = this; this.children.splice(at ? this.children.indexOf(at) : this.children.length, 0, e); }
   replaceChildren(...l) { if (this.children.includes(document.activeElement)) document.activeElement = document.body; this.children = l; }
-  click() {} remove() {} setPointerCapture() {} closest() { return null; }
+  click() {} setPointerCapture() {} closest() { return null; }
+  /** Taken out, or moved, it loses the focus. */
+  remove() { const l = this.parent?.children ?? [], i = l.indexOf(this); if (i < 0) return; l.splice(i, 1); this.parent = null; if (document.activeElement === this) document.activeElement = document.body; }
   focus() { document.activeElement = this; }
   getBoundingClientRect() { return { left: 0, top: 0 }; }
   getContext() { const l = this.painted; return new Proxy({}, { get: (o, k) => o[k] ?? (k === "measureText" ? (s) => ({ width: s.length * 8 }) : k === "getTransform" ? () => ({ a: 1 }) : (...a) => void l.push([k, ...a])), set: (o, k, v) => { o[k] = v; l.push([k, v]); return true; } }); }
@@ -171,6 +174,21 @@ test("the keyboard stays on the button that was pressed", async () => {
   assert.equal(document.activeElement, p.tool("Red"));
 });
 
+test("a toolbar button stays the same one, pressed or not, while others come and go beside it", async () => {
+  const p = await open(host({ items: [{ t: "note", u: "a", x: 0, y: 0, w: 180, h: 120, s: "hi", bg: "#ffe58a" }] })), labels = () => p.tools().map((b) => b.textContent), was = [...p.tools()], words = labels();
+  assert.equal(p.tool("Black").attrs["aria-pressed"], "true");
+  p.tool("Red").onclick();
+  assert.deepEqual([p.tool("Black"), p.tool("Red")].map((b) => b.attrs["aria-pressed"]), ["false", "true"]);
+  p.tool("Select").focus();
+  p.tool("Select").onclick();
+  p.at("pointerdown", 400, 300); p.at("pointerup", 400, 300);
+  assert.deepEqual(labels(), words.flatMap((w) => (w === "+ Page" ? ["Delete", w, "Front"] : [w])));
+  p.tool("+ Page").onclick();
+  assert.deepEqual(labels(), [...words, "Page 1", "Page 2"]);
+  assert.ok(was.every((b) => p.tools().includes(b)));
+  assert.equal(document.activeElement, p.tool("Select"));
+});
+
 test("the view is not another board's", async () => {
   const h = host({ items: [line("a")] }), p = await open(h);
   p.session.setItem("mzGuestBack", JSON.stringify({ view: { x: 9999, y: 9999, z: 3 }, page: 0, me: "ben" }));
@@ -222,7 +240,8 @@ test("a question typed and not sent is there after a reload, until it is sent", 
 });
 
 test("a picture that can't be sent says so plainly, and the end of the share ends the page", async () => {
-  globalThis.createImageBitmap = async () => ({ width: 10, height: 10 });
+  let unpacked = 0;
+  globalThis.createImageBitmap = async () => (unpacked++, { width: 10, height: 10, close: () => unpacked-- });
   const h = host(), p = await open(h);
   const send = async () => { p.tool("Picture").onclick(); p.page.picked.files = [new Blob(["x"])]; await p.page.picked.onchange(); };
   h.down = true;
@@ -230,6 +249,7 @@ test("a picture that can't be sent says so plainly, and the end of the share end
   assert.match(p.$("notice").textContent, /^Couldn't reach the host/);
   Object.assign(h, { down: false, out: true });
   await send();
+  assert.equal(unpacked, 0, "a picture left unpacked in memory");
   assert.ok(!p.$("ended").classes.has("hidden"));
 });
 
