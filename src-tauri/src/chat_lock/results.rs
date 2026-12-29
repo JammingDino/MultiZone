@@ -221,8 +221,53 @@ pub(super) async fn before_delete(db: &SqlitePool, chat: &str) -> AppResult<()> 
 
 // ─── In what is shown ─────────────────────────────────────────────────────────
 
-/// What stands where an automation's words would.
+/// What stands where an automation's words would, unless more than one of its chats has to be unlocked ([`Closed`]).
 pub const RUN_LOCKED: &str = "Unlock its chat to see this.";
+
+/// The chats of a run to unlock: "its chat", or by step where it worked under several locks.
+pub struct Closed {
+    pub chats: String,
+    pub several: bool,
+}
+
+/// Those of `run` closed to the caller, but for what opens with another of them. `locked` is [`locked_chats`].
+pub async fn closed(db: &SqlitePool, run: &TriggerRun, locked: &HashMap<String, String>) -> AppResult<Closed> {
+    // Each lock and the first step under it.
+    let mut roots: Vec<(&String, Option<usize>)> = vec![];
+    for (step, at) in run.steps.iter().zip(1..).map(|(s, i)| (Some(s), Some(i))).chain([(None, None)]) {
+        let mut chats = vec![];
+        match step {
+            Some(s) => chats_in(s, &mut chats),
+            None => chats.extend(run.row.chat_id.as_deref()),
+        }
+        for root in chats.into_iter().filter_map(|c| locked.get(c)) {
+            if !roots.iter().any(|(r, _)| *r == root) {
+                roots.push((root, at));
+            }
+        }
+    }
+    let (mut with_all, mut with_shut) = (HashSet::new(), HashSet::new());
+    if roots.len() > 1 {
+        for (root, _) in &roots {
+            let made = super::made_like(db, root).await?;
+            if !is_unlocked(root) {
+                with_shut.extend(made.clone());
+            }
+            with_all.extend(made);
+        }
+    }
+    let apart = roots.iter().filter(|(r, _)| !with_all.contains(*r)).count();
+    let shut: Vec<_> = roots.iter().filter(|(r, _)| !is_unlocked(r) && !with_shut.contains(*r)).collect();
+    let steps: Vec<String> = shut.iter().filter_map(|(_, at)| at.map(|i| i.to_string())).collect();
+    // The one that was locked opens all the others.
+    let one = apart <= 1 && shut.iter().all(|(r, _)| !with_all.contains(*r));
+    Ok(match steps.as_slice() {
+        _ if one || steps.len() < shut.len() => Closed { chats: if shut.len() > 1 { "its chats" } else { "its chat" }.into(), several: shut.len() > 1 },
+        [] => Closed { chats: "its chat".into(), several: false },
+        [step] => Closed { chats: format!("the chat of step {step}"), several: false },
+        [rest @ .., last] => Closed { chats: format!("the chats of steps {} and {last}", rest.join(", ")), several: true },
+    })
+}
 pub const GOAL_LOCKED: &str = "Locked goal";
 /// Why a run can't go on though its chat was open when that was asked.
 pub const STILL_SEALED: &str = "Nothing was changed: what this run did so far is still encrypted. Unlock its chat and try again. If it says this again, that can't be decrypted any more: run the automation anew.";
@@ -254,14 +299,17 @@ pub async fn hide_runs(db: &SqlitePool, runs: &mut [TriggerRun]) -> AppResult<()
             || r.event["sealed"].as_str().is_some_and(is_sealed)
             || [Some(&r.row.source), r.row.output.as_ref(), r.row.error.as_ref()].into_iter().flatten().any(|v| is_sealed(v));
         if shut {
+            r.steps = steps.as_array().cloned().unwrap_or_default();
+            let unlock = format!("Unlock {} to see this", closed(db, r, &locked).await?.chats);
             words(&mut steps, &mut |_: &str| Ok(Some(String::new())))?;
             r.locked = true;
             r.row.error = r.row.error.take().filter(|e| e.contains(LOCKED_MESSAGE));
             (r.event, r.row.output, r.row.source) = (json!({}), None, String::new());
-            r.waiting_for = r.waiting_for.take().map(|_| RUN_LOCKED.into());
+            r.waiting_for = r.waiting_for.take().map(|_| format!("{unlock}."));
             for w in &mut r.waiting {
-                w["message"] = json!(RUN_LOCKED);
+                w["message"] = json!(format!("{unlock}."));
             }
+            r.unlock = Some(unlock);
         }
         if let Value::Array(s) = steps {
             r.steps = s;
@@ -436,8 +484,10 @@ pub async fn hold_goal(db: &SqlitePool, id: &str) -> AppResult<Option<Held>> {
 
 // ─── An automation run that waits for its chat ────────────────────────────────
 
-/// What its history says meanwhile.
-pub const WAITS: &str = "Waits until its chat is unlocked, then goes on.";
+/// What its history says meanwhile, of [`Closed`].
+pub fn waits(c: &Closed) -> String {
+    format!("Waits until {} {} unlocked, then goes on.", c.chats, if c.several { "are" } else { "is" })
+}
 
 /// By run: the steps that wait, or None: all of it, as the last close left it.
 type Parked = HashMap<String, Option<Vec<usize>>>;
@@ -494,10 +544,11 @@ pub async fn hold_run(db: &SqlitePool, id: &str) -> AppResult<Option<Held>> {
 
 /// `to`, a new chat for run `id`, takes the lock that run's other chats are under, before anything of them is in it.
 pub async fn lock_like_run(db: &SqlitePool, id: &str, to: &str) -> AppResult<()> {
-    match run_roots(db, id).await?.first() {
-        Some(root) => Ok(super::copy_lock(&mut *db.acquire().await?, root, to).await?),
-        None => Ok(()),
-    }
+    let roots = run_roots(db, id).await?;
+    let Some(root) = roots.first() else { return Ok(()) };
+    super::copy_lock(&mut *db.acquire().await?, root, to).await?;
+    sqlx::query("UPDATE chats SET lock_of = ?1 WHERE id = ?2").bind(root).bind(to).execute(db).await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -687,6 +738,82 @@ mod tests {
         assert!(lock::remove_lock(&db, "res-off", "pw").await.unwrap().is_some());
         assert!(hold_run(&db, "in").await.unwrap().is_some());
         assert_eq!(unpark("in"), Some(None));
+    }
+
+    /// T467: a run's later chats have the lock of the one that was locked, each as its own, so opening that one was not
+    /// enough and the run went on waiting without a word.
+    #[tokio::test]
+    async fn opening_the_chat_that_was_locked_opens_those_its_run_made() {
+        let pool = pool("like-a").await;
+        let db = &pool;
+        for (id, at) in [("like-a", 10), ("like-b", 20), ("like-own", 25), ("like-c", 30), ("like-copy", 40)] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 'colorsteel', ?2, 0) ON CONFLICT(id) DO UPDATE SET created_at = ?2").bind(id).bind(at).execute(db).await.unwrap();
+        }
+        let me = lock::Holder::Device("like-me".into());
+        open_session("like-a");
+        lock::lock_as_asked(db, "like-a", Some("pw".into())).await.unwrap();
+        let log = |chats: &[&str]| json!(chats.iter().map(|c| json!({ "type": "run", "status": "done", "chatId": c, "output": "colorsteel" })).collect::<Vec<_>>()).to_string();
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, chat_id, steps_log) VALUES ('like', 't', 1, 's', 'running', 'like-a', ?1)").bind(log(&["like-a"])).execute(db).await.unwrap();
+        // The run goes on while it is open, in two chats more; the user copies one, and locks another with the same password.
+        assert!(lock::unlock_as(db, &me, "like-a", "pw").await.unwrap());
+        for to in ["like-b", "like-c"] {
+            lock::as_holder(me.clone(), lock_like_run(db, "like", to)).await.unwrap();
+        }
+        lock::copy_lock(&mut db.acquire().await.unwrap(), "like-b", "like-copy").await.unwrap();
+        open_session("like-own");
+        lock::lock_as_asked(db, "like-own", Some("pw".into())).await.unwrap();
+        sqlx::query("UPDATE trigger_runs SET steps_log = ?1 WHERE id = 'like'").bind(log(&["like-a", "like-b", "like-c"])).execute(db).await.unwrap();
+        let shut = || async {
+            for c in ["like-a", "like-b", "like-c", "like-own", "like-copy"] {
+                lock::close_everywhere(c);
+            }
+            lock::seal_closed(db, &HashSet::new()).await;
+            assert!(hold_run(db, "like").await.unwrap().is_none());
+        };
+        // What the history says to someone who has none of them open, or only `mine`.
+        let says = |mine: &'static [&'static str]| async move {
+            let me = lock::Holder::Device("like-reader".into());
+            for c in ["like-a", "like-b", "like-c"] {
+                lock::sessions(|s| if mine.contains(&c) { s.open(&me, c, std::time::Instant::now()) });
+            }
+            let run = crate::triggers::as_run(crate::triggers::run_row(db, "like").await.unwrap(), String::new());
+            let said = lock::as_holder(me.clone(), closed(db, &run, &locked_chats(db).await.unwrap())).await.unwrap();
+            lock::sessions(|s| s.close_holder(&me));
+            waits(&said)
+        };
+        let open = |who: &lock::Holder| ["like-a", "like-b", "like-c", "like-own", "like-copy"].into_iter().filter(|c| lock::is_unlocked_for(who, c)).collect::<Vec<_>>();
+        let title = |id: &'static str| sqlx::query_scalar::<_, String>("SELECT title FROM chats WHERE id = ?1").bind(id).fetch_one(db);
+        shut().await;
+        assert_eq!(says(&[]).await, "Waits until its chat is unlocked, then goes on.");
+        assert_eq!(says(&["like-a"]).await, "Waits until the chats of steps 2 and 3 are unlocked, then goes on.");
+        assert!(!lock::unlock_as(db, &me, "like-a", "no").await.unwrap() && open(&me).is_empty());
+        assert!(lock::unlock_as(db, &me, "like-a", "pw").await.unwrap());
+        assert_eq!(open(&me), ["like-a", "like-b", "like-c"], "not one the user locked or copied");
+        assert_eq!((title("like-c").await.unwrap().as_str(), title("like-copy").await.unwrap() == "colorsteel"), ("colorsteel", false));
+        assert_eq!(run_holder(db, "like").await.unwrap(), Some(me.clone()), "so it goes on");
+
+        // One the run made doesn't open the one that was locked, nor does that open one whose password is another by now.
+        shut().await;
+        assert!(lock::unlock_as(db, &me, "like-c", "pw").await.unwrap());
+        assert_eq!(open(&me), ["like-c"]);
+        assert!(lock::unlock_as(db, &me, "like-b", "pw").await.unwrap());
+        lock::as_holder(me.clone(), lock::lock_as_asked(db, "like-b", Some("other".into()))).await.unwrap();
+        shut().await;
+        assert!(lock::unlock_as(db, &me, "like-a", "pw").await.unwrap());
+        assert_eq!(open(&me), ["like-a", "like-c"]);
+        assert!(run_holder(db, "like").await.unwrap().is_none());
+        assert_eq!(says(&["like-a", "like-c"]).await, "Waits until the chat of step 2 is unlocked, then goes on.");
+        assert_eq!(says(&[]).await, "Waits until the chats of steps 1 and 2 are unlocked, then goes on.");
+        assert!(lock::unlock_as(db, &me, "like-b", "other").await.unwrap());
+        assert_eq!(run_holder(db, "like").await.unwrap(), Some(me.clone()));
+
+        // "Lock now" closes what it opened. With its lock taken off, the run goes on too, and the other keeps its own.
+        lock::close_with_made(db, "like-a").await;
+        assert_eq!(open(&me), ["like-b"]);
+        assert!(lock::as_holder(me.clone(), lock::remove_lock(db, "like-a", "pw")).await.unwrap().is_some());
+        assert_eq!(open(&me), ["like-b", "like-c"]);
+        assert_eq!(run_holder(db, "like").await.unwrap(), Some(me));
+        assert_eq!(own_root(db, "like-c").await.unwrap().as_deref(), Some("like-c"));
     }
 
     async fn said_shut(db: &SqlitePool) -> String {

@@ -779,6 +779,40 @@ pub async fn copy_lock(db: &mut sqlx::SqliteConnection, from: &str, to: &str) ->
     Ok(())
 }
 
+/// The locks an automation's run copied from `root`'s, for the chats it made after that one, newest first. The same key says
+/// neither was given another password since.
+/// shortcut: the newest 50, as each is decrypted when `root` is opened; older ones open by themselves with the same password.
+pub(super) async fn made_like(db: &SqlitePool, root: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE made(id) AS (
+           SELECT ?1 UNION SELECT c.id FROM chats c JOIN made ON c.lock_of = made.id
+            WHERE c.lock_public = (SELECT lock_public FROM chats WHERE id = ?1)
+         )
+         SELECT c.id FROM chats c JOIN made ON c.id = made.id WHERE c.id != ?1 ORDER BY c.created_at DESC LIMIT 50",
+    )
+    .bind(root)
+    .fetch_all(db)
+    .await
+}
+
+/// Opens [`made_like`] of a lock being opened with `key`. The caller holds `CRYPT`.
+async fn open_made(db: &SqlitePool, holder: &Holder, made: Vec<String>, key: &seal::Key) {
+    for id in made {
+        match unseal(db, &id, key).await {
+            Ok(_) => sessions(|s| s.open(holder, &id, Instant::now())),
+            Err(e) => tracing::warn!("a chat of the same run stays locked: {e}"),
+        }
+    }
+}
+
+/// [`close_everywhere`], with what opening `root` opened.
+async fn close_with_made(db: &SqlitePool, root: &str) {
+    for id in made_like(db, root).await.unwrap_or_default() {
+        close_everywhere(&id);
+    }
+    close_everywhere(root);
+}
+
 /// What a chat deleted a moment ago answers, as one that is really gone.
 pub fn gone(chat_id: &str) -> AppError {
     AppError::NotFound(format!("chat {chat_id}"))
@@ -1105,7 +1139,7 @@ async fn lock_app(db: &SqlitePool, chat_id: &str, switch: bool) -> AppResult<()>
 /// the user may sync somewhere. The lock stands either way; a copy that could
 /// not be removed is an error, so the user hears that it is still there.
 async fn after_lock(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
-    close_everywhere(chat_id);
+    close_with_made(db, chat_id).await;
     let mut stuck = Vec::new();
     if let Ok(locked) = locked_chats(db).await {
         for (id, root) in locked {
@@ -1184,10 +1218,13 @@ pub async fn unlock_as(db: &SqlitePool, holder: &Holder, chat_id: &str, password
     let Some(key) = password_checks(db, holder, &root, password).await? else { return Ok(false) };
     // Decrypted before the unlock opens, so no reader meets ciphertext; a
     // value that would not open stays as it is, and the rest still opens.
-    if let Some(key) = key {
-        unseal(db, &root, &key).await?;
+    if let Some(key) = &key {
+        unseal(db, &root, key).await?;
     }
     sessions(|s| s.open(holder, &root, Instant::now()));
+    if let Some(key) = &key {
+        open_made(db, holder, made_like(db, &root).await?, key).await;
+    }
     results::opened();
     Ok(true)
 }
@@ -1294,8 +1331,8 @@ pub async fn unlock_chat(app: AppHandle, state: State<'_, AppState>, chat_id: St
 /// "Lock now": close the chat early, everywhere it is open, which encrypts it
 /// again.
 #[tauri::command(root = "crate")]
-pub async fn relock_chat(app: AppHandle, chat_id: String) -> AppResult<()> {
-    close_everywhere(&chat_id);
+pub async fn relock_chat(app: AppHandle, state: State<'_, AppState>, chat_id: String) -> AppResult<()> {
+    close_with_made(&state.db, &chat_id).await;
     // So a phone that had it open drops what it is showing.
     notify(&app);
     Ok(())
@@ -1322,14 +1359,18 @@ async fn remove_lock(db: &SqlitePool, chat_id: &str, password: &str) -> AppResul
     let Some(key) = open_key(db, chat_id, password).await? else { return Ok(None) };
     // Decrypted for good first; a lock is only removed once nothing under it
     // is left that its key alone could open.
-    let left = match key {
-        Some(key) => unseal(db, chat_id, &key).await?,
+    let left = match &key {
+        Some(key) => unseal(db, chat_id, key).await?,
         None => seal::Left::default(),
     };
     if left.stuck {
         return Err(AppError::Invalid(
             "a file of this chat could not be decrypted just now (is the disk full?); its lock stays until it can".into(),
         ));
+    }
+    // These keep their lock, and its password was just given: a run that waits for them goes on.
+    if let Some(key) = &key {
+        open_made(db, &current_holder(), made_like(db, chat_id).await?, key).await;
     }
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query(

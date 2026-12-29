@@ -882,7 +882,7 @@ async fn a_cut_off_run_waits_encrypted_until_its_chat_is_unlocked() {
     assert_eq!(run_row(&db, &free).await.unwrap().source, "colorsteel");
     let shown = |r: Vec<TriggerRun>| r.into_iter().find(|r| r.row.id == tries).unwrap();
     let seen = shown(runs(&db, Some(&t.id), None, 50, true).await.unwrap());
-    assert_eq!((seen.locked, seen.queued_for.as_deref()), (true, Some(results::WAITS)));
+    assert_eq!((seen.locked, seen.queued_for.as_deref()), (true, Some("Waits until its chat is unlocked, then goes on.")));
     assert!(!serde_json::to_string(&seen).unwrap().contains("colorsteel"));
 
     // Meanwhile: the same call again starts nothing, another one does, and a schedule's next time isn't held up.

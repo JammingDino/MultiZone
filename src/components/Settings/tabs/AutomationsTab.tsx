@@ -477,7 +477,7 @@ export function AutomationsTab() {
                           <div className="flex items-start gap-2 narrow:flex-wrap">
                             <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" || shut ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{shut ? "Waiting" : STATUS(r.status)}</span>
                             <div className="min-w-0 flex-1 narrow:basis-[calc(100%-4.5rem)]">
-                              <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.locked ? <span className="text-[var(--color-text-muted)]">Unlock its chat to see this</span> : r.source}
+                              <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.locked ? <span className="text-[var(--color-text-muted)]">{r.unlock ?? "Unlock its chat to see this"}</span> : r.source}
                               {runCost(r) && <span className="text-[var(--color-text-muted)]" title={r.unpriced ? COST_UNKNOWN : undefined}> · {runCost(r)}</span>}
                               {r.background?.map((b) => (
                                 <button key={b.chatId} className="block text-left text-[var(--color-accent)] hover:underline coarse:min-h-11" title="Opens the run's chat, where its terminal is" onClick={() => void openChat(b.chatId, "terminals")}>
@@ -649,12 +649,12 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
   );
 }
 
-/** It waits, and its chat is locked: until that is opened, or behind other runs. */
+/** It waits, and a chat of it is locked: until that is opened, or behind other runs. */
 const isShut = (r: TriggerRun) => !!r.locked && !!r.queuedFor;
 
 /** What a run of it is doing, in a word beside its name; whether it is on, its switch says, and what went wrong has a line of its own. */
 function AutoState({ waiting, running }: { waiting: boolean; running: TriggerRun[] }) {
-  const [dot, word] = waiting ? ["bg-amber-500", "Waiting for you"] : running.length && running.every(isShut) ? ["bg-amber-500", "Waiting for its locked chat"] : running.length ? ["bg-[var(--color-accent)] animate-pulse motion-reduce:animate-none", "Running"] : [];
+  const [dot, word] = waiting ? ["bg-amber-500", "Waiting for you"] : running.length && running.every(isShut) ? ["bg-amber-500", "Waiting for a locked chat"] : running.length ? ["bg-[var(--color-accent)] animate-pulse motion-reduce:animate-none", "Running"] : [];
   return word && <span className="flex shrink-0 items-center gap-1.5"><span aria-hidden className={`size-1.5 rounded-full ${dot}`} />{word}</span>;
 }
 
