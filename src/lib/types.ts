@@ -265,6 +265,8 @@ export interface TriggerRun {
     /** "cut_off": MultiZone closed in the middle of something that can't simply be repeated, and it asks. "later": not come
      * to yet. "off": the run went the other way. "none": it has no run of its own. */
     status: string;
+    /** At work, but it waits: for your answer to its model's question, or for the unlock of a chat (`queuedFor` says which). */
+    waits?: boolean;
     /** A cut-off step whose half-done call can be run again. */
     canRepeat?: boolean;
     /** How often it went on after a close. */
@@ -3538,6 +3540,8 @@ export interface TurnState {
   spendStop?: { spent: number; cap: number; midTurn: boolean; at: number } | null;
   /** Why an automation's daily limit stopped the latest turn. */
   stopNote?: { text: string; at: number } | null;
+  /** Told in the latest turn: that the model has no more room for the chat's oldest messages. Not said by an older version. */
+  leftOut?: { text: string; at: number }[];
   /** Waiting for the plan's usage limit to reset (0.23.0). */
   limitResume: LimitResume | null;
   /** The provider an unattended run is waiting on for a free slot, when this is asked mid-wait. */

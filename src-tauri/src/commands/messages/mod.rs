@@ -1302,6 +1302,11 @@ impl Held {
             tauri::async_runtime::spawn(async move {
                 // A quit is no such end: the next start finds the turn as a crash leaves it.
                 crate::util::children::hold_if_quitting().await;
+                if crate::triggers::restart::was_set_aside(&chat_id) {
+                    crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
+                    sink.emit(&chat_id, StreamPayload::Cancelled);
+                    return;
+                }
                 tracing::error!("the turn in {chat_id} was cut off before its end");
                 after_turn(&ctx, &sink, &chat_id, cancel.load(Ordering::SeqCst)).await;
                 sink.emit(&chat_id, StreamPayload::Error { message: "The answer stopped unexpectedly (a bug in MultiZone)".into() });
@@ -4136,11 +4141,14 @@ async fn run_participant_turn_inner(
             if more > 0 {
                 req.messages = api_messages.clone();
                 out.count += more;
-                if let Some(first) = out.news() {
-                    sink.emit_for(chat_id, persp, StreamPayload::Notice { text: left_out_notice(&zone.model, w.more_room(""), first) });
+                let note = out.news().map(|first| left_out_notice(&zone.model, w.more_room(""), first));
+                if let Some(text) = &note {
+                    sink.emit_for(chat_id, persp, StreamPayload::Notice { text: text.clone() });
                 }
+                let mut detail = serde_json::json!(out);
+                detail["note"] = serde_json::json!(note); // shown again after a reload (`resume::turn_state`)
                 let label = format!("Older messages left out: {}. {} is loaded with room for {window} tokens", out.count, zone.model);
-                crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "compacted", label, serde_json::to_value(&out).ok()).await;
+                crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "compacted", label, Some(detail)).await;
             }
         }
         let mut measure = crate::llm::tokens::measure_request(&req, cpt);
@@ -5525,9 +5533,18 @@ async fn run_participant_turn_inner(
                 if let Some((out, run)) = served {
                     sink.emit_for(chat_id, persp, StreamPayload::Research { run: &run });
                     out
-                } else if tc.function.name == "ask_user" && !cli {
-                    let nobody = crate::questions::nobody_to_ask(unattended || agent_driven, &zone.tool_config);
+                } else if tc.function.name == "ask_user" && (!cli || journal.is_some()) {
+                    // An automation's step waits for its user, however long they are away; what a sub-agent of it asks, nobody sees.
+                    let run = journal.as_deref().filter(|_| !agent_driven);
+                    let nobody = crate::questions::nobody_to_ask((unattended || agent_driven) && run.is_none(), &zone.tool_config);
+                    let asks = match run.filter(|_| nobody.is_none()) {
+                        Some(run) => Some(crate::triggers::restart::Asks::begin(sink.app(), &ctx.db, run, chat_id).await?),
+                        None => None,
+                    };
                     let out = ask_call(&ctx.db, sink, chat_id, persp, &call_arguments, nobody, &cancel).await;
+                    if let Some(asks) = asks {
+                        asks.over(&ctx.db).await?;
+                    }
                     unanswered_at_stop = out.is_none();
                     stopped_mid_call = unanswered_at_stop;
                     out.unwrap_or_else(|| stopped_waiting("this question waited for an answer"))
@@ -5871,7 +5888,7 @@ async fn run_participant_turn_inner(
         // A question the Claude Code / Codex bridge hands back, and a filed plan, end the turn: the next word is the
         // user's (everything else waits for the answer inside the call, `ask_call`). Only a call that worked, though:
         // one that failed goes back to the model to put right, within the step limit.
-        let asked_user = cli && ran_ok(&agg.tool_calls, &step_failures, "ask_user");
+        let asked_user = cli && journal.is_none() && ran_ok(&agg.tool_calls, &step_failures, "ask_user");
         let filed_plan = ran_ok(&agg.tool_calls, &step_failures, "exit_plan_mode");
 
         // The calls a loop's end left out are answered too: a provider refuses the request otherwise.

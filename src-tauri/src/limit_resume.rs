@@ -686,13 +686,16 @@ async fn plan_program(
     })
 }
 
+/// How the reason begins: by it a schedule's notice is known for this one.
+pub const WAITING: &str = "Waiting:";
+
 fn pause_reason(at: f64, usage: &Value, program: &str, now: i64) -> Option<String> {
     let w = &usage[program]["unifiedWindows"]["seven_day"];
     if !w["resetsAt"].as_i64().is_some_and(|r| r * 1000 > now) {
         return None;
     }
     let pct = w["utilization"].as_f64()? * 100.0;
-    (pct >= at).then(|| format!("Waiting: the plan's weekly use is {pct:.0}%, at or above the {at:.0}% set to pause at."))
+    (pct >= at).then(|| format!("{WAITING} the plan's weekly use is {pct:.0}%, at or above the {at:.0}% set to pause at."))
 }
 
 // ---- Window and API ----

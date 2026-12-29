@@ -212,7 +212,7 @@ export function Result({ id, bare }: { id: string; bare?: boolean }) {
   return (
     <div className="fe-result" data-tone={toneOf(d)} data-bare={bare || undefined}>
       {!bare && <div className="fe-result-head"><span className="fe-label">In this run</span><Chip d={d} />{runCost(d.cost) && <span className="fe-hint" title={d.cost.unpriced ? COST_UNKNOWN : undefined}>{runCost(d.cost)}</span>}{d.tries > 1 && <span className="fe-hint">{d.tries} tries</span>}<span className="fe-grow" />{d.chat && <button type="button" className="fe-linkish" onClick={() => F.openChat(d.chat!)}><ExternalLink size={12} /> Open the chat</button>}</div>}
-      {d.asks && <p className="fe-asks"><Hand size={14} /><span>{d.asks}</span></p>}
+      {(d.asks || (d.asked && !bare)) && <p className="fe-asks"><Hand size={14} /><span>{d.asks ?? d.asked}</span></p>}
       {d.raw ? <ErrorNote error={d.raw} said className="fe-err" /> : d.error && <p className="fe-err">{d.error}</p>}
       {run?.state === "working" && run.chat && <ChatAsks chat={run.chat} />}
       <Acts id={id} d={d} whole />

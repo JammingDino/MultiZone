@@ -18,7 +18,7 @@ import { RUN_WORD } from "../chatCards";
 import { ON, endSpot, onWords, stepOf } from "./model";
 import { BTN, MAIN, adds, stepFrom } from "./parts";
 import { lastAt, openAdd } from "./link";
-import { eventLine } from "./run";
+import { eventLine, isResting } from "./run";
 import { useF, useFlow, useRun, type FlowApi } from "./store";
 
 const money = (n: number) => `$${n.toFixed(2)}`;
@@ -83,8 +83,8 @@ export function FlowBar({ rows, phone, tidy }: { rows: 1 | 2; phone?: boolean; t
 }
 /** The run that is shown: how it went, when, with what, and a way to stop it. */
 function Now({ run }: { run: TriggerRun }) {
-  const F = useF(), f = useFlow((s) => s.flow), what = eventLine(f, run);
-  return <span className="fe-now" data-tone={TONE[run.status] ?? "done"} role="status" title={run.error ?? run.queuedFor ?? undefined}><b>{RUN_WORD[run.status] ?? run.status}</b>
+  const F = useF(), f = useFlow((s) => s.flow), what = eventLine(f, run), rests = isResting(run);
+  return <span className="fe-now" data-tone={TONE[rests ? "waiting" : run.status] ?? "done"} role="status" title={run.error ?? run.queuedFor ?? undefined}><b>{rests ? "Waiting" : RUN_WORD[run.status] ?? run.status}</b>
     <span className="fe-cut">{run.queuedFor ?? [ago(run.firedAt), what, runCost(run)].filter(Boolean).join(", ")}</span>
     {run.status === "running" && <button type="button" className="fe-x" aria-label="Stop this run" title="Stop this run" onClick={F.stop}><Square size={11} fill="currentColor" /></button>}
     <button type="button" className="fe-x" aria-label="Hide this run" title="Hide this run" onClick={() => F.set({ shown: null })}><X size={13} /></button></span>;

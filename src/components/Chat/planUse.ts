@@ -1,6 +1,7 @@
 import { useApp } from "@/store/app";
 import { resolveBaseProvider } from "@/lib/baseZone";
 import type { PlanWindow } from "@/lib/types";
+import { useToday } from "@/lib/today";
 import { zoneById } from "@/lib/zoneById";
 
 /** "9:01 pm" today, "Thu 9:01 pm" any other day; `s` is in seconds. */
@@ -28,6 +29,7 @@ export interface PlanUse {
  * the ring only from 90% — rather than as a chip of its own in the header.
  */
 export function usePlanUse(chatId: string): PlanUse | null {
+  useToday(); // the time of a reset is another one in another time zone
   const usage = useApp((s) => s.planUsage);
   const provider = useApp((s) => {
     const zone = zoneById(s, s.chats.find((c) => c.id === chatId)?.zoneId);

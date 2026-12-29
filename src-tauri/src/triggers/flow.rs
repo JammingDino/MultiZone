@@ -54,6 +54,10 @@ fn is(e: &Value, any: &[&str]) -> bool {
 pub fn working(e: &Value) -> bool {
     is(e, &["running", "retrying"])
 }
+/// Its turn waits for the user's answer to a question (`restart::Asks`): a step at work, unlike one that is [`asking`].
+pub fn asks(e: &Value) -> bool {
+    working(e) && e["asks"] == true
+}
 pub fn asking(e: &Value) -> bool {
     is(e, &["waiting", "cut_off"])
 }

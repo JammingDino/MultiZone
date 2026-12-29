@@ -232,6 +232,12 @@ async fn a_schedule_waits_for_the_plan_and_says_what_it_skipped() {
     let row = || async { get_row(&db, "s").await.unwrap().unwrap() };
     assert!(clock(&db, &row().await, now, false, Some("Waiting: the plan"), &[]).await.unwrap().is_none());
     assert_eq!((notice().await.as_deref(), get(&db, "s").await.unwrap().unwrap().next_run_at), (Some("Waiting: the plan"), Some(now - 1)), "still due");
+    // It says why it came late, whether by a minute or by days.
+    for later in [now, now + 60 * MIN] {
+        let source = clock(&db, &row().await, later, false, None, &[]).await.unwrap().unwrap().0[0].0.clone();
+        assert!(source.contains("the plan's limit") && !source.contains("closed"), "{source}");
+        sqlx::query("UPDATE triggers SET notice = 'Waiting: the plan' WHERE id = 's'").execute(&db).await.unwrap();
+    }
     // An automation's clock doesn't wait unless it is told to.
     let a = |c: Value| TriggerInput { kind: "schedule".into(), prompt: "p".into(), config: Some(c), ..Default::default() };
     let t = upsert(&db, a(json!({ "repeat": "interval", "intervalMinutes": 5, "runAt": now + MIN }))).await.unwrap();
@@ -240,6 +246,8 @@ async fn a_schedule_waits_for_the_plan_and_says_what_it_skipped() {
     // Going still: skipped, with a notice, and the next time that goes ahead clears it.
     let (what, _, mark) = clock(&db, &row().await, now, true, None, &[]).await.unwrap().unwrap();
     assert!(what.is_empty() && notice().await.unwrap().ends_with("the previous run was still going."));
+    let day = chrono::TimeZone::timestamp_millis_opt(&Local, now).unwrap().format("on %a %-d %b").to_string();
+    assert!(notice().await.unwrap().contains(&day), "it can stand there for days: {day}");
     record(&db, &row().await, vec![], vec![], mark, false, false).await.unwrap();
     assert!(clock_at(&db, "s", now + 6 * MIN).await.is_some());
     assert_eq!(notice().await, None);

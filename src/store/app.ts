@@ -151,8 +151,8 @@ export const cutChats = new Set<string>();
 /** Failed turns this window has already put on screen (or had dismissed), so a dismissed card is not brought back by the next refresh. */
 const seededFailed = new Set<string>();
 const seededNotes = new Set<string>();
-/** The stop note each chat's turn state last carried, so dismissing its card can be remembered past a reload. */
-const latestNote = new Map<string, { key: string; text: string }>();
+/** The notes each chat's turn state last carried, so dismissing their cards can be remembered past a reload. */
+const latestNotes = new Map<string, { key: string; text: string }[]>();
 const putAwayNotes = (): string[] => { const v = getUi("putAwayNotes"); return Array.isArray(v) ? v : []; };
 
 // Sidebar open/closed persists across sessions under the same `ui.sidebarOpen`
@@ -1743,9 +1743,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   dismissChatErrors(chatId) {
     set((s) => {
       if (!s.errorsByChat[chatId]) return {};
-      const note = latestNote.get(chatId);
-      if (note && s.errorsByChat[chatId].some((e) => e.message === note.text))
-        setUi("putAwayNotes", [...putAwayNotes().filter((k) => !k.startsWith(`${chatId} `)), note.key].slice(-100));
+      const notes = (latestNotes.get(chatId) ?? []).filter((n) => s.errorsByChat[chatId].some((e) => e.message === n.text));
+      if (notes.length)
+        setUi("putAwayNotes", [...putAwayNotes().filter((k) => !k.startsWith(`${chatId} `)), ...notes.map((n) => n.key)].slice(-100));
       const errorsByChat = { ...s.errorsByChat };
       delete errorsByChat[chatId];
       return { errorsByChat };
@@ -2908,11 +2908,12 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const failedErrors: ChatError[] = failed && !hasFailureCard ? [{ message: failed.error ?? "", at: failed.at, fromLog: true }] : [];
       const note = st.stopNote;
       // Once per window too: put away, it stays away.
-      const noteKey = note && !st.running ? `${chatId} ${note.at}` : "";
-      if (noteKey) latestNote.set(chatId, { key: noteKey, text: note!.text });
-      if (note && noteKey && !seededNotes.has(noteKey) && !putAwayNotes().includes(noteKey) && !(s.errorsByChat[chatId] ?? []).some((e) => e.message === note.text))
-        failedErrors.push({ message: note.text, at: note.at, fromLog: true, kind: "notice" });
-      if (noteKey) seededNotes.add(noteKey);
+      const notes = [...(st.leftOut ?? []).map((n) => ({ ...n, fromLog: false })), ...(note && !st.running ? [{ ...note, fromLog: true }] : [])].map((n) => ({ ...n, key: `${chatId} ${n.at}` }));
+      if (notes.length) latestNotes.set(chatId, notes);
+      for (const { key: noteKey, text, at, fromLog } of notes) {
+        if (!seededNotes.has(noteKey) && !putAwayNotes().includes(noteKey) && !(s.errorsByChat[chatId] ?? []).some((e) => e.message === text)) failedErrors.push({ message: text, at, fromLog, kind: "notice" });
+        seededNotes.add(noteKey);
+      }
       // The token-limit card likewise: back after a reload, gone once the limit no longer stops the chat.
       // Not if the turn ended here since asking: the answer is older than the card.
       let spendLimitByChat = s.spendLimitByChat;

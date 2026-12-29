@@ -526,25 +526,36 @@ fn marked_calls(t: &str) -> Vec<std::ops::Range<usize>> {
     calls
 }
 
+/// Calls written between tags, each from its first tag to where what it asks for begins. A tag with no call in it is only
+/// being talked about, as a marker is.
+fn tagged_calls(t: &str) -> Vec<std::ops::Range<usize>> {
+    static CALL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r#"(?:<(?:tool_call|tool_use|function_calls)>\s*)?<invoke\s+\w+\s*=\s*["'][^<>]*?(?:/>|>\s*(?:</?\w|\{))"#,
+            r#"|<(?:tool_call|tool_use|function_calls)>\s*(?:\[?\s*\{\s*["'}]"#,
+            r#"|<(?:function|name|tool|tool_name|server_name|id|input|parameters?|arguments|args|arg_key)\b"#,
+            r#"|[\w.:-]+(?:[({]|\s*<arg_key>|</tool_call>))"#,
+        ))
+        .unwrap()
+    });
+    CALL.find_iter(t).map(|m| m.range()).collect()
+}
+
 /// Fake tool calls in a reply: how many, the tool names they give, and whether
 /// the markup is most of the reply (rather than a line at the end of an answer).
 fn pseudo_calls(text: &str) -> (usize, Vec<String>, bool) {
-    const OPENS: [&str; 4] = ["<invoke", "<tool_call>", "<tool_use>", "<function_calls>"];
     const CLOSES: [&str; 4] = ["</invoke>", "</tool_call>", "</tool_use>", "</function_calls>"];
     let t = outside_code(text);
-    let marked = marked_calls(&t);
-    let count = |p: &str| t.matches(p).count();
-    let invokes = count("<invoke");
-    // `<function_calls>` wraps invokes; on its own (no invoke inside) it is one call.
-    let calls = invokes + count("<tool_call>") + count("<tool_use>") + marked.len()
-        + if invokes == 0 { count("<function_calls>") } else { 0 };
+    let (marked, tagged) = (marked_calls(&t), tagged_calls(&t));
+    let calls = marked.len() + tagged.len();
     if calls == 0 {
         return (0, Vec::new(), false);
     }
     let mut names: Vec<String> = Vec::new();
-    for part in t.split("<invoke").skip(1) {
-        let name = part
-            .split_once("name=\"")
+    for call in &tagged {
+        let name = t[call.clone()]
+            .split_once("<invoke")
+            .and_then(|(_, part)| part.split_once("name=\""))
             .and_then(|(_, rest)| rest.split_once('"'))
             .map(|(n, _)| n.trim().to_string())
             .filter(|n| !n.is_empty() && n.len() < 80);
@@ -554,8 +565,17 @@ fn pseudo_calls(text: &str) -> (usize, Vec<String>, bool) {
             }
         }
     }
-    let first = OPENS.iter().filter_map(|p| t.find(p)).chain(marked.first().map(|m| m.start)).min().unwrap_or(0);
-    let last = CLOSES.iter().filter_map(|p| t.rfind(p).map(|i| i + p.len())).chain(marked.last().map(|m| m.end)).max().unwrap_or(t.len()).max(first);
+    // To the end of the last call's own tags; one that was never closed takes the rest.
+    let closed = tagged.last().map(|m| {
+        // The match may hold the closing tag already.
+        let mut end = if t[..m.end].ends_with("/>") { Some(m.end) } else { CLOSES.iter().filter_map(|p| t[m.start..].find(p).map(|i| m.start + i + p.len())).min() }.unwrap_or(t.len());
+        while let Some(p) = CLOSES.iter().find(|p| t[end..].trim_start().starts_with(**p)) {
+            end = t.len() - t[end..].trim_start().len() + p.len();
+        }
+        end
+    });
+    let first = tagged.first().into_iter().chain(marked.first()).map(|m| m.start).min().unwrap_or(0);
+    let last = closed.into_iter().chain(marked.last().map(|m| m.end)).max().unwrap_or(t.len()).max(first);
     let markup = t[first..last].trim().len();
     let prose = t[..first].trim().len() + t[last..].trim().len();
     (calls, names, markup >= prose)
@@ -1075,6 +1095,32 @@ mod tests {
         for call in [call, r#"[TOOL_CALLS] [{"name": "read", "arguments": {}}]"#, r#"[TOOL_CALLS]read[CALL_ID]a1b2[ARGS]{"path": "a"}"#, r#"[TOOL_CALLS]read{"path": "a"}"#, "[TOOL_REQUEST]\n{\"name\": \"read\"}\n[END_TOOL_REQUEST]", "[TOOL_CALLS]write[ARGS]{\"path\": \"a\",\n\"text\": \"one\ntwo and cut o"] {
             assert!(matches!(stream(&format!("Let me look.\n{call}")).0, Runaway::PseudoCalls { .. }), "{call}");
             assert!(matches!(ReplyGuard::default().check(&format!("{after}{call}\n{after}{call}\n{after}{call}\n{after}").repeat(9), false, false), Runaway::PseudoCalls { .. }), "{call}");
+        }
+    }
+
+    /// T469: the same of the tags.
+    #[test]
+    fn a_tag_an_answer_only_names_is_no_call() {
+        let named = "Hermes models write <tool_call> and then JSON, closed by </tool_call>; others use <tool_use>, or <invoke name=\"…\"> inside <function_calls>. ";
+        let form = "It looks like <tool_call>{json}</tool_call>, or <invoke> with its parameters. ";
+        for text in ["<tool_call>".to_string(), named.into(), "Both <tool_call> and <tool_use> are tags.".into(), format!("{named}{form}").repeat(40)] {
+            assert_eq!(stream(&text).0, Runaway::None, "{text}");
+        }
+        for call in [
+            "<tool_call>\n{\"name\": \"read\", \"arguments\": {}}\n</tool_call>",
+            "<tool_call>\n<function=read>\n<parameter=path>\na\n</parameter>\n</function>\n</tool_call>",
+            "<tool_call>read\n<arg_key>path</arg_key>\n<arg_value>a</arg_value>\n</tool_call>",
+            "<tool_call>now</tool_call>",
+            "<tool_call>[{\"name\": \"read\"}]",
+            "<tool_use>\n<tool_name>read</tool_name>\n</tool_use>",
+            "<invoke name=\"read\">\n<parameter name=\"path\">a</parameter>\n</invoke>",
+            "<invoke name=\"read\"/>",
+            "<function_calls>{\"name\": \"read\"}</function_calls>",
+        ] {
+            assert!(matches!(stream(&format!("Let me look.\n{call}")).0, Runaway::PseudoCalls { .. }), "{call}");
+            assert_eq!(pseudo_calls(&format!("{call}\n").repeat(3)).0, 3, "{call}");
+            let (n, _, mostly) = pseudo_calls(&format!("{}\n{call}\n{named}", named.repeat(6)));
+            assert_eq!((n, mostly), (1, false), "at the end of an answer about them: {call}");
         }
     }
 
