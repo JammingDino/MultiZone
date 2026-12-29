@@ -120,3 +120,13 @@ test("a line that would take hours is given up, and a graph of one after its fir
   assert.ok(Date.now() - t < 20000);
   assert.deepEqual(run("(".repeat(20000)), ["too deeply nested"]);
 });
+
+test("Copy as LaTeX: a formula nested thousands deep goes as it was typed, and doesn't throw (T490)", async () => {
+  const { texOf, latexOf } = await import("../src/lib/calc.ts");
+  for (const [open, close] of [["(", ")"], ["-", ""], ["sqrt(", ")"], ["[", "]"], ["2^(", ")"]]) {
+    const src = open.repeat(20000) + "1" + close.repeat(20000);
+    assert.equal(texOf(src), `\\text{${src.replace(/\^/g, "\\^")}}`, open);
+    assert.ok(latexOf({ t: "text", calc: true, s: src }));
+  }
+  assert.match(texOf("(".repeat(90) + "1" + ")".repeat(90)), /^\\left\(/, "what the calculator itself takes is still set");
+});
