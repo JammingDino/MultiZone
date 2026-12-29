@@ -170,8 +170,10 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
     await setChatProject(chatId, targetProjectId).catch(reportError("Couldn't move the chat"));
   }
 
-  const projectId = (menu && allChats.find((c) => c.id === menu.chatId)?.projectId) ?? null;
-  const moveItems = [
+  const menuChat = menu ? allChats.find((c) => c.id === menu.chatId) : undefined;
+  const projectId = menuChat?.projectId ?? null;
+  // An agent's chat sits under its lead's and moves with it: by itself it would be shown there and belong elsewhere.
+  const moveItems = menuChat?.initiatedByZoneId && allChats.some((c) => c.id === menuChat.parentChatId) ? [] : [
     // If in a project, offer "Remove from project"
     ...(projectId !== null
       ? [{ id: null as string | null, label: "Remove from project" }]
@@ -292,7 +294,6 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
   const menuLockedNow = menuLockRoot !== null && !unlockedLocks.includes(menuLockRoot);
   // The zone the chat runs in (a sub-agent's, else the one that started it): its
   // editor, and a new chat in it (over the API: POST /api/chats {zoneId}).
-  const menuChat = menu ? allChats.find((c) => c.id === menu.chatId) : undefined;
   const menuZone = menuChat ? zoneOf(menuChat.zoneId ?? menuChat.initiatedByZoneId) : undefined;
 
   const hidden = rows.length - shown.length;
