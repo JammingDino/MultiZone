@@ -67,6 +67,8 @@ pub enum Runaway {
     /// The same call, with the same arguments and the same result, `times` times
     /// within the window.
     Repeat { tool: String, times: usize },
+    /// Three calls or more going round: no one of them is why, so none is blamed. `tool` is the last.
+    Circle { tool: String, calls: usize },
     /// The same failure `times` times in a row.
     StuckError { tool: String, error: String, times: usize },
     /// Two calls alternating: `a`, `b`, `a`, `b`.
@@ -95,7 +97,7 @@ impl Runaway {
     pub fn kind(&self) -> &'static str {
         match self {
             Runaway::None => "none",
-            Runaway::Repeat { .. } => "repeat",
+            Runaway::Repeat { .. } | Runaway::Circle { .. } => "repeat",
             Runaway::StuckError { .. } => "stuck_error",
             Runaway::Oscillation { .. } => "oscillation",
             Runaway::Handoff { .. } => "handoff",
@@ -110,6 +112,9 @@ impl Runaway {
             Runaway::None => String::new(),
             Runaway::Repeat { tool, times } => {
                 format!("Stopped: `{tool}` was called {times} times with the same arguments and the same result")
+            }
+            Runaway::Circle { tool, calls } => {
+                format!("Stopped: the same {calls} calls kept going round with the same results (the last was `{tool}`)")
             }
             Runaway::StuckError { tool, times, .. } => {
                 format!("Stopped: `{tool}` failed {times} times in a row with the same error")
@@ -142,6 +147,10 @@ impl Runaway {
             Runaway::Repeat { tool, times } => format!(
                 "You have called `{tool}` {times} times with the same arguments and received the \
                  same result every time."
+            ),
+            Runaway::Circle { tool, calls } => format!(
+                "You have kept making the same {calls} calls (the last was `{tool}`), round after round, \
+                 and each received the same result every time."
             ),
             Runaway::StuckError { tool, error, times } => format!(
                 "`{tool}` has failed {times} times in a row with the same error: {error}"
@@ -450,7 +459,7 @@ impl LoopGuard {
         if error_warned {
             self.warned.insert(triple);
         }
-        let stop = Runaway::Repeat { tool: tool.clone(), times };
+        let stop = if circle { Runaway::Circle { tool: tool.clone(), calls: round } } else { Runaway::Repeat { tool: tool.clone(), times } };
         let enough = circle && round > 3 && times >= CIRCLE_ROUNDS + long && self.again.values().sum::<usize>() >= CIRCLE_LIMIT;
         self.trip(triple, times, REPEAT_WARN, if enough { times } else { REPEAT_LIMIT }, warning, stop)
     }
@@ -958,6 +967,8 @@ mod tests {
             let v = g.observe(["smart_fetch", "bash"][n % period % 2], &format!("{}", n % period), "the same", false);
             warned.extend(g.take_warnings().iter().map(|_| n + 1));
             if v.is_some() {
+                // The card blames the circle, not whichever call happened to be the last (T490).
+                assert!(v.label().contains(&format!("same {period} calls kept going round")), "{}", v.label());
                 return (warned, Some(n + 1));
             }
         }

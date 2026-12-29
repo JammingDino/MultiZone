@@ -200,7 +200,8 @@ export function ApiTab() {
       <section>
         <h3 className="mb-2 text-sm font-medium">Example</h3>
         <pre className="overflow-x-auto narrow:whitespace-pre-wrap narrow:[overflow-wrap:anywhere] rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 font-mono text-2xs leading-relaxed text-[var(--color-text-muted)]">
-{example}
+{/* A line's last letters keep its backslash company, so a wrapped one is never left alone. Selected, the text is as it was. */}
+{example.split(/(.{4} [\\`](?=\n))/).map((part, i) => (i % 2 ? <span key={i} className="whitespace-nowrap">{part}</span> : part))}
         </pre>
         <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">
           Append <span className="font-mono">?wait=true</span> to wait for the whole answer as JSON instead of a stream.

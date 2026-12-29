@@ -32,6 +32,7 @@
 import type { AppSettings, Memory, Provider, Skill, Zone } from "./types";
 import type { ThemePrefs } from "@/store/app";
 import * as api from "./tauri";
+import type { ItemText } from "./itemTexts";
 import type { BUNDLE_KIND } from "./settingsBundleFile";
 
 export { BUNDLE_KIND, BUNDLE_VERSION, parseSettingsBundle } from "./settingsBundleFile";
@@ -187,12 +188,16 @@ export interface ImportPlan {
   zoneIdMap: Record<string, string>;
   /** Names of incoming zones whose provider can't be resolved here at all. */
   unresolvedProviderZones: string[];
+  /** Choices left unset afterwards: the provider or zone the file names is neither here nor in it. */
+  unset: string[];
   includePreferences: boolean;
   includeTheme: boolean;
   /** The preferences the import would write: no machine-local keys, and an older file's defaults dropped. */
   appSettings: Partial<AppSettings>;
   /** Machine-local settings the file carried, kept from this machine (the API's, openIn, restoreWindow, paths). */
   keptLocal: string[];
+  /** What the file says in its own words, to be read before it goes in. */
+  words: { kind: string; name: string; texts: ItemText[] }[];
 }
 
 /**

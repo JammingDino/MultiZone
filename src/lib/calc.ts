@@ -560,9 +560,17 @@ export function calcLines(text: string): CalcLine[] {
 const TEX_FN: Record<string, string> = { sin: "\\sin", cos: "\\cos", tan: "\\tan", asin: "\\arcsin", acos: "\\arccos", atan: "\\arctan", ln: "\\ln", log: "\\log_{10}", log10: "\\log_{10}", exp: "\\exp", det: "\\det" };
 /** A sum as LaTeX, as the original's Copy as LaTeX sets it: fractions, roots, powers, units upright, `names` (the block's variables) italic. */
 export function texOf(src: string, names: Set<string> = new Set()): string {
+  const plain = () => `\\text{${src.replace(/[\\{}$&#^_%~]/g, (c) => `\\${c}`)}}`;
   let t: Tok[];
-  try { t = tokens(src); } catch { return `\\text{${src.replace(/[\\{}$&#^_%~]/g, (c) => `\\${c}`)}}`; }
-  let i = 0;
+  try { t = tokens(src); } catch { return plain(); }
+  let i = 0, depth = 0;
+  /** Past the parser's own limit (a model's formula can be thousands deep) the line goes as it was typed. */
+  const deeper = (f: () => string) => () => {
+    if (++depth > MAX_DEPTH) throw new Error("too deeply nested");
+    const out = f();
+    depth--;
+    return out;
+  };
   const is = (s: string) => t[i]?.k === "op" && t[i]!.s === s;
   const eat = (s: string) => (is(s) ? (i++, true) : false);
   const group = (): string => { // ( … ) as its inside
@@ -609,7 +617,7 @@ export function texOf(src: string, names: Set<string> = new Set()): string {
       else return a;
     }
   };
-  const unary = (): string => (eat("-") ? `-${unary()}` : eat("+") ? unary() : pow());
+  const unary: () => string = deeper(() => (eat("-") ? `-${unary()}` : eat("+") ? unary() : pow()));
   const impl = (): string => {
     let a = unary();
     while (t[i] && (t[i]!.k === "n" || (t[i]!.k === "id" && t[i]!.s !== "to") || is("("))) { const b = unary(); a += b.startsWith("^") ? b : b.startsWith("\\mathrm{") ? `\\,${b}` : ` ${b}`; }
@@ -637,7 +645,8 @@ export function texOf(src: string, names: Set<string> = new Set()): string {
     if (t[i]?.k === "id" && t[i]!.s === "to" || is("->")) { i++; a = `${a} \\to ${sum()}`; }
     return a;
   };
-  const out = conv();
+  let out: string;
+  try { out = conv(); } catch { return plain(); }
   return i < t.length ? out + t.slice(i).map((x) => x.s).join(" ") : out;
 }
 

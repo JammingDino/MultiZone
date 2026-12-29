@@ -11,7 +11,8 @@ import {
   type ImportResult,
   type PlanRow,
 } from "@/lib/settingsBundle";
-import { riskyImportChanges } from "@/lib/settingsBundleFile";
+import { carriesKeys, newDestinations, riskyImportChanges } from "@/lib/settingsBundleFile";
+import { LongText } from "@/components/common/LongText";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
 
@@ -67,16 +68,15 @@ export function ImportSettingsDialog() {
 
   const summary = useMemo(() => (plan ? summarizePlan(plan) : null), [plan]);
   const zones = useApp((s) => s.zones);
+  const providers = useApp((s) => s.providers);
   const risky = useMemo(() => {
     if (!plan) return { approvals: [] };
     const written = plan.zones.filter((r) => r.disposition !== "skip");
-    return riskyImportChanges(
-      // What the import would write: the plan has already dropped machine-local keys and an old file's defaults.
-      plan.includePreferences ? plan.appSettings : {},
-      appSettings,
-      written.map((r) => ({ ...r.item, here: zones.find((z) => z.id === r.targetId) })),
-    );
-  }, [plan, appSettings, zones]);
+    // What the import would write: the plan has already dropped machine-local keys and an old file's defaults.
+    const incoming = plan.includePreferences ? plan.appSettings : {};
+    const { approvals } = riskyImportChanges(incoming, appSettings, written.map((r) => ({ ...r.item, here: zones.find((z) => z.id === r.targetId) })));
+    return { approvals: [...newDestinations(plan, incoming, appSettings, { providers, zones }), ...approvals] };
+  }, [plan, appSettings, zones, providers]);
 
   if (!pending) return null;
 
@@ -176,10 +176,24 @@ export function ImportSettingsDialog() {
 
             {risky.approvals.length > 0 && (
               <RiskBox
-                title="This file lets agents do more"
+                title="This file opens more than you have now"
                 lines={risky.approvals}
                 after="Change these later in Settings, or in the zone."
               />
+            )}
+
+            {plan.words?.length > 0 && (
+              <div className="mt-3 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
+                <div className="mb-1 text-2xs font-medium text-[var(--color-text-muted)]">What it brings, in its own words</div>
+                {plan.words.map((w, i) => {
+                  const title = w.kind === "Memories" ? `Memories (${w.name})` : `${w.kind}: ${w.name}`;
+                  return (
+                    <div key={i} className="py-0.5 text-xs">
+                      <LongText name={title} texts={w.texts} line={title} about command={w.kind === "MCP server"} />
+                    </div>
+                  );
+                })}
+              </div>
             )}
 
             <p className="mt-3 text-xs text-[var(--color-text-muted)]">
@@ -191,8 +205,9 @@ export function ImportSettingsDialog() {
                 ? "The theme is applied too. "
                 : ""}
               Your chats, projects and folders stay as they are.
+              {plan.unset?.length > 0 && ` Left unset, as the file names one that won't be here: ${plan.unset.join(", ")}.`}
               {plan.keptLocal.length > 0 && ` Kept from your computer: ${keptWords(plan.keptLocal)}.`}
-              {!pending.bundle.includesSecrets &&
+              {!carriesKeys(pending.bundle) &&
                 " No API keys in this export; add them after."}
             </p>
           </>

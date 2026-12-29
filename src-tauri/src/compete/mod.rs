@@ -90,6 +90,27 @@ pub(crate) fn unfinished_worktree(dir: &Path) -> bool {
     link.strip_prefix("gitdir:").map(|g| dir.join(g.trim())).is_some_and(|g| g.is_dir() && !g.join("index").exists())
 }
 
+/// Whether a half made folder holds anything git didn't write (an older version let a worker in). Asked through an index of
+/// its own, so the folder stays as it was. In doubt: it does.
+pub(crate) async fn half_made_has_work(dir: &Path) -> bool {
+    let index = std::env::temp_dir().join(format!("multizone-index-{}", crate::commands::new_id()));
+    let at = index.to_string_lossy().into_owned();
+    let ask = |args: &'static [&'static str]| {
+        let at = &at;
+        async move {
+            let off = look(dir, args).await?;
+            run_git(dir, &off, args, true, &[("GIT_INDEX_FILE", at)]).await
+        }
+    };
+    let said = match ask(&["read-tree", "HEAD"]).await {
+        Ok(_) => ask(&["status", "--porcelain", "-z", "--untracked-files=all"]).await,
+        Err(e) => Err(e),
+    };
+    let _ = std::fs::remove_file(&index);
+    // " D": a file not written yet.
+    said.map_or(true, |s| s.split('\0').any(|l| !l.is_empty() && !l.starts_with(" D")))
+}
+
 /// `git worktree add` in two calls: a setting that holds only in the new folder (`includeIf`) is seen before its files are written.
 /// One that was cut off is finished.
 pub(crate) async fn add_worktree(repo: &Path, dir: &Path, args: &[&str]) -> AppResult<()> {

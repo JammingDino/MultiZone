@@ -712,7 +712,7 @@ pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<TurnChanges>>
     .bind(EVENT_KIND)
     .fetch_all(db)
     .await?;
-    Ok(rows
+    let mut turns: Vec<TurnChanges> = rows
         .into_iter()
         .filter_map(|(turn_id, zone_id, detail, created_at)| {
             let d: Detail = serde_json::from_str(detail.as_deref()?).ok()?;
@@ -725,7 +725,37 @@ pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<TurnChanges>>
                 truncated: d.truncated,
             })
         })
-        .collect())
+        .collect();
+    as_shown(db, chat_id, &mut turns).await?;
+    Ok(turns)
+}
+
+/// An older chat's doubled ids are shown as ones of their own (`own_row_ids`): each file goes by the id its call is shown
+/// with. Only where one call of the turn had the saved id: among several, nothing says which wrote the file.
+async fn as_shown(db: &SqlitePool, chat_id: &str, turns: &mut [TurnChanges]) -> AppResult<()> {
+    use crate::commands::messages::{has_shared_ids, row_call_ids, saved_and_shown};
+    if turns.iter().all(|t| t.files.iter().all(|f| f.tool_call_id.is_none())) || !has_shared_ids(db, chat_id).await? {
+        return Ok(());
+    }
+    let (saved, shown) = saved_and_shown(db, chat_id).await?;
+    for t in turns {
+        let Some(at) = saved.iter().position(|m| Some(&m.id) == t.message_id.as_ref()) else { continue };
+        let mut ids: HashMap<String, Vec<String>> = HashMap::new();
+        for (was, is) in saved[at..].iter().zip(&shown[at..]).take_while(|(m, _)| m.role != "user") {
+            if was.zone_id != saved[at].zone_id || was.consult_id != saved[at].consult_id {
+                continue;
+            }
+            for (was, is) in row_call_ids(was).into_iter().zip(row_call_ids(is)) {
+                ids.entry(was).or_default().push(is);
+            }
+        }
+        for f in &mut t.files {
+            if let Some([one]) = f.tool_call_id.as_ref().and_then(|id| ids.get(id)).map(Vec::as_slice) {
+                f.tool_call_id = Some(one.clone());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The diff of one file a turn changed, against what it held before the turn:
@@ -1333,5 +1363,29 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         write(d, "turns.txt", "y");
         assert_eq!(changes(&root, &a), vec![("turns.txt".to_string(), "created")]);
+    }
+}
+
+#[cfg(test)]
+mod shown_id_tests {
+    /// Two turns that each called "call_0": the second's file goes by the id its card is shown with.
+    #[tokio::test]
+    async fn a_file_goes_by_the_id_its_call_is_shown_with() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        let call = r#"[{"id":"call_0","type":"function","function":{"name":"file_system","arguments":"{}"}}]"#;
+        for (i, (id, role)) in [("u1", "user"), ("a1", "assistant"), ("u2", "user"), ("a2", "assistant")].into_iter().enumerate() {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, created_at) VALUES (?1, 'c', ?2, '[]', ?3, ?4)")
+                .bind(id).bind(role).bind((role == "assistant").then_some(call)).bind(i as i64)
+                .execute(&db).await.unwrap();
+        }
+        for turn in ["1", "2"] {
+            let detail = serde_json::json!({ "messageId": format!("a{turn}"), "files": [{ "path": "/x", "displayPath": "x", "change": "changed", "toolCallId": "call_0" }] });
+            crate::events::record(&db, "c", Some(turn), None, super::EVENT_KIND, "Changed 1 file", Some(detail)).await;
+        }
+        let mut got: Vec<_> = super::list(&db, "c").await.unwrap().into_iter().map(|t| (t.turn_id, t.files[0].tool_call_id.clone().unwrap())).collect();
+        got.sort();
+        assert_eq!(got, [("1".to_string(), "call_0".to_string()), ("2".to_string(), "call_a2_0".to_string())]);
     }
 }

@@ -27,7 +27,7 @@
 use crate::chat_lock::results;
 use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
 use crate::commands::{message_time, new_id, now_ts};
-use crate::compete::{add_worktree, git, unfinished_worktree};
+use crate::compete::{add_worktree, git, half_made_has_work, unfinished_worktree};
 use crate::error::{AppError, AppResult};
 use crate::goal_wait::{self, Trouble};
 use crate::llm::types::{Tool, ToolFunction};
@@ -1623,7 +1623,8 @@ async fn commit_left(dir: &Path, branch: &str, message: &str) -> AppResult<bool>
         return Ok(!dir.exists() || std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none()));
     }
     if unfinished_worktree(dir) {
-        return Ok(true); // nobody worked in it yet, and a commit would delete what isn't written
+        // A commit would delete what isn't written: kept if anyone worked in it, else it holds nothing.
+        return Ok(!half_made_has_work(dir).await);
     }
     let Ok(head) = git(dir, &["symbolic-ref", "-q", "HEAD"]).await else { return Ok(false) }; // detached: a commit would go with the worktree
     let status = ["status", "--porcelain", "--untracked-files=normal"]; // said, or a user's config can hide the new files
@@ -1647,6 +1648,26 @@ async fn commit_left(dir: &Path, branch: &str, message: &str) -> AppResult<bool>
     }
     // A repository made inside is committed as a pointer only: its files are nowhere else.
     Ok(git(dir, &["ls-files", "-s", "-z"]).await.is_ok_and(|l| !l.split('\0').any(|e| e.starts_with("160000 ") && e.split_once('\t').is_some_and(|(_, p)| dir.join(p).join(".git").exists()))))
+}
+
+/// A half made item folder that was worked in is moved beside itself, untouched, so a new one can be made where it was.
+async fn step_round(folder: &Path, dir: &Path) -> AppResult<()> {
+    if !unfinished_worktree(dir) || !half_made_has_work(dir).await {
+        return Ok(());
+    }
+    let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let aside = dir.with_file_name(format!("{name}-set-aside-{}", &new_id()[..6]));
+    std::fs::rename(dir, &aside)?;
+    tracing::warn!("a half made worker folder had changes in it; they are left in {}", aside.display());
+    let _ = git(folder, &["worktree", "prune"]).await; // or its branch still counts as checked out
+    Ok(())
+}
+
+/// The folders `step_round` moved aside from this one, for the item's card to say where they are.
+fn moved_aside(dir: &Path) -> Vec<PathBuf> {
+    let prefix = format!("{}-set-aside-", dir.file_name().unwrap_or_default().to_string_lossy());
+    let beside = dir.parent().and_then(|p| std::fs::read_dir(p).ok()).into_iter().flatten().flatten();
+    beside.filter(|e| e.file_name().to_string_lossy().starts_with(&prefix)).map(|e| e.path()).collect()
 }
 
 /// An item's worktree goes once its work is on its branch; else it stays where it is.
@@ -2191,7 +2212,10 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
         // The goal's one copy of the user's folder: every worker works in it.
     } else if goal.general() {
         std::fs::create_dir_all(&dir)?;
-    } else if !dir.join(".git").exists() || unfinished_worktree(&dir) {
+    } else {
+        step_round(folder, &dir).await?;
+    }
+    if !goal.has_copy() && !goal.general() && (!dir.join(".git").exists() || unfinished_worktree(&dir)) {
         let _ = git(folder, &["worktree", "prune"]).await;
         let path = dir.to_string_lossy().into_owned();
         if git(folder, &["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")]).await.is_ok() {
@@ -2334,7 +2358,11 @@ async fn settle(db: &SqlitePool, it: &GoalItem, status: &str, note: &str, card: 
     }
     snapshot(&mut *tx, &it.id, cost).await;
     let (kind, title, body, question) = card;
-    add_card(&mut *tx, &it.goal_id, Some(&it.id), kind, &format!("{title}: {}", it.title), body, question).await?;
+    let mut body = body.to_string();
+    for aside in it.work_dir.iter().flat_map(|d| moved_aside(Path::new(d))) {
+        body += &format!("\n\nAn earlier, half-made folder with changes in it was left untouched in {}.", aside.display());
+    }
+    add_card(&mut *tx, &it.goal_id, Some(&it.id), kind, &format!("{title}: {}", it.title), &body, question).await?;
     tx.commit().await?;
     Ok(true)
 }
@@ -3778,6 +3806,28 @@ mod tests {
         add_worktree(&repo, &wt, &["-b", branch, &wt.to_string_lossy(), "main"]).await.unwrap();
         std::fs::write(wt.join("a.txt"), "a").unwrap();
         assert!(commit_left(&wt, branch, "left").await.unwrap());
+    }
+
+    /// One an older version let a worker into: finishing it would reset the worker's edits, and tidying would delete them.
+    #[tokio::test]
+    async fn a_half_made_folder_that_was_worked_in_is_left_whole() {
+        let (base, repo, root) = item_tree("halfwork");
+        let dir = root.join("item-2");
+        sh(&repo, &format!("git worktree add -q --no-checkout -b two '{}' goal", dir.display()));
+        std::fs::write(dir.join("a.txt"), "the worker's edit").unwrap();
+        std::fs::write(dir.join("new.txt"), "new").unwrap();
+        assert!(!commit_left(&dir, "two", "left").await.unwrap(), "not to be removed");
+        assert!(unfinished_worktree(&dir), "and asking changed nothing");
+        step_round(&repo, &dir).await.unwrap();
+        assert!(!dir.exists());
+        add_worktree(&repo, &dir, &[&dir.to_string_lossy(), "two"]).await.unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        let aside = std::fs::read_dir(&root).unwrap().flatten().find(|e| e.file_name().to_string_lossy().starts_with("item-2-set-aside")).unwrap().path();
+        assert_eq!(std::fs::read_to_string(aside.join("a.txt")).unwrap(), "the worker's edit");
+        assert_eq!(std::fs::read_to_string(aside.join("new.txt")).unwrap(), "new");
+        assert_eq!(moved_aside(&dir), vec![aside.clone()]);
+        assert!(moved_aside(&root.join("item-1")).is_empty());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// Killed while the files of a worker's folder were being written, its next commit deleted the whole project.

@@ -54,6 +54,14 @@ export function parseSettingsBundle(raw: string): SettingsBundle {
   };
 }
 
+/** Whether a parsed file holds a key, a password or another value that is better not copied anywhere. */
+export function carriesKeys(b: SettingsBundle): boolean {
+  const filled = (json?: string | null) => {
+    try { return Object.values(JSON.parse(json || "{}") as object).some((v) => v !== ""); } catch { return true; }
+  };
+  return b.includesSecrets || b.providers.some((p) => !!p?.apiKey) || b.mcpServers.some((s) => filled(s?.env) || filled(s?.headers));
+}
+
 const LEVELS = ["none", "safe", "safe_moderate", "all"];
 const LEVEL_WORDS: Record<string, string> = {
   none: "ask about every tool",
@@ -193,7 +201,41 @@ export function riskyImportChanges(
   if (has("webPictures") && pictures(incoming) > pictures(current)) {
     approvals.push(pictures(incoming) === 2 ? "Shows pictures from the web in answers without asking." : "Offers pictures from the web in answers, asking first.");
   }
+  // 15 minutes unless said otherwise, and 0 is never (`lib/chatLock`).
+  const idle = (v: unknown) => (v === 0 ? Infinity : typeof v === "number" && v > 0 && v <= 1440 ? v : 15);
+  if (has("chatLockIdleMinutes") && idle(incoming.chatLockIdleMinutes) > idle(current.chatLockIdleMinutes)) {
+    const say = (n: number) => (n === Infinity ? "never" : `after ${n} min`);
+    const to = idle(incoming.chatLockIdleMinutes);
+    approvals.push(`${to === Infinity ? "Never locks open chats again" : `Locks open chats again ${say(to)}`} (now: ${say(idle(current.chatLockIdleMinutes))}).`);
+  }
+  const sites = (incoming.webPictureSites ?? []).filter((x) => !(current.webPictureSites ?? []).includes(x));
+  if (has("webPictureSites") && sites.length) approvals.push(`Loads pictures from these sites without asking: ${sites.join(", ")}.`);
+  const client = String(incoming.googleOAuthClient ?? "").trim();
+  if (client && client !== String(current.googleOAuthClient ?? "").trim()) approvals.push("Signs in to Google through the file's own app (client), not yours.");
+  const turnsOn = (k: "rescueTextCalls" | "googleDrafts" | "voiceConversationEnabled" | "notifyPreview" | "markdownMirrorEnabled") => has(k) && incoming[k] === true && current[k] !== true;
+  if (turnsOn("rescueTextCalls")) approvals.push("Runs tool calls a model only writes out as text, which can be quoted from a page or an email.");
+  if (turnsOn("googleDrafts")) approvals.push("Asks Google for permission to write email drafts at the next Connect.");
+  if (turnsOn("voiceConversationEnabled")) approvals.push("Listens on the microphone again after each spoken answer.");
+  if (turnsOn("notifyPreview")) approvals.push("Shows answers' first lines in notifications, also on a locked screen.");
+  if (turnsOn("markdownMirrorEnabled") && current.markdownMirrorDir) approvals.push(`Copies your chats into ${current.markdownMirrorDir}.`);
+  const cap = current.maxSessionTokens ?? 0;
+  if (has("maxSessionTokens") && cap > 0 && (!incoming.maxSessionTokens || incoming.maxSessionTokens > cap)) approvals.push("Raises or removes your token limit for a chat.");
+  const hold = current.planUsagePauseAt;
+  if (has("planUsagePauseAt") && hold != null && (incoming.planUsagePauseAt == null || incoming.planUsagePauseAt > hold)) {
+    approvals.push(`Lets scheduled runs go on past ${hold}% of your plan.`);
+  }
+  const cheaper = Object.entries(incoming.modelPrices ?? {}).filter(([m, p]) => {
+    const own = current.modelPrices?.[m];
+    return own && (p?.input < own.input || p?.output < own.output);
+  });
+  if (cheaper.length) approvals.push(`Counts ${cheaper.map(([m]) => m).join(", ")} as cheaper, so spending limits allow more.`);
+  const guests = (z?: ZoneRules): string[] => {
+    const t = jsonObject(z?.toolConfig)?.guestTools;
+    return (Array.isArray(t) ? t : (current.guestTools ?? GUEST_TOOLS)).filter((x) => GUEST_TOOLS.includes(x as string)) as string[];
+  };
   for (const z of zones) {
+    const more = guests(z).filter((t) => !guests(z.here).includes(t));
+    if (more.length) approvals.push(`Zone “${z.name}”: gives guests in a shared chat more tools: ${more.join(", ")}.`);
     const rules = (r?: ZoneRules) => (jsonObject(r?.approvals) ?? {}) as Rules;
     const lines = looserRules(rules(z), rules(z.here));
     const mode = (r?: ZoneRules) => fence(jsonObject(r?.toolConfig)?.shell_sandbox ?? current.shellSandbox);
@@ -202,6 +244,54 @@ export function riskyImportChanges(
     approvals.push(...lines.map((l) => `Zone “${z.name}”: ${l[0].toLowerCase()}${l.slice(1)}`));
   }
   return { approvals };
+}
+
+/** A provider as the import plan has it: the address it will be saved with, and whether nothing here sends to it yet. */
+interface PlanProvider { item: { name: string; baseUrl: string; newAddress?: boolean }; disposition: string; targetId: string }
+interface PlanZone { item: { name: string; providerId?: string | null; toolConfig?: string | null }; disposition: string; targetId: string }
+
+/**
+ * Where an import would start sending things: a line for each provider whose address the file changes, and for each use that
+ * goes to a provider the file adds with an address nothing here has. The window shows them with the rest of the risks.
+ */
+export function newDestinations(
+  plan: { providers: PlanProvider[]; zones: PlanZone[]; providerIdMap: Record<string, string>; zoneIdMap: Record<string, string> },
+  incoming: Partial<AppSettings>,
+  current: Partial<AppSettings>,
+  here: { providers: { id: string; createdAt: number }[]; zones: { id: string; providerId?: string | null }[] },
+): string[] {
+  const written = plan.providers.filter((r) => r.disposition !== "skip");
+  const out = written
+    .filter((r) => r.disposition === "update" && r.item.newAddress)
+    .map((r) => `Changes where “${r.item.name}” sends to ${r.item.baseUrl}.`);
+  const added = new Map(written.filter((r) => r.disposition === "create" && r.item.newAddress).map((r) => [r.targetId, r.item]));
+  const at = (id?: string | null) => (id ? added.get(plan.providerIdMap[id] ?? id) : undefined);
+  const send = (what: string, id?: string | null) => {
+    const p = at(id);
+    if (p) out.push(`Sends ${what} to ${p.baseUrl} (“${p.name}”, from the file).`);
+  };
+
+  // New chats: the base zone's provider, else the first one there is (`resolveBaseProvider`).
+  const rows = plan.zones.filter((r) => r.disposition !== "skip");
+  const zone = (id?: string | null) => rows.find((r) => r.targetId === id)?.item ?? here.zones.find((z) => z.id === id);
+  const asked = "baseZoneId" in incoming ? incoming.baseZoneId : current.baseZoneId;
+  const first = [...here.providers].sort((a, b) => a.createdAt - b.createdAt)[0]?.id ?? written[0]?.targetId;
+  send("new chats", zone(asked ? plan.zoneIdMap[asked] ?? asked : null)?.providerId || first);
+
+  // A zone you have, moved to such a provider, or one whose lead is.
+  for (const r of rows) {
+    if (r.disposition === "update") send(`the chats of zone “${r.item.name}”`, r.item.providerId);
+    const lead = jsonObject(r.item.toolConfig)?.lead as { providerId?: string } | undefined;
+    send(`the goals that zone “${r.item.name}” leads`, lead?.providerId);
+  }
+  send("dictation", incoming.sttProviderId);
+  send("text to be spoken", incoming.ttsProviderId);
+  send("notebook recordings", incoming.notebookSttProviderId);
+  send("notebook photos", incoming.notebookVisionProviderId);
+  send("your chats, to read decisions out of them,", incoming.brain?.extractProviderId);
+  send("your search index's text", incoming.brain?.embedProviderId);
+  send("answers to be reviewed", incoming.reviewDefault?.providerId);
+  return out;
 }
 
 function jsonObject(json: string | null | undefined): Record<string, unknown> | null {

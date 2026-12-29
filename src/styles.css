@@ -671,6 +671,12 @@ html[data-finger] .mz-thread [data-msg]:last-child .msg-actions { opacity: 1; po
   padding-right: 0;
 }
 
+/* On a phone an answer's seven buttons fit one line: 40 px wide and side by side, as tall as ever. */
+@media (pointer: coarse) and (max-width: 420px) {
+  .mz-actions-inset { column-gap: 0; }
+  .mz-actions-inset button { min-width: 2.5rem; }
+}
+
 /* ===== Markdown content ===== */
 .markdown {
   line-height: 1.55;

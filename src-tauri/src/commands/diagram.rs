@@ -11,18 +11,15 @@
 
 use serde::Serialize;
 use serde_json::{json, Value};
+use sqlx::SqlitePool;
 use tauri::State;
 
-use crate::db::models::Message;
 use crate::error::{AppError, AppResult};
 use crate::llm::client::LlmClient;
 use crate::llm::types::{
     ChatMessage, ChatRequest, ContentPart, MessageContent, Tool, ToolFunction,
 };
 use crate::state::AppState;
-
-const MSG_COLS: &str =
-    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, recalled_memories";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -112,7 +109,7 @@ pub async fn fix_diagram(
 
     let persisted = match (message_id, tool_call_id) {
         (Some(mid), Some(tcid)) => {
-            persist_fix(&state, &chat_id, &mid, &tcid, &fixed).await.unwrap_or(false)
+            persist_fix(&state.db, &chat_id, &mid, &tcid, &fixed).await.unwrap_or(false)
         }
         _ => false,
     };
@@ -213,32 +210,20 @@ fn fenced_mermaid(text: &str) -> Option<String> {
 /// Rewrite the stored `draw_diagram` call and its result with the corrected
 /// source, so the repair survives a reload. Best-effort: a failure here only
 /// costs persistence, the caller still gets a diagram to render.
-async fn persist_fix(
-    state: &State<'_, AppState>,
-    chat_id: &str,
-    message_id: &str,
-    tool_call_id: &str,
-    fixed: &str,
-) -> AppResult<bool> {
-    let assistant = sqlx::query_as::<_, Message>(&format!(
-        "SELECT {MSG_COLS} FROM messages WHERE id = ?1 AND chat_id = ?2"
-    ))
-    .bind(message_id)
-    .bind(chat_id)
-    .fetch_optional(&state.db)
-    .await?;
-    let Some(assistant) = assistant else { return Ok(false) };
+async fn persist_fix(db: &SqlitePool, chat_id: &str, message_id: &str, tool_call_id: &str, fixed: &str) -> AppResult<bool> {
+    // The page names a call as it is shown: an older chat's doubled ids are saved under another (`own_row_ids`).
+    let (saved, shown) = crate::commands::messages::saved_and_shown(db, chat_id).await?;
+    let Some(at) = shown.iter().position(|m| m.id == message_id) else { return Ok(false) };
+    let Some(nth) = crate::commands::messages::row_call_ids(&shown[at]).iter().position(|id| id == tool_call_id) else { return Ok(false) };
+    let result_msg = shown[at..].iter().position(|m| m.role == "tool" && m.tool_call_id.as_deref() == Some(tool_call_id)).map(|i| &saved[at + i]);
+    let assistant = &saved[at];
 
     // ── The assistant message's tool_calls: patch arguments.source ──
     let Some(raw_calls) = assistant.tool_calls.as_deref() else { return Ok(false) };
     let mut calls: Value = serde_json::from_str(raw_calls)?;
     let mut patched = false;
     if let Some(arr) = calls.as_array_mut() {
-        for call in arr {
-            if call.get("id").and_then(|v| v.as_str()) != Some(tool_call_id) {
-                continue;
-            }
-            let Some(func) = call.get_mut("function") else { continue };
+        if let Some(func) = arr.get_mut(nth).and_then(|c| c.get_mut("function")) {
             let raw_args = func.get("arguments").and_then(|v| v.as_str()).unwrap_or("{}");
             let mut args: Value =
                 serde_json::from_str(raw_args).unwrap_or_else(|_| json!({}));
@@ -248,7 +233,6 @@ async fn persist_fix(
             args["source"] = json!(fixed);
             func["arguments"] = json!(serde_json::to_string(&args)?);
             patched = true;
-            break;
         }
     }
     if !patched {
@@ -257,29 +241,21 @@ async fn persist_fix(
     sqlx::query("UPDATE messages SET tool_calls = ?1 WHERE id = ?2")
         .bind(serde_json::to_string(&calls)?)
         .bind(message_id)
-        .execute(&state.db)
+        .execute(db)
         .await?;
 
     // ── The tool result message: patch the `source` field of its JSON body ──
-    let result_msg = sqlx::query_as::<_, Message>(&format!(
-        "SELECT {MSG_COLS} FROM messages WHERE chat_id = ?1 AND role = 'tool' AND tool_call_id = ?2"
-    ))
-    .bind(chat_id)
-    .bind(tool_call_id)
-    .fetch_optional(&state.db)
-    .await?;
-
     if let Some(result_msg) = result_msg {
         if let Some(content) = patch_result_content(&result_msg.content, fixed) {
             sqlx::query("UPDATE messages SET content = ?1 WHERE id = ?2")
                 .bind(content)
                 .bind(&result_msg.id)
-                .execute(&state.db)
+                .execute(db)
                 .await?;
         }
     }
 
-    crate::commands::mirror::mirror_chat_best_effort(&state.db, chat_id).await;
+    crate::commands::mirror::mirror_chat_best_effort(db, chat_id).await;
     Ok(true)
 }
 
@@ -322,6 +298,25 @@ mod tests {
     #[test]
     fn prose_without_a_fence_yields_nothing() {
         assert!(fenced_mermaid("I could not fix it.").is_none());
+    }
+
+    /// An older version saved what the server sent, "call_0" every time: the repair goes to the call that was shown.
+    #[tokio::test]
+    async fn a_repair_is_saved_for_a_call_shown_under_another_id() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        let call = json!([{ "id": "call_0", "type": "function", "function": { "name": "draw_diagram", "arguments": "{\"source\":\"bad\"}" } }]).to_string();
+        let result = serde_json::to_string(&vec![ContentPart::Text { text: json!({ "rendered": "draw_diagram", "source": "bad" }).to_string() }]).unwrap();
+        for (i, (id, role, content, calls, answers)) in [("a1", "assistant", "[]", Some(&call), None), ("t1", "tool", result.as_str(), None, Some("call_0")), ("a2", "assistant", "[]", Some(&call), None), ("t2", "tool", result.as_str(), None, Some("call_0"))].into_iter().enumerate() {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, created_at) VALUES (?1, 'c', ?2, ?3, ?4, ?5, ?6)")
+                .bind(id).bind(role).bind(content).bind(calls).bind(answers).bind(i as i64)
+                .execute(&db).await.unwrap();
+        }
+        assert!(persist_fix(&db, "c", "a2", "call_a2_0", "good").await.unwrap());
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, content || COALESCE(tool_calls, '') FROM messages ORDER BY created_at").fetch_all(&db).await.unwrap();
+        let good: Vec<&str> = rows.iter().filter(|r| r.1.contains("good")).map(|r| r.0.as_str()).collect();
+        assert_eq!(good, ["a2", "t2"], "{rows:?}");
     }
 
     #[test]
