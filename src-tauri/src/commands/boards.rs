@@ -982,7 +982,7 @@ fn inline_pictures(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
 }
 
 /// What the items weigh with their pictures beside them: what counts towards a board's limit.
-fn stored_len(text: &str) -> usize {
+pub(crate) fn stored_len(text: &str) -> usize {
     text.len() - inline_pictures(text).map(|(a, z)| z - a - REF_LEN).sum::<usize>()
 }
 

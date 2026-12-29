@@ -1574,6 +1574,9 @@ pub async fn extract_chat(db: &SqlitePool, http: &reqwest::Client, s: &Setting, 
         transcript = format!("The user deleted these from the list as wrong. Leave them out, however you would word them:\n- {}\n\n{transcript}", gone.join("\n- "));
     }
     let (pid, model) = extract_model(db, s, chat_id).await?;
+    if crate::remote::share::refuse_cli(db, chat_id, &knowledge::load_provider(db, &pid).await?.base_url).await.is_err() {
+        return Ok(0);
+    }
     let answer = complete(db, http, &pid, &model, EXTRACT_PROMPT, transcript).await?;
     // Nothing readable (an empty answer, one cut off): what was found before stands, rather than be wiped.
     let json = answer.find(['{', '[']).zip(answer.rfind(['}', ']'])).filter(|(a, b)| a < b);
