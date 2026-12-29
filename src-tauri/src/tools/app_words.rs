@@ -59,7 +59,7 @@ const FORCE: &[&str] = &["[+force=true] Files changed since then are written ove
 
 const WORDS: &[Row] = &[
     // What runs a command or goes to an address (`approvals::call_category`), the calls most often asked about.
-    ("POST /api/claude-code/import", "!agents !mcpServers", "Bring over everything from Claude Code", &["There now: {found}.", "Agents become zones. What is here already is skipped."]),
+    ("POST /api/claude-code/import", "!agents !mcpServers", "Bring over your own setup from Claude Code", &["There now: {found}.", "Agents become zones. What is here already is skipped, and what is in a project's folder is left out."]),
     ("POST /api/claude-code/import", "", "Bring over {count agents zone zones} and {count mcpServers MCP_server MCP_servers} from Claude Code", IMPORT),
     ("POST /api/claude-code/import", "!mcpServers", "Bring over {count agents zone zones} from Claude Code", IMPORT),
     ("POST /api/claude-code/import", "!agents", "Bring over {count mcpServers MCP_server MCP_servers} from Claude Code", IMPORT),
@@ -393,7 +393,7 @@ impl Call {
             ["found"] => {
                 let f = crate::claude_import::scan_for(db).await.ok()?;
                 let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
-                return Some(format!("{} and {}", count(f.agents.len(), "agent"), count(f.mcp_servers.len(), "MCP server")));
+                return Some(format!("{} and {}", count(f.agents.iter().filter(|a| a.project.is_none()).count(), "agent"), count(f.mcp_servers.iter().filter(|s| s.project.is_none()).count(), "MCP server")));
             }
             [key] => match self.get(key)? {
                 Value::String(s) => short(s),

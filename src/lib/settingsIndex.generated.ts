@@ -1636,12 +1636,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "mcp",
     "tabLabel": "MCP",
     "heading": "From Claude Code",
-    "description": "Sub-agents in ~/.claude/agents become zones, and MCP servers in ~/.claude.json are added here, with each project folder's own.claude/agents and.mcp.json. Skills installed for Claude Code are already offered — see Settings → Skills.",
+    "description": "Sub-agents in ~/.claude/agents become zones, and MCP servers in ~/.claude.json are added here. What is in a project's own folder (.claude/agents,.mcp.json) is listed below them. Skills installed for Claude Code are already offered — see Settings → Skills.",
     "keywords": [
       "Back",
       "Looking…",
       "Nothing to bring over from Claude Code.",
-      "Agents → zones",
       "Cancel",
       "Import"
     ]
