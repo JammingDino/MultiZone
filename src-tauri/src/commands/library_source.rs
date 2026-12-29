@@ -236,7 +236,7 @@ fn changed_part(old: &str, new: &str) -> (String, String) {
 }
 
 /// `timeOfDay` as words, and a setting's value in them.
-fn words(key: &str) -> String {
+pub(super) fn words(key: &str) -> String {
     match key {
         "carryOn" => "Goes on after a restart".into(),
         "catchUp" => "Missed events it catches up on".into(),
@@ -257,7 +257,7 @@ fn words(key: &str) -> String {
         }).collect(),
     }
 }
-fn said(v: &Value) -> String {
+pub(super) fn said(v: &Value) -> String {
     let list = |l: Vec<String>, by: &str| if l.is_empty() { "none".to_string() } else { l.join(by) };
     match v {
         Value::Null => "none".into(),
@@ -631,7 +631,7 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
     let added = subpack(new, |k, id| diffs.iter().any(|d| d.status == "added" && d.kind == k && d.pack_id == id));
     let items = packs::preview_against(&added, &packs::taken(db).await?).items;
     for (d, i) in diffs.iter_mut().filter(|d| d.status == "added").zip(items) {
-        (d.name, d.lines) = (i.install_as, vec![i.detail]);
+        (d.name, d.lines, d.texts) = (i.install_as, vec![i.detail], i.texts);
     }
     let zones: HashMap<String, String> = diffs.iter().filter(|d| d.kind == "zone" && d.status == "added").map(|d| (d.pack_id.clone(), d.name.clone()))
         .chain(tracked.iter().filter(|t| t.kind == "zone").filter_map(|t| Some((t.pack_id.clone(), name_of(here.get(&format!("zone:{}", t.local_id))?))))).collect();
@@ -666,6 +666,7 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
             if kind == "zone" {
                 item = with_ids_here(&item, &rec.map());
                 let r = packs::zone_rules(&item, &settings, held.get(&d.pack_id));
+                d.texts = packs::zone_texts(&item, r.tool_config.as_deref().unwrap_or_default());
                 // The rules of the user's that stay though the pack is stricter: what an install would have given.
                 let all = packs::zone_rules(&item, &settings, None);
                 let cfg = |c: &Option<String>| c.as_deref().and_then(|c| serde_json::from_str::<Value>(c).ok()).unwrap_or_default();

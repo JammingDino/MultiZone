@@ -28,7 +28,7 @@ import { resolveBaseProvider } from "@/lib/baseZone";
 import { installEntry, installTeam, updateFromLibrary, saveZoneToLibrary, importEntryFromJson } from "@/lib/zoneLibrary";
 import { ZoneForm } from "./ZoneForm";
 import { openPacks, packFromText } from "@/lib/packs";
-import { zoneTexts } from "@/lib/itemTexts";
+import type { ItemText } from "@/lib/itemTexts";
 import { LongText } from "@/components/common/LongText";
 import { plainly } from "@/components/Message/visuals/families";
 import { openConnections } from "@/lib/connections";
@@ -42,6 +42,7 @@ import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { reportError } from "@/lib/reportError";
 
+const NO_TEXTS: ItemText[] = [];
 type View = "yours" | "library" | "detail" | "editor" | "claude";
 
 function toolLabel(id: string): string {
@@ -1037,8 +1038,8 @@ function DetailView({
   const tools = parseTools(entry.toolsEnabled).filter(toolOnThisDevice);
   const meta = [entry.author, entry.version, entry.source].filter(Boolean).join("   ·   ");
   const [cut, setCut] = useState(false);
-  const texts = useMemo(() => zoneTexts(entry), [entry]);
-  const warnings = [...(entry.runsCode ?? []), ...(cut && !installed && !entry.curated && !entry.savedHere ? ["Its instructions are longer than what shows here. Read them all before you install."] : [])];
+  const texts = entry.texts ?? NO_TEXTS;
+  const warnings = [...(entry.runsCode ?? []), ...(cut && !installed && !entry.curated && !entry.savedHere ? ["There is more to this zone than what shows here. Read it all before you install."] : [])];
 
   return (
     <>
@@ -1105,7 +1106,7 @@ function DetailView({
 
         {texts.length > 0 && (
           <>
-            <DetailLabel>Instructions</DetailLabel>
+            <DetailLabel>{plainly(texts[0].name)}</DetailLabel>
             <LongText key={entry.id} name={entry.name} texts={texts} onCut={setCut} />
           </>
         )}

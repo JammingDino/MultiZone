@@ -810,6 +810,8 @@ export interface LibraryEntry {
   savedHere?: boolean;
   /** What to say before installing one from elsewhere, as a pack's preview does (the backend's, on every read). */
   runsCode?: string[];
+  /** All it says and sets, whole, to read before installing it (the backend's, on every read). */
+  texts?: import("./itemTexts").ItemText[];
 }
 
 /** Joined tag info + per-chat context toggle returned by get_chat_tags. */

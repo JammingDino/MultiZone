@@ -569,15 +569,16 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
 /// automation from someone else must not go to a server they chose, or unencrypted (the editor doesn't show `tls`).
 const NOT_PACKED: [&str; 6] = ["host", "port", "tls", "username", "icsUrl", "path"];
 
+/// Takes out of a pack's `config`, going out and coming in, what is one computer's own: [`NOT_PACKED`] and any calendar but the main one.
+fn strip_config(config: &mut Value) {
+    let Some(c) = config.as_object_mut() else { return };
+    c.retain(|k, v| !NOT_PACKED.contains(&&k[..]) && (k != "calendarId" || v == "primary"));
+}
+
 /// A trigger as a pack carries it (docs/PACKS.md): no webhook address, mail server, folder, password, account or history.
 pub fn for_pack(t: &Row) -> Value {
     let mut config = t.config();
-    if let Some(c) = config.as_object_mut() {
-        NOT_PACKED.iter().for_each(|k| drop(c.remove(*k)));
-        if c.get("calendarId").is_some_and(|c| c != "primary") {
-            c.remove("calendarId");
-        }
-    }
+    strip_config(&mut config);
     json!({ "id": t.id, "name": t.name, "kind": t.kind, "zoneId": t.zone_id, "prompt": t.prompt, "config": config, "steps": t.steps(), "runName": t.run_name, "maxPerHour": t.max_per_hour,
         "retries": t.retries, "backoffSeconds": t.backoff_seconds, "dailyCapUsd": t.daily_cap_micros.map(|c| c as f64 / 1e6), "carryOn": t.carry_on, "catchUp": t.catch_up })
 }
@@ -690,6 +691,16 @@ pub fn pack_update(cur: &Row, v: &Value, zones: &std::collections::HashMap<Strin
     }
 }
 
+/// The `config` of a pack's automation as [`from_pack`] writes it.
+pub fn pack_config(v: &Value) -> Value {
+    if v["kind"] == "webhook" {
+        return json!({ "public": false });
+    }
+    let mut config = v["config"].clone();
+    strip_config(&mut config);
+    config
+}
+
 /// Make one that came in a pack, under `name`, its zones being those the pack made. It arrives paused, and a webhook
 /// closed to the internet: what runs by itself here is the user's to switch on.
 pub async fn from_pack(db: &SqlitePool, v: &Value, name: &str, zones: &std::collections::HashMap<String, String>) -> AppResult<String> {
@@ -702,14 +713,9 @@ pub async fn from_pack(db: &SqlitePool, v: &Value, name: &str, zones: &std::coll
     for s in v["steps"].as_array_mut().into_iter().flatten() {
         s["zoneId"] = here(&s["zoneId"]);
     }
-    if v["kind"] == "webhook" {
-        v["config"] = json!({ "public": false });
-    }
-    if let Some(c) = v["config"].as_object_mut() {
-        NOT_PACKED.iter().for_each(|k| drop(c.remove(*k)));
-    }
+    v["config"] = pack_config(&v);
     let input: TriggerInput = serde_json::from_value(v).map_err(|e| bad(e.to_string()))?;
-    let input = TriggerInput { id: None, name: name.into(), project_id: None, enabled: Some(false), password: None, unfinished: true, ..input };
+    let input = TriggerInput { id: None, name: name.into(), project_id: None, chat_id: None, watch_chat_id: None, enabled: Some(false), password: None, unfinished: true, ..input };
     Ok(upsert(db, input).await?.id)
 }
 
@@ -3916,6 +3922,30 @@ mod tests {
         let made = from_pack(&db, &pack["automations"][1], "Hook (2)", &Default::default()).await.unwrap();
         let t = get(&db, &made).await.unwrap().unwrap();
         assert_eq!((t.enabled, &t.config["public"]), (false, &json!(false)), "not open to the internet unless the user opens it");
+    }
+
+    /// Ids of things on this computer: the app's own export writes none of these, and a pack that has them anyway doesn't bring them.
+    #[tokio::test]
+    async fn a_packs_automation_names_no_chat_project_or_calendar_here() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('my-chat', 'Mine', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z1', 'Mine', 'm', 0, 0)").execute(&db).await.unwrap();
+        let mine = TriggerInput { name: "Mine".into(), kind: "schedule".into(), prompt: "p".into(), chat_id: Some("my-chat".into()), watch_chat_id: Some("my-chat".into()), config: Some(json!({ "repeat": "daily", "timeOfDay": "08:00" })), ..Default::default() };
+        let id = upsert(&db, mine).await.unwrap().id;
+        let out = for_pack(&get_row(&db, &id).await.unwrap().unwrap());
+        assert!(!out.to_string().contains("my-chat"), "{out}");
+
+        let mut theirs = out;
+        for (k, v) in [("chatId", "my-chat"), ("watchChatId", "my-chat"), ("projectId", "p1"), ("zoneId", "z1")] { theirs[k] = json!(v); }
+        theirs["steps"] = json!([{ "type": "run", "prompt": "q", "zoneId": "z1" }]);
+        let made = from_pack(&db, &theirs, "Theirs", &Default::default()).await.unwrap();
+        let t = get_row(&db, &made).await.unwrap().unwrap();
+        assert_eq!((&t.chat_id, &t.watch_chat_id, &t.project_id, &t.zone_id, t.steps()[0]["zoneId"].is_null()), (&None, &None, &None, &None, true));
+        for (calendar, kept) in [("team@group.example", false), ("primary", true)] {
+            let made = from_pack(&db, &json!({ "kind": "calendar", "prompt": "p", "config": { "calendarId": calendar } }), "Cal", &Default::default()).await.unwrap();
+            assert_eq!(get_row(&db, &made).await.unwrap().unwrap().config().get("calendarId").is_some(), kept, "{calendar}");
+        }
     }
 
     #[tokio::test]

@@ -82,6 +82,9 @@ pub struct LibraryEntry {
     /// What to say before installing it, as a pack's preview does. Worked out on every read, never stored.
     #[serde(default, skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     pub runs_code: Vec<String>,
+    /// All it says and sets, whole, to read before installing it (a pack item's `texts`). Worked out on every read too.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub texts: Vec<packs::ItemText>,
 }
 
 fn empty_array() -> String {
@@ -112,11 +115,15 @@ fn read_entry(text: &str) -> serde_json::Result<LibraryEntry> {
 
 /// An entry that came from elsewhere (a file, a link), without what is looser than the user's own rules: as a pack's zone.
 fn held(mut e: LibraryEntry, app_settings: &serde_json::Value) -> LibraryEntry {
+    // Its page names the tools and the rest itself.
+    let said = serde_json::json!({ "systemPrompt": e.system_prompt, "toolConfig": e.tool_config, "isLeader": e.is_leader.then_some(true) });
     if e.curated || e.saved_here {
+        e.texts = packs::zone_texts(&said, &e.tool_config);
         return e;
     }
     let z = serde_json::to_value(&e).unwrap_or_default();
     let rules = packs::zone_rules(&z, app_settings, None);
+    e.texts = packs::zone_texts(&said, rules.tool_config.as_deref().unwrap_or_default());
     e.runs_code = packs::zone_warnings(&z, &rules.left_out);
     e.approvals = rules.approvals;
     e.tool_config = rules.tool_config.unwrap_or_else(empty_object);
