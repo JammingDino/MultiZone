@@ -1663,6 +1663,13 @@ async fn step_round(folder: &Path, dir: &Path) -> AppResult<()> {
     Ok(())
 }
 
+/// The folders `step_round` moved aside from this one, for the item's card to say where they are.
+fn moved_aside(dir: &Path) -> Vec<PathBuf> {
+    let prefix = format!("{}-set-aside-", dir.file_name().unwrap_or_default().to_string_lossy());
+    let beside = dir.parent().and_then(|p| std::fs::read_dir(p).ok()).into_iter().flatten().flatten();
+    beside.filter(|e| e.file_name().to_string_lossy().starts_with(&prefix)).map(|e| e.path()).collect()
+}
+
 /// An item's worktree goes once its work is on its branch; else it stays where it is.
 async fn retire_worktree(folder: &Path, dir: &Path, branch: &str, message: &str) -> bool {
     let safe = commit_left(dir, branch, message).await.unwrap_or(false);
@@ -2351,7 +2358,11 @@ async fn settle(db: &SqlitePool, it: &GoalItem, status: &str, note: &str, card: 
     }
     snapshot(&mut *tx, &it.id, cost).await;
     let (kind, title, body, question) = card;
-    add_card(&mut *tx, &it.goal_id, Some(&it.id), kind, &format!("{title}: {}", it.title), body, question).await?;
+    let mut body = body.to_string();
+    for aside in it.work_dir.iter().flat_map(|d| moved_aside(Path::new(d))) {
+        body += &format!("\n\nAn earlier, half-made folder with changes in it was left untouched in {}.", aside.display());
+    }
+    add_card(&mut *tx, &it.goal_id, Some(&it.id), kind, &format!("{title}: {}", it.title), &body, question).await?;
     tx.commit().await?;
     Ok(true)
 }
@@ -3814,6 +3825,8 @@ mod tests {
         let aside = std::fs::read_dir(&root).unwrap().flatten().find(|e| e.file_name().to_string_lossy().starts_with("item-2-set-aside")).unwrap().path();
         assert_eq!(std::fs::read_to_string(aside.join("a.txt")).unwrap(), "the worker's edit");
         assert_eq!(std::fs::read_to_string(aside.join("new.txt")).unwrap(), "new");
+        assert_eq!(moved_aside(&dir), vec![aside.clone()]);
+        assert!(moved_aside(&root.join("item-1")).is_empty());
         std::fs::remove_dir_all(&base).unwrap();
     }
 
