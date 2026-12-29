@@ -45,6 +45,8 @@ const REPEAT_LIMIT: usize = 8;
 const CIRCLE_WARN: usize = 3;
 const CIRCLE_ROUNDS: usize = 4;
 const CIRCLE_LIMIT: usize = 15;
+/// The same once more while waiting, before the turn is stopped: each look sends, and may bill, the whole chat again.
+const WAIT_LIMIT: usize = 40;
 /// Consecutive identical failures before the model is warned.
 const ERROR_WARN: usize = 3;
 /// Consecutive identical failures, after a warning, before the turn is stopped.
@@ -241,8 +243,8 @@ pub struct LoopGuard {
     pub write_offered: bool,
 }
 
-/// A call that lets time pass: the same result again is what waiting looks like, so it isn't stopped (the step limit
-/// ends it), only told once.
+/// A call that lets time pass: the same result again is what waiting looks like, so it is told once, and
+/// stopped only at `WAIT_LIMIT`.
 fn waits(tool: &str, arguments: &str) -> bool {
     let says = |words: &[&str]| words.iter().any(|w| arguments.to_lowercase().contains(w));
     match tool {
@@ -422,7 +424,7 @@ impl LoopGuard {
                      still going, wait longer each time. If it can't be waited for here, say how it stands and what to look at later."
                 ));
             }
-            return None;
+            return (times >= WAIT_LIMIT).then_some(Runaway::Repeat { tool, times });
         }
         // Three or more going round (two are `oscillation`'s), told of once and not once for each.
         let round = self.again.len();
@@ -984,7 +986,7 @@ mod tests {
         assert!(at.is_some_and(|n| n < 25) && told > 0, "{at:?}, told {told} times");
     }
 
-    /// A build, a page or a schedule looked at until it is done, however long nothing changes: told, never stopped.
+    /// A build, a page or a schedule looked at until it is done, with nothing new for a long time: told, and stopped only at the limit.
     #[test]
     fn waiting_that_is_meant_is_not_stopped() {
         let bash = |c: &str| ("bash", format!("{{\"command\":\"{c}\"}}"));
@@ -1004,6 +1006,9 @@ mod tests {
                 }
             }
             assert!(told.len() == 1 && told[0].contains("Nothing has changed yet"), "{told:?}");
+            let mut on = guard();
+            let end = (1..=WAIT_LIMIT + 1).find(|_| round.iter().any(|(tool, args)| on.observe(tool, args, "still running", false).is_some()));
+            assert_eq!(end, Some(WAIT_LIMIT), "{round:?}");
             // Done at last, and then the same thing over and over without waiting: that is judged as ever.
             g.observe("bash", "x", "done", false);
             assert!((0..REPEAT_LIMIT).any(|_| g.observe("bash", "x", "done", false).is_some()));
