@@ -92,6 +92,9 @@ pub async fn text_at(link: &str) -> AppResult<String> {
         .build()
         .map_err(|e| AppError::Other(e.to_string()))?;
     let mut res = client.get(typed).send().await.map_err(|e| AppError::Other(format!("that link can't be reached: {e}")))?;
+    if res.status().is_redirection() {
+        return Err(AppError::Other("that link leads on to an address that isn't followed: this network's, one without https, or one too many".into()));
+    }
     if !res.status().is_success() {
         return Err(AppError::Other(format!("that link answered {}", res.status())));
     }
@@ -162,7 +165,7 @@ mod tests {
         // The same computer under another port or name is not what was typed.
         for to in [format!("http://127.0.0.1:{zone}/"), format!("http://localhost:{zone}/"), format!("http://[::1]:{zone}/")] {
             let (away, _) = serve(format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")).await;
-            assert!(text_at(&format!("http://127.0.0.1:{away}/zone.json")).await.unwrap_err().to_string().contains("302"), "{to}");
+            assert!(text_at(&format!("http://127.0.0.1:{away}/zone.json")).await.unwrap_err().to_string().contains("leads on"), "{to}");
         }
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "nothing followed it");
         for bad in ["file:///etc/hosts", "zone.json", "http://u:p@127.0.0.1/z.json", "ftp://example.com/z.json"] {
