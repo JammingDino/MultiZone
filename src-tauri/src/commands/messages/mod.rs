@@ -3827,6 +3827,8 @@ async fn run_participant_turn_inner(
     let mut ask_nudged = false;
     // So is the one after calls written as text.
     let mut fake_calls_told = false;
+    // Whether the user was told that a reply was stopped for them: the step that then wraps up often does it again.
+    let mut fake_calls_shown = false;
     // A research run's early answers sent back, and its searches + pages at the last.
     let (mut research_nudges, mut research_spent_then) = (0usize, None::<i64>);
     // Did any step of this turn yield something the user can see? Drives the
@@ -4895,7 +4897,10 @@ async fn run_participant_turn_inner(
                     }
                 }
                 tracing::info!("reply guard stopped step {step}/{max_steps}: {label}");
-                report_runaway(ctx, sink, chat_id, &turn_id, persp, &zone.name, r.kind(), label).await;
+                let fake = matches!(r, crate::llm::runaway::Runaway::PseudoCalls { .. });
+                if !(fake && std::mem::replace(&mut fake_calls_shown, true)) {
+                    report_runaway(ctx, sink, chat_id, &turn_id, persp, &zone.name, r.kind(), label).await;
+                }
                 if final_step {
                     break;
                 }
