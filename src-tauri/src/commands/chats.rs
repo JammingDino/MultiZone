@@ -1405,7 +1405,11 @@ pub async fn generate_title(
     // The automatic pass still names the chat when the provider will not answer
     // (a zone serving through its fallback, say): the empty reply falls through
     // to the opening message below. A regenerate the user asked for reports it.
-    let resp = match request_title(&client, req).await {
+    let asked = match crate::remote::share::refuse_cli(&state.db, &chat_id, &provider.base_url).await {
+        Ok(()) => request_title(&client, req).await,
+        Err(e) => Err(e),
+    };
+    let resp = match asked {
         Ok(resp) => Some(resp),
         Err(e) if !whole_conversation => {
             tracing::debug!("title request failed ({e}); naming the chat from its first message");

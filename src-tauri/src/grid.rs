@@ -313,7 +313,7 @@ pub async fn make(db: &SqlitePool, running: &HashSet<String>) -> AppResult<Value
 /// Answers the tool's result and the board to announce.
 pub async fn tool(args: &Value, db: &SqlitePool, running: &HashSet<String>, chat_id: &str) -> AppResult<(String, Option<String>)> {
     let err = |m: &str| Ok((json!({ "error": m }).to_string(), None));
-    if crate::remote::share::is_shared(db, chat_id).await || crate::remote::share::room_board(db, chat_id).await.is_some() {
+    if crate::remote::share::others_in(db, chat_id).await {
         return err("a chat shared with guests can't put chats on a board: nothing of a chat reaches a guest");
     }
     let rule = args["rule"].as_str().unwrap_or("");

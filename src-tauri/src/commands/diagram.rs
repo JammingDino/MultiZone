@@ -56,6 +56,7 @@ pub async fn fix_diagram(
 
     let (zone, provider) =
         crate::commands::messages::effective_zone_and_provider(&state.db, &chat_id).await?;
+    crate::remote::share::refuse_cli(&state.db, &chat_id, &provider.base_url).await?;
 
     let req = ChatRequest {
         model: zone.model.clone(),
