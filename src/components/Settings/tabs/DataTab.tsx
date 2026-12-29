@@ -23,6 +23,7 @@ import { reportError } from "@/lib/reportError";
 import { dayKey } from "@/lib/usagePace";
 import { oneAtATime } from "@/lib/oneAtATime";
 import { CheckLine, NumberField, PickList } from "../controls";
+import { IS_MAC } from "@/lib/shortcuts";
 import { IDLE_CHOICES, idleMinutes, useChatLocks } from "@/lib/chatLock";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { isRemote } from "@/lib/remote/transport";
@@ -353,7 +354,7 @@ export function DataTab() {
       {/* Reset */}
       <section data-search="attached files|exit">
         <h3 className="mb-1 text-sm font-medium">Reset</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Deletes everything. The app exits and starts fresh.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Deletes your chats, settings and attached files. The app exits and starts fresh. Some things stay on this computer.</p>
 
         {resetStage === "idle" && (
           <button
@@ -372,7 +373,10 @@ export function DataTab() {
               <div>
                 <div className="font-medium text-[var(--color-danger-ink)]">This cannot be undone.</div>
                 <div className="mt-0.5 text-[var(--color-text-muted)]">
-                  Permanently deletes all chats, zones, projects, tags, providers and attached files, then exits.
+                  Permanently deletes all chats, boards, zones, projects, tags, memory, settings, providers and their keys, attached files and saved command results, then exits.
+                </div>
+                <div className="mt-1 text-[var(--color-text-muted)]">
+                  These stay: meeting recordings, copies of files made before the agent changed them, the agent browser's cookies and history, downloaded dictation and OCR models, your zone library, unsent drafts and how the app looks, logs, files you exported{IS_MAC && ", and sign-ins and saved secrets in Keychain Access"}.
                 </div>
               </div>
             </div>
@@ -387,7 +391,7 @@ export function DataTab() {
                 onClick={doReset}
                 className="rounded bg-[var(--color-danger)] px-3 py-1.5 text-sm text-white hover:opacity-90"
               >
-                Yes, delete everything and exit
+                Yes, delete and exit
               </button>
             </div>
           </div>
