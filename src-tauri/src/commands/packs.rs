@@ -544,6 +544,7 @@ fn label(path: &str) -> String {
         "research" => "Researches the web for a message".into(),
         "browser_profile" => "Keeps its browser logged in".into(),
         "browser_show_unattended" => "May open its browser window when you aren't there".into(),
+        "folder" => "Mail folder".into(),
         "globs" => "Files".into(),
         "path" => "Folder to watch".into(),
         "query" => "Gmail search".into(),
@@ -764,7 +765,7 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         }
         let of = |t: &str| b["items"].as_array().into_iter().flatten().filter(|i| i["t"] == t).count();
         let drawn: Vec<String> = [(of("image"), "picture"), (of("stroke"), "pen stroke")].into_iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}{}", if n == 1 { "" } else { "s" })).collect();
-        if !drawn.is_empty() { detail.push_str(&format!(" · {} can't be read here: look at the board", drawn.join(" and "))); }
+        if !drawn.is_empty() { detail.push_str(&format!(" · not shown here: {}", drawn.join(" and "))); }
         items.push(PreviewItem { kind: "board", install_as: unique_name(&name, &mut t.boards, false), name, detail, needs: vec![], scripts: vec![], texts: texts("board", &b) });
     }
     let renamed = items.iter().filter(|i| i.install_as != i.name.trim()).count();
@@ -1379,8 +1380,8 @@ mod tests {
         assert_eq!(text_of("boards", board.clone(), "Page 3 “Later”"), "No words on it.");
         assert_eq!(text_of("boards", board.clone(), "Other settings"), "Future: Mood: blue (left out)\nPaper colour: say hello");
         let p = preview_against(&parse(json!({ "kind": PACK_KIND, "version": 1, "boards": [board, { "title": "Plain", "paper": "dots", "items": [{ "t": "stroke", "c": "ink", "p": [1, 2, 3] }] }] })).unwrap(), &Taken::default());
-        assert_eq!(p.items[0].detail, "16 items · 2 pictures and 2 pen strokes can't be read here: look at the board");
-        assert_eq!((&p.items[1].detail[..], p.items[1].texts.len()), ("1 item · 1 pen stroke can't be read here: look at the board", 0));
+        assert_eq!(p.items[0].detail, "16 items · not shown here: 2 pictures and 2 pen strokes");
+        assert_eq!((&p.items[1].detail[..], p.items[1].texts.len()), ("1 item · not shown here: 1 pen stroke", 0));
     }
 
     #[test]
@@ -1406,7 +1407,7 @@ mod tests {
     #[test]
     fn the_preview_says_what_sets_an_automation_off() {
         let wakes = |kind: &str, config: Value| text_of("automations", json!({ "name": "A", "kind": kind, "config": config }), "What sets it off").split_once('\n').map(|(_, l)| l.to_string()).unwrap_or_default();
-        assert_eq!(wakes("imap", json!({ "from": "boss@a.example", "folder": "INBOX", "host": "mail.a.example", "subject": "" })), "Folder: INBOX\nFrom: boss@a.example\nHost: mail.a.example (left out)");
+        assert_eq!(wakes("imap", json!({ "from": "boss@a.example", "folder": "INBOX", "host": "mail.a.example", "subject": "" })), "Mail folder: INBOX\nFrom: boss@a.example\nHost: mail.a.example (left out)");
         assert_eq!(wakes("gmail", json!({ "query": "is:unread", "pollMinutes": 1 })), "Looks every (minutes): 1\nGmail search: is:unread");
         assert_eq!(wakes("schedule", json!({ "repeat": "weekly", "timeOfDay": "09:00", "weekdays": [1, 5, 9] })), "Repeat: weekly\nTime of day: 09:00\nWeekdays: Mon, Fri, 9");
         assert_eq!(wakes("folder", json!({ "path": "/x", "globs": ["*.pdf", "*.md"] })), "Files: *.pdf, *.md\nFolder to watch: /x (left out)");

@@ -29,7 +29,7 @@ Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home
 - A preview lists every item, what it is (**Show all** opens all it says, in full: see below), the name it installs under, env names to fill in, and a warning box for anything that runs code here: an MCP server that starts a program, a folder skill's scripts, a zone with tools that run commands, change files, use a web browser or change MultiZone itself. MCP env and header values in a pack are left blank to fill in, whatever the file holds.
 - **Show all**, for each item:
   - A zone: its instructions, its tools, its own words for them, and its tool settings (such as how long a command may run, or whether it asks you while it works).
-  - A board: every word on it, page by page: notes, text, labels, sums, graphs, and the address of a picture from the web. Pictures and pen strokes are counted, as words in them can't be read there.
+  - A board: every word on it, page by page: notes, text, labels, sums, graphs, and the address of a picture from the web. Pictures and pen strokes are counted, not shown.
   - An automation: what sets it off (the mail filter, folder, repository or times), its prompt and steps, its limits, and that it arrives paused.
   - A skill's files, a saved run's prompt and fields, an MCP server's command or address.
   - A field MultiZone doesn't know is shown as it is, under **Other settings**. Whatever an install wouldn't write says **(left out)**.
