@@ -376,10 +376,11 @@ impl LeftOut {
         last.unwrap_or_else(|| Self { model: model.into(), window, ..Self::default() })
     }
 
-    /// Is this worth telling: it starts, or twice as many went as when it was last told? `Some(true)` for the start.
+    /// Is this worth telling: it starts, or twice as many went as when it was last told, and at least 20 more? `Some(true)`
+    /// for the start.
     pub fn news(&mut self) -> Option<bool> {
         let first = self.told == 0;
-        if self.count == 0 || !first && self.count < 2 * self.told {
+        if self.count == 0 || !first && self.count < (2 * self.told).max(self.told + 20) {
             return None;
         }
         self.told = self.count;
@@ -686,6 +687,14 @@ mod tests {
             let whole = conversation_weight(&v, 4.0);
             assert!(hold_cut(&mut v, whole, window, 4.0, out.count) == 0 && !is_cut(&v), "{turns}");
         }
+    }
+
+    /// A server with hardly any room leaves two more out every turn: the user hears of it a few times, not all the time.
+    #[test]
+    fn many_turns_are_told_a_few_times() {
+        let mut out = LeftOut::default();
+        let told: Vec<usize> = (1..=100).filter(|_| { out.count += 2; out.news().is_some() }).collect();
+        assert_eq!(told, [1, 11, 22, 44, 88]);
     }
 
     /// The cut is read back for the next turn, each lane its own, until the chat is summed up.
