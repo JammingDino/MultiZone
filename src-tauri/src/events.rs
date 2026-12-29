@@ -58,9 +58,13 @@ pub async fn record(
     if let Some(d) = detail.as_mut() {
         crate::remote::share::scrub_key(chat_id, d);
     }
+    // Beside messages whose times run ahead of this device's clock (`message_time`), the line also says which message was
+    // the last: its own time would put it before them all.
     if let Err(e) = sqlx::query(
         "INSERT INTO session_events (id, chat_id, turn_id, zone_id, kind, label, detail, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6,
+                CASE WHEN last > ?8 AND json_valid(COALESCE(?7, '{}')) THEN json_set(COALESCE(?7, '{}'), '$.afterMessageAt', last) ELSE ?7 END, ?8
+           FROM (SELECT MAX(created_at) AS last FROM messages WHERE chat_id = ?2)",
     )
     .bind(new_id())
     .bind(chat_id)
@@ -77,12 +81,33 @@ pub async fn record(
     }
 }
 
-/// For the detail of a `cancelled`: where Stop stands among the chat's messages when their times run ahead of this device's
-/// clock (`message_time`). None, as nearly always: the event's own time says it.
-pub async fn stopped_at(db: &SqlitePool, chat_id: &str) -> Option<Value> {
-    let now = now_ts();
-    let next = crate::commands::message_time(db, chat_id, now).await.ok()?;
-    (next > now).then(|| serde_json::json!({ "at": next - 1 }))
+/// SQL: where the line `e` stands among its chat's messages. One saved before it has a time <= this, one saved after it a
+/// greater one. Its own time, unless it says otherwise (see [`record`]).
+pub fn last_message(e: &str) -> String {
+    place_sql(e, "")
+}
+
+/// SQL: as [`last_message`], for a comparison that counts the line's own moment as after it: a message saved after it has a
+/// time >= this, one saved before it a smaller one.
+pub fn next_message(e: &str) -> String {
+    place_sql(e, " + 1")
+}
+
+fn place_sql(e: &str, plus: &str) -> String {
+    format!("COALESCE(CASE WHEN json_valid({e}.detail) THEN json_extract({e}.detail, '$.afterMessageAt'){plus} END, {e}.created_at)")
+}
+
+/// The time a message saved at `at`, by this device's clock, would have had: `at` itself, unless the chat's messages ran ahead then.
+pub async fn place(db: impl sqlx::SqliteExecutor<'_>, chat_id: &str, at: i64) -> sqlx::Result<i64> {
+    let next: Option<i64> = sqlx::query_scalar(&format!(
+        "SELECT {} FROM session_events e WHERE e.chat_id = ?1 AND e.created_at <= ?2 ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1",
+        next_message("e")
+    ))
+    .bind(chat_id)
+    .bind(at)
+    .fetch_optional(db)
+    .await?;
+    Ok(next.map_or(at, |n| n.max(at)))
 }
 
 /// A chat's log, oldest first. `limit` caps it from the *end* — a replay of a
@@ -201,6 +226,41 @@ mod tests {
         record(&db, "c", Some("t1"), None, "turn_error", "x", Some(json!({ "error": "provider error: 401" }))).await;
         assert_eq!(turn_error_since(&db, "c", since).await.unwrap().as_deref(), Some("provider error: 401"));
         assert_eq!(turn_error_since(&db, "c", now_ts() + 1000).await.unwrap(), None, "an older failure isn't this turn's");
+    }
+
+    /// Only beside messages dated ahead does a line carry more than it was given.
+    #[tokio::test]
+    async fn a_line_says_where_it_stands_only_when_its_own_time_does_not() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 1, 1), ('new', 't', 1, 1)").execute(&db).await.unwrap();
+        let say = |id: &'static str, at: i64| sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'c', 'user', '[]', ?2)").bind(id).bind(at).execute(&db);
+        let given = [None, Some(json!({ "error": "e", "n": [1, 2.5] })), Some(json!([1])), Some(json!("words"))];
+        say("now", now_ts() - 1).await.unwrap();
+        for chat in ["c", "new"] {
+            for d in &given {
+                record(&db, chat, None, None, "x", "x", d.clone()).await;
+            }
+            let kept: Vec<Option<String>> = list(&db, chat, None, None).await.unwrap().into_iter().map(|e| e.detail).collect();
+            assert_eq!(kept, given.iter().map(|d| d.as_ref().map(Value::to_string)).collect::<Vec<_>>());
+        }
+        let before = now_ts();
+        assert_eq!(place(&db, "c", before).await.unwrap(), before);
+
+        let ahead = now_ts() + 3_600_000;
+        say("ahead", ahead).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+        sqlx::query("DELETE FROM session_events").execute(&db).await.unwrap();
+        for d in &given {
+            record(&db, "c", None, None, "x", "x", d.clone()).await;
+        }
+        let kept: Vec<Value> = list(&db, "c", None, None).await.unwrap().into_iter().map(|e| serde_json::from_str(&e.detail.unwrap()).unwrap()).collect();
+        assert_eq!(kept, [json!({ "afterMessageAt": ahead }), json!({ "error": "e", "n": [1, 2.5], "afterMessageAt": ahead }), json!([1]), json!("words")]);
+        let now = now_ts();
+        assert_eq!((place(&db, "c", now).await.unwrap(), place(&db, "c", before - 5).await.unwrap()), (now, before - 5), "the last line has no place for it, or came later");
+        sqlx::query("DELETE FROM session_events").execute(&db).await.unwrap();
+        record(&db, "c", None, None, "x", "x", None).await;
+        assert_eq!(place(&db, "c", now_ts()).await.unwrap(), ahead + 1);
     }
 
     #[tokio::test]

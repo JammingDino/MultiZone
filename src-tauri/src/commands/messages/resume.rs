@@ -32,6 +32,7 @@ use super::{
 };
 use crate::commands::now_ts;
 use crate::error::{AppError, AppResult};
+use crate::events::{last_message, next_message};
 use serde::Serialize;
 use sqlx::SqlitePool;
 use std::sync::atomic::AtomicBool;
@@ -304,29 +305,32 @@ impl LaneStop {
 /// The lanes still stopped at a limit (or, with `by_user`, by Stop or a close) in the latest round: the chat's own
 /// first, then its zones in their order. Every lane has its own turns, so each is read by its own last one.
 async fn stopped_lanes(db: &SqlitePool, chat_id: &str, by_user: bool) -> Vec<LaneStop> {
-    let since: Option<i64> = sqlx::query_scalar(
-        "SELECT created_at FROM session_events WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL
+    let since: Option<(i64, i64)> = sqlx::query_as(&format!(
+        "SELECT created_at, {} FROM session_events e WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL
          ORDER BY created_at DESC, rowid DESC LIMIT 1",
-    )
+        last_message("e")
+    ))
     .bind(chat_id)
     .fetch_optional(db)
     .await
     .ok()
     .flatten();
-    let Some(since) = since else { return Vec::new() };
+    let Some((since, asked)) = since else { return Vec::new() };
     if events_since(db, chat_id, since, "'messages_removed'").await {
         return Vec::new();
     }
     // From the message they all answer: another zone may have begun before the chat's own did.
     let kinds = ENDINGS.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(",");
-    let rows: Vec<(Option<String>, Option<String>, String, Option<String>, i64)> = sqlx::query_as(&format!(
-        "SELECT zone_id, turn_id, kind, detail, created_at FROM session_events
-         WHERE chat_id = ?1 AND kind IN ('turn_start', '{CUT_OFF}', {kinds}) AND created_at >= COALESCE(
+    let rows: Vec<(Option<String>, Option<String>, String, Option<String>, i64, i64)> = sqlx::query_as(&format!(
+        "SELECT zone_id, turn_id, kind, detail, created_at, {} FROM session_events e
+         WHERE chat_id = ?1 AND kind IN ('turn_start', '{CUT_OFF}', {kinds}) AND {} >= COALESCE(
              (SELECT MAX(created_at) FROM messages WHERE chat_id = ?1 AND role = 'user' AND created_at <= ?2), ?2)
          ORDER BY created_at, rowid",
+        next_message("e"),
+        last_message("e")
     ))
     .bind(chat_id)
-    .bind(since)
+    .bind(asked)
     .fetch_all(db)
     .await
     .unwrap_or_default();
@@ -351,7 +355,7 @@ async fn stopped_lanes(db: &SqlitePool, chat_id: &str, by_user: bool) -> Vec<Lan
         last.insert(row.0.clone(), row);
     }
     // A close leaves a turn without an ending, or one taken up again after it (or after Stop) that never began anew.
-    let open = |kind: &str, detail: Option<&str>| kind == "turn_start" || (kind == "resumed" && detail.is_some());
+    let open = |kind: &str, detail: Option<&str>| kind == "turn_start" || (kind == "resumed" && detail.is_some_and(|d| serde_json::from_str::<serde_json::Value>(d).map_or(true, |d| d.get("again").is_some())));
     // Columns still waiting to start when a close came (a Stop leaves them be).
     let closed_round = by_user && last.values().any(|r| open(&r.2, r.3.as_deref())) && !last.values().any(|r| r.2 == "cancelled");
     let zones: Vec<String> = sqlx::query_scalar("SELECT zone_id FROM chat_zones WHERE chat_id = ?1 ORDER BY rowid")
@@ -361,7 +365,7 @@ async fn stopped_lanes(db: &SqlitePool, chat_id: &str, by_user: bool) -> Vec<Lan
         .unwrap_or_default();
     let mut out = Vec::new();
     for lane in std::iter::once(None).chain(zones.into_iter().map(Some)) {
-        let Some((_, turn_id, kind, detail, at)) = last.remove(&lane) else {
+        let Some((_, turn_id, kind, detail, at, next)) = last.remove(&lane) else {
             if closed_round && lane.as_ref().is_some_and(|z| beside.contains(z)) {
                 out.push(LaneStop { lane, turn_id: None, detail: serde_json::Value::Null, closed: true, mid_turn: false, at: since });
             }
@@ -377,7 +381,7 @@ async fn stopped_lanes(db: &SqlitePool, chat_id: &str, by_user: bool) -> Vec<Lan
             "cancelled" if by_user => serde_json::Value::Null,
             "resumed" if closed => serde_json::Value::Null,
             // Its answer was saved and only the ending line was lost: done.
-            "turn_start" if closed && (half.contains(&turn_id) || !answered_whole(db, chat_id, lane.as_deref(), at).await) => serde_json::Value::Null,
+            "turn_start" if closed && (half.contains(&turn_id) || !answered_whole(db, chat_id, lane.as_deref(), next).await) => serde_json::Value::Null,
             _ => continue,
         };
         out.push(LaneStop { mid_turn: closed || begun.contains(&lane), lane, turn_id: Some(turn_id), detail, closed, at });
@@ -403,16 +407,17 @@ async fn answered_whole(db: &SqlitePool, chat_id: &str, lane: Option<&str>, sinc
 
 /// The chat's own answer is whole, but Stop or a close cut off a column beside it.
 async fn side_cut(db: &SqlitePool, chat_id: &str) -> Option<Interrupted> {
-    let (turn_id, at, chat_title): (String, i64, String) = sqlx::query_as(
+    let (turn_id, at, chat_title): (String, i64, String) = sqlx::query_as(&format!(
         "SELECT e.turn_id, e.created_at, c.title FROM session_events e JOIN chats c ON c.id = e.chat_id
          WHERE e.chat_id = ?1 AND e.kind = 'turn_start' AND e.zone_id IS NULL AND e.turn_id IS NOT NULL
            AND EXISTS (SELECT 1 FROM chat_zones WHERE chat_id = ?1)
            -- Unless it was added while the first column worked: that column's next step has answered it.
-           AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ?1 AND m.role = 'user' AND m.created_at > e.created_at AND NOT EXISTS (
+           AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ?1 AND m.role = 'user' AND m.created_at > {} AND NOT EXISTS (
                SELECT 1 FROM messages a WHERE a.chat_id = ?1 AND a.role = 'assistant' AND a.zone_id IS NULL AND a.consult_id IS NULL AND (a.created_at, a.rowid) > (m.created_at, m.rowid)))
            AND NOT EXISTS (SELECT 1 FROM session_events f WHERE f.chat_id = ?1 AND f.turn_id = e.turn_id AND f.kind IN ('turn_error', 'spend_limit'))
          ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1",
-    )
+        last_message("e")
+    ))
     .bind(chat_id)
     .fetch_optional(db)
     .await
@@ -482,11 +487,12 @@ async fn events_since(db: &SqlitePool, chat_id: &str, since: i64, kinds: &str) -
 
 /// [`interrupted_turn`], or with `retry` also a turn that failed outright (reason `failed`): only the failed-answer card's Retry asks for that, never the launch list or the chat's resume card.
 pub async fn turn_to_resume(db: &SqlitePool, chat_id: &str, retry: bool) -> Option<Interrupted> {
-    let (turn_id, at): (String, i64) = sqlx::query_as(
-        "SELECT turn_id, created_at FROM session_events
+    let (turn_id, at, next): (String, i64, i64) = sqlx::query_as(&format!(
+        "SELECT turn_id, created_at, {} FROM session_events e
          WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL AND turn_id IS NOT NULL
          ORDER BY created_at DESC, rowid DESC LIMIT 1",
-    )
+        next_message("e")
+    ))
     .bind(chat_id)
     .fetch_optional(db)
     .await
@@ -510,7 +516,7 @@ pub async fn turn_to_resume(db: &SqlitePool, chat_id: &str, retry: bool) -> Opti
          ORDER BY created_at DESC, rowid DESC LIMIT 1",
     )
     .bind(chat_id)
-    .bind(at)
+    .bind(next)
     .fetch_optional(db)
     .await
     .ok()?;
@@ -633,7 +639,8 @@ async fn answered(db: &SqlitePool, chat_id: &str) -> bool {
         "SELECT COUNT(*) FROM session_events e WHERE e.chat_id = ?1 AND e.kind IN ({kinds})
            AND e.turn_id = (SELECT turn_id FROM session_events WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL
                              ORDER BY created_at DESC, rowid DESC LIMIT 1)
-           AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ?1 AND m.role = 'user' AND m.created_at >= e.created_at)"
+           AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ?1 AND m.role = 'user' AND m.created_at >= {})",
+        next_message("e")
     ))
     .bind(chat_id)
     .fetch_one(db)
@@ -741,12 +748,14 @@ async fn note_for(db: &SqlitePool, chat_id: &str, i: &Interrupted, lane: Option<
     if !super::context::is_multi_model(db, chat_id).await {
         return note;
     }
-    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(&format!(
         "SELECT role, content, tool_calls FROM messages WHERE chat_id = ?1 AND zone_id IS ?2 AND consult_id IS NULL AND role != 'user'
             AND created_at >= (SELECT COALESCE(MAX(created_at), 0) FROM messages WHERE chat_id = ?1 AND role = 'user'
-                AND created_at <= COALESCE((SELECT MAX(created_at) FROM session_events WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL), created_at)) -- not one added since
+                AND created_at <= COALESCE((SELECT {} FROM session_events e WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL
+                    ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1), created_at)) -- not one added since
          ORDER BY created_at, rowid",
-    )
+        last_message("e")
+    ))
     .bind(chat_id)
     .bind(lane)
     .fetch_all(db)
@@ -1589,5 +1598,123 @@ mod tests {
         assert!(transient_message("http error: couldn't connect to http://localhost:8801/v1/chat/completions: dns error: failed to lookup address"));
         assert!(transient_message("http error: timed out waiting for http://localhost:8801/v1/chat/completions"));
         assert!(!transient_message("The model returned an empty response — no text and no tool calls."));
+    }
+
+    /// A chat with a zone `z` beside its own, for the tests below: messages go in as the app writes them, after the last one.
+    struct Clocked(SqlitePool);
+
+    impl Clocked {
+        /// `ahead`: how far the first question's time is ahead of this computer's clock (0: an ordinary chat).
+        async fn new(ahead: i64) -> Self {
+            let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+            crate::db::MIGRATOR.run(&db).await.unwrap();
+            sqlx::raw_sql(
+                "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0);
+                 INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'z', 'm', 0, 0);
+                 INSERT INTO chat_zones (chat_id, zone_id) VALUES ('c', 'z');",
+            )
+            .execute(&db)
+            .await
+            .unwrap();
+            let c = Clocked(db);
+            c.say_at("q1", None, now_ts() + ahead).await;
+            c
+        }
+
+        async fn say_at(&self, id: &str, zone: Option<&str>, at: i64) {
+            let role = if id.starts_with('q') { "user" } else { "assistant" };
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES (?1, 'c', ?2, ?3, ?4, ?5)")
+                .bind(id).bind(role).bind(serde_json::json!([{ "type": "text", "text": id }]).to_string()).bind(zone).bind(at).execute(&self.0).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+        }
+
+        async fn say(&self, id: &str, zone: Option<&str>) {
+            self.say_at(id, zone, crate::commands::message_time(&self.0, "c", now_ts()).await.unwrap()).await;
+        }
+
+        async fn log(&self, turn: &str, zone: Option<&str>, kind: &str) {
+            crate::events::record(&self.0, "c", Some(turn), zone, kind, "", None).await;
+            tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn an_earlier_answer_is_not_the_new_turns_whatever_its_time() {
+        for ahead in [0, 3_600_000] {
+            let c = Clocked::new(ahead).await;
+            c.log("t1", None, "turn_start").await;
+            c.log("s1", Some("z"), "turn_start").await;
+            c.say("a1", None).await;
+            c.say("s1", Some("z")).await;
+            c.log("t1", None, "turn_end").await;
+            assert!(side_cut(&c.0, "c").await.is_none(), "only the ending line was lost ({ahead})");
+            c.log("s1", Some("z"), "turn_end").await;
+            c.say("q2", None).await;
+            c.log("t2", None, "turn_start").await;
+            c.log("s2", Some("z"), "turn_start").await;
+            c.say("a2", None).await;
+            c.log("t2", None, "turn_end").await;
+            // Closed before z wrote a word of its second answer.
+            let i = side_cut(&c.0, "c").await.unwrap_or_else(|| panic!("Resume is offered ({ahead})"));
+            assert_eq!((i.reason, i.side_only), ("crash", true));
+            // The chat's own answer begun again, and closed before it wrote anything.
+            c.log("t3", None, "turn_start").await;
+            assert_eq!(interrupted_turn(&c.0, "c").await.map(|i| i.reason), Some("crash"), "a2 is the turn before's ({ahead})");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_latest_rounds_columns_are_taken_up_again() {
+        for ahead in [0, 3_600_000] {
+            let c = Clocked::new(ahead).await;
+            c.log("t1", None, "turn_start").await;
+            c.log("s1", Some("z"), "turn_start").await;
+            c.say("a1", None).await;
+            c.log("t1", None, "turn_end").await;
+            c.log("s1", Some("z"), "cancelled").await;
+            c.say("q2", None).await;
+            c.log("s2", Some("z"), "turn_start").await; // begun before the chat's own did
+            c.log("t2", None, "turn_start").await;
+            let lanes = |stops: Vec<LaneStop>| stops.into_iter().map(|l| l.turn_id.unwrap()).collect::<Vec<_>>();
+            assert_eq!(lanes(stopped_lanes(&c.0, "c", true).await), ["t2", "s2"], "closed now ({ahead})");
+            c.log("s2", Some("z"), "cancelled").await;
+            c.log("t2", None, "cancelled").await;
+            assert_eq!(lanes(stopped_lanes(&c.0, "c", true).await), ["t2", "s2"], "{ahead}");
+            c.say("q3", None).await;
+            c.log("t3", None, "turn_start").await;
+            c.log("t3", None, "cancelled").await;
+            assert_eq!(lanes(stopped_lanes(&c.0, "c", true).await), ["t3"], "z was stopped in the round before ({ahead})");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_question_from_before_the_answer_is_answered_whatever_its_time() {
+        for ahead in [0, 3_600_000] {
+            let c = Clocked::new(ahead).await;
+            c.log("t1", None, "turn_start").await;
+            assert!(!answered(&c.0, "c").await);
+            c.say("a1", None).await;
+            c.log("t1", None, "turn_end").await;
+            assert!(answered(&c.0, "c").await, "{ahead}");
+            c.say("q2", None).await;
+            assert!(!answered(&c.0, "c").await, "{ahead}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_zone_that_goes_on_is_told_its_own_part_of_this_round_only() {
+        for ahead in [0, 3_600_000] {
+            let c = Clocked::new(ahead).await;
+            c.log("t1", None, "turn_start").await;
+            c.say("first", None).await;
+            c.log("t1", None, "turn_end").await;
+            c.say("q2", None).await;
+            c.log("t2", None, "turn_start").await;
+            c.say("second", None).await;
+            c.log("t2", None, "cancelled").await;
+            let i = interrupted_turn(&c.0, "c").await.unwrap();
+            let note = note_for(&c.0, "c", &i, None).await;
+            assert!(note.contains("second") && !note.contains("[You wrote]\nfirst"), "{ahead}: {note}");
+        }
     }
 }

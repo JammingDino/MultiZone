@@ -1781,6 +1781,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Off: nothing new is added. What it already read can still be found.",
       "Search by meaning with",
       "Nothing: search by words only",
+      "Not used: this one is not on your computer or network, so the search goes by words only.",
       "Embedding model",
       "e.g. nomic-embed-text",
       "Uses only a model on your computer or your network, never a cloud service. Changing it reads everything again.",

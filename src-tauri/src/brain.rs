@@ -1770,6 +1770,7 @@ pub async fn status(db: &SqlitePool) -> AppResult<Value> {
     }
     let optout: Vec<(String, String)> = sqlx::query_as("SELECT kind, id FROM brain_optout").fetch_all(db).await?;
     let embedding = embed_choice(db, &s).await;
+    let providers: Vec<(String, String)> = sqlx::query_as("SELECT id, base_url FROM providers ORDER BY rowid").fetch_all(db).await?;
     let without_vectors: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kb_documents WHERE project_id = ?1 AND hash LIKE '%~'").bind(BRAIN_ID).fetch_one(db).await?;
     let older_unread: i64 = if s.extract_older { 0 } else {
         sqlx::query_scalar(
@@ -1791,6 +1792,7 @@ pub async fn status(db: &SqlitePool) -> AppResult<Value> {
         "readTo": seq,
         "embedding": match &embedding { Ok(Some((p, m))) => json!({ "providerId": p, "model": m }), _ => Value::Null },
         "embeddingNote": embedding.err(),
+        "localProviders": providers.iter().filter(|(_, url)| is_local(url)).map(|(id, _)| id).collect::<Vec<_>>(),
         "search": if matches!(embed_choice(db, &s).await, Ok(Some(_))) { "keyword and meaning" } else { "keyword" },
         "waitingForVectors": without_vectors,
         "extract": s.extract,
@@ -2755,7 +2757,13 @@ mod tests {
         let hits = search(&db, &http, &Query { q: "vegetables".into(), ..Default::default() }).await.unwrap();
         assert_eq!(hits[0].source_id, "a", "found by meaning, with no shared word");
 
+        // What the settings offer follows the same rule.
+        sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('cloud', 'c', 'https://api.example.com/v1', 0)").execute(&db).await.unwrap();
+        assert_eq!(status(&db).await.unwrap()["localProviders"], json!(["e"]));
+
         sqlx::query("UPDATE providers SET base_url = 'https://api.example.com/v1' WHERE id = 'e'").execute(&db).await.unwrap();
+        let now = status(&db).await.unwrap();
+        assert_eq!((&now["localProviders"], now["embeddingNote"].is_string()), (&json!([]), true));
         let s = pass(&db, &http).await.unwrap();
         assert!(s.errors.iter().any(|e| e.contains("only embeds with a local model")), "{s:?}");
         let w: i64 = sqlx::query_scalar("SELECT length(embedding) FROM kb_chunks WHERE project_id = '__brain__'").fetch_one(&db).await.unwrap();

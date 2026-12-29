@@ -99,6 +99,25 @@ test("turns an edit removed fold into one muted line, not more of the turn befor
   assert.deepEqual(foldRemoved(lone), lone);
 });
 
+test("a line of the log stands where it was logged when the messages' times run ahead of its own", async () => {
+  const { foldRemoved, logged } = await import("../src/lib/replayModel.ts");
+  const line = (id, createdAt, kind, detail = null) => ({ id, createdAt, kind, label: kind, detail, turnId: null });
+  assert.deepEqual(logged(line("s", 5, "turn_start", '{"tool":"ls"}')), { at: 5, loggedAt: 5, detail: '{"tool":"ls"}' });
+  assert.deepEqual(logged(line("s", 5, "turn_start")), { at: 5, loggedAt: 5, detail: null });
+  assert.deepEqual(logged(line("s", 5, "cancelled", '{"afterMessageAt":900}')), { at: 900.5, loggedAt: 5, detail: null });
+  assert.deepEqual(logged(line("s", 5, "turn_error", '{"n":12345678901234567890,"afterMessageAt":900}')), { at: 900.5, loggedAt: 5, detail: '{"n":12345678901234567890}' });
+  // Both questions are an hour ahead; the second was removed with its answer, and asked again.
+  const of = (l) => ({ id: l.id, kind: l.kind, label: l.label, turnId: null, ...logged(l) });
+  const after = (at, extra = {}) => JSON.stringify({ ...extra, afterMessageAt: at });
+  const entries = [
+    e("user_message", 900), of(line("s1", 5, "turn_start", after(900))),
+    of(line("s2", 10, "turn_start", after(910))), of(line("f2", 12, "turn_end", after(911))),
+    of(line("rm", 20, "messages_removed", after(900, { from: 910 }))),
+    e("user_message", 912), of(line("s3", 25, "turn_start", after(912))),
+  ].sort((a, b) => a.at - b.at);
+  assert.deepEqual(foldRemoved(entries).map((x) => x.id), ["user_message-900", "s1", "removed:rm", "user_message-912", "s3"]);
+});
+
 test("a structured result says only its error; prose stays", () => {
   assert.equal(toolLine("read", null, "ok", '{"content":"1 | pond"}'), "read → ok");
   assert.equal(toolLine("write", null, "failed", '{"error":"Read it first.","error_type":"x"}'), "write → failed: Read it first.");

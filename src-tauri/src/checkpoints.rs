@@ -665,13 +665,13 @@ pub async fn link_ended(db: &SqlitePool, chat_id: &str, turn_id: &str, message_i
 /// The turns (or `turn_id` alone) the app closed or crashed in before their undo was linked: it hangs on the first message kept
 /// of the answer, if any was. Looks at no words, so a locked chat stays shut.
 pub async fn link_cut_off(db: &SqlitePool, turn_id: Option<&str>) {
-    const ANSWER: &str = "SELECT m.id FROM session_events s JOIN messages m ON m.chat_id = s.chat_id AND m.zone_id IS s.zone_id AND m.created_at >= s.created_at
+    let answer = format!("SELECT m.id FROM session_events s JOIN messages m ON m.chat_id = s.chat_id AND m.zone_id IS s.zone_id AND m.created_at >= {}
          WHERE s.chat_id = checkpoints.chat_id AND s.turn_id = checkpoints.turn_id AND s.kind = 'turn_start'
            AND m.role = 'assistant' AND m.consult_id IS NULL
            AND NOT EXISTS (SELECT 1 FROM session_events n WHERE n.chat_id = s.chat_id AND n.kind = 'turn_start' AND n.zone_id IS s.zone_id
-                AND (n.created_at, n.rowid) > (s.created_at, s.rowid) AND n.created_at <= m.created_at)
-         ORDER BY m.created_at, m.rowid LIMIT 1";
-    let done = sqlx::query(&format!("UPDATE checkpoints SET message_id = ({ANSWER}) WHERE message_id IS NULL AND (?1 IS NULL OR turn_id = ?1)")).bind(turn_id).execute(db).await;
+                AND (n.created_at, n.rowid) > (s.created_at, s.rowid) AND {} <= m.created_at)
+         ORDER BY m.created_at, m.rowid LIMIT 1", crate::events::next_message("s"), crate::events::next_message("n"));
+    let done = sqlx::query(&format!("UPDATE checkpoints SET message_id = ({answer}) WHERE message_id IS NULL AND (?1 IS NULL OR turn_id = ?1)")).bind(turn_id).execute(db).await;
     if let Err(e) = done {
         tracing::warn!("undo of an answer cut off by a close was not linked: {e}");
     }
@@ -751,6 +751,8 @@ pub struct Checkpoint {
     pub message_id: Option<String>,
     pub zone_id: Option<String>,
     pub created_at: i64,
+    /// `created_at` as a message saved then would have it (`events::place`).
+    pub place: i64,
     pub label: Option<String>,
     pub restored_at: Option<i64>,
     pub files: Vec<CheckpointFile>,
@@ -842,6 +844,7 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
             continue;
         }
 
+        let place = crate::events::place(db, &chat_id, created_at).await?;
         out.push(Checkpoint {
             id,
             chat_id,
@@ -849,6 +852,7 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
             message_id,
             zone_id,
             created_at,
+            place,
             label,
             restored_at,
             files,
@@ -1299,11 +1303,11 @@ pub async fn since_message(
                         .fetch_optional(db)
                         .await?;
                 // An anchor message that no longer exists (its turn was deleted)
-                // falls back to the checkpoint's own clock rather than vanishing
+                // falls back to the checkpoint's own time rather than vanishing
                 // from the rewind.
-                ts.map(|(t,)| t).unwrap_or(cp.created_at)
+                ts.map(|(t,)| t).unwrap_or(cp.place)
             }
-            None => cp.created_at,
+            None => cp.place,
         };
         if anchor_ts > pivot_ts {
             keep.push(cp);
@@ -3359,5 +3363,55 @@ mod tests {
             close_everywhere("cplost");
         })
         .await;
+    }
+
+    /// As the app writes them, in a chat with an ordinary clock and in one whose messages run an hour ahead of it.
+    #[tokio::test]
+    async fn a_change_belongs_to_its_own_turn_whatever_the_messages_times() {
+        use crate::commands::{message_time, now_ts};
+        for ahead in [0, 3_600_000] {
+            let data = tempfile::tempdir().unwrap();
+            let db = crate::db::init(data.path()).await.unwrap();
+            let wait = || tokio::time::sleep(std::time::Duration::from_millis(3));
+            let answer = |id: &'static str| {
+                let db = db.clone();
+                async move {
+                    let at = message_time(&db, "c", now_ts()).await.unwrap();
+                    sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'c', 'assistant', '[]', ?2)").bind(id).bind(at).execute(&db).await.unwrap();
+                }
+            };
+            let start = |turn: &'static str| {
+                let db = db.clone();
+                async move { crate::events::record(&db, "c", Some(turn), None, "turn_start", "", None).await }
+            };
+            let change = |turn: &'static str| {
+                let db = db.clone();
+                async move {
+                    sqlx::query("INSERT INTO checkpoints (id, chat_id, turn_id, created_at, label) VALUES (?1, 'c', ?1, ?2, 'write')").bind(turn).bind(now_ts()).execute(&db).await.unwrap();
+                    sqlx::query("INSERT INTO checkpoint_files (checkpoint_id, path, display_path, existed, after_hash) VALUES (?1, '/no/such/file', 'file', 0, 'x')").bind(turn).execute(&db).await.unwrap()
+                }
+            };
+            message(&db, "c", "q1", now_ts() + ahead).await;
+            wait().await;
+            start("t1").await;
+            wait().await;
+            answer("a1").await;
+            wait().await;
+            message(&db, "c", "q2", message_time(&db, "c", now_ts()).await.unwrap()).await;
+            wait().await;
+            start("t2").await;
+            change("t2").await;
+            wait().await;
+            // Closed before it wrote anything: no message is its answer, and the change is after both questions.
+            link_cut_off(&db, None).await;
+            let linked = || sqlx::query_scalar::<_, Option<String>>("SELECT message_id FROM checkpoints WHERE id = 't2'").fetch_one(&db);
+            assert_eq!(linked().await.unwrap(), None, "{ahead}");
+            for q in ["q1", "q2"] {
+                assert_eq!(since_message(&db, "c", q).await.unwrap().len(), 1, "{q} ({ahead})");
+            }
+            answer("a2").await;
+            link_cut_off(&db, None).await;
+            assert_eq!(linked().await.unwrap().as_deref(), Some("a2"), "{ahead}");
+        }
     }
 }

@@ -2741,7 +2741,7 @@ async fn run_turn_inner(
             if cancel.load(Ordering::Relaxed) {
                 match keep_unsaid(&ctx.db, chat_id, &zone_id).await {
                     Ok(Some(saved)) => {
-                        crate::events::record(&ctx.db, chat_id, None, Some(&zone_id), "cancelled", "You stopped the turn", crate::events::stopped_at(&ctx.db, chat_id).await).await;
+                        crate::events::record(&ctx.db, chat_id, None, Some(&zone_id), "cancelled", "You stopped the turn", None).await;
                         sink.emit_persp(chat_id, &zone_id, StreamPayload::AssistantSaved { message: &saved });
                     }
                     Ok(None) => {}
@@ -3541,7 +3541,7 @@ async fn run_participant_turn(
                 format!("The turn failed: {}", crate::llm::repair::clip(first_line(&e.to_string()), 160)),
                 Some(serde_json::json!({ "error": e.to_string(), "transient": resume::is_transient(e) })),
             ),
-            None if stopped => ("cancelled", "You stopped the turn".to_string(), crate::events::stopped_at(&ctx.db, chat_id).await),
+            None if stopped => ("cancelled", "You stopped the turn".to_string(), None),
             None => ("turn_end", "Turn finished".to_string(), None),
         };
         crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp.as_deref(), kind, label, detail).await;
@@ -6341,7 +6341,7 @@ async fn run_participant_turn_inner(
         persp,
         if cancelled_turn { "cancelled" } else { "turn_end" },
         if cancelled_turn { "You stopped the turn" } else { "Turn finished" },
-        if cancelled_turn { crate::events::stopped_at(&ctx.db, chat_id).await } else { None },
+        None,
     )
     .await;
 

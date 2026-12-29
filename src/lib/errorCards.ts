@@ -54,7 +54,8 @@ export function stoppedAnswers(messages: Message[], events: { kind: string; zone
   for (const e of events) {
     if (e.kind !== "cancelled") continue;
     // The messages' times run ahead of the log's where a device with a wrong clock wrote one: then Stop says where it stands.
-    const at: number = parseJson(e.detail ?? null)?.at ?? e.createdAt;
+    const said = parseJson(e.detail ?? null);
+    const at: number = said?.afterMessageAt ?? said?.at ?? e.createdAt; // `at`: as 0.23.18 wrote it
     let carriedOn = false;
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i]!;

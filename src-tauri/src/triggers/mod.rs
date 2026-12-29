@@ -38,7 +38,7 @@ pub mod fakes;
 use crate::chat_lock::results::{self, ensure_run_readable, run_sealed, Held};
 use crate::chat_lock::{as_holder, current_holder};
 use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
-use crate::commands::now_ts;
+use crate::commands::{message_time, now_ts};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use crate::usage_history::Cost;
@@ -2344,24 +2344,25 @@ async fn carry_on(app: &AppHandle, t: &Row, run: &RunRow, chat: String, zone: Op
     if !take_up(&state.db, &run.id, step, &chat).await? {
         return Err(AppError::Other(STOPPED.into()));
     }
-    let since = match restart::left_at(&state.db, &chat).await? {
+    let (since, from) = match restart::left_at(&state.db, &chat).await? {
         // Nothing was asked of a model yet: this try begins anew.
         restart::Left::NotBegun if !into => {
             restart::drop_unused(&state.db, &run.id, &chat).await?;
             crate::commands::chats::after_delete(&state.db, &chat).await;
             return run_step(app, t, run, zone, prompt, event, step, attempt).await;
         }
-        restart::Left::Over(at) if !restart::unreachable(&state.db, &chat).await => at,
+        restart::Left::Over(at) if !restart::unreachable(&state.db, &chat).await => (at, crate::events::place(&state.db, &chat, at).await?),
         _ => {
             let at = now_ts();
+            let from = message_time(&state.db, &chat, at).await?;
             let ov = TurnOverride { replay: true, ..step_turn(run) };
             if let Err(e) = crate::commands::messages::resume::run_resume_owned_as(EngineCtx::from_state(&state), StreamSink::tauri(app.clone()), chat.clone(), ov).await {
                 return Ok((chat, String::new(), Some(e.to_string())));
             }
-            at
+            (at, from)
         }
     };
-    outcome(&state.db, chat, since, if into { since } else { 0 }).await
+    outcome(&state.db, chat, since, if into { from } else { 0 }).await
 }
 
 /// The end of the chat a run reports on, as its opening note gives it.
@@ -2467,6 +2468,7 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
         note.push_str(&watched(&state.db, chat).await?);
     }
     let start = now_ts();
+    let from = if into.is_some() { message_time(&state.db, &chat_id, start).await? } else { 0 };
     let parts = vec![InputPart::HiddenText { text: note }, InputPart::Text { text: prompt.to_string() }];
     let ctx = EngineCtx::from_state(&state);
     let sink = StreamSink::tauri(app.clone());
@@ -2476,7 +2478,7 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
     if let Err(e) = run_send_entry(&ctx, &sink, &chat_id, parts, ov).await {
         return Ok((chat_id, String::new(), Some(e.to_string())));
     }
-    outcome(&state.db, chat_id, start, if into.is_some() { start } else { 0 }).await
+    outcome(&state.db, chat_id, start, from).await
 }
 
 /// Why a step can't run at all, however often it is tried.
@@ -2488,7 +2490,7 @@ async fn cannot_run(db: &SqlitePool, kind: &str, into: Option<&str>, zone: Optio
     })
 }
 
-/// How a step's turn ended: its chat, the zone's answer (of those from `from` on), and the error if it failed.
+/// How a step's turn ended since `since`: its chat, the zone's answer (of those with a time from `from` on), and the error if it failed.
 async fn outcome(db: &SqlitePool, chat: String, since: i64, from: i64) -> AppResult<(String, String, Option<String>)> {
     let mut failed = crate::events::turn_error_since(db, &chat, since).await?;
     if failed.is_none() && crate::events::cancelled_since(db, &chat, since).await? {

@@ -1825,7 +1825,7 @@ async fn send_message(
     let sink = StreamSink::api(st.app.clone(), tx);
     if q.wait {
         // Blocking: run to completion, then return the turn's new primary messages.
-        let start = now_ts();
+        let before = before(&st.db, &chat_id).await?;
         // Spawned and then awaited, not run in place: a caller that hangs up
         // (a client timeout) would otherwise drop the turn halfway through,
         // leaving a tool approval waiting on a turn that no longer exists.
@@ -1836,7 +1836,7 @@ async fn send_message(
         .await
         .map_err(|e| AppError::Other(format!("the answer stopped unexpectedly: {e}")))??;
         let extra = (!large.is_empty()).then(|| json!(large));
-        return waited(&st, &chat_id, start, extra).await;
+        return waited(&st, &chat_id, before, extra).await;
     }
 
     // Streaming: feed the same event envelopes the GUI gets over SSE.
@@ -1980,27 +1980,45 @@ async fn run_teach_next(
     Ok((StatusCode::CREATED, Json(step)).into_response())
 }
 
-/// What a `?wait=true` turn answers: the chat's new primary messages, and
-/// `largeParts` when given. A turn that failed is reported as a stream event,
-/// not returned, so it is read back from the event log: 502 when the provider
-/// failed, 500 otherwise, with the error and the messages saved before it.
-/// Without this the caller got a 200 with only its own message (sweep 15).
-async fn waited(st: &ApiState, chat_id: &str, start: i64, large: Option<Value>) -> ApiResult<Response> {
-    let rows = sqlx::query_as::<_, Message>(&format!(
+/// Where a chat stands before a `?wait=true` turn, for telling that turn's messages from the ones there already.
+struct Before {
+    start: i64,
+    /// Primary messages dated later than now, by a device whose clock runs ahead.
+    ahead: Vec<String>,
+}
+
+async fn before(db: &sqlx::SqlitePool, chat_id: &str) -> crate::error::AppResult<Before> {
+    let start = now_ts();
+    let ahead = sqlx::query_scalar("SELECT id FROM messages WHERE chat_id = ?1 AND zone_id IS NULL AND created_at >= ?2").bind(chat_id).bind(start).fetch_all(db).await?;
+    Ok(Before { start, ahead })
+}
+
+async fn said_since(db: &sqlx::SqlitePool, chat_id: &str, before: &Before) -> crate::error::AppResult<Vec<Message>> {
+    let mut rows = sqlx::query_as::<_, Message>(&format!(
         "SELECT {MSG_COLS} FROM messages
          WHERE chat_id = ?1 AND zone_id IS NULL AND created_at >= ?2
          ORDER BY created_at ASC"
     ))
     .bind(chat_id)
-    .bind(start)
-    .fetch_all(&st.db)
-    .await
-    .map_err(AppError::from)?;
+    .bind(before.start)
+    .fetch_all(db)
+    .await?;
+    rows.retain(|m| !before.ahead.contains(&m.id));
+    Ok(rows)
+}
+
+/// What a `?wait=true` turn answers: the chat's new primary messages, and
+/// `largeParts` when given. A turn that failed is reported as a stream event,
+/// not returned, so it is read back from the event log: 502 when the provider
+/// failed, 500 otherwise, with the error and the messages saved before it.
+/// Without this the caller got a 200 with only its own message (sweep 15).
+async fn waited(st: &ApiState, chat_id: &str, before: Before, large: Option<Value>) -> ApiResult<Response> {
+    let rows = said_since(&st.db, chat_id, &before).await?;
     let mut body = json!({ "messages": rows });
     if let Some(large) = large {
         body["largeParts"] = large;
     }
-    let Some(error) = crate::events::turn_error_since(&st.db, chat_id, start).await? else {
+    let Some(error) = crate::events::turn_error_since(&st.db, chat_id, before.start).await? else {
         return Ok(Json(body).into_response());
     };
     let upstream = error.starts_with("provider error") || error.starts_with("http error");
@@ -2017,7 +2035,7 @@ async fn regenerate(
     let ctx = st.engine();
 
     if q.wait {
-        let start = now_ts();
+        let before = before(&st.db, &chat_id).await?;
         let sink = StreamSink::tauri(st.app.clone());
         // Spawned for the same reason as a send's `wait`.
         let id = chat_id.clone();
@@ -2026,7 +2044,7 @@ async fn regenerate(
         }))
         .await
         .map_err(|e| AppError::Other(format!("the answer stopped unexpectedly: {e}")))??;
-        return waited(&st, &chat_id, start, None).await;
+        return waited(&st, &chat_id, before, None).await;
     }
 
     // Refused here with words; the stream below would only end at once.
@@ -2056,7 +2074,7 @@ async fn resume(
     crate::commands::messages::resume::resumable(&st.db, &chat_id).await?;
 
     if q.wait {
-        let start = now_ts();
+        let before = before(&st.db, &chat_id).await?;
         let sink = StreamSink::tauri(st.app.clone());
         // Spawned for the same reason as a send's `wait`.
         let id = chat_id.clone();
@@ -2065,7 +2083,7 @@ async fn resume(
         }))
         .await
         .map_err(|e| AppError::Other(format!("the answer stopped unexpectedly: {e}")))??;
-        return waited(&st, &chat_id, start, None).await;
+        return waited(&st, &chat_id, before, None).await;
     }
 
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -2090,6 +2108,20 @@ mod tests {
 
     async fn stored(db: &sqlx::SqlitePool, id: &str) {
         sqlx::query("INSERT INTO sent_ids (chat_id, client_id, sent_at) VALUES ('c', ?1, 1)").bind(id).execute(db).await.unwrap();
+    }
+
+    /// The chat's last message has an ordinary time, or one an hour ahead (a device with a wrong clock wrote it).
+    #[tokio::test]
+    async fn a_waiting_caller_gets_this_turns_messages_whatever_the_time_of_the_last_one() {
+        for ahead in [-1, 3_600_000] {
+            let db = a_chat().await;
+            let say = |id: &'static str, at: i64| sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'c', 'assistant', '[]', ?2)").bind(id).bind(at).execute(&db);
+            say("old", crate::commands::now_ts() + ahead).await.unwrap();
+            let before = super::before(&db, "c").await.unwrap();
+            say("new", crate::commands::message_time(&db, "c", crate::commands::now_ts()).await.unwrap()).await.unwrap();
+            let ids: Vec<String> = super::said_since(&db, "c", &before).await.unwrap().into_iter().map(|m| m.id).collect();
+            assert_eq!(ids, ["new"], "{ahead}");
+        }
     }
 
     /// A streamed send answered 200 before the message was saved: a phone whose message was refused threw the words away.

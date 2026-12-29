@@ -236,8 +236,11 @@ pub async fn recover(db: &SqlitePool) -> AppResult<()> {
 
 /// Its last save failed or its turn broke, and the chat went on: the zone answered again, or the exchange was deleted.
 async fn is_old(db: &SqlitePool, (_, chat, turn, zone, _, _, _, at): &Row) -> AppResult<bool> {
+    // `at` is a message's time. Where those run ahead of the log's, what was logged after the turn began is what came since.
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM session_events WHERE chat_id = ?1 AND created_at >= ?2
+        "SELECT EXISTS (SELECT 1 FROM session_events WHERE chat_id = ?1
+            AND (created_at >= ?2 OR rowid > (SELECT rowid FROM session_events WHERE chat_id = ?1 AND turn_id = ?3 AND kind = 'turn_start'
+                    AND json_valid(detail) AND json_extract(detail, '$.afterMessageAt') IS NOT NULL))
             AND (kind = 'messages_removed' OR (kind = 'turn_start' AND turn_id != ?3 AND zone_id IS ?4)))",
     )
     .bind(chat)
@@ -467,5 +470,40 @@ mod tests {
         assert_eq!(timings("clock-chat").iter().map(|t| (t.zone_id.as_deref(), t.chars)).collect::<Vec<_>>(), [(Some("z"), 3)]);
         drop(turn);
         assert_eq!(timings("clock-chat"), [], "an ended turn has none");
+    }
+
+    /// The chat's last message has an ordinary time, or one an hour ahead (a device with a wrong clock wrote it).
+    #[tokio::test]
+    async fn an_old_half_stays_away_whatever_the_time_of_the_last_message() {
+        for ahead in [0, 3_600_000] {
+            let db = db().await;
+            let wait = || tokio::time::sleep(Duration::from_millis(3));
+            let event = |turn: &'static str, lane: Option<&'static str>, kind: &'static str| {
+                let db = db.clone();
+                async move { crate::events::record(&db, "c", (!turn.is_empty()).then_some(turn), lane, kind, "x", None).await }
+            };
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('q', 'c', 'user', '[]', ?1)").bind(now_ts() + ahead).execute(&db).await.unwrap();
+            wait().await;
+            event("t1", None, "turn_start").await;
+            save(&db, &half("a", "t1", None), "Old half", "").await.unwrap();
+            wait().await;
+            event("t2", None, "turn_start").await;
+            recover(&db).await.unwrap();
+            assert_eq!(count(&db, "messages").await, 1, "answered again since ({ahead})");
+
+            save(&db, &half("b", "t2", None), "Removed half", "").await.unwrap();
+            wait().await;
+            event("", None, "messages_removed").await;
+            recover(&db).await.unwrap();
+            assert_eq!((count(&db, "messages").await, count(&db, "partial_answers").await), (1, 0), "the exchange was deleted ({ahead})");
+
+            wait().await;
+            event("t3", None, "turn_start").await;
+            save(&db, &half("d", "t3", None), "Live half", "").await.unwrap();
+            event("p", Some("z"), "turn_start").await;
+            recover(&db).await.unwrap();
+            let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM messages ORDER BY created_at, rowid").fetch_all(&db).await.unwrap();
+            assert_eq!(ids, ["q", "d"], "the last turn's half is kept, under its question ({ahead})");
+        }
     }
 }

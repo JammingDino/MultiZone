@@ -375,6 +375,15 @@ async fn a_step_stops_in_the_middle_at_the_daily_limit() {
     assert_eq!(outcome(&db, "one".into(), 0, 0).await.unwrap().2, None);
     crate::events::record(&db, "one", Some("t"), None, "spend_limit", "x", Some(json!({ "error": AT_CAP }))).await;
     assert_eq!(outcome(&db, "one".into(), 0, 0).await.unwrap().2.as_deref(), Some(AT_CAP));
+    // A turn that says nothing, in a chat whose last message is dated an hour ahead: an old answer is not its answer.
+    let now = crate::commands::now_ts();
+    sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('old', 'hand', 'assistant', '[{\"type\":\"text\",\"text\":\"old\"}]', ?1)").bind(now + 3_600_000).execute(&db).await.unwrap();
+    crate::events::record(&db, "hand", Some("t"), None, "turn_start", "x", None).await;
+    let begun = crate::commands::now_ts();
+    for from in [crate::commands::message_time(&db, "hand", now).await.unwrap(), crate::events::place(&db, "hand", begun).await.unwrap()] {
+        assert_eq!(outcome(&db, "hand".into(), now, from).await.unwrap().1, "");
+    }
+    assert_eq!(outcome(&db, "hand".into(), now, now).await.unwrap().1, "old", "what the clock alone says");
     // The chat's own token limit ends a step as before.
     crate::events::record(&db, "sub", Some("t"), None, "spend_limit", "x", Some(json!({ "spent": 5, "cap": 5 }))).await;
     assert_eq!(outcome(&db, "sub".into(), 0, 0).await.unwrap().2, None);

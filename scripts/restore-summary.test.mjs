@@ -32,11 +32,12 @@ test("History counts every change a rewind would take back", () => {
     cp("applied from the queue", null, 25, "write"),
     cp("earlier", null, 15, "write"),
     cp("its message was deleted", "gone", 40),
+    { ...cp("made beside messages dated ahead", null, 1), place: 26 },
     cp("mark", "b", 50, "rewind"),
     cp("undo", null, 50, "revert"),
   ];
   const at = (id) => changesAfter(checkpoints, messages, id).map((c) => c.id);
-  assert.deepEqual(at("b"), ["of c", "applied from the queue", "its message was deleted"]);
+  assert.deepEqual(at("b"), ["of c", "applied from the queue", "its message was deleted", "made beside messages dated ahead"]);
   assert.deepEqual(at("c"), ["its message was deleted"]);
   assert.deepEqual([at("not loaded"), changesAfter(undefined, messages, "b"), changesAfter(checkpoints, undefined, "b")], [[], [], []]);
 });

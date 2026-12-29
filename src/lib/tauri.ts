@@ -1644,8 +1644,8 @@ export const dictationPartial = (sessionId: string) =>
   invoke<string>("dictation_partial", { sessionId });
 
 // Text-to-speech (0.8.1)
-/** Synthesized audio: base64 payload plus its MIME type (e.g. audio/mpeg, audio/wav). */
-export interface SynthesizedAudio { audio: string; mime: string }
+/** Synthesized audio: base64 payload plus its MIME type (e.g. audio/mpeg, audio/wav). Long text that isn't MP3 has an empty `audio` and is played from `parts`, in order. */
+export interface SynthesizedAudio { audio: string; mime: string; parts?: SynthesizedAudio[] }
 /** Synthesize `text` to speech. `voice` overrides the global default. */
 export const synthesizeSpeech = (text: string, voice: string | null) =>
   invoke<SynthesizedAudio>("synthesize_speech", { text, voice });

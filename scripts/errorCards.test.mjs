@@ -45,7 +45,8 @@ test("the answer Stop cut short is marked, and only that one", () => {
   assert.deepEqual([...stoppedAnswers(msgs, [ev(6)])], ["a2"]);
   assert.deepEqual([...stoppedAnswers(msgs, [ev(10)])], [], "stopped before anything was said: the answer before it is not marked");
   assert.deepEqual([...stoppedAnswers(msgs, [ev(6, { zoneId: "side" }), ev(6, { kind: "turn_end" })])], []);
-  assert.deepEqual([...stoppedAnswers(msgs, [ev(1, { detail: '{"at":6}' })])], ["a2"], "this device's clock is behind the messages");
+  assert.deepEqual([...stoppedAnswers(msgs, [ev(1, { detail: '{"afterMessageAt":6}' })])], ["a2"], "this device's clock is behind the messages");
+  assert.deepEqual([...stoppedAnswers(msgs, [ev(1, { detail: '{"at":6}' })])], ["a2"], "the same, as 0.23.18 wrote it");
   // A column beside the chat's own that Stop reached before it began: its empty answer, and only it.
   const column = [...msgs, { ...msgs.at(-1), id: "side1", role: "assistant", zoneId: "side", createdAt: 5 }];
   assert.deepEqual([...stoppedAnswers(column, [ev(6, { zoneId: "side" })])], ["side1"]);

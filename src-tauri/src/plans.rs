@@ -22,7 +22,7 @@
 //!   back in from this table rather than from anything the model remembers, so
 //!   the plan that runs is the plan that was agreed to.
 
-use crate::commands::{new_id, now_ts};
+use crate::commands::{message_time, new_id, now_ts};
 use crate::error::AppResult;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -600,9 +600,10 @@ pub async fn save_draft(
     .await?;
 
     let id = new_id();
+    let at = message_time(&mut *tx, chat_id, now).await?; // a plan waits until the user says something after it
     sqlx::query(
         "INSERT INTO plans (id, chat_id, zone_id, title, goal, context, steps, status, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'draft', ?8, ?8)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'draft', ?9, ?8)",
     )
     .bind(&id)
     .bind(chat_id)
@@ -612,6 +613,7 @@ pub async fn save_draft(
     .bind(context.map(|c| clamp_text(c, MAX_CONTEXT_CHARS)))
     .bind(serde_json::to_string(steps).unwrap_or_else(|_| "[]".into()))
     .bind(now)
+    .bind(at)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -674,7 +676,7 @@ pub async fn open_working_draft(
     let id = new_id();
     sqlx::query(
         "INSERT INTO plans (id, chat_id, zone_id, title, goal, context, steps, status, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, '[]', 'drafting', ?7, ?7)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, '[]', 'drafting', ?8, ?7)",
     )
     .bind(&id)
     .bind(chat_id)
@@ -683,6 +685,7 @@ pub async fn open_working_draft(
     .bind(goal.map(str::trim).filter(|t| !t.is_empty()))
     .bind(context.as_deref())
     .bind(now)
+    .bind(message_time(db, chat_id, now).await?)
     .execute(db)
     .await?;
     get(db, &id).await

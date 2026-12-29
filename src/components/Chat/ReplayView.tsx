@@ -32,6 +32,7 @@ import {
   CATEGORY_LABEL,
   categoryOf,
   foldRemoved,
+  logged,
   REMOVED_KIND,
   matches,
   noMarks,
@@ -467,10 +468,9 @@ function clamp(text: string): string {
 function mergeTimeline(events: SessionEvent[], messages: Message[], who: string): ReplayEntry[] {
   const fromLog: ReplayEntry[] = events.map((e) => ({
     id: e.id,
-    at: e.createdAt,
     kind: e.kind,
     label: plainLabel(e.label),
-    detail: e.detail,
+    ...logged(e),
     turnId: e.turnId,
   }));
   const fromChat = transcriptEntries(messages, who);

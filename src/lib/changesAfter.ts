@@ -9,5 +9,5 @@ export function changesAfter(checkpoints: Checkpoint[] | undefined, messages: Me
   const pivot = byId(messages, messageId);
   if (!checkpoints || !pivot) return [];
   // Marks and per-restore undos are bookkeeping, not changes of their own.
-  return checkpoints.filter((c) => c.label !== "rewind" && c.label !== "revert" && (byId(messages, c.messageId)?.createdAt ?? c.createdAt) > pivot.createdAt);
+  return checkpoints.filter((c) => c.label !== "rewind" && c.label !== "revert" && (byId(messages, c.messageId)?.createdAt ?? c.place ?? c.createdAt) > pivot.createdAt);
 }

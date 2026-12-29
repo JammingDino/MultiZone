@@ -420,13 +420,14 @@ async fn run(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, turn_id: &str) -
     };
     // The response's first message anchors which request it answered; its
     // last one is where the card goes.
+    let made = crate::events::place(db, chat_id, changes.created_at).await?;
     let anchor: i64 = match &changes.message_id {
         Some(m) => sqlx::query_scalar("SELECT created_at FROM messages WHERE id = ?1")
             .bind(m)
             .fetch_optional(db)
             .await?
-            .unwrap_or(changes.created_at),
-        None => changes.created_at,
+            .unwrap_or(made),
+        None => made,
     };
     let last: Option<(String, String)> = sqlx::query_as(
         "SELECT id, content FROM messages WHERE chat_id = ?1 AND role = 'assistant' AND zone_id IS NULL
