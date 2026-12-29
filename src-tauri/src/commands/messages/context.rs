@@ -1844,6 +1844,21 @@ pub(crate) fn own_row_ids(rows: &mut [Message]) {
     }
 }
 
+/// `own_row_ids`' own test, asked of the database: does a call of this chat have no id, or one another has? Nearly no chat
+/// does, and this reads no words. A locked chat's calls are ciphertext, not JSON: none.
+pub(crate) async fn has_shared_ids(db: &SqlitePool, chat_id: &str) -> AppResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM
+           (SELECT json_extract(c.value, '$.id') AS id FROM messages m,
+              json_each(CASE WHEN NOT json_valid(m.tool_calls) THEN '[]' WHEN json_type(m.tool_calls) = 'array' THEN m.tool_calls ELSE '[]' END) c
+             WHERE m.chat_id = ?1 AND m.tool_calls IS NOT NULL AND c.type = 'object')
+          GROUP BY id HAVING id IS NULL OR id = '' OR COUNT(*) > 1)",
+    )
+    .bind(chat_id)
+    .fetch_one(db)
+    .await?)
+}
+
 /// The chat's rows, oldest first, as they were saved and as they are shown (`own_row_ids`): what was recorded against a
 /// shown id (a repair) or a saved one (a turn's changed files) finds its call through the pair.
 pub(crate) async fn saved_and_shown(db: &SqlitePool, chat_id: &str) -> AppResult<(Vec<Message>, Vec<Message>)> {
@@ -3114,5 +3129,37 @@ mod section_tests {
         assert!(guest_prompt.contains("You are Beta."), "{guest_prompt}");
         assert!(!guest_prompt.contains("SECRET_HOST_NOTE"), "guest must not see host project notes");
         assert!(!guest_prompt.contains("HOST_SUMMARY_TEXT"), "guest must not see host summary");
+    }
+}
+
+#[cfg(test)]
+mod shared_id_tests {
+    use super::*;
+
+    /// The cheap question and the renaming agree on which chats need it.
+    #[tokio::test]
+    async fn asked_of_the_database_as_of_the_rows() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let call = |id: &str| format!(r#"{{{id}"type":"function","function":{{"name":"n","arguments":"{{}}"}}}}"#);
+        let (a, b) = (call(r#""id":"a","#), call(r#""id":"b","#));
+        for (chat, rows, want) in [
+            ("ordinary", vec![format!("[{a}]"), format!("[{b}]")], false),
+            ("twice", vec![format!("[{a}]"), format!("[{a}]")], true),
+            ("twice in one step", vec![format!("[{a},{a}]")], true),
+            ("empty", vec![format!("[{}]", call(r#""id":"","#))], true),
+            ("null", vec![format!("[{}]", call(r#""id":null,"#))], true),
+            ("missing", vec![format!("[{}]", call(""))], true),
+            ("encrypted", vec!["mzenc:v1:AAAA".to_string(), "mzenc:v1:AAAA".to_string()], false),
+        ] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 't', 0, 0)").bind(chat).execute(&db).await.unwrap();
+            for (i, calls) in rows.iter().enumerate() {
+                sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, created_at) VALUES (?1, ?2, 'assistant', '[]', ?3, ?4)")
+                    .bind(format!("{chat}{i}")).bind(chat).bind(calls).bind(i as i64).execute(&db).await.unwrap();
+            }
+            let (saved, shown) = saved_and_shown(&db, chat).await.unwrap();
+            let renamed = saved.iter().zip(&shown).any(|(x, y)| x.tool_calls != y.tool_calls);
+            assert_eq!((has_shared_ids(&db, chat).await.unwrap(), renamed), (want, want), "{chat}");
+        }
     }
 }

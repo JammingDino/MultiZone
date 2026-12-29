@@ -733,8 +733,8 @@ pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<TurnChanges>>
 /// An older chat's doubled ids are shown as ones of their own (`own_row_ids`): each file goes by the id its call is shown
 /// with. Only where one call of the turn had the saved id: among several, nothing says which wrote the file.
 async fn as_shown(db: &SqlitePool, chat_id: &str, turns: &mut [TurnChanges]) -> AppResult<()> {
-    use crate::commands::messages::{row_call_ids, saved_and_shown};
-    if turns.iter().all(|t| t.files.iter().all(|f| f.tool_call_id.is_none())) {
+    use crate::commands::messages::{has_shared_ids, row_call_ids, saved_and_shown};
+    if turns.iter().all(|t| t.files.iter().all(|f| f.tool_call_id.is_none())) || !has_shared_ids(db, chat_id).await? {
         return Ok(());
     }
     let (saved, shown) = saved_and_shown(db, chat_id).await?;
