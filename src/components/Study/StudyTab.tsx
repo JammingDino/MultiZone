@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronLeft,
@@ -33,7 +33,7 @@ import { ErrorNote } from "@/components/common/ErrorNote";
 import { plainError } from "@/lib/errors";
 import type { StudyCard, StudyGrade, StudySetDetail } from "@/lib/types";
 import { smoothScroll } from "@/lib/smoothScroll";
-import { keepPlace, recordBefore } from "@/lib/studyOrder";
+import { recordBefore } from "@/lib/studyRecord";
 import {
   Flashcard,
   ProbeBlock,
@@ -219,19 +219,6 @@ const shuffled = <T,>(xs: T[]): T[] => {
   return a;
 };
 
-/** Keeps `order` and `pos` right as the set changes elsewhere (lib/studyOrder.ts), before anything is painted. */
-function useArrivals(rows: { id: string }[], order: string[], pos: number, setOrder: (o: string[]) => void, setPos: (p: number) => void, add = true) {
-  const known = useRef<ReadonlySet<string>>(new Set(rows.map((r) => r.id)));
-  useLayoutEffect(() => {
-    const next = keepPlace(order, pos, known.current, rows.map((r) => r.id), add);
-    known.current = new Set([...known.current, ...rows.map((r) => r.id)]);
-    if (next.order === order) return;
-    setOrder(next.order);
-    setPos(next.pos);
-    // Only when the set was read again: the sitting's own moves are not news.
-  }, [rows]); // eslint-disable-line react-hooks/exhaustive-deps
-}
-
 /**
  * The quiz, fuller than it is inline: one question at a time (keys 1–6 or
  * A–F answer, ←/→ move, Enter goes on) or all at once; shuffled; a score at
@@ -263,9 +250,6 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
   const done = questions.length > 0 && answered.length === questions.length;
   const missed = questions.filter((q) => choices[q.id] !== undefined && choices[q.id] !== q.answerIndex);
   const current = questions[Math.min(pos, questions.length - 1)];
-
-  // A finished quiz keeps its score on screen; Restart and Shuffle take the new ones in.
-  useArrivals(all, order, pos, setOrder, setPos, !done);
 
   useEffect(() => {
     if (done && finishedAt === null) setFinishedAt(Date.now());
@@ -518,8 +502,6 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
   const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
   const deck = order.map((id) => byId.get(id)).filter((c): c is StudyCard => !!c);
   const card = deck[Math.min(pos, deck.length - 1)];
-  useArrivals(cards, order, pos, setOrder, setPos);
-  useEffect(() => setFlipped(false), [card?.id]); // one that left from under the person doesn't hand its turned side on
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => setNow(Date.now()), [cards]);
   usePoll(() => setNow(Date.now()), 60_000);
