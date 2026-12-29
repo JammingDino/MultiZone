@@ -691,11 +691,13 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
 
   // Citation sources for the turn (web_search results + the round's file
   // attachments). Shared with every perspective card in this round.
-  const opener = useRows(chatId, (rows) => roundOpener(rows, turn.messageIds[0]));
+  // Where the main zone wrote nothing, another zone's message says which round this is.
+  const firstId = turn.messageIds[0] ?? turn.perspectives.find((p) => p.messageIds.length)?.messageIds[0];
+  const opener = useRows(chatId, (rows) => roundOpener(rows, firstId));
   const fileSources = useMemo(() => deriveFileSources(opener), [opener]);
   // Sources retrieved in earlier turns stay citable for the rest of the chat —
   // a follow-up answer often leans on the search that ran two turns ago.
-  const carriedCitations = useRows(chatId, (rows) => collectCarriedCitations(rows ?? NO_MESSAGES, turn.messageIds[0]));
+  const carriedCitations = useRows(chatId, (rows) => collectCarriedCitations(rows ?? NO_MESSAGES, firstId));
   const turnCitations = useMemo(
     () => collectCitations(turn.blocks, fileSources),
     [turn.blocks, fileSources],
