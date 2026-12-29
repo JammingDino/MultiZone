@@ -3,6 +3,7 @@ import { Loader2 } from "lucide-react";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import { insist, onAway, unanswered } from "@/lib/insist";
 import { holdKeys } from "@/lib/keyboard";
+import { reportError } from "@/lib/reportError";
 import { browserRemoteOrigin, isLocalBrowser } from "@/lib/remote/transport";
 
 /** `lazy`, for a page whose files come over a network that can drop. */
@@ -48,15 +49,20 @@ function Coming({ name, cancel }: { name: string; cancel?: () => void }) {
  * after the app has started (`warmParts`); once loaded it draws at once, in the same frame as any other component.
  * `name`: what it is called when it doesn't open; null for one nobody asked for, which then just isn't there.
  * `dialog`: for one that opens over the box being typed in, what closes it. Keys are held until it is there. `open`: opens it.
+ * `told`: said when one without a name doesn't load.
  */
-export function part<P extends object>(name: string | null, load: () => Promise<ComponentType<P>>, dialog?: () => void, open?: () => void) {
+export function part<P extends object>(name: string | null, load: () => Promise<ComponentType<P>>, dialog?: () => void, open?: () => void, told?: string) {
   if (name && open) openers.set(name, open);
-  let ready: ComponentType<P> | null = null, again = false;
+  let ready: ComponentType<P> | null = null, again = false, said = false;
   const get = () => load().then((c) => { ready = c; return { default: c }; });
   // React keeps a failure for good, so the next to show the screen gets a new one.
   const fresh = () => lazy(() => far(get).catch((e) => {
     Later = fresh();
-    if (!again) throw e;
+    if (!again) {
+      // Once: React draws a failed first mount again, and that asks again.
+      if (told && !said) { said = true; console.error(e); reportError(told)("Its files couldn't be loaded. Reload the page to try again."); }
+      throw e;
+    }
     location.reload(); // "Try again", and the browser remembers the failure too
     return new Promise<never>(() => {});
   })) as unknown as ComponentType<P>;
