@@ -144,7 +144,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
   const draft = plan.status === "draft";
   const done = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
   const current = steps.find((s) => s.status === "in_progress") ?? steps.find((s) => s.status === "pending");
-  const feedback = draft && lastUserAt > plan.createdAt;
+  const feedback = draft && lastUserAt >= plan.createdAt;
 
   const status = draft
     ? feedback
