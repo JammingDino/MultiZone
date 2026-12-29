@@ -295,7 +295,7 @@ impl<'a> LlmClient<'a> {
                 None => Ok(()),
             };
         }
-        let req = self.auth(self.http.get(self.url("/models")).timeout(timeout));
+        let req = self.auth(crate::state::awake_http(self.http).get(self.url("/models")).timeout(timeout));
         match req.send().await {
             Ok(res) if crate::fallback::answered(Some(res.status().as_u16())) => Ok(()),
             Ok(res) => Err(format!("models endpoint {}", res.status())),
@@ -337,7 +337,7 @@ impl<'a> LlmClient<'a> {
         if let Some(cli) = self.cli() {
             return Ok(cli.models().into_iter().map(|id| crate::llm::types::ModelEntry { id, extra: Default::default() }).collect());
         }
-        let req = self.http.get(self.url("/models"));
+        let req = crate::state::awake_http(self.http).get(self.url("/models"));
         let res = self.auth(req).send().await?;
         if !res.status().is_success() {
             let status = res.status();
@@ -384,7 +384,7 @@ impl<'a> LlmClient<'a> {
         let body = EmbeddingRequest { model, input: inputs };
         // Every index run waits its turn behind this one: a server that takes the call and never answers must not hold them all.
         let res = loop {
-            let http_req = self.http.post(self.url("/embeddings")).json(&body).timeout(EMBED_TIMEOUT);
+            let http_req = crate::state::awake_http(self.http).post(self.url("/embeddings")).json(&body).timeout(EMBED_TIMEOUT);
             let res = self.auth(http_req).send().await?;
             if !is_transient(Some(res.status())) || *patience == 0 {
                 break res;
@@ -814,7 +814,7 @@ impl<'a> LlmClient<'a> {
         timeout: Option<Duration>,
     ) -> Result<reqwest::Response, (Option<reqwest::StatusCode>, Option<Duration>, AppError)> {
         let (path, body) = self.wire_with(req, dialect, token_field, strip_replay);
-        let mut http_req = self.http.post(self.url(path)).json(&body);
+        let mut http_req = crate::state::awake_http(self.http).post(self.url(path)).json(&body);
         if let Some(t) = timeout {
             http_req = http_req.timeout(t);
         }

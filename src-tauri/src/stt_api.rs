@@ -172,7 +172,7 @@ pub async fn transcribe_via_provider(
     );
 
     let _in_use = crate::local_stt::in_use(base_url);
-    let mut req = http.post(&url).multipart(form);
+    let mut req = crate::state::awake_http(http).post(&url).multipart(form);
     if let Some(key) = api_key {
         if !key.is_empty() {
             req = req.bearer_auth(key);

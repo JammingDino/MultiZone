@@ -1,5 +1,6 @@
 use crate::db;
 use crate::error::AppResult;
+use crate::util::clock::Moment;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -36,6 +37,77 @@ pub struct AppState {
     /// The last recording whose transcription failed, so `retry_dictation` can
     /// send it again. Dropped when the next recording starts.
     pub voice_kept: Mutex<Option<Vec<f32>>>,
+}
+
+fn http_client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent("MultiZone/0.1.0")
+        // A host with no route (Tailscale off on the phone) otherwise hangs for the OS's
+        // minute-plus TCP timeout, with the chat stuck "running".
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .build()
+}
+
+/// `http` for a request now, or a new client once the computer has slept: on another network the connections `http` kept are
+/// dead, and a request put on one waits minutes to find out. By itself it drops one unused for 90 s, counted with a clock that
+/// stands still in sleep (but on Windows, where there is then nothing to do here).
+pub fn awake_http(http: &reqwest::Client) -> reqwest::Client {
+    static SINCE: std::sync::Mutex<Option<Awoken>> = std::sync::Mutex::new(None);
+    let now = (Moment::now(), std::time::Instant::now());
+    let mut since = SINCE.lock().unwrap_or_else(|p| p.into_inner());
+    since.get_or_insert(Awoken { at: now, client: None }).client_at(now).unwrap_or_else(|| http.clone())
+}
+
+struct Awoken {
+    at: (Moment, std::time::Instant),
+    client: Option<reqwest::Client>,
+}
+
+impl Awoken {
+    fn client_at(&mut self, now: (Moment, std::time::Instant)) -> Option<reqwest::Client> {
+        let slept = now.0.duration_since(self.at.0).saturating_sub(now.1.duration_since(self.at.1));
+        if slept > std::time::Duration::from_secs(30) {
+            *self = Awoken { at: now, client: http_client().ok() };
+        }
+        self.client.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stand-in that answers one request on a connection and is deaf on it ever after, as one from before a sleep is.
+    #[tokio::test]
+    async fn after_a_sleep_a_request_is_not_put_on_a_connection_from_before_it() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0; 4096];
+                    let _ = s.read(&mut buf).await;
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok").await;
+                    while s.read(&mut buf).await.is_ok_and(|n| n > 0) {}
+                });
+            }
+        });
+        let ask = |c: reqwest::Client| {
+            let r = c.get(&url).send();
+            async { tokio::time::timeout(std::time::Duration::from_secs(2), async { r.await.unwrap().text().await.unwrap() }).await }
+        };
+        let (http, i) = (http_client().unwrap(), std::time::Instant::now());
+        let mut since = Awoken { at: (Moment::now(), i), client: None };
+        assert!(since.client_at((Moment::now(), i)).is_none(), "awake all along: the client it had");
+        assert_eq!(ask(http.clone()).await.unwrap(), "ok");
+        assert!(ask(http.clone()).await.is_err(), "the kept connection is dead, and nothing says so");
+        assert_eq!(ask(http.clone()).await.unwrap(), "ok", "a new one");
+        crate::util::clock::test::sleep(std::time::Duration::from_secs(8 * 3600));
+        let fresh = since.client_at((Moment::now(), std::time::Instant::now())).expect("a new client");
+        assert_eq!(ask(fresh.clone()).await.unwrap(), "ok");
+        assert!(since.client_at((Moment::now(), std::time::Instant::now())).is_some(), "kept from then on");
+    }
 }
 
 impl AppState {
@@ -109,12 +181,7 @@ impl AppState {
             tracing::warn!("settings restore from backup failed: {e}");
         }
 
-        let http = reqwest::Client::builder()
-            .user_agent("MultiZone/0.1.0")
-            // A host with no route (Tailscale off on the phone) otherwise hangs for the OS's
-            // minute-plus TCP timeout, with the chat stuck "running".
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .build()?;
+        let http = http_client()?;
 
         // Process-global MCP manager: owns live server connections + status, and
         // looks up server/tool config from the same pool.
