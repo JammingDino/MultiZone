@@ -90,7 +90,7 @@ pub fn read_only_allows(name: &str) -> bool {
         return false;
     }
     crate::plans::allowed_in_plan_mode(name)
-        || matches!(name, "plot_function" | "render_chart" | "draw_diagram")
+        || matches!(name, "plot_function" | "render_chart" | "draw_diagram" | "read_context")
 }
 
 pub fn read_only_refusal(name: &str) -> String {
@@ -111,6 +111,15 @@ mod tests {
             for t in &p.tools {
                 assert!(super::super::ToolId::from_str(t).is_some(), "{} names unknown tool {t}", p.id);
             }
+        }
+    }
+
+    #[test]
+    fn every_tool_of_the_read_only_preset_reaches_the_model() {
+        for id in READ {
+            let tool = super::super::ToolId::from_str(id).unwrap();
+            let names: Vec<String> = tool.definitions(&Default::default()).into_iter().map(|d| d.function.name).collect();
+            assert!(names.iter().any(|n| read_only_allows(n)), "{id} is ticked and none of {names:?} is offered");
         }
     }
 

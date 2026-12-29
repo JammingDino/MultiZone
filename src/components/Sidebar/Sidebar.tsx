@@ -8,7 +8,6 @@ import { useApp } from "@/store/app";
 import { goneChats, liveChats, liveProjects } from "@/lib/archive";
 import { archiveProject, deleteProject } from "@/lib/archiveActions";
 import { useShallow } from "zustand/react/shallow";
-import * as api from "@/lib/tauri";
 import { ChatList } from "./ChatList";
 import { ContextMenu, RowMore, SIDEBAR_ROW, ShowMore, rowTone, useMarks } from "./rows";
 import { BoardTiles } from "./BoardTiles";
@@ -44,7 +43,6 @@ export function Sidebar() {
   const {
     allChats,
     allProjects,
-    refreshChats,
     refreshProjects,
     setActiveChat,
     openSettings,
@@ -55,7 +53,6 @@ export function Sidebar() {
     useShallow((s) => ({
       allChats: s.chats,
       allProjects: s.projects,
-      refreshChats: s.refreshChats,
       refreshProjects: s.refreshProjects,
       setActiveChat: s.setActiveChat,
       openSettings: s.openSettings,

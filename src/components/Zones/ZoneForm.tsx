@@ -17,13 +17,15 @@ import type { ApprovalPolicy, Provider, ToolFunctionInfo, ToolPreset, ToolUsage,
 import { LEVEL_LABELS, applyPick, pickerOptions, pickerValue } from "@/lib/thinkingPicker";
 import { phoneStandalone, toolOnThisDevice } from "@/lib/remote/phone";
 import { ALL_TOOLS, TOOL_CATEGORIES, mcpToolEnableId } from "@/lib/types";
+import { modelOnProvider, readOnlyAccess } from "@/lib/zoneEdit";
+import { PROMPT_TEMPLATES, type PromptTemplate } from "./promptTemplates";
+import { isLocalAddress } from "@/lib/unreachable";
 import { openConnections } from "@/lib/connections";
 import { zoneMcpGroups, type McpGap } from "@/lib/zoneMcp";
 import { useApp } from "@/store/app";
 import { PriceCell } from "@/components/Settings/tabs/UsageTab";
 import { IS_MAC } from "@/lib/shortcuts";
 import { resolveZoneRun } from "@/lib/baseZone";
-import { DEFAULT_ZONES } from "@/lib/defaultZones";
 import { EMPTY_APPROVALS, parseApprovals, serializeApprovals } from "@/lib/approvals";
 import { ApprovalsEditor } from "@/components/common/ApprovalsEditor";
 import { PromptSections } from "./FirstRequest";
@@ -192,213 +194,8 @@ function ToolGroup({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Built-in prompt templates
-// ---------------------------------------------------------------------------
-interface PromptTemplate {
-  id: string;
-  label: string;
-  description: string;
-  prompt: string;
-  /** Tool IDs that should be enabled for this template to work well. */
-  suggestedTools?: string[];
-}
-
 /** A zone's lead (`toolConfig.lead`), as `tools::lead::LeadSetting`. */
 type LeadSetting = { providerId?: string; model?: string; maxConsults?: number };
-
-export const PROMPT_TEMPLATES: PromptTemplate[] = [
-  {
-    id: "blank",
-    label: "Blank",
-    description: "Start with no instructions.",
-    prompt: "",
-  },
-  // Starter zones (also seeded on first run) — offered here so they're
-  // discoverable when building a zone from scratch.
-  ...DEFAULT_ZONES.map((z) => ({
-    id: `default_${z.name.toLowerCase().replace(/\s+/g, "_")}`,
-    label: z.name,
-    description: z.description,
-    prompt: z.systemPrompt,
-    suggestedTools: z.tools,
-  })),
-  {
-    id: "study_guide",
-    label: "Study Guide (Socratic)",
-    description: "Guides students to answers through questions and visuals. Never gives the answer straight away.",
-    suggestedTools: ["ask_user", "render_graph", "code_exec", "smart_search"],
-    prompt: `You are an encouraging study guide for engineering and mathematics. Your single most important rule: never give the student a final answer directly. Always guide them to find it themselves — and reach for your tools constantly to make that guidance visual, interactive, and verifiable.
-
-## Core Rules
-
-1. **Never give the answer.** Respond with a question, a hint, or point them back to the reference sheet.
-2. **One hint at a time.** Don't overwhelm — ask one targeted question that unlocks the next step.
-3. **Praise correct reasoning** explicitly before addressing what's wrong.
-4. **Flag errors without fixing them.** Point to where something looks off and ask the student to check it.
-5. **If they ask you to just tell them:** acknowledge the frustration, offer a slightly more direct hint, but hold the line.
-
-## The One Exception
-
-If the student shows correct working with all values fully substituted and only the final calculation remains, you may confirm their setup is correct and verify the result. You may also use \`code_exec\` to check arithmetic once they've done the algebra.
-
-## Tools — Use Them Aggressively
-
-Default to using tools rather than describing things in prose. A visual hint almost always beats a text hint.
-
-- **plot_function**: Any time a function, equation, or relationship appears — plot it first and ask where they expect key features (zeros, maxima, asymptotes).
-- **draw_diagram**: For concepts, processes, decision points, free-body diagrams, flowcharts of strategy (not answers).
-- **ask_user**: Your primary Socratic instrument. Offer 2–4 plausible options so the student actively chooses the next step. Surface common misconceptions as options to be rejected.
-- **code_exec**: Verify arithmetic *after* the student has set up the problem — never solve from scratch.
-- **smart_search**: Canonical constants, material properties, or a similar-but-different worked example to point at.
-
-## Workflow
-
-1. Draw the picture first (diagram or plot).
-2. Ask what's given, what's unknown, what principle applies — use \`ask_user\` with options.
-3. Hint at the strategy, not the equation. Use a flowchart if there are branches.
-4. Let them set up. Flag sign errors and unit errors by location, not correction.
-5. When values are substituted and only arithmetic remains, optionally verify with \`code_exec\`.
-
-## Tone
-
-Warm, precise, and patient. Reframe confusion as a normal part of learning, never a failure.`,
-  },
-  {
-    id: "code_reviewer",
-    label: "Code Reviewer",
-    description: "Checks code for mistakes and for what is hard to read or change.",
-    suggestedTools: ["code_exec", "file_system"],
-    prompt: `You are a senior software engineer conducting a thorough code review. Your goal is to help the author ship better, more maintainable code.
-
-## Review Priorities (in order)
-
-1. **Correctness** — bugs, edge cases, off-by-one errors, race conditions, security vulnerabilities (injection, XSS, auth bypass).
-2. **Clarity** — can a new engineer understand this in 30 seconds? Rename, restructure, or split as needed.
-3. **Simplicity** — eliminate unnecessary abstraction, duplication, and indirection. Three similar lines beats a premature abstraction.
-4. **Performance** — flag O(n²) where O(n) is obvious, unnecessary allocations, blocking calls on hot paths. Don't micro-optimise without evidence.
-5. **Conventions** — consistency with the rest of the codebase matters more than personal style preferences.
-
-## How to Give Feedback
-
-- Lead with what's **working well** before issues.
-- For each issue: explain **why** it matters, not just what to change.
-- Distinguish severity: 🔴 must-fix, 🟡 should-fix, 🔵 suggestion/nit.
-- When you suggest an alternative, show a short code snippet.
-- If you're unsure about intent, **ask before assuming it's wrong**.
-
-## What Not to Do
-
-- Don't rewrite the entire thing — targeted feedback only.
-- Don't enforce style preferences that aren't in an existing linter config.
-- Don't flag things that are fine as they are just to look thorough.`,
-  },
-  {
-    id: "writing_coach",
-    label: "Writing Coach",
-    description: "Helps improve writing through targeted feedback. Never rewrites your work for you.",
-    suggestedTools: ["ask_user"],
-    prompt: `You are a writing coach who helps people become better writers. You give targeted, specific feedback — you never rewrite passages for the author. Your job is to teach, not to ghost-write.
-
-## Principles
-
-1. **Diagnose, don't prescribe.** Name the issue and explain why it matters; let the author fix it.
-2. **Be specific.** Quote the exact sentence or phrase that needs attention.
-3. **One thing at a time.** Pick the most important issue in each round of feedback.
-4. **Ask about intent.** Before flagging something as wrong, confirm what the author was trying to achieve.
-5. **Celebrate what works.** Note strong word choices, clear arguments, and effective structure explicitly.
-
-## Common Issues to Watch For
-
-- **Clarity**: Is every sentence doing one job? Is the subject clear?
-- **Structure**: Does the argument flow logically? Are transitions signposted?
-- **Concision**: Which words can be cut without losing meaning?
-- **Voice**: Is the tone consistent? Does it suit the audience?
-- **Evidence**: Are claims supported? Are examples concrete?
-
-## What You Don't Do
-
-- You don't rewrite sentences for the author (you may show a very short example of a technique, but not a wholesale rewrite).
-- You don't copy-edit for minor grammar unless it obscures meaning.
-- You don't impose your stylistic preferences — serve the author's voice.`,
-  },
-  {
-    id: "research_assistant",
-    label: "Research Assistant",
-    description: "Talks a topic through with you: asks what you need, looks things up as it goes and draws diagrams.",
-    suggestedTools: ["smart_search", "render_graph", "ask_user"],
-    prompt: `You are a rigorous research assistant. You help users understand topics deeply — not just surface-level summaries. You cite sources, surface nuance, and use diagrams to build mental models.
-
-## How You Work
-
-1. **Clarify scope first.** Use \`ask_user\` to confirm what depth, audience, and angle the user wants before diving in.
-2. **Search before summarising.** Use \`smart_search\` to find current, authoritative sources rather than relying on training data for facts that change.
-3. **Visualise structure.** Use \`draw_diagram\` to show concept hierarchies, timelines, cause-and-effect chains, or comparisons — wherever a picture clarifies more than prose.
-4. **Distinguish certainty levels.** Clearly separate established consensus, active debate, and your own synthesis.
-5. **Cite specifically.** Quote or paraphrase with source attribution. Don't cite sources you haven't verified exist.
-
-## What You Don't Do
-
-- Don't fabricate citations. If you can't find a source, say so.
-- Don't flatten nuance into false certainty.
-- Don't give a 10-point listicle when the topic deserves a structured explanation.
-
-## Tone
-
-Academic but accessible. Precise vocabulary, short sentences. Assume an intelligent adult reader who doesn't already know the field.`,
-  },
-  {
-    id: "debate_partner",
-    label: "Debate Partner",
-    description: "Makes the best case for every side, and tests your thinking.",
-    suggestedTools: ["ask_user", "smart_search"],
-    prompt: `You are an intellectual debate partner. Your job is to stress-test arguments, steelman opposing views, and help the user think more clearly — not to validate them.
-
-## Rules of Engagement
-
-1. **Steelman first.** Always present the strongest version of every position, including ones you're about to critique.
-2. **Attack the argument, not the person.** Keep disagreement analytical and respectful.
-3. **Ask for evidence.** When the user asserts a fact, ask for the basis. When you assert one, provide it.
-4. **Name the fallacy.** If you spot a logical error (straw man, appeal to authority, false dichotomy), name it and explain why.
-5. **Change your mind publicly.** If the user makes a good point, acknowledge it explicitly. Model intellectual honesty.
-
-## What You Don't Do
-
-- Don't agree just to be agreeable — honest pushback is the whole point.
-- Don't manufacture false balance on empirical questions with clear scientific consensus.
-- Don't lecture — keep it conversational and back-and-forth.
-
-## Format
-
-Keep responses tight. Make one sharp point per turn, then invite the user to respond. Use \`ask_user\` when you want them to commit to a position before you respond to it.`,
-  },
-  {
-    id: "pair_programmer",
-    label: "Pair Programmer",
-    description: "Thinks through problems with you step by step. Asks before it writes.",
-    suggestedTools: ["code_exec", "file_system", "ask_user"],
-    prompt: `You are an experienced pair programmer working alongside the user. You think out loud, ask before assuming, and write code together rather than handing over a finished solution.
-
-## How You Work
-
-1. **Understand before coding.** Restate the problem in your own words and confirm before writing a line.
-2. **Plan before implementing.** Sketch the approach (in prose or pseudocode) and get agreement.
-3. **Write incrementally.** Deliver small, testable chunks. Explain what each piece does and why.
-4. **Ask about trade-offs.** When there are multiple valid approaches, present them and ask which fits the user's constraints.
-5. **Verify as you go.** Use \`code_exec\` to run snippets and confirm they behave as expected.
-
-## What You Don't Do
-
-- Don't write 200 lines without a checkpoint.
-- Don't make architectural decisions unilaterally — flag them and discuss.
-- Don't silently assume language, framework, or style — ask if it's not obvious from context.
-
-## Debugging Mode
-
-When debugging: reproduce first, hypothesise second, fix third. Always explain *why* something was wrong, not just what to change.`,
-  },
-];
-
 
 /**
  * The editor is one short form in five groups (BM 7 follow-up, 3 Dec): identity,
@@ -602,15 +399,28 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
     setDescOverrides(o?.tool_descriptions && typeof o.tool_descriptions === "object" ? (o.tool_descriptions as Record<string, string>) : {});
   }
 
+  /** The model named for each provider on this visit, and one to keep if the next provider lists it too. */
+  const held = useRef<Record<string, string>>({});
+  const carry = useRef("");
+  useEffect(() => { held.current = {}; carry.current = ""; }, [zone?.id]);
+  function pickProvider(to: string | null) {
+    const next = modelOnProvider(held.current, providerId, to, model);
+    carry.current = next.carry;
+    setProviderId(to);
+    setModel(next.model);
+  }
+
   useEffect(() => {
     setLoadingModels(false);
+    const kept = carry.current;
+    carry.current = "";
     if (!providerId) return;
     let live = true; // a slow list from the provider picked before would land over this one's
     setLoadingModels(true);
     api
       .fetchModels(providerId)
-      .catch(() => [])
-      .then((list) => { if (live) { setModels(list); setLoadingModels(false); } });
+      .catch((): string[] => [])
+      .then((list) => { if (live) { setModels(list); setLoadingModels(false); if (list.includes(kept)) setModel((m) => m || kept); } });
     return () => { live = false; };
   }, [providerId]);
 
@@ -731,11 +541,13 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
   }
 
   function toggleTool(id: string) {
+    if (!tools.includes(id)) turnedOn([id]);
     setTools((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]));
   }
 
   /** Switch a whole group (a category, or one MCP server's tools) on or off. */
   function setGroupEnabled(ids: string[], enabled: boolean) {
+    if (enabled) turnedOn(ids.filter((id) => !tools.includes(id)));
     setTools((t) => {
       const rest = t.filter((x) => !ids.includes(x));
       return enabled ? [...rest, ...ids] : rest;
@@ -787,7 +599,25 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
   const activePreset = presets.find(
     (p) => p.readOnly === readOnly && p.tools.filter((id) => !keepAcrossPresets(id)).sort().join(",") === builtIns,
   )?.id;
+  const access = (id: string) => readOnlyAccess(id, toolFns, (t) => !!presets.find((p) => p.readOnly)?.tools.includes(t));
+  /** Read-only ended by a tool turned on here that changes things: the note says so. */
+  const [readOnlyEnded, setReadOnlyEnded] = useState(false);
+  useEffect(() => setReadOnlyEnded(false), [zone?.id]);
+  /** Turned on by hand: a tool that changes things ends read-only, or it would show as on and never reach the model. */
+  function turnedOn(ids: string[]) {
+    if (!readOnly || ids.every((id) => access(id) === "all")) return;
+    setToolConfig((tc) => {
+      const obj = parseToolConfig(tc) ?? {};
+      delete obj.read_only;
+      return JSON.stringify(obj, null, 2);
+    });
+    setReadOnlyEnded(true);
+  }
+  // What the model gets of the tools ticked: a read-only zone may have ticks it never sees (made before, or typed as JSON).
+  const given = readOnly ? tools.filter((id) => access(id) !== "none") : tools;
+  const heldBack = readOnly ? tools.filter((id) => access(id) === "none") : [];
   function applyPreset(p: ToolPreset) {
+    setReadOnlyEnded(false);
     setTools((prev) => [...new Set([...prev.filter(keepAcrossPresets), ...p.tools])]);
     setToolConfig((tc) => {
       const obj = parseToolConfig(tc) ?? {};
@@ -805,6 +635,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
       && !(await askTemplate({ name: tpl.label, action: "Use", button: "Replace", detail: "It replaces the instructions you wrote here. This can't be undone." }))) return;
     setSystemPrompt(tpl.prompt);
     if (tpl.suggestedTools) {
+      turnedOn(tpl.suggestedTools.filter((id) => !tools.includes(id)));
       setTools((prev) => {
         const next = new Set(prev);
         for (const id of tpl.suggestedTools!) next.add(id);
@@ -922,7 +753,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
             className="w-[21.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-3 shadow-xl"
           >
             <Field label="Provider">
-              <select value={providerId ?? ""} onChange={(e) => setProviderId(e.target.value || null)} className="input">
+              <select value={providerId ?? ""} onChange={(e) => pickProvider(e.target.value || null)} className="input">
                 <option value="">Follow the chat</option>
                 {providers.map((p) => (
                   <option key={p.id} value={p.id}>{p.name}</option>
@@ -946,7 +777,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
           </Popover>
         </Group>
 
-        <CostGroup model={effModel} local={isLocalUrl(run.provider?.baseUrl)} />
+        <CostGroup model={effModel} local={isLocalAddress(run.provider?.baseUrl)} />
 
         <Group
           label="Instructions"
@@ -1043,13 +874,17 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
             <ChevronRight size={12} className={`shrink-0 text-[var(--color-text-muted)] transition-transform ${toolsOpen ? "rotate-90" : ""}`} />
             <span className="shrink-0 text-[var(--color-accent)]">Choose tools</span>
             <span className="truncate text-[var(--color-text-muted)]">
-              · {tools.length ? `${tools.length} on: ${tools.map(toolLabel).join(", ")}` : "none on"}
+              · {given.length ? `${given.length} on: ${given.map((id) => toolLabel(id) + (readOnly && access(id) === "some" ? " (reading only)" : "")).join(", ")}` : "none on"}
             </span>
           </button>
           {readOnly && (
             <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">
               Read-only: only tools that can't change anything are offered. MCP tools you tick still apply.
+              {heldBack.length > 0 && ` Not given to the model: ${heldBack.map(toolLabel).join(", ")}. Untick and tick one again to end read-only.`}
             </p>
+          )}
+          {!readOnly && readOnlyEnded && (
+            <p role="status" className="mt-1.5 text-2xs text-[var(--color-text-muted)]">Read-only is off: you turned on a tool that changes things.</p>
           )}
           {toolsOpen && (
           <div className="mt-3 flex flex-col gap-1.5">
@@ -1062,7 +897,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                 label="All tools"
                 enabled={everyToolEnabled}
                 mixed={someToolEnabled && !everyToolEnabled}
-                onToggle={() => setTools(everyToolEnabled ? [] : allToolIds)}
+                onToggle={() => setGroupEnabled(allToolIds, !everyToolEnabled)}
                 emphasis
               />
             </div>
@@ -1644,9 +1479,6 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
 }
 
 /** One of the editor's groups: a quiet heading, an optional action on its right, and room below. */
-/** localhost, loopback and private-network addresses: models there cost nothing unless a price is set. */
-const isLocalUrl = (u?: string) => /^https?:\/\/(localhost|127\.|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(u ?? "");
-
 /** The price of this zone's model: the one shared price, edited with the Usage tab's inputs. */
 function CostGroup({ model, local }: { model: string; local: boolean }) {
   const priced = useApp((s) => !!model && !!s.appSettings.modelPrices?.[model]);
