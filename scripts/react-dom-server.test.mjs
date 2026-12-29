@@ -20,5 +20,5 @@ test("a React that writes the file another way fails the build, and so does one 
     assert.throws(() => legacyServerOnly().transform.call(on, other, id), /could not be left out/);
   }
   assert.throws(() => legacyServerOnly().generateBundle.call(on), /was not in the build/);
-  assert.equal(legacyServerOnly().transform.call(on, "s = 1", "/x/other.js"), undefined);
+  for (const other of ["/x/other.js", `${id}?commonjs-es-import`]) assert.equal(legacyServerOnly().transform.call(on, "s = 1", other), undefined);
 });

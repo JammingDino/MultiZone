@@ -8,7 +8,7 @@ export function legacyServerOnly() {
   let found = false;
   return {
     transform(this: Ctx, code: string, id: string) {
-      if (!id.split("?")[0].endsWith("/react-dom/server.browser.js")) return undefined;
+      if (!id.endsWith("/react-dom/server.browser.js")) return undefined; // with a "?" it is Rollup's own stand-in for it
       found = true;
       const out = code.replace(/s = require\('\.\/cjs\/react-dom-server\.browser\.\w+\.js'\)/g, "s = {}");
       // One in the production branch and one in the other, and none left under any name.
