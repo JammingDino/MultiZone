@@ -51,11 +51,12 @@ export function cannotResume(messages: Message[]): boolean {
 export function stoppedAnswers(messages: Message[], events: { kind: string; zoneId: string | null; createdAt: number }[]): Set<string> {
   const out = new Set<string>();
   for (const e of events) {
-    if (e.kind !== "cancelled" || e.zoneId) continue;
+    if (e.kind !== "cancelled") continue;
     let carriedOn = false;
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i]!;
-      if (m.zoneId || m.consultId) continue;
+      // Each zone's answer beside the chat's own is stopped by its own line.
+      if (m.consultId || (m.role !== "user" && (m.zoneId ?? null) !== (e.zoneId ?? null))) continue;
       if (m.createdAt > e.createdAt) { carriedOn = m.role === "assistant" || (carriedOn && m.role !== "user"); continue; }
       if (m.role === "user") break; // stopped before anything was said: nothing to mark
       if (m.role === "assistant") { if (!carriedOn) out.add(m.id); break; }

@@ -88,6 +88,8 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
   const stopsRef = useRef(stops);
   stopsRef.current = stops;
   const stopsRead = useRef("");
+  // A zone Stop reached before it began only adds a message, with the chat already idle.
+  const lastId = messages.at(-1)?.id;
   useEffect(() => {
     if (!messagesLoaded || (busy && stopsRead.current === chatId)) return;
     let live = true;
@@ -97,7 +99,7 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
       if (live && (events.length || stopsRef.current?.events.length)) setStops({ chatId, events });
     }, () => {}));
     return () => { live = false; cancel(); };
-  }, [chatId, busy, messagesLoaded]);
+  }, [chatId, busy, messagesLoaded, lastId]);
   // While the "You stopped this run" card is under the last answer, that one needs no second word for it.
   const cardShown = useApp((s) => s.interruptedByChat[chatId]?.reason === "stopped");
   const stopped = useMemo(() => {

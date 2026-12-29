@@ -667,6 +667,25 @@ function StoppedMark({ ids }: { ids: string[] }) {
   return ids.some((id) => stopped.has(id)) ? <p className="text-xs text-[var(--color-text-muted)]" data-testid="answer-stopped">Stopped</p> : null;
 }
 
+/** A card with nothing in it. One that Stop reached before it began says so, and can be asked from here. */
+function NoAnswer({ ids, chatId, retryZoneId }: { ids: string[]; chatId: string; retryZoneId: string | null }) {
+  const stopped = useContext(StoppedAnswers);
+  if (!ids.some((id) => stopped.has(id))) return <span className="text-xs italic text-[var(--color-text-muted)]">No response.</span>;
+  return (
+    <div className="flex items-center gap-3">
+      <StoppedMark ids={ids} />
+      {retryZoneId && (
+        <button
+          onClick={() => void api.regenerateParticipant(chatId, retryZoneId).catch(reportError("Couldn't get a new answer"))}
+          className="rounded border border-[var(--color-border)] px-2 py-0.5 text-xs hover:bg-[var(--color-panel-hover)] coarse:py-2"
+        >
+          Retry
+        </button>
+      )}
+    </div>
+  );
+}
+
 function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?: boolean }) {
   const isStreaming = Boolean(turn.streaming);
   // A turn the main zone wrote nothing in still holds the other zones' answers.
@@ -1134,7 +1153,7 @@ function ParticipantCard({
                 {!isStreaming && <StackTrace chatId={chatId} spawnedIds={spawnedIds} leaderZoneId={zoneId} />}
               </>
             ) : (
-              <span className="text-xs italic text-[var(--color-text-muted)]">No response.</span>
+              <NoAnswer ids={messageIds} chatId={chatId} retryZoneId={canRegenerate ? regenerateZoneId : null} />
             )}
           </div>
 
