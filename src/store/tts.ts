@@ -53,7 +53,7 @@ interface TtsStore {
 const DEFAULT_PREFETCH = 3;
 
 /** A synthesized clip, ready to play. */
-type Clip = { audio: string; mime: string };
+type Clip = api.SynthesizedAudio;
 
 /** `zoneVoice` — a zone's per-zone default voice (0.8.1), stored under
  *  `tts_voice` in its tool_config JSON. Returns null when unset. */
@@ -206,7 +206,11 @@ async function runConsumer(token: number) {
         results.delete(nextPlayIndex);
         nextPlayIndex++;
         pump(token); // window advanced — prefetch further ahead
-        if (clip.audio) await playClip(clip, token);
+        for (const part of clip.audio ? [clip] : clip.parts ?? []) {
+          while (paused && token === sessionToken) await sleep(120);
+          if (token !== sessionToken) break;
+          await playClip(part, token);
+        }
         continue;
       }
 
