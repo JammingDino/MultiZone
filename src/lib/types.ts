@@ -2819,6 +2819,8 @@ export interface BrainStatus {
   readTo: number;
   embedding: { providerId: string; model: string } | null;
   embeddingNote: string | null;
+  /** The providers it can embed with (absent from an older computer). */
+  localProviders?: string[];
   search: string;
   waitingForVectors: number;
   extract: boolean;
@@ -2979,6 +2981,8 @@ export interface Checkpoint {
   /** The participant that did the mutating; null in a single-zone chat. */
   zoneId: string | null;
   createdAt: number;
+  /** `createdAt` as a message saved then would have it: later, where the chat's messages run ahead of the clock (absent from an older computer). */
+  place?: number;
   /** The tool that opened the checkpoint. */
   label: string | null;
   restoredAt: number | null;

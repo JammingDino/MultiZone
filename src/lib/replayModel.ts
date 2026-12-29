@@ -10,6 +10,8 @@ export interface ReplayEntry {
   id: string;
   /** Epoch ms this happened at. */
   at: number;
+  /** A log line's own time, where `at` is its place among messages dated ahead of it. */
+  loggedAt?: number;
   kind: string;
   /** The one-line summary shown in the list. */
   label: string;
@@ -69,6 +71,18 @@ export interface Placed {
   step: number | null;
 }
 
+/**
+ * When a line of the log happened, and its detail as shown. Beside messages dated ahead of this computer's clock it says
+ * which one it came after (`afterMessageAt`), and it goes just after that one.
+ */
+export function logged(e: { createdAt: number; detail: string | null }): Pick<ReplayEntry, "at" | "loggedAt"> & { detail: string | null } {
+  const mark = /,?"afterMessageAt":(\d+)\}$/;
+  const after = e.detail?.match(mark);
+  if (!after) return { at: e.createdAt, loggedAt: e.createdAt, detail: e.detail };
+  const detail = e.detail!.replace(mark, "}");
+  return { at: Number(after[1]) + 0.5, loggedAt: e.createdAt, detail: detail === "{}" ? null : detail };
+}
+
 /** The folded line for turns an edit or resend removed. */
 export const REMOVED_KIND = "removed_turns";
 
@@ -84,22 +98,22 @@ export function foldRemoved(entries: ReplayEntry[]): ReplayEntry[] {
     .map((e) => {
       let from: unknown;
       try { from = JSON.parse(e.detail ?? "{}").from; } catch { from = undefined; }
-      return { id: e.id, from: typeof from === "number" ? from : null, to: e.at, folded: [] as ReplayEntry[] };
+      return { id: e.id, from: typeof from === "number" ? from : null, to: e.loggedAt ?? e.at, folded: [] as ReplayEntry[] };
     })
     .filter((r) => r.from !== null);
   if (ranges.length === 0) return entries;
   const out: ReplayEntry[] = [];
   for (const e of entries) {
-    const r = e.kind === "messages_removed" ? undefined : ranges.find((x) => e.at >= x.from! && e.at < x.to);
+    const r = e.kind === "messages_removed" ? undefined : ranges.find((x) => e.at >= x.from! && (e.loggedAt ?? e.at) < x.to);
     if (!r) {
-      // The removal's own event stands only when nothing was folded for it.
-      if (!(e.kind === "messages_removed" && ranges.some((x) => x.id === e.id && x.folded.length > 0))) out.push(e);
+      out.push(e);
       continue;
     }
     if (r.folded.length === 0) out.push({ id: "removed:" + r.id, at: e.at, kind: REMOVED_KIND, label: "", turnId: null });
     r.folded.push(e);
   }
-  return out.map((e) => {
+  // The removal's own event stands only when nothing was folded for it.
+  return out.filter((e) => e.kind !== "messages_removed" || !ranges.some((x) => x.id === e.id && x.folded.length > 0)).map((e) => {
     const r = e.kind === REMOVED_KIND ? ranges.find((x) => "removed:" + x.id === e.id) : undefined;
     if (!r) return e;
     const turns = r.folded.filter((f) => f.kind === "turn_start").length;

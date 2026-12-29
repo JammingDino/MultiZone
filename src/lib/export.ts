@@ -34,6 +34,7 @@ import type { Chat, ContentPart, Message, SessionEvent } from "@/lib/types";
 import { saveTextFile } from "@/lib/saveFile";
 import { escapeTurnHeaders } from "@/lib/turnHeader";
 import { pagePrintWorks, printHtml, printsOnPhone } from "@/lib/tauri";
+import { logged } from "@/lib/replayModel";
 import { reportError } from "@/lib/reportError";
 import { chatContextEstimate, estimateTokens } from "@/lib/tokens";
 import {
@@ -483,7 +484,7 @@ export function buildChatMarkdown(data: ExportChatData): string {
       "| --- | --- | --- |",
     );
     for (const e of data.events) {
-      const detail = cell(e.detail ?? "");
+      const detail = cell(logged(e).detail ?? "");
       body.push(
         `| ${elapsedLabel(e.createdAt - start)} | ${cell(e.label)} | ${
           detail.length > 160 ? `${detail.slice(0, 160)}…` : detail

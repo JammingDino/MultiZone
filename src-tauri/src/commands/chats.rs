@@ -1005,7 +1005,7 @@ async fn copy_child_chats(
             // A sub-agent run has no anchor, so its start time places it: one
             // spawned by a turn past the cut belongs to that turn, which the
             // fork does not have.
-            None if child.created_at > through_ts => continue,
+            None if crate::events::place(&mut *db, src_parent, child.created_at).await? > through_ts => continue,
             None => None,
         };
 
@@ -1139,14 +1139,16 @@ pub async fn delete_participant_messages(
 /// [`delete_participant_messages`], and what per-participant regenerate starts with: the ids it deleted.
 pub async fn remove_answer(db: &sqlx::SqlitePool, chat_id: &str, zone_id: Option<&str>) -> AppResult<Vec<String>> {
     // A message steered into a running turn starts no round: a side-by-side answer may have been saved before it.
-    let last_user_ts: Option<i64> = sqlx::query_scalar(
+    let last_user_ts: Option<i64> = sqlx::query_scalar(&format!(
         "SELECT created_at FROM messages m WHERE chat_id = ?1 AND role = 'user'
            AND (?2 IS NULL OR NOT EXISTS (
              SELECT 1 FROM session_events s JOIN session_events e ON e.chat_id = s.chat_id AND e.turn_id = s.turn_id
-              WHERE s.chat_id = ?1 AND s.zone_id IS NULL AND s.kind = 'turn_start' AND s.created_at < m.created_at
-                AND e.kind IN ('turn_end', 'cancelled', 'turn_error', 'spend_limit') AND e.created_at > m.created_at))
+              WHERE s.chat_id = ?1 AND s.zone_id IS NULL AND s.kind = 'turn_start' AND {} < m.created_at
+                AND e.kind IN ('turn_end', 'cancelled', 'turn_error', 'spend_limit') AND {} > m.created_at))
          ORDER BY created_at DESC LIMIT 1",
-    )
+        crate::events::last_message("s"),
+        crate::events::next_message("e")
+    ))
     .bind(chat_id)
     .bind(zone_id)
     .fetch_optional(db)
@@ -2239,6 +2241,49 @@ mod fork_tests {
         assert_eq!(remove_answer(&pool, "a", Some("z")).await.unwrap(), ["beside"], "this round's, not the one before");
     }
 
+    /// The same where the messages' times run ahead of the log's, as the app writes both.
+    #[tokio::test]
+    async fn a_steered_message_starts_no_round_whatever_its_time() {
+        for ahead in [0, 3_600_000] {
+            let pool = pool().await;
+            chat(&pool, "a", None, None).await;
+            sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&pool).await.unwrap();
+            let wait = || tokio::time::sleep(std::time::Duration::from_millis(3));
+            msg(&pool, "q1", "a", now_ts() + ahead).await;
+            wait().await;
+            crate::events::record(&pool, "a", Some("t1"), None, "turn_start", "", None).await;
+            wait().await;
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES ('beside', 'a', 'assistant', '[]', 'z', ?1)")
+                .bind(crate::commands::message_time(&pool, "a", now_ts()).await.unwrap()).execute(&pool).await.unwrap();
+            wait().await;
+            msg(&pool, "steer", "a", crate::commands::message_time(&pool, "a", now_ts()).await.unwrap()).await;
+            wait().await;
+            crate::events::record(&pool, "a", Some("t1"), None, "turn_end", "", None).await;
+            assert_eq!(remove_answer(&pool, "a", Some("z")).await.unwrap(), ["beside"], "{ahead}");
+        }
+    }
+
+    /// A branch from before a sub-agent was started leaves it behind.
+    #[tokio::test]
+    async fn a_branch_leaves_a_later_sub_agent_whatever_the_messages_times() {
+        for ahead in [0, 3_600_000] {
+            let pool = pool().await;
+            chat(&pool, "a", None, None).await;
+            chat(&pool, "copy", None, None).await;
+            let first = now_ts() + ahead;
+            msg(&pool, "q1", "a", first).await;
+            tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+            msg(&pool, "q2", "a", crate::commands::message_time(&pool, "a", now_ts()).await.unwrap()).await;
+            tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+            crate::events::record(&pool, "a", Some("t1"), None, "turn_start", "", None).await;
+            chat(&pool, "agent", Some("a"), None).await;
+            sqlx::query("UPDATE chats SET created_at = ?1 WHERE id = 'agent'").bind(now_ts()).execute(&pool).await.unwrap();
+            copy_child_chats(&mut pool.acquire().await.unwrap(), "a", "copy", &Default::default(), first).await.unwrap();
+            let copied: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats WHERE parent_chat_id = 'copy'").fetch_one(&pool).await.unwrap();
+            assert_eq!(copied, 0, "{ahead}");
+        }
+    }
+
     #[tokio::test]
     async fn a_copied_chat_works_the_way_its_source_did() {
         let pool = pool().await;
@@ -2799,6 +2844,34 @@ mod tests {
         }
         let chats: Vec<crate::db::models::Chat> = sqlx::query_as(&super::list_sql()).fetch_all(&db).await.unwrap();
         assert_eq!(chats.iter().filter(|c| c.plan_waiting).map(|c| c.id.as_str()).collect::<Vec<_>>(), ["waits"]);
+    }
+
+    /// The message that asked for the plan may have a time ahead of this computer's clock: another device wrote it.
+    #[tokio::test]
+    async fn a_plan_waits_whatever_the_time_of_the_message_that_asked_for_it() {
+        use crate::commands::now_ts;
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let ask = |chat: &'static str, id: &'static str, at: i64| sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, ?2, 'user', '[]', ?3)").bind(id).bind(chat).bind(at).execute(&db);
+        for (chat, ahead) in [("right", -10), ("ahead", 3_600_000)] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 't', 0, 0)").bind(chat).execute(&db).await.unwrap();
+            ask(chat, chat, now_ts() + ahead).await.unwrap();
+            crate::plans::save_draft(&db, chat, None, "P", None, None, &[]).await.unwrap();
+        }
+        let waits = || async {
+            let chats: Vec<crate::db::models::Chat> = sqlx::query_as(&super::list_sql()).fetch_all(&db).await.unwrap();
+            let mut ids: Vec<String> = chats.into_iter().filter(|c| c.plan_waiting).map(|c| c.id).collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(waits().await, ["ahead", "right"]);
+        tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+        for (chat, id) in [("right", "r2"), ("ahead", "a2")] {
+            // The step that filed it, then the user's reply.
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1 || '-tool', ?2, 'tool', '[]', ?3)").bind(id).bind(chat).bind(crate::commands::message_time(&db, chat, now_ts()).await.unwrap()).execute(&db).await.unwrap();
+            ask(chat, id, crate::commands::message_time(&db, chat, now_ts()).await.unwrap()).await.unwrap();
+        }
+        assert!(waits().await.is_empty(), "talked past");
     }
 
     #[tokio::test]
