@@ -420,6 +420,8 @@ pub struct ItemDiff {
     /// added | removed | changed
     pub status: &'static str,
     pub lines: Vec<String>,
+    /// The new version's own, whole ([`packs::texts`]); none for one that is gone from the pack.
+    pub texts: Vec<packs::ItemText>,
     /// Changed in the pack and edited here since it was installed: the user picks.
     pub edited: bool,
     /// Changed in the pack but deleted here: left alone.
@@ -442,7 +444,7 @@ pub struct ItemDiff {
 impl ItemDiff {
     fn new(kind: &'static str, id: &str, item: &Value, status: &'static str) -> Self {
         let no = false;
-        Self { kind, pack_id: id.into(), name: name_of(item), status, lines: vec![], edited: no, deleted_here: no, unsure: no, can_keep_both: no, beside: no, on: no, here: String::new() }
+        Self { kind, pack_id: id.into(), name: name_of(item), status, lines: vec![], texts: if status == "removed" { vec![] } else { packs::texts(kind, item) }, edited: no, deleted_here: no, unsure: no, can_keep_both: no, beside: no, on: no, here: String::new() }
     }
 }
 
@@ -1531,6 +1533,8 @@ mod tests {
         assert!(mcp.lines.contains(&"Environment variables to fill in added: REGION".to_string()));
         assert_eq!(find("skill").status, "removed");
         assert_eq!(find("savedRun").status, "added");
+        // The new version's words, whole, whatever the lines leave out.
+        assert_eq!((find("zone").texts[0].text.as_str(), find("savedRun").texts[0].text.as_str(), find("skill").texts.len()), ("Be thorough.", "Summarise {{topic}}", 0));
     }
 
     #[test]

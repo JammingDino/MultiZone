@@ -1,8 +1,7 @@
 //! The units calculator for the API and agents: the board's calculator (`src/lib/calc.ts`) in Rust, same sums, same
 //! answers. `5 km + 300 m` is `5.3 km`; `F = 2 kN` then `M = F*3 m` is `6 kN·m`; complex numbers, matrices, lists, slopes,
 //! integrals, limits and `solve` as there. `src/lib/calc-cases.json` holds the sums both are tested on: a change to one goes
-//! into the other, with a line there. Only here, where others wait for the answer, a line has a limit on its work
-//! ([`MAX_STEPS`]) and its nesting ([`MAX_DEPTH`]).
+//! into the other, with a line there. A line has a limit on its work ([`MAX_STEPS`]) and its nesting ([`MAX_DEPTH`]).
 
 use regex::Regex;
 use std::cell::{Cell, RefCell};
@@ -213,11 +212,11 @@ fn pow_int(a: &Q, n: f64) -> Res<Q> {
     if let (Some(m), true) = (&a.m, n < 0.0) {
         return pow_int(&mat(inverse(m)?), -n);
     }
-    let (mut out, mut base, mut k) = (a.m.as_ref().map_or(plain(1.0), |m| mat(eye(m.len()))), a.clone(), n.abs() as u64);
-    while k > 0 {
-        if k & 1 == 1 { out = mul(&out, &base, false)?; }
+    let (mut out, mut base, mut k) = (a.m.as_ref().map_or(plain(1.0), |m| mat(eye(m.len()))), a.clone(), n.abs());
+    while k > 0.0 {
+        if k % 2.0 == 1.0 { out = mul(&out, &base, false)?; }
         base = mul(&base, &base, false)?;
-        k >>= 1;
+        k = (k / 2.0).floor();
     }
     if n < 0.0 { mul(&plain(1.0), &out, true) } else { Ok(out) }
 }

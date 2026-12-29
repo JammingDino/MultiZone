@@ -28,22 +28,7 @@ pub fn from_args(args: &[String]) -> Option<String> {
 /// Fetch the pack the link names and tell the window to show its preview. Returns `{url, preview, pack}`.
 pub async fn open(app: &AppHandle, link: &str) -> AppResult<Value> {
     let url = parse(link).ok_or_else(|| AppError::Invalid("an install link is multizone://install?url=https://…".into()))?;
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::custom(|a| if a.url().scheme() == "https" && a.previous().len() < 5 { a.follow() } else { a.stop() }))
-        .user_agent("MultiZone-install-link")
-        .build()
-        .map_err(|e| AppError::Other(e.to_string()))?;
-    let mut res = client.get(&url).send().await.map_err(|e| AppError::Other(format!("Couldn't fetch the pack: {e}")))?;
-    if !res.status().is_success() {
-        return Err(AppError::Other(format!("The pack's address answered {}.", res.status())));
-    }
-    let (bytes, more) = crate::tools::web_util::read_up_to(&mut res, MAX_PACK).await.map_err(|e| AppError::Other(format!("Couldn't read the pack: {e}")))?;
-    if more {
-        return Err(AppError::Invalid(format!("That pack is over {} MB, the most a link can bring in. Download the file and import it instead.", MAX_PACK >> 20)));
-    }
-    let pack: Value = serde_json::from_slice(&bytes).map_err(|_| AppError::Invalid("That address is not a pack.".into()))?;
-    let pack = crate::commands::packs::parse(pack)?;
+    let pack = crate::commands::packs::parse(pack_at(&url).await?)?;
     let db = &app.state::<crate::state::AppState>().db;
     let preview = crate::commands::packs::preview_against(&pack, &crate::commands::packs::taken(db).await?);
     // The window shows the preview and waits for Install; nothing is installed here.
@@ -51,12 +36,40 @@ pub async fn open(app: &AppHandle, link: &str) -> AppResult<Value> {
     Ok(json!({ "url": url, "preview": preview, "pack": pack }))
 }
 
-/// Finds addresses as the system does, but keeps to the internet for every name except the one the person typed.
-struct Outside(String);
+/// The JSON at an address `parse` let through. Nobody typed it, so it has to be on the internet, wherever it leads.
+async fn pack_at(url: &str) -> AppResult<Value> {
+    let from = url::Url::parse(url).map_err(|e| AppError::Invalid(e.to_string()))?;
+    // `parse` takes http only for a test's own server.
+    let test = from.scheme() == "http";
+    if !test && from.host_str().is_none_or(crate::tools::web_util::is_local_or_private_host) {
+        return Err(AppError::Invalid("That link leads to an address on this computer or its network, which an install link can't open. Import the pack as a file instead.".into()));
+    }
+    let mut res = client(&from, test)?.get(from).send().await.map_err(|e| {
+        let mut why: &dyn std::error::Error = &e;
+        while let Some(under) = why.source() {
+            why = under;
+        }
+        AppError::Other(format!("Couldn't fetch the pack: {why}"))
+    })?;
+    if res.status().is_redirection() {
+        return Err(AppError::Other(LEADS_ON.into()));
+    }
+    if !res.status().is_success() {
+        return Err(AppError::Other(format!("The pack's address answered {}.", res.status())));
+    }
+    let (bytes, more) = crate::tools::web_util::read_up_to(&mut res, MAX_PACK).await.map_err(|e| AppError::Other(format!("Couldn't read the pack: {e}")))?;
+    if more {
+        return Err(AppError::Invalid(format!("That pack is over {} MB, the most a link can bring in. Download the file and import it instead.", MAX_PACK >> 20)));
+    }
+    serde_json::from_slice(&bytes).map_err(|_| AppError::Invalid("That address is not a pack.".into()))
+}
+
+/// Finds addresses as the system does, but keeps to the internet for every name except the one the person typed, if one did.
+struct Outside(Option<String>);
 
 impl reqwest::dns::Resolve for Outside {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-        let typed = name.as_str().eq_ignore_ascii_case(&self.0);
+        let typed = self.0.as_ref().is_some_and(|t| name.as_str().eq_ignore_ascii_case(t));
         Box::pin(async move {
             let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
             let found: Vec<_> = found.filter(|a| typed || !crate::llm::context_window::is_private_ip(a.ip())).collect();
@@ -68,17 +81,14 @@ impl reqwest::dns::Resolve for Outside {
     }
 }
 
-/// The text at a web address someone pasted (a zone's, in the library). It may be one on their own network, as they
-/// typed it; a redirect may not lead to this computer or its network otherwise, nor from https to http.
-pub async fn text_at(link: &str) -> AppResult<String> {
-    let bad = || AppError::Invalid("a zone's link is a web address: https://…/zone.json".into());
-    let typed = url::Url::parse(link.trim()).map_err(|_| bad())?;
-    let host = typed.host_str().ok_or_else(bad)?.to_string();
-    if link.len() > MAX_URL || !matches!(typed.scheme(), "http" | "https") || !typed.username().is_empty() || typed.password().is_some() {
-        return Err(bad());
-    }
-    let from = typed.clone();
-    let client = reqwest::Client::builder()
+const LEADS_ON: &str = "that link leads on to an address that isn't followed: this network's, one without https, or one too many";
+
+/// Reads `from` and what it leads to: no redirect to this computer or its network, nor from https to http. `typed`: a
+/// person gave this address, so its own host may be there.
+fn client(from: &url::Url, typed: bool) -> AppResult<reqwest::Client> {
+    let host = from.host_str().filter(|_| typed).map(String::from);
+    let from = from.clone();
+    reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .dns_resolver(std::sync::Arc::new(Outside(host)))
         .redirect(reqwest::redirect::Policy::custom(move |a| {
@@ -90,10 +100,20 @@ pub async fn text_at(link: &str) -> AppResult<String> {
         }))
         .user_agent("MultiZone-install-link")
         .build()
-        .map_err(|e| AppError::Other(e.to_string()))?;
-    let mut res = client.get(typed).send().await.map_err(|e| AppError::Other(format!("that link can't be reached: {e}")))?;
+        .map_err(|e| AppError::Other(e.to_string()))
+}
+
+/// The text at a web address someone pasted (a zone's, in the library). It may be one on their own network, as they
+/// typed it; a redirect may not lead to this computer or its network otherwise, nor from https to http.
+pub async fn text_at(link: &str) -> AppResult<String> {
+    let bad = || AppError::Invalid("a zone's link is a web address: https://…/zone.json".into());
+    let typed = url::Url::parse(link.trim()).map_err(|_| bad())?;
+    if link.len() > MAX_URL || typed.host_str().is_none() || !matches!(typed.scheme(), "http" | "https") || !typed.username().is_empty() || typed.password().is_some() {
+        return Err(bad());
+    }
+    let mut res = client(&typed, true)?.get(typed).send().await.map_err(|e| AppError::Other(format!("that link can't be reached: {e}")))?;
     if res.status().is_redirection() {
-        return Err(AppError::Other("that link leads on to an address that isn't followed: this network's, one without https, or one too many".into()));
+        return Err(AppError::Other(LEADS_ON.into()));
     }
     if !res.status().is_success() {
         return Err(AppError::Other(format!("that link answered {}", res.status())));
@@ -176,8 +196,24 @@ mod tests {
     #[tokio::test]
     async fn only_the_name_typed_may_be_on_this_network() {
         use reqwest::dns::Resolve;
-        let ask = |typed: &str| Outside(typed.into()).resolve("localhost".parse().unwrap());
-        assert!(ask("localhost").await.is_ok());
-        assert!(ask("example.com").await.is_err());
+        let ask = |typed: Option<&str>| Outside(typed.map(String::from)).resolve("localhost".parse().unwrap());
+        assert!(ask(Some("localhost")).await.is_ok());
+        assert!(ask(Some("example.com")).await.is_err());
+        assert!(ask(None).await.is_err(), "nobody typed it");
+    }
+
+    #[tokio::test]
+    async fn an_install_link_reads_a_pack_and_only_from_the_internet() {
+        let ok = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\n{\"a\":1}";
+        let (pack, asked) = serve(ok.into()).await;
+        let asked = || asked.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(pack_at(&format!("http://127.0.0.1:{pack}/p.json")).await.unwrap(), json!({ "a": 1 }), "a test's own server");
+        for host in ["127.0.0.1", "localhost", "[::1]", "2130706433", "[::ffff:127.0.0.1]"] {
+            let to = parse(&format!("multizone://install?url=https://{host}:{pack}/p.json")).unwrap();
+            assert!(pack_at(&to).await.unwrap_err().to_string().contains("as a file instead"), "{to}");
+            let (away, _) = serve(format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")).await;
+            assert!(pack_at(&format!("http://127.0.0.1:{away}/p.json")).await.unwrap_err().to_string().contains("leads on"), "{to}");
+        }
+        assert_eq!(asked(), 1, "none of them was asked");
     }
 }

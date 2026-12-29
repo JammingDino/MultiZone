@@ -28,6 +28,9 @@ import { resolveBaseProvider } from "@/lib/baseZone";
 import { installEntry, installTeam, updateFromLibrary, saveZoneToLibrary, importEntryFromJson } from "@/lib/zoneLibrary";
 import { ZoneForm } from "./ZoneForm";
 import { openPacks, packFromText } from "@/lib/packs";
+import { zoneTexts } from "@/lib/itemTexts";
+import { LongText } from "@/components/common/LongText";
+import { plainly } from "@/components/Message/visuals/families";
 import { openConnections } from "@/lib/connections";
 import { PackLibrary, Warn } from "./PackLibrary";
 import { InstalledZones, useZoneActions } from "./InstalledZones";
@@ -1033,6 +1036,9 @@ function DetailView({
   const accent = entry.accentColor ?? "var(--color-accent)";
   const tools = parseTools(entry.toolsEnabled).filter(toolOnThisDevice);
   const meta = [entry.author, entry.version, entry.source].filter(Boolean).join("   ·   ");
+  const [cut, setCut] = useState(false);
+  const texts = useMemo(() => zoneTexts(entry), [entry]);
+  const warnings = [...(entry.runsCode ?? []), ...(cut && !installed && !entry.curated && !entry.savedHere ? ["Its instructions are longer than what shows here. Read them all before you install."] : [])];
 
   return (
     <>
@@ -1075,13 +1081,13 @@ function DetailView({
             <Icon size={28} color="white" />
           </span>
           <div className="min-w-0 pt-0.5">
-            <div className="text-[1.3125rem] font-bold tracking-tight">{entry.name}</div>
+            <div className="text-[1.3125rem] font-bold tracking-tight">{plainly(entry.name)}</div>
             {meta && <div className="mt-1 text-[0.78125rem] text-[var(--color-text-muted)]">{meta}</div>}
           </div>
         </div>
 
-        {!!entry.runsCode?.length && <div className="mb-4 max-w-[40rem] text-xs"><Warn lines={entry.runsCode} /></div>}
-        <div className="max-w-[40rem] text-[0.875rem] leading-relaxed text-[var(--color-text)]">{entry.description || "—"}</div>
+        {!!warnings.length && <div className="mb-4 max-w-[40rem] text-xs"><Warn lines={warnings} /></div>}
+        <div className="max-w-[40rem] text-[0.875rem] leading-relaxed text-[var(--color-text)]">{plainly(entry.description || "—")}</div>
 
         {tools.length > 0 && (
           <>
@@ -1097,13 +1103,10 @@ function DetailView({
           </>
         )}
 
-        {entry.systemPrompt && (
+        {texts.length > 0 && (
           <>
             <DetailLabel>Instructions</DetailLabel>
-            <div className="relative max-h-40 overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]/50 p-4">
-              <pre className="whitespace-pre-wrap font-mono text-[0.75rem] leading-relaxed text-[var(--color-text-muted)]">{entry.systemPrompt}</pre>
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-b from-transparent to-[var(--color-panel)]" />
-            </div>
+            <LongText key={entry.id} name={entry.name} texts={texts} onCut={setCut} />
           </>
         )}
 
@@ -1114,7 +1117,7 @@ function DetailView({
               {entry.examples.map((ex, i) => (
                 <div key={i} className="flex items-start gap-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-3 py-2.5">
                   <MessageSquare size={15} className="mt-0.5 flex-shrink-0 text-[var(--color-text-muted)]" />
-                  <span className="text-[0.8125rem] leading-snug">{ex}</span>
+                  <span className="text-[0.8125rem] leading-snug">{plainly(ex)}</span>
                 </div>
               ))}
             </div>

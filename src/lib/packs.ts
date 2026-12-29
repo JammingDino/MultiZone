@@ -6,6 +6,7 @@
 import { create } from "zustand";
 import { fileSlug } from "@/lib/exportText";
 import { useApp } from "@/store/app";
+import type { ItemText } from "@/lib/itemTexts";
 
 export const PACK_KIND = "multizone.pack";
 
@@ -28,7 +29,7 @@ export interface PackPreview {
   name: string;
   description: string | null;
   appVersion: string | null;
-  items: { kind: PackItemKind; name: string; installAs: string; detail: string; needs?: string[]; scripts?: string[] }[];
+  items: { kind: PackItemKind; name: string; installAs: string; detail: string; needs?: string[]; scripts?: string[]; texts: ItemText[] }[];
   runsCode: string[];
   renamed: number;
   /** A library pack's, to send with its install. */
@@ -56,6 +57,8 @@ export interface UpdateItem {
   name: string;
   status: "added" | "removed" | "changed";
   lines: string[];
+  /** The new version's own texts. */
+  texts: ItemText[];
   /** Edited here and changed in the pack: the user chooses. */
   edited: boolean;
   deletedHere: boolean;

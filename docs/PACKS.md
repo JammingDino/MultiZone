@@ -26,7 +26,7 @@ Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home
 
 - **Settings → Data → Packs → Install a pack…**, or drop the file on the zone library (Add zones → file or link).
 - **A board is read the same way as it is written**: a pack made by an older MultiZone, or by hand, loses the same things, and the preview says how many cards were left out. A picture given as a web address waits for a press, so opening the board tells no one that you did.
-- A preview lists every item, what it is, the name it installs under, env names to fill in, and a warning box for anything that runs code here: an MCP server that starts a program, a folder skill's scripts, a zone with tools that run commands, change files, use a web browser or change MultiZone itself. MCP env and header values in a pack are left blank to fill in, whatever the file holds.
+- A preview lists every item, what it is (**Show all** opens its instructions, prompts, files or command in full), the name it installs under, env names to fill in, and a warning box for anything that runs code here: an MCP server that starts a program, a folder skill's scripts, a zone with tools that run commands, change files, use a web browser or change MultiZone itself. MCP env and header values in a pack are left blank to fill in, whatever the file holds.
 - **A pack can't loosen your rules.** A zone's approval rules come along where they are stricter, its shell sandbox when it is Always, and its plan rule when only you start planning (a middle setting would be looser than one you choose later). What would let more run without asking, or outside the sandbox, is left out, and the warning box says so ("Zone "Coder" wanted to run commands without asking. That was left out: you can switch it on in the zone"). The same for your own packs, brought back in. An allowed folder is also a limit (outside it an edit asks), so without it every edit in that zone asks.
 - **A single zone file or link** (Add zones in the zone library) is held to the same: its page shows the same warning box before you install it. A zone you save to your own library keeps its rules. One saved before 0.23.11 can't be told from an imported one, so it is treated as imported: save it again to keep them.
 - Nothing blocks on a prompt (your decision of 12 Dec): **Install** installs it all. Skills arrive switched on; MCP servers are on and connect. **Automations arrive paused**, a webhook closed to the internet: choose your own folder, address or token in Settings → Automations, then switch it on. Everything else it was set to (steps, caps, retries, what it does if MultiZone closes) comes along.
@@ -37,7 +37,7 @@ Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home
 | Route | |
 | --- | --- |
 | `POST /api/packs/export` | `{selection: {name?, zoneIds, skillIds, skillFolders, mcpServerIds, savedRunIds, triggerIds, boardIds}}` → the pack |
-| `POST /api/packs/preview` | `{pack}` → items with `installAs`, `needs`, `scripts`; `runsCode`; `renamed` |
+| `POST /api/packs/preview` | `{pack}` → items with `installAs`, `needs`, `scripts`, `texts` (`{name, text}`, each whole); `runsCode`; `renamed` |
 | `POST /api/packs/install` | `{pack}` → `{installed: [{kind, id, name}], renamed, failures}` |
 
 `app_control` (an agent) may not install a pack whose zones carry approval rules.
@@ -82,7 +82,7 @@ Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home
 | `GET /api/library/packs` | `{source, name, packs: [{id, name, description, version, installedVersion, updateAvailable}], error}` |
 | `POST /api/library/preview` | `{packId}` → as `/api/packs/preview` |
 | `POST /api/library/install` | `{packId}` → as `/api/packs/install`, and remembered |
-| `POST /api/library/update/preview` | `{packId}` → `{fromVersion, toVersion, items: [{kind, packId, name, status, lines, edited, unsure, canKeepBoth, beside, deletedHere}], runsCode, seen}` |
+| `POST /api/library/update/preview` | `{packId}` → `{fromVersion, toVersion, items: [{kind, packId, name, status, lines, texts, edited, unsure, canKeepBoth, beside, deletedHere}], runsCode, seen}` |
 | `POST /api/library/update` | `{packId, choices?: {"zone:<packId>": "theirs", "board:<packId>": "both"}, seen?}` (`seen` from the preview: 409 when something changed since) → `{updated, kept, added, removedFromPack, skipped, failures}` |
 
 `app_control` (an agent) may not install or update to a pack whose zones carry approval rules, nor update one that changes an automation that is switched on or a zone it runs in: you do that, where you see what changes.

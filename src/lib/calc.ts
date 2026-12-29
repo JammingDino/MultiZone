@@ -97,7 +97,7 @@ function solve(a: Q, b: Q): Q {
 function powInt(a: Q, n: number): Q {
   if (a.m && n < 0) return powInt(mat(inv(a.m)), -n);
   let out: Q = a.m ? mat(eye(a.m.length)) : { v: 1, d: Z }, base = a, k = Math.abs(n);
-  while (k) { if (k & 1) out = mul(out, base); base = mul(base, base); k >>= 1; }
+  while (k) { if (k % 2) out = mul(out, base); base = mul(base, base); k = Math.floor(k / 2); } // not k >> 1, which has 32 bits
   return n < 0 ? mul({ v: 1, d: Z }, out, true) : out;
 }
 
@@ -164,11 +164,24 @@ function tokens(src: string): Tok[] {
 /** What evaluating one expression needs: variables, and whether trig works in degrees. */
 export interface Scope { vars: Map<string, Q>; deg?: boolean }
 
+/** The limits calc.rs has, so that a line can't hang the window: on nesting, and on how often a line's integrals, limits, slopes and solves work out what is in them. */
+const MAX_DEPTH = 100, MAX_STEPS = 500_000;
+const SLOW = new Error("that takes too long to work out here");
+
 class Parser {
   i = 0;
   t: Tok[];
   sc: Scope;
-  constructor(t: Tok[], sc: Scope) { this.t = t; this.sc = sc; }
+  depth: number;
+  steps: { n: number };
+  constructor(t: Tok[], sc: Scope, depth = 0, steps = { n: 0 }) { this.t = t; this.sc = sc; this.depth = depth; this.steps = steps; }
+  private deeper(f: () => Q): Q {
+    if (this.depth >= MAX_DEPTH) throw new Error("too deeply nested");
+    this.depth++;
+    const q = f(); // a throw ends this parser, so its depth no longer matters
+    this.depth--;
+    return q;
+  }
   peek(o = 0) { return this.t[this.i + o]; }
   is(s: string, o = 0) { const t = this.peek(o); return t?.k === "op" && t.s === s; }
   eat(s: string) { if (this.is(s)) { this.i++; return true; } return false; }
@@ -213,7 +226,8 @@ class Parser {
       a = mul(a, this.pow());
     }
   }
-  unary(): Q {
+  unary(): Q { return this.deeper(() => this.signed()); }
+  private signed(): Q {
     if (this.eat("-")) return neg(this.unary());
     if (this.eat("+")) return this.unary();
     return this.pow();
@@ -230,7 +244,7 @@ class Parser {
   /** `a`, to the power that follows it if one does; 2^3^2 is 2^(3^2). */
   private raised(a: Q): Q {
     if (!this.eat("^")) return a;
-    const minus = this.eat("-"), e = this.raised(this.atom());
+    const minus = this.eat("-"), e = this.deeper(() => this.raised(this.atom()));
     return pow(a, minus ? neg(e) : e);
   }
   /** The arguments of a call as raw token runs, split at its top-level commas; the parser moves past its ")". */
@@ -247,7 +261,7 @@ class Parser {
     }
   }
   private run(t: Tok[], vars = this.sc.vars): Q {
-    const p = new Parser(t, { vars, deg: this.sc.deg }), [q] = p.conv();
+    const p = new Parser(t, { vars, deg: this.sc.deg }, this.depth + 10, this.steps), [q] = p.conv();
     if (p.i < t.length) throw new Error(`unexpected ${t[p.i]!.s}`);
     return q;
   }
@@ -256,7 +270,11 @@ class Parser {
   /** f(x) in SI, for x in the units of `u`; and a sample answer, for f's own units. */
   private fn(body: Tok[], name: string, u: Q): Fx {
     const vars = new Map(this.sc.vars);
-    return (x) => { vars.set(name, { v: x, d: u.d }); try { const q = this.run(body, vars); return q.m || isC(q) ? NaN : q.v; } catch { return NaN; } };
+    return (x) => {
+      if (++this.steps.n > MAX_STEPS) throw SLOW;
+      vars.set(name, { v: x, d: u.d });
+      try { const q = this.run(body, vars); return q.m || isC(q) ? NaN : q.v; } catch (e) { if (e === SLOW) throw e; return NaN; }
+    };
   }
   private unitsOf(body: Tok[], name: string, x: Q): Dims { const vars = new Map(this.sc.vars); vars.set(name, x); return this.run(body, vars).d; }
   /** diff, int, lim and solve, worked out numerically (the original's calc tab). */
@@ -302,7 +320,8 @@ class Parser {
     if (xs.length > 8) { more = xs.length - 8; xs = [...xs].sort((p, q) => Math.abs(p) - Math.abs(q)).slice(0, 8).sort((p, q) => p - q); }
     return { v: xs[0]!, d: a.d, ...(xs.length > 1 ? { roots: { name, xs, more } } : {}) };
   }
-  atom(): Q {
+  atom(): Q { return this.deeper(() => this.one()); }
+  private one(): Q {
     const t = this.peek();
     if (!t) throw new Error("the sum ends too soon");
     this.i++;
@@ -479,14 +498,15 @@ const QFN: Record<string, (a: Q, deg: boolean) => Q> = {
 
 /** The number a plain sum comes to, or NaN: for plotting. */
 export function compile(src: string, deg = false): (vars?: Record<string, number>) => number {
-  let t: Tok[];
+  let t: Tok[], slow = false;
   try { t = tokens(src.replace(/^\s*(?:[yz]|f\s*\([^)]*\))\s*=\s*/i, "")); } catch { return () => NaN; }
   return (vars = {}) => {
+    if (slow) return NaN; // one point took too long: so would the hundreds after it
     try {
       const p = new Parser(t, { vars: new Map(Object.entries(vars).map(([k, v]) => [k, plain(v)])), deg });
       const [q] = p.conv();
       return p.i === t.length && same(q.d, Z) && !q.im && !q.m ? q.v : NaN;
-    } catch { return NaN; }
+    } catch (e) { slow = e === SLOW; return NaN; }
   };
 }
 
@@ -523,7 +543,7 @@ export function calcLines(text: string): CalcLine[] {
     try {
       const t = tokens(line);
       const name = t[0]?.k === "id" && t[1]?.k === "op" && t[1].s === "=" ? t[0].s : null;
-      if (name && (name in FN || name in CONST || unit(name) && false)) throw new Error(`${name} is already a name`);
+      if (name && (name in FN || name in CONST)) throw new Error(`${name} is already a name`);
       const p = new Parser(t, { vars });
       if (name) p.i = 2;
       const [q, target] = p.conv();
