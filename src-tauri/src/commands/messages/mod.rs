@@ -460,8 +460,8 @@ pub struct PendingApproval {
     /// What the call would do to a file, when that is a thing it does.
     pub diff: Option<crate::diffs::FileDiff>,
     pub requested_at: i64,
-    /// How long it waits (`approval_timeout`), so the queue's countdown is the turn's.
-    pub timeout_secs: Option<u64>,
+    /// When it stops waiting (`approval_timeout`), by [`crate::util::clock::awake`], so the queue's countdown is the turn's.
+    pub ends: Option<std::time::Duration>,
     /// Where the answer goes. Consumed by whoever answers first.
     pub responder: oneshot::Sender<ApprovalAnswer>,
 }
@@ -644,7 +644,7 @@ async fn ask_call(
     let wait = args.get("timeout_secs").and_then(Value::as_u64).map(|s| s.max(30));
     let timed_out = async {
         match wait {
-            Some(s) => tokio::time::sleep(tokio::time::Duration::from_secs(s)).await,
+            Some(s) => _ = crate::util::clock::Awake(std::time::Duration::from_secs(s)).within(std::future::pending::<()>()).await,
             None => std::future::pending::<()>().await,
         }
     };
@@ -956,15 +956,15 @@ pub async fn app_call_words(state: State<'_, AppState>, arguments: String, chat_
 pub async fn pending_approvals(
     state: State<'_, AppState>,
 ) -> AppResult<Vec<PendingApprovalView>> {
-    Ok(live_approvals(&mut *state.tool_approvals.lock().await, now_ts()))
+    Ok(live_approvals(&mut *state.tool_approvals.lock().await))
 }
 
-/// The queue as it may be shown: a call is dropped once its five minutes are
-/// up or once nothing awaits its answer (its turn ended without taking it out),
-/// so a banner cannot outlive the question it asks.
-fn live_approvals(map: &mut HashMap<String, PendingApproval>, now: i64) -> Vec<PendingApprovalView> {
-    let deadline = |p: &PendingApproval| p.timeout_secs.map(|t| p.requested_at + t as i64 * 1000);
-    map.retain(|_, p| !p.responder.is_closed() && deadline(p).map_or(true, |d| now < d));
+/// The queue as it may be shown: a call is dropped once nothing awaits its answer (its five minutes are up, or its turn
+/// ended without taking it out), so a banner cannot outlive the question it asks. Only its turn says when the time is up:
+/// dropped here by the clock, a question the computer slept through was refused as it woke, as if somebody had said no.
+fn live_approvals(map: &mut HashMap<String, PendingApproval>) -> Vec<PendingApprovalView> {
+    let now = crate::util::clock::awake();
+    map.retain(|_, p| !p.responder.is_closed());
     let mut out: Vec<PendingApprovalView> = map
         .iter()
         .map(|(key, p)| PendingApprovalView {
@@ -975,7 +975,7 @@ fn live_approvals(map: &mut HashMap<String, PendingApproval>, now: i64) -> Vec<P
             arguments: p.arguments.clone(),
             diff: p.diff.clone(),
             requested_at: p.requested_at,
-            expires_in_secs: deadline(p).map(|d| ((d - now) / 1000).max(0)),
+            expires_in_secs: p.ends.map(|e| e.saturating_sub(now).as_secs_f64().ceil() as i64),
         })
         .collect();
     out.sort_by_key(|v| v.requested_at);
@@ -4155,7 +4155,8 @@ async fn run_participant_turn_inner(
             crate::llm::streaming::silence_limit(minutes, crate::llm::streaming::own_server(&provider.base_url), measure.input_tokens.max(0) as u64)
         } else {
             None
-        });
+        })
+        .far(!cli && !crate::llm::streaming::own_server(&provider.base_url));
         // The retry countdown goes to the UI on this participant's own channel,
         // and the stop button comes back the same way: one flag, checked each
         // second, so stopping a retry is the same gesture as stopping a stream.
@@ -4428,8 +4429,8 @@ async fn run_participant_turn_inner(
         })
         .await?;
         drop(slot);
-        // Silent after it had begun: the same, and the half that came is dropped.
-        if !asked_again && agg.error.as_ref() == Some(&quiet.message()) {
+        // Silent after it had begun: the same, and the half that came is dropped. One somebody watches keeps it, and Continue.
+        if !asked_again && nobody_watches(chat_id) && agg.error.as_ref() == Some(&quiet.message()) {
             asked_again = true;
             // Its half must not come back as a message of its own.
             drop(keeper);
@@ -5402,7 +5403,7 @@ async fn run_participant_turn_inner(
                         arguments: shown_arguments.clone(),
                         diff: diff.clone(),
                         requested_at,
-                        timeout_secs,
+                        ends: timeout_secs.map(|s| crate::util::clock::awake() + std::time::Duration::from_secs(s)),
                         responder: tx,
                     },
                 );
@@ -5420,9 +5421,9 @@ async fn run_participant_turn_inner(
                     crate::triggers::restart::waits(&ctx.db, run, chat_id, true).await?;
                 }
                 let result = match timeout_secs {
-                    Some(secs) => match tokio::time::timeout(tokio::time::Duration::from_secs(secs), rx).await {
-                        Ok(answer) => answer.unwrap_or(ApprovalAnswer::denied()),
-                        Err(_) => ApprovalAnswer { unanswered: true, ..ApprovalAnswer::denied() },
+                    Some(secs) => match crate::util::clock::Awake(std::time::Duration::from_secs(secs)).within(rx).await {
+                        Some(answer) => answer.unwrap_or(ApprovalAnswer::denied()),
+                        None => ApprovalAnswer { unanswered: true, ..ApprovalAnswer::denied() },
                     },
                     None => rx.await.unwrap_or(ApprovalAnswer::denied()),
                 };
@@ -6621,7 +6622,7 @@ mod approval_answer_tests {
         let (tx, rx) = oneshot::channel::<ApprovalAnswer>();
         gate.lock().await.insert(approval_key("c", None), PendingApproval {
             chat_id: "c".into(), zone_id: None, tool: "bash".into(), arguments: "{}".into(),
-            diff: None, requested_at: 0, timeout_secs: Some(APPROVAL_TIMEOUT_SECS), responder: tx,
+            diff: None, requested_at: 0, ends: Some(std::time::Duration::MAX), responder: tx,
         });
         assert!(answer_approval(&gate, "c", None, true, None, None).await);
         assert!(rx.await.unwrap().approved, "the call that was asked gets the answer");
@@ -6630,7 +6631,7 @@ mod approval_answer_tests {
         let (tx, rx) = oneshot::channel::<ApprovalAnswer>();
         gate.lock().await.insert(approval_key("c", None), PendingApproval {
             chat_id: "c".into(), zone_id: None, tool: "bash".into(), arguments: "{}".into(),
-            diff: None, requested_at: 7, timeout_secs: None, responder: tx,
+            diff: None, requested_at: 7, ends: None, responder: tx,
         });
         assert!(!answer_approval(&gate, "c", None, true, None, Some(6)).await);
         assert!(answer_approval(&gate, "c", None, false, None, Some(7)).await);
@@ -6641,29 +6642,28 @@ mod approval_answer_tests {
 #[cfg(test)]
 mod approval_queue_tests {
     #[test]
-    fn the_approval_queue_drops_calls_that_expired_or_that_nothing_awaits() {
+    fn the_approval_queue_drops_calls_that_nothing_awaits_and_keeps_one_that_was_slept_through() {
         use super::*;
-        let now = 1_000_000_000;
+        let secs = std::time::Duration::from_secs;
         let mut map = HashMap::new();
         let mut keep = Vec::new();
         for (key, tool, age_secs, awaited) in [
-            ("live", "write_file", 10, true),
-            ("orphan", "write_file", 10, false),
-            ("expired", "write_file", 301, true),
+            ("night", "write_file", 8 * 3600, true), // asked 10 s before the lid closed: its turn waits on
+            ("expired", "write_file", 301, false),
             ("plan", "enter_plan_mode", 3600, true),
-            ("plan-unattended", "enter_plan_mode", 301, true),
+            ("plan-unattended", "enter_plan_mode", 301, false),
         ] {
             let (tx, rx) = oneshot::channel::<ApprovalAnswer>();
             if awaited { keep.push(rx) } else { drop(rx) }
             map.insert(key.to_string(), PendingApproval {
                 chat_id: key.into(), zone_id: None, tool: tool.into(), arguments: "{}".into(),
-                diff: None, requested_at: now - age_secs * 1000, timeout_secs: approval_timeout(tool, key == "plan-unattended"), responder: tx,
+                diff: None, requested_at: now_ts() - age_secs * 1000, ends: approval_timeout(tool, key == "plan-unattended").map(|t| crate::util::clock::awake() + secs(t - 10)), responder: tx,
             });
         }
-        let shown = live_approvals(&mut map, now);
-        assert_eq!(shown.iter().map(|v| v.key.as_str()).collect::<Vec<_>>(), ["plan", "live"]);
-        assert_eq!(shown[0].expires_in_secs, None, "asking to plan first waits like a question");
-        assert_eq!(shown[1].expires_in_secs, Some(290));
+        let shown = live_approvals(&mut map);
+        assert_eq!(shown.iter().map(|v| v.key.as_str()).collect::<Vec<_>>(), ["night", "plan"]);
+        assert_eq!(shown[1].expires_in_secs, None, "asking to plan first waits like a question");
+        assert_eq!(shown[0].expires_in_secs, Some(290));
         assert_eq!(map.len(), 2, "and the dropped ones leave the map, not just the view");
         assert!(!map.contains_key("plan-unattended"), "a scheduled or sub-agent turn's plan question keeps the limit");
     }

@@ -338,15 +338,16 @@ impl StdioConn {
         };
         tokio::pin!(answer);
         let answered = loop {
+            let mut limit = crate::util::clock::Awake(Duration::from_secs(secs));
             tokio::select! {
-                got = tokio::time::timeout(Duration::from_secs(secs), &mut answer) => break got,
+                got = limit.within(&mut answer) => break got,
                 _ = progress.notified() => {}
             }
         };
         let resp = match answered {
-            Err(_) => return Err(AppError::Other(self.with_stderr("MCP request timed out").await)),
-            Ok(Err(_)) => return Err(self.quit().await),
-            Ok(Ok(got)) => match got {
+            None => return Err(AppError::Other(self.with_stderr("MCP request timed out").await)),
+            Some(Err(_)) => return Err(self.quit().await),
+            Some(Ok(got)) => match got {
                 Ok(v) => v,
                 // The reader task cleared the pending map: the child's stdout is
                 // closed, which means it exited. Its stderr is the answer.

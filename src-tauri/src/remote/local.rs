@@ -23,6 +23,7 @@ use crate::api::{ApiError, ApiResult, ApiState};
 use crate::error::AppError;
 use crate::remote::DeviceAuth;
 use crate::state::AppState;
+use crate::util::clock::Moment;
 use axum::{
     extract::{Request, State},
     http::{header, StatusCode, Uri},
@@ -35,7 +36,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 /// Tried first, so the tab's origin (and the little it keeps in localStorage)
@@ -86,12 +87,12 @@ pub async fn read_mode(db: &sqlx::SqlitePool) -> bool {
 /// so the expiry is testable without sleeping.
 #[derive(Default)]
 struct Logins {
-    codes: HashMap<String, Instant>,
+    codes: HashMap<String, Moment>,
     sessions: HashSet<String>,
 }
 
 impl Logins {
-    fn mint(&mut self, now: Instant) -> String {
+    fn mint(&mut self, now: Moment) -> String {
         self.codes.retain(|_, at| now.duration_since(*at) < CODE_TTL);
         let code = secret();
         self.codes.insert(code.clone(), now);
@@ -100,7 +101,7 @@ impl Logins {
 
     /// Spend a code. Removed whether or not it was still fresh, so a second try
     /// with the same one fails even inside its lifetime.
-    fn redeem(&mut self, code: &str, now: Instant) -> Option<String> {
+    fn redeem(&mut self, code: &str, now: Moment) -> Option<String> {
         let at = self.codes.remove(code)?;
         if now.duration_since(at) >= CODE_TTL {
             return None;
@@ -237,7 +238,7 @@ pub async fn ensure_server(app: &AppHandle) -> crate::error::AppResult<u16> {
 /// ignores any address it is handed.
 pub async fn login_url(app: &AppHandle) -> crate::error::AppResult<String> {
     let port = ensure_server(app).await?;
-    let code = with_logins(|l| l.mint(Instant::now()));
+    let code = with_logins(|l| l.mint(Moment::now()));
     let api = format!("http://127.0.0.1:{port}");
     let dev = app.config().build.dev_url.clone().filter(|_| tauri::is_dev());
     Ok(match dev {
@@ -272,7 +273,7 @@ pub struct LoginBody {
 /// with no token gets one. A code is 256 bits, single-use and two minutes old
 /// at most, so there is nothing to guess.
 pub async fn login(Json(body): Json<LoginBody>) -> Response {
-    match with_logins(|l| l.redeem(body.code.trim(), Instant::now())) {
+    match with_logins(|l| l.redeem(body.code.trim(), Moment::now())) {
         Some(token) => Json(json!({ "token": token })).into_response(),
         None => (
             StatusCode::UNAUTHORIZED,
@@ -591,7 +592,7 @@ mod tests {
     #[test]
     fn a_code_works_once_and_only_while_fresh() {
         let mut l = Logins::default();
-        let t0 = Instant::now();
+        let t0 = Moment::now();
         let code = l.mint(t0);
         let token = l.redeem(&code, t0 + Duration::from_secs(5)).expect("fresh code redeems");
         assert!(l.sessions.contains(&token));
@@ -606,7 +607,7 @@ mod tests {
     #[test]
     fn minting_sweeps_expired_codes() {
         let mut l = Logins::default();
-        let t0 = Instant::now();
+        let t0 = Moment::now();
         l.mint(t0);
         l.mint(t0 + CODE_TTL + Duration::from_secs(1));
         assert_eq!(l.codes.len(), 1);

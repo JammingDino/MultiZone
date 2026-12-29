@@ -2362,7 +2362,6 @@ fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, te
         let _held = held;
         let state = app.state::<AppState>();
         let (ctx, sink) = (EngineCtx::from_state(&state), StreamSink::tauri(app.clone()));
-        let began = std::time::Instant::now();
         // Cancelled between the asking and now: nothing was running to stop.
         if get(&state.db, &goal_id).await.is_ok_and(|g| g.status == "cancelled") {
             return;
@@ -2371,11 +2370,16 @@ fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, te
         begin_turn(&state.db, &item_id).await;
         let worker = chat.clone();
         let since = now_ts();
-        let turn = match text {
-            Some(text) => crate::tools::subchat::run_turn_boxed_as(&ctx, &sink, &chat, vec![InputPart::Text { text }], ov).await,
-            None => crate::commands::messages::resume::run_resume_owned_as(ctx, sink, chat, ov).await,
+        let turn = async {
+            match text {
+                Some(text) => crate::tools::subchat::run_turn_boxed_as(&ctx, &sink, &chat, vec![InputPart::Text { text }], ov).await,
+                None => crate::commands::messages::resume::run_resume_owned_as(ctx, sink, chat, ov).await,
+            }
         };
-        add_active(&state.db, &item_id, began.elapsed().as_millis() as i64).await;
+        // Without end: it only counts, and leaves the computer's sleep out.
+        let mut awake = crate::util::clock::Awake(std::time::Duration::MAX);
+        let Some(turn) = awake.within(turn).await else { return };
+        add_active(&state.db, &item_id, (std::time::Duration::MAX - awake.0).as_millis() as i64).await;
         // A model's refusal is an event, not an error returned: without it the user is told only that nothing was done.
         let failed = match turn {
             Err(e) => Some(e.to_string()),

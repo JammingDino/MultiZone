@@ -199,31 +199,62 @@ impl InlineThinkParser {
 pub struct Quiet {
     heard: Arc<std::sync::Mutex<std::time::Instant>>,
     most: Option<std::time::Duration>,
+    far: bool,
+    slept: Arc<AtomicBool>,
 }
+
+/// After this long asleep a server out on the internet has given the connection up, and often nothing says so: this computer's
+/// own side is up again, on another network perhaps. What is still alive is heard within [`AFTER_SLEEP`].
+const LONG_SLEEP: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+const AFTER_SLEEP: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 600 } else { 30_000 });
 
 impl Quiet {
     pub fn new(most: Option<std::time::Duration>) -> Self {
-        Quiet { heard: Arc::new(std::sync::Mutex::new(std::time::Instant::now())), most }
+        Quiet { heard: Arc::new(std::sync::Mutex::new(std::time::Instant::now())), most, far: false, slept: Default::default() }
+    }
+
+    /// A provider on the internet: its silence after a sleep is the end of it, whoever watches.
+    pub fn far(self, far: bool) -> Self {
+        Quiet { far, ..self }
     }
 
     pub fn heard(&self) {
         *self.heard.lock().unwrap() = std::time::Instant::now();
     }
 
-    /// Resolves once it has been silent for too long; never where there is no limit.
+    /// Resolves once it has been silent for too long; never where there is no limit. Time asleep is nobody's silence.
     pub async fn too_long(&self) {
-        let Some(most) = self.most else { return std::future::pending().await };
+        use crate::util::clock::Moment;
+        if !self.far && self.most.is_none() {
+            return std::future::pending().await;
+        }
+        let step = std::time::Duration::from_millis(if cfg!(test) { 50 } else { 5_000 });
+        let (mut last, mut slept, mut silent) = (*self.heard.lock().unwrap(), false, std::time::Duration::ZERO);
         loop {
-            let left = most.saturating_sub(self.heard.lock().unwrap().elapsed());
+            let most = if slept { AFTER_SLEEP.min(self.most.unwrap_or(AFTER_SLEEP)) } else { self.most.unwrap_or(std::time::Duration::MAX) };
+            let left = most.saturating_sub(silent);
             if left.is_zero() {
+                self.slept.store(slept, Ordering::Relaxed);
                 return;
             }
-            tokio::time::sleep(left).await;
+            let (began, wait) = (Moment::now(), left.min(step));
+            tokio::time::sleep(wait).await;
+            silent += wait;
+            let heard = *self.heard.lock().unwrap();
+            if self.far && Moment::now().duration_since(began) > LONG_SLEEP {
+                // A word heard since may have lain here all along.
+                (last, slept, silent) = (heard, true, std::time::Duration::ZERO);
+            } else if heard != last {
+                (last, slept, silent) = (heard, false, heard.elapsed().min(wait));
+            }
         }
     }
 
     /// Reads as an outage (`transient_message`).
     pub fn message(&self) -> String {
+        if self.slept.load(Ordering::Relaxed) {
+            return "the connection was lost while the computer slept".into();
+        }
         let minutes = self.most.map_or(0, |m| ((m.as_secs() + 30) / 60).max(1));
         format!("timed out: nothing arrived for {minutes} minute{}", if minutes == 1 { "" } else { "s" })
     }
@@ -325,6 +356,8 @@ where
     });
     let mut stream = bytes.eventsource();
     let mut finished = false;
+    let silent = quiet.too_long(); // one for the whole answer: it notices a sleep only while it runs
+    tokio::pin!(silent);
 
     loop {
         // Raced against the stop flag rather than checked after each chunk: a
@@ -333,7 +366,7 @@ where
         let event = tokio::select! {
             ev = stream.next() => ev,
             _ = until_cancelled(&cancel) => None,
-            _ = quiet.too_long() => {
+            _ = &mut silent => {
                 agg.error = Some(quiet.message());
                 break;
             }
@@ -758,6 +791,45 @@ mod tests {
         let mins = |m, local, t| silence_limit(m, local, t).map(|d| d.as_secs() / 60);
         assert_eq!((mins(None, false, 90_000), mins(None, true, 90_000), mins(Some(0.0), true, 9)), (Some(10), Some(40), None));
         assert!(crate::commands::messages::resume::transient_message(&Quiet::new(silence_limit(Some(240.0), false, 0)).message()), "an outage, so it is tried again");
+    }
+
+    /// The lid was closed in the middle of an answer. The connection is dead, and nothing says so.
+    #[tokio::test]
+    async fn after_a_long_sleep_a_silent_provider_is_given_up_and_a_living_one_is_not() {
+        let (ms, secs) = (std::time::Duration::from_millis, std::time::Duration::from_secs);
+        // A word, the sleep, `after` (a word that had arrived already, or one that is new), and then nothing or the end.
+        let answer = |far: bool, alive: bool| async move {
+            let parts = futures_util::stream::unfold(0, move |i| async move {
+                let said = match i {
+                    0 => chunk("Half"),
+                    1 => {
+                        tokio::time::sleep(ms(120)).await;
+                        crate::util::clock::test::sleep(secs(8 * 3600));
+                        chunk(" an")
+                    }
+                    2 => {
+                        tokio::time::sleep(ms(if alive { 250 } else { 2500 })).await;
+                        chunk(" answer")
+                    }
+                    3 => {
+                        tokio::time::sleep(ms(1200)).await; // thinking again
+                        chunk(".") + "data: [DONE]\n\n"
+                    }
+                    _ => return None,
+                };
+                Some((Ok::<_, std::io::Error>(said), i + 1))
+            });
+            let r = axum::http::Response::builder().header("content-type", "text/event-stream").body(reqwest::Body::wrap_stream(parts)).unwrap();
+            let s = LlmStream { response: reqwest::Response::from(r), dialect: Dialect::ChatCompletions, quiet: Quiet::new(None).far(far) };
+            let began = tokio::time::Instant::now();
+            (consume_stream(s, Default::default(), InText::Nothing, false, |_| {}).await.unwrap(), began.elapsed())
+        };
+        let (agg, took) = answer(true, false).await;
+        assert_eq!(agg.content, "Half an", "what came is kept");
+        assert!(crate::commands::messages::resume::transient_message(agg.error.as_deref().unwrap()), "{:?}", agg.error);
+        assert!(took < ms(2200), "{took:?}");
+        assert_eq!(answer(true, true).await.0.content, "Half an answer.");
+        assert_eq!(answer(false, false).await.0.content, "Half an answer.", "a server of the user's own may be reading a long prompt");
     }
 
     #[tokio::test]

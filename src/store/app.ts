@@ -61,7 +61,7 @@ import { createReads } from "@/lib/readAgain";
 import { startupAnimation } from "@/lib/splash";
 import { SIDE_DEFAULT } from "@/lib/sideWidths";
 import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
-import { endedInGap, joinsFromTurnState, joinsStep, seededTurn, type Timing } from "@/lib/joinTurn";
+import { endedInGap, joinsFromTurnState, joinsStep, seededTurn, sleptThrough, type Timing } from "@/lib/joinTurn";
 import { caughtUp, withPiece, type Ahead, type Writing } from "@/lib/catchUp";
 
 // The sidebar and the workspace became panes in the layout in 0.21.0. A
@@ -3568,6 +3568,12 @@ export function rescueEdits(chatId: string, has: (messageId: string) => boolean)
     giveToBox(chatId, words, keepable(useApp.getState().chats, chatId) ? keepDraft : holdDraft);
     reportError("The message you were editing is gone")("Your words are in the message box.");
   }
+}
+
+/** An answer the computer slept through for `ms` didn't take all night. */
+export function leaveSleepOut(ms: number) {
+  const lanes = <T extends object>(all: Record<string, Record<string, T>>) => Object.fromEntries(Object.entries(all).map(([id, l]) => [id, sleptThrough(l, ms)]));
+  useApp.setState((s) => ({ streamingByChat: sleptThrough(s.streamingByChat, ms), turnByChat: sleptThrough(s.turnByChat, ms), perspectiveStreamsByChat: lanes(s.perspectiveStreamsByChat), perspectiveTurnByChat: lanes(s.perspectiveTurnByChat) }));
 }
 
 // The system switching between light and dark, for a theme that follows it.

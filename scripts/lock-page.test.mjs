@@ -14,7 +14,8 @@ globalThis.localStorage = { getItem: (k) => stored[k] ?? null, setItem() {}, rem
 globalThis.window = globalThis;
 globalThis.location = new URL("tauri://localhost/");
 globalThis.document = { visibilityState: "visible", hasFocus: () => true, addEventListener: (type, f) => (seen[type] ??= []).push(f), createElement: () => ({ style: {} }), documentElement: { toggleAttribute() {}, setAttribute() {}, style: {} } };
-globalThis.addEventListener ??= () => {}; globalThis.removeEventListener ??= () => {};
+globalThis.addEventListener = (type, f) => (seen[type] ??= []).push(f); globalThis.removeEventListener ??= () => {};
+globalThis.PointerEvent ??= class {};
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 const later = globalThis.setTimeout;
 globalThis.setTimeout = (f, ms, ...a) => { const t = later(f, ms, ...a); if (ms > 1000) t.unref(); return t; };
@@ -98,4 +99,14 @@ test("idle time counts from no later than now", (t) => {
   assert.equal(check(), 1);
   t.mock.timers.setTime(2e12 + 15 * 60_000);
   assert.equal(check(), 0);
+});
+
+test("the first key or touch after a sleep doesn't count as never having left", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 4e12 });
+  delete stored["ui.lockActive"];
+  setUnlocked("own", false);
+  setUnlocked("own", true);
+  t.mock.timers.setTime(4e12 + 8 * 3600_000); // no timer ran in between
+  seen.keydown.forEach((f) => f({}));
+  assert.equal(useChatLocks.getState().unlocked.length, 0);
 });

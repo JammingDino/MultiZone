@@ -1,5 +1,6 @@
 use crate::db;
 use crate::error::AppResult;
+use crate::util::clock::Moment;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -36,6 +37,124 @@ pub struct AppState {
     /// The last recording whose transcription failed, so `retry_dictation` can
     /// send it again. Dropped when the next recording starts.
     pub voice_kept: Mutex<Option<Vec<f32>>>,
+}
+
+fn http_client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent("MultiZone/0.1.0")
+        // A host with no route (Tailscale off on the phone) otherwise hangs for the OS's
+        // minute-plus TCP timeout, with the chat stuck "running".
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .build()
+}
+
+/// `http` for a request now, or a new client once the computer has slept: on another network the connections `http` kept are
+/// dead, and a request put on one waits minutes to find out. By itself it drops one unused for 90 s, counted with a clock that
+/// stands still in sleep.
+pub fn awake_http(http: &reqwest::Client) -> reqwest::Client {
+    awoken(|a| a.client_at((Moment::now(), std::time::Instant::now()))).unwrap_or_else(|| http.clone())
+}
+
+/// Every 20 s, from the automations' loop: a gap in it is a sleep too, also where every clock ran on (Windows).
+pub fn still_awake() {
+    awoken(|a| a.ticked_at((Moment::now(), std::time::Instant::now())));
+}
+
+/// The computer woke in the last two minutes: the network may not be back, and a host that can't be reached is asked for longer.
+/// What a sleep held up goes as it wakes, and one run of a day was lost to a Wi-Fi three seconds away.
+pub fn just_woke() -> bool {
+    awoken(|a| a.just_woke(Moment::now()))
+}
+
+fn awoken<T>(f: impl FnOnce(&mut Awoken) -> T) -> T {
+    static SINCE: std::sync::LazyLock<std::sync::Mutex<Awoken>> = std::sync::LazyLock::new(|| {
+        let now = (Moment::now(), std::time::Instant::now());
+        std::sync::Mutex::new(Awoken { at: now, ticked: now.0, client: None })
+    });
+    f(&mut SINCE.lock().unwrap_or_else(|p| p.into_inner()))
+}
+
+struct Awoken {
+    /// Awake since then at least.
+    at: (Moment, std::time::Instant),
+    ticked: Moment,
+    /// Made after the first sleep.
+    client: Option<reqwest::Client>,
+}
+
+impl Awoken {
+    fn woke(&mut self, now: (Moment, std::time::Instant)) {
+        (self.at, self.client) = (now, http_client().ok());
+    }
+
+    fn ticked_at(&mut self, now: (Moment, std::time::Instant)) {
+        if now.0.duration_since(self.ticked) > std::time::Duration::from_secs(120) {
+            self.woke(now);
+        }
+        self.ticked = now.0;
+    }
+
+    fn just_woke(&self, now: Moment) -> bool {
+        self.client.is_some() && now.duration_since(self.at.0) < std::time::Duration::from_secs(120)
+    }
+
+    fn client_at(&mut self, now: (Moment, std::time::Instant)) -> Option<reqwest::Client> {
+        let slept = now.0.duration_since(self.at.0).saturating_sub(now.1.duration_since(self.at.1));
+        if slept > std::time::Duration::from_secs(30) {
+            self.woke(now);
+        }
+        self.client.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stand-in that answers one request on a connection and is deaf on it ever after, as one from before a sleep is.
+    #[tokio::test]
+    async fn after_a_sleep_a_request_is_not_put_on_a_connection_from_before_it() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0; 4096];
+                    let _ = s.read(&mut buf).await;
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok").await;
+                    while s.read(&mut buf).await.is_ok_and(|n| n > 0) {}
+                });
+            }
+        });
+        let ask = |c: reqwest::Client| {
+            let r = c.get(&url).send();
+            async { tokio::time::timeout(std::time::Duration::from_secs(2), async { r.await.unwrap().text().await.unwrap() }).await }
+        };
+        let (http, i) = (http_client().unwrap(), std::time::Instant::now());
+        let mut since = Awoken { at: (Moment::now(), i), ticked: Moment::now(), client: None };
+        assert!(since.client_at((Moment::now(), i)).is_none(), "awake all along: the client it had");
+        assert_eq!(ask(http.clone()).await.unwrap(), "ok");
+        assert!(ask(http.clone()).await.is_err(), "the kept connection is dead, and nothing says so");
+        assert_eq!(ask(http.clone()).await.unwrap(), "ok", "a new one");
+        crate::util::clock::test::sleep(std::time::Duration::from_secs(8 * 3600));
+        let fresh = since.client_at((Moment::now(), std::time::Instant::now())).expect("a new client");
+        assert_eq!(ask(fresh.clone()).await.unwrap(), "ok");
+        assert!(since.client_at((Moment::now(), std::time::Instant::now())).is_some(), "kept from then on");
+    }
+
+    #[test]
+    fn a_gap_in_the_20_s_loop_is_a_sleep_and_the_two_minutes_after_it_have_just_woken() {
+        let secs = std::time::Duration::from_secs;
+        let (m, i) = (Moment::now(), std::time::Instant::now());
+        let mut a = Awoken { at: (m, i), ticked: m, client: None };
+        a.ticked_at((m + secs(20), i + secs(20)));
+        assert!(!a.just_woke(m + secs(20)), "only just started, and awake");
+        let night = secs(8 * 3600);
+        a.ticked_at((m + night, i + night)); // Windows: both clocks ran on
+        assert!(a.just_woke(m + night + secs(60)) && !a.just_woke(m + night + secs(130)));
+        assert!(a.client.is_some(), "and the connections from before are left");
+    }
 }
 
 impl AppState {
@@ -109,12 +228,7 @@ impl AppState {
             tracing::warn!("settings restore from backup failed: {e}");
         }
 
-        let http = reqwest::Client::builder()
-            .user_agent("MultiZone/0.1.0")
-            // A host with no route (Tailscale off on the phone) otherwise hangs for the OS's
-            // minute-plus TCP timeout, with the chat stuck "running".
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .build()?;
+        let http = http_client()?;
 
         // Process-global MCP manager: owns live server connections + status, and
         // looks up server/tool config from the same pool.

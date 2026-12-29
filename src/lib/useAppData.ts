@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { readList, refreshChatsSoon, useApp } from "@/store/app";
+import { leaveSleepOut, readList, refreshChatsSoon, useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { openPacks } from "@/lib/packs";
 import { loadUiRow } from "@/lib/uiState";
@@ -76,6 +76,17 @@ export function useAppData() {
       for (const id of Object.keys(useApp.getState().streamingByChat)) void useApp.getState().stopChat(id);
     };
     return () => document.removeEventListener("visibilitychange", resume);
+  }, []);
+
+  // The computer slept. On another device only that device did: the computer worked on.
+  useEffect(() => {
+    let ticked = Date.now();
+    const timer = window.setInterval(() => {
+      const gap = Date.now() - ticked;
+      ticked += gap;
+      if (gap > 5 * 60_000 && !api.filesElsewhere()) leaveSleepOut(gap);
+    }, 10_000); // what a time is wrong by at most
+    return () => window.clearInterval(timer);
   }, []);
 
   // A share from another app or a launcher shortcut (Android: ShareIntakePlugin): taken at start and whenever

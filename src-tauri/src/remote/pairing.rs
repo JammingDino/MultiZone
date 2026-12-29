@@ -25,6 +25,7 @@
 
 use crate::commands::{new_id, now_ts};
 use crate::error::{AppError, AppResult};
+use crate::util::clock::Moment;
 use rand::Rng;
 use serde::Serialize;
 use sqlx::SqlitePool;
@@ -38,6 +39,11 @@ use super::devices;
 /// Milliseconds, because `now_ts()` is — every timestamp in this app is epoch
 /// millis and a lone seconds-based one here would expire codes 1000× early.
 const CODE_TTL_MS: i64 = 180_000;
+
+/// When a window opened now is over: `expires_at` is only what the dialog counts down to.
+fn ends() -> Moment {
+    Moment::now() + std::time::Duration::from_millis(CODE_TTL_MS as u64)
+}
 
 /// Wrong guesses before the window is burned and the user is shown a new code.
 const MAX_FAILURES: u32 = 5;
@@ -57,11 +63,12 @@ const MAX_FAILURES: u32 = 5;
 /// device. An unarmed desktop refuses the request outright.
 enum State {
     /// The user has asked to pair, and nothing has answered yet.
-    Armed { expires_at: i64 },
+    Armed { expires_at: i64, ends: Moment },
     /// A code is on screen, for a device that asked for it.
     Offered {
         code: String,
         expires_at: i64,
+        ends: Moment,
         failures: u32,
         /// `None` for a code produced by the desktop on its own — the QR path,
         /// where nothing has identified itself yet.
@@ -114,7 +121,7 @@ pub struct PairingOffer {
 /// Arm the desktop: from now until it expires, one device may ask for a code.
 pub fn arm() -> PairingOffer {
     let expires_at = now_ts() + CODE_TTL_MS;
-    *WINDOW.lock().unwrap() = Some(State::Armed { expires_at });
+    *WINDOW.lock().unwrap() = Some(State::Armed { expires_at, ends: ends() });
     tracing::info!("pairing armed for {}s", CODE_TTL_MS / 1000);
     PairingOffer { code: None, expires_at, attempts_remaining: MAX_FAILURES, requester: None }
 }
@@ -128,6 +135,7 @@ pub fn open() -> PairingOffer {
     *WINDOW.lock().unwrap() = Some(State::Offered {
         code: code.clone(),
         expires_at,
+        ends: ends(),
         failures: 0,
         requester: None,
     });
@@ -147,14 +155,14 @@ pub fn open() -> PairingOffer {
 /// could make a code appear on somebody else's screen.
 pub fn request_code(requester: Requester) -> Result<PairingOffer, &'static str> {
     let mut guard = WINDOW.lock().unwrap();
-    let now = now_ts();
+    let now = Moment::now();
 
     match guard.as_ref() {
-        Some(State::Armed { expires_at }) if now < *expires_at => {}
+        Some(State::Armed { ends, .. }) if now < *ends => {}
         // The same device asking again (its wizard went Back and on, or reloaded): the code it is being
         // shown still stands, so say so. Refused, its code field stayed shut until the code ran out.
-        Some(State::Offered { code, expires_at, failures, requester: Some(r) })
-            if now < *expires_at && r.address == requester.address && r.name == requester.name =>
+        Some(State::Offered { code, expires_at, ends, failures, requester: Some(r) })
+            if now < *ends && r.address == requester.address && r.name == requester.name =>
         {
             return Ok(PairingOffer {
                 code: Some(code.clone()),
@@ -166,7 +174,7 @@ pub fn request_code(requester: Requester) -> Result<PairingOffer, &'static str> 
         // A code is already out for somebody else. Answering with a fresh one
         // would let a second device on the network cancel the first device's
         // pairing simply by asking.
-        Some(State::Offered { expires_at, .. }) if now < *expires_at => {
+        Some(State::Offered { ends, .. }) if now < *ends => {
             return Err("your computer is already showing a code for another device. Use that one, or wait for it to run out")
         }
         _ => {
@@ -178,11 +186,12 @@ pub fn request_code(requester: Requester) -> Result<PairingOffer, &'static str> 
     }
 
     let code = generate_code();
-    let expires_at = now + CODE_TTL_MS;
+    let expires_at = now_ts() + CODE_TTL_MS;
     tracing::info!("pairing code issued to {} at {}", requester.name, requester.address);
     *guard = Some(State::Offered {
         code: code.clone(),
         expires_at,
+        ends: ends(),
         failures: 0,
         requester: Some(requester.clone()),
     });
@@ -204,23 +213,17 @@ pub fn close() {
 /// so a window nobody asked about simply is not open.
 pub fn status() -> Option<PairingOffer> {
     let mut guard = WINDOW.lock().unwrap();
-    let now = now_ts();
-    let expired = match guard.as_ref() {
-        Some(State::Armed { expires_at }) => now >= *expires_at,
-        Some(State::Offered { expires_at, .. }) => now >= *expires_at,
-        None => false,
-    };
-    if expired {
+    if matches!(guard.as_ref(), Some(State::Armed { ends, .. } | State::Offered { ends, .. }) if Moment::now() >= *ends) {
         *guard = None;
     }
     match guard.as_ref() {
-        Some(State::Armed { expires_at }) => Some(PairingOffer {
+        Some(State::Armed { expires_at, .. }) => Some(PairingOffer {
             code: None,
             expires_at: *expires_at,
             attempts_remaining: MAX_FAILURES,
             requester: None,
         }),
-        Some(State::Offered { code, expires_at, failures, requester }) => Some(PairingOffer {
+        Some(State::Offered { code, expires_at, failures, requester, .. }) => Some(PairingOffer {
             code: Some(code.clone()),
             expires_at: *expires_at,
             attempts_remaining: MAX_FAILURES.saturating_sub(*failures),
@@ -269,15 +272,14 @@ impl Refusal {
 /// between them.
 fn take_window(presented: &str) -> Result<(), Refusal> {
     let mut guard = WINDOW.lock().unwrap();
-    let now = now_ts();
 
     // Armed is not offered: the desktop is waiting to be asked, and nothing has
     // been. Reported as "no window" rather than "wrong code", because guessing
     // is not what has gone wrong.
-    let Some(State::Offered { code, expires_at, failures, .. }) = guard.as_mut() else {
+    let Some(State::Offered { code, ends, failures, .. }) = guard.as_mut() else {
         return Err(Refusal::NoWindow);
     };
-    if now >= *expires_at {
+    if Moment::now() >= *ends {
         *guard = None;
         return Err(Refusal::Expired);
     }
@@ -484,8 +486,8 @@ mod tests {
     fn an_expired_window_is_not_open() {
         let _g = guard();
         open();
-        if let Some(State::Offered { expires_at, .. }) = WINDOW.lock().unwrap().as_mut() {
-            *expires_at = now_ts() - 1;
+        if let Some(State::Offered { ends, .. }) = WINDOW.lock().unwrap().as_mut() {
+            *ends = Moment::now();
         }
         assert!(status().is_none(), "an expired code must not still be on offer");
     }
@@ -497,6 +499,18 @@ mod tests {
         let second = open();
         assert_eq!(take_window(first.code.as_ref().unwrap()), Err(Refusal::WrongCode));
         assert!(take_window(second.code.as_ref().unwrap()).is_ok());
+    }
+
+    /// Neither a sleeping computer nor a clock put back gives a code more time.
+    #[test]
+    fn a_code_runs_out_in_sleep_and_whatever_the_wall_clock_says() {
+        let _g = guard();
+        let offer = open();
+        crate::util::clock::test::sleep(std::time::Duration::from_millis(CODE_TTL_MS as u64));
+        assert_eq!(take_window(offer.code.as_ref().unwrap()), Err(Refusal::Expired));
+        arm();
+        crate::util::clock::test::sleep(std::time::Duration::from_millis(CODE_TTL_MS as u64));
+        assert!(request_code(requester()).is_err());
     }
 
     fn requester() -> Requester {
@@ -563,8 +577,8 @@ mod tests {
     fn an_expired_arm_is_not_armed() {
         let _g = guard();
         arm();
-        if let Some(State::Armed { expires_at }) = WINDOW.lock().unwrap().as_mut() {
-            *expires_at = now_ts() - 1;
+        if let Some(State::Armed { ends, .. }) = WINDOW.lock().unwrap().as_mut() {
+            *ends = Moment::now();
         }
         assert!(status().is_none());
         assert!(request_code(requester()).is_err());

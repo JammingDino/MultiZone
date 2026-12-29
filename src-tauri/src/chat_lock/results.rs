@@ -807,7 +807,7 @@ mod tests {
         let says = |mine: &'static [&'static str]| async move {
             let me = lock::Holder::Device("like-reader".into());
             for c in ["like-a", "like-b", "like-c"] {
-                lock::sessions(|s| if mine.contains(&c) { s.open(&me, c, std::time::Instant::now()) });
+                lock::sessions(|s| if mine.contains(&c) { s.open(&me, c, lock::Moment::now()) });
             }
             let run = crate::triggers::as_run(crate::triggers::run_row(db, "like").await.unwrap(), String::new());
             let said = lock::as_holder(me.clone(), closed(db, &run, &locked_chats(db).await.unwrap())).await.unwrap();

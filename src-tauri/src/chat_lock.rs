@@ -41,6 +41,7 @@
 use crate::error::{AppError, AppResult};
 use crate::remote::DeviceAuth;
 use crate::state::AppState;
+use crate::util::clock::Moment;
 use base64::Engine;
 use hmac::{Hmac, Mac};
 use serde::Serialize;
@@ -51,7 +52,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 pub mod results;
@@ -223,7 +224,7 @@ pub fn carry<F: Future>(fut: F) -> impl Future<Output = F::Output> {
 
 struct Session {
     roots: HashSet<String>,
-    active: Instant,
+    active: Moment,
 }
 
 /// Lock roots each holder has unlocked since the app started. In memory only,
@@ -232,18 +233,21 @@ struct Session {
 #[derive(Default)]
 struct Sessions {
     by: HashMap<Holder, Session>,
+    /// Something ran out since the sweeper last looked: the screens it was open on aren't told by themselves.
+    lapsed: bool,
 }
 
 impl Sessions {
-    fn expire(&mut self, h: &Holder, now: Instant, idle: Option<Duration>) {
+    fn expire(&mut self, h: &Holder, now: Moment, idle: Option<Duration>) {
         if let (Some(limit), Some(s)) = (idle, self.by.get(h)) {
             if now.duration_since(s.active) >= limit {
+                self.lapsed |= !s.roots.is_empty();
                 self.by.remove(h);
             }
         }
     }
 
-    fn open(&mut self, h: &Holder, root: &str, now: Instant) {
+    fn open(&mut self, h: &Holder, root: &str, now: Moment) {
         if *h == Holder::Nobody {
             return;
         }
@@ -252,18 +256,18 @@ impl Sessions {
         s.active = now;
     }
 
-    fn is_open(&mut self, h: &Holder, root: &str, now: Instant, idle: Option<Duration>) -> bool {
+    fn is_open(&mut self, h: &Holder, root: &str, now: Moment, idle: Option<Duration>) -> bool {
         self.expire(h, now, idle);
         *h != Holder::Nobody && self.by.get(h).is_some_and(|s| s.roots.contains(root))
     }
 
-    fn roots(&mut self, h: &Holder, now: Instant, idle: Option<Duration>) -> Vec<String> {
+    fn roots(&mut self, h: &Holder, now: Moment, idle: Option<Duration>) -> Vec<String> {
         self.expire(h, now, idle);
         self.by.get(h).map(|s| s.roots.iter().cloned().collect()).unwrap_or_default()
     }
 
     /// Activity keeps a holder's unlocks open — unless they have already gone.
-    fn touch(&mut self, h: &Holder, now: Instant, idle: Option<Duration>) {
+    fn touch(&mut self, h: &Holder, now: Moment, idle: Option<Duration>) {
         self.expire(h, now, idle);
         if let Some(s) = self.by.get_mut(h) {
             s.active = now;
@@ -272,9 +276,17 @@ impl Sessions {
 
     /// Whether any holder still has `root` open — while one does, its data
     /// stays decrypted.
-    fn open_anywhere(&mut self, root: &str, now: Instant, idle: Option<Duration>) -> bool {
+    fn open_anywhere(&mut self, root: &str, now: Moment, idle: Option<Duration>) -> bool {
         let holders: Vec<Holder> = self.by.keys().cloned().collect();
         holders.iter().any(|h| self.is_open(h, root, now, idle))
+    }
+
+    /// Whether anything ran out since the last call.
+    fn take_lapsed(&mut self, now: Moment, idle: Option<Duration>) -> bool {
+        for h in self.by.keys().cloned().collect::<Vec<_>>() {
+            self.expire(&h, now, idle);
+        }
+        std::mem::take(&mut self.lapsed)
     }
 
     /// Close one lock for every holder.
@@ -310,7 +322,7 @@ fn sessions<T>(f: impl FnOnce(&mut Sessions) -> T) -> T {
 }
 
 pub fn is_unlocked_for(h: &Holder, root: &str) -> bool {
-    sessions(|s| s.is_open(h, root, Instant::now(), backstop()))
+    sessions(|s| s.is_open(h, root, Moment::now(), backstop()))
 }
 
 /// Unlocked for whoever is running now — see [`current_holder`].
@@ -322,7 +334,7 @@ pub fn is_unlocked(root: &str) -> bool {
 fn holder_of(roots: &[String]) -> Option<Holder> {
     sessions(|s| {
         let all: Vec<Holder> = std::iter::once(current_holder()).chain(s.by.keys().cloned()).collect();
-        all.into_iter().find(|h| roots.iter().all(|r| s.is_open(h, r, Instant::now(), backstop())))
+        all.into_iter().find(|h| roots.iter().all(|r| s.is_open(h, r, Moment::now(), backstop())))
     })
 }
 
@@ -376,7 +388,7 @@ async fn seal_closed_with(db: &SqlitePool, busy: impl std::future::Future<Output
     }
     let shut: HashSet<&str> = roots
         .into_iter()
-        .filter(|(root, busy)| !busy && !sessions(|s| s.open_anywhere(root, Instant::now(), backstop())))
+        .filter(|(root, busy)| !busy && !sessions(|s| s.open_anywhere(root, Moment::now(), backstop())))
         .map(|(root, _)| root)
         .collect();
     let Ok(keys) = sqlx::query_as::<_, (String, String)>("SELECT id, lock_public FROM chats WHERE lock_public IS NOT NULL").fetch_all(db).await else { return readable };
@@ -419,6 +431,9 @@ pub fn start_sealer(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             let state = app.state::<AppState>();
+            if sessions(|s| s.take_lapsed(Moment::now(), backstop())) {
+                notify(&app);
+            }
             let readable = seal_closed_with(&state.db, async { state.active_streams.read().await.keys().cloned().chain(at_work()).collect() }).await;
             if not_encrypted(|n| std::mem::replace(n, readable.clone())) != readable {
                 let _ = app.emit("chats-changed", serde_json::json!({})); // the window reads the lock status again
@@ -571,16 +586,16 @@ const FORGET_AFTER: Duration = Duration::from_secs(60 * 60);
 #[derive(Default)]
 struct Tries {
     failures: u32,
-    last: Option<Instant>,
-    until: Option<Instant>,
+    last: Option<Moment>,
+    until: Option<Moment>,
 }
 
 impl Tries {
-    fn wait(&self, now: Instant) -> Option<Duration> {
-        self.until.map(|u| u.saturating_duration_since(now)).filter(|d| !d.is_zero())
+    fn wait(&self, now: Moment) -> Option<Duration> {
+        self.until.map(|u| u.duration_since(now)).filter(|d| !d.is_zero())
     }
 
-    fn fail(&mut self, now: Instant, free: u32) {
+    fn fail(&mut self, now: Moment, free: u32) {
         if self.last.is_some_and(|l| now.duration_since(l) > FORGET_AFTER) {
             *self = Tries::default();
         }
@@ -606,7 +621,7 @@ impl Guesses {
     /// Count a try before the slow hash runs, so twenty requests sent at once
     /// are twenty tries, not twenty free ones that all finish before the first
     /// failure is written down.
-    fn claim(&mut self, h: &Holder, now: Instant) -> Result<(), Duration> {
+    fn claim(&mut self, h: &Holder, now: Moment) -> Result<(), Duration> {
         let mine = self.by.entry(h.clone()).or_default();
         if let Some(wait) = mine.wait(now).max(self.all.wait(now)) {
             return Err(wait);
@@ -764,7 +779,7 @@ pub async fn hand_down(db: &SqlitePool, chat_id: &str) -> crate::error::AppResul
 pub async fn copy_lock(db: &mut sqlx::SqliteConnection, from: &str, to: &str) -> Result<(), sqlx::Error> {
     let Some(root) = own_root(&mut *db, from).await? else { return Ok(()) };
     if is_unlocked(&root) {
-        sessions(|s| s.open(&current_holder(), to, Instant::now()));
+        sessions(|s| s.open(&current_holder(), to, Moment::now()));
     }
     sqlx::query(
         "UPDATE chats SET (lock_kind, lock_hash, lock_public, lock_secret, lock_secret_app) =
@@ -799,7 +814,7 @@ pub(super) async fn made_like(db: &SqlitePool, root: &str) -> Result<Vec<String>
 async fn open_made(db: &SqlitePool, holder: &Holder, made: Vec<String>, key: &seal::Key) {
     for id in made {
         match unseal(db, &id, key).await {
-            Ok(_) => sessions(|s| s.open(holder, &id, Instant::now())),
+            Ok(_) => sessions(|s| s.open(holder, &id, Moment::now())),
             Err(e) => tracing::warn!("a chat of the same run stays locked: {e}"),
         }
     }
@@ -1022,7 +1037,7 @@ async fn unseal(db: &SqlitePool, root: &str, key: &seal::Key) -> AppResult<seal:
 /// opens is no reason to refuse: it stays as it is under any lock.
 async fn ensure_rekeyable(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
     let waits = match lock_root(db, chat_id).await? {
-        Some(root) => !sessions(|s| s.open_anywhere(&root, Instant::now(), backstop())) || left(|l| l.get(&root).is_none_or(|l| l.stuck)),
+        Some(root) => !sessions(|s| s.open_anywhere(&root, Moment::now(), backstop())) || left(|l| l.get(&root).is_none_or(|l| l.stuck)),
         None => false,
     };
     if waits && seal::has_sealed(db, chat_id).await? {
@@ -1173,7 +1188,7 @@ pub struct LockStatus {
 #[tauri::command(root = "crate")]
 pub async fn chat_lock_status(state: State<'_, AppState>) -> AppResult<LockStatus> {
     let h = current_holder();
-    let unlocked = sessions(|s| s.roots(&h, Instant::now(), backstop()));
+    let unlocked = sessions(|s| s.roots(&h, Moment::now(), backstop()));
     let unreadable = left(|l| unlocked.iter().filter_map(|r| Some((r.clone(), l.get(r)?.unreadable))).filter(|(_, n)| *n > 0).collect());
     let not_encrypted = if by_agent() { HashMap::new() } else { not_encrypted(|n| n.clone()) };
     Ok(LockStatus { app_password_set: app_hash(&state.db).await?.is_some(), unlocked, unreadable, not_encrypted })
@@ -1190,7 +1205,10 @@ pub async fn chat_lock_activity(app: AppHandle, idle: Option<bool>) -> AppResult
         if idle == Some(true) {
             return s.close_holder(&h);
         }
-        s.touch(&h, Instant::now(), backstop());
+        s.touch(&h, Moment::now(), backstop());
+        if s.lapsed {
+            kick();
+        }
         false
     });
     if closed {
@@ -1221,7 +1239,7 @@ pub async fn unlock_as(db: &SqlitePool, holder: &Holder, chat_id: &str, password
     if let Some(key) = &key {
         unseal(db, &root, key).await?;
     }
-    sessions(|s| s.open(holder, &root, Instant::now()));
+    sessions(|s| s.open(holder, &root, Moment::now()));
     if let Some(key) = &key {
         open_made(db, holder, made_like(db, &root).await?, key).await;
     }
@@ -1242,7 +1260,7 @@ async fn password_checks(
         return Err(AppError::Invalid(NOT_FOR_THE_TOKEN.into()));
     }
     if holder.remote() {
-        if let Err(wait) = guesses(|g| g.claim(holder, Instant::now())) {
+        if let Err(wait) = guesses(|g| g.claim(holder, Moment::now())) {
             return Err(AppError::Invalid(format!(
                 "too many wrong passwords from here; try again in {} s",
                 wait.as_secs().max(1)
@@ -1467,7 +1485,7 @@ pub mod tests_support {
     }
 
     pub fn open_for(h: &super::Holder, root: &str) {
-        super::sessions(|s| s.open(h, root, std::time::Instant::now()));
+        super::sessions(|s| s.open(h, root, super::Moment::now()));
     }
 
     /// Lock `root` with a password of its own, and encrypt what nobody has open.
@@ -1637,7 +1655,7 @@ mod tests {
         sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES ('redact-tab', 'redact-tab', 'app', 0, 0)")
             .execute(&db).await.unwrap();
         let tab = Holder::Browser("redact-tab-1".into());
-        sessions(|s| s.open(&tab, "redact-tab", Instant::now()));
+        sessions(|s| s.open(&tab, "redact-tab", Moment::now()));
         let titled = |db: SqlitePool, h: Holder| async move {
             let mut rows: Vec<crate::db::models::Chat> =
                 sqlx::query_as(&format!("SELECT {} FROM chats WHERE id = 'redact-tab'", crate::commands::chats::CHAT_COLS)).fetch_all(&db).await.unwrap();
@@ -1688,7 +1706,7 @@ mod tests {
     #[test]
     fn unlocks_are_per_holder_and_close_when_idle() {
         let mut s = Sessions::default();
-        let t0 = Instant::now();
+        let t0 = Moment::now();
         let idle = Some(Duration::from_secs(300));
         let phone = Holder::Device("phone".into());
         let tablet = Holder::Device("tablet".into());
@@ -1704,6 +1722,7 @@ mod tests {
         assert!(s.is_open(&phone, "x", t0 + Duration::from_secs(450), idle));
         assert!(!s.is_open(&phone, "x", t0 + Duration::from_secs(500), idle), "idle");
         // Gone is gone: activity after the idle time does not bring it back.
+        assert!(s.take_lapsed(t0 + Duration::from_secs(500), idle) && !s.take_lapsed(t0 + Duration::from_secs(500), idle), "its screens are told, once");
         s.touch(&phone, t0 + Duration::from_secs(501), idle);
         assert!(!s.is_open(&phone, "x", t0 + Duration::from_secs(502), idle));
 
@@ -1724,7 +1743,7 @@ mod tests {
     #[test]
     fn a_screen_lock_closes_this_machines_unlocks_and_not_the_phones() {
         let mut s = Sessions::default();
-        let t0 = Instant::now();
+        let t0 = Moment::now();
         let phone = Holder::Device("phone".into());
         let tab = Holder::Browser("tab".into());
         for h in [&Holder::Window, &tab, &phone] {
@@ -1776,7 +1795,7 @@ mod tests {
     #[test]
     fn wrong_passwords_back_off_per_device_and_overall() {
         let mut g = Guesses::default();
-        let t0 = Instant::now();
+        let t0 = Moment::now();
         let phone = Holder::Device("phone".into());
         for _ in 0..=FREE_TRIES {
             assert!(g.claim(&phone, t0).is_ok());
@@ -1809,6 +1828,25 @@ mod tests {
         }
         assert!(g.claim(&phone, t0 + FORGET_AFTER + Duration::from_secs(1)).is_ok());
         assert!(g.claim(&phone, t0 + FORGET_AFTER + Duration::from_secs(2)).is_ok());
+    }
+
+    /// The computer's sleep is idle time and rest time, for all that `Instant` stands still in it.
+    #[tokio::test]
+    async fn time_asleep_counts_for_unlocks_and_for_the_rest_after_wrong_passwords() {
+        use crate::util::clock::test::sleep;
+        let phone = Holder::Device("asleep-test-phone".into());
+        sessions(|s| s.open(&phone, "asleep-root", Moment::now()));
+        sleep(Duration::from_secs(5 * 60));
+        assert!(is_unlocked_for(&phone, "asleep-root"), "a short sleep");
+        sleep(Duration::from_secs(8 * 60 * 60));
+        assert!(!is_unlocked_for(&phone, "asleep-root"), "a night");
+
+        let mut g = Guesses::default();
+        while g.claim(&phone, Moment::now()).is_ok() {}
+        sleep(Duration::from_secs(20));
+        assert!(g.claim(&phone, Moment::now()).is_err());
+        sleep(Duration::from_secs(20));
+        assert!(g.claim(&phone, Moment::now()).is_ok(), "rested");
     }
 
     #[test]
@@ -2238,7 +2276,7 @@ mod tests {
             .collect();
         tokio::time::sleep(Duration::from_millis(100)).await;
         close_everywhere("quit-ans");
-        let start = Instant::now();
+        let start = std::time::Instant::now();
         let last = crate::db::only_ours(&db).await;
         let took = start.elapsed();
         seal_closed(&last, &HashSet::new()).await;

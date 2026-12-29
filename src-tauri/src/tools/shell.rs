@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
-use tokio::time::{timeout, timeout_at, Duration, Instant};
+use tokio::time::{timeout, Duration};
 
 /// Characters of stdout/stderr returned to the model. Beyond this the tail is
 /// kept — the end of a build log is the part that says what happened — and the
@@ -249,7 +249,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
     let mut group = crate::util::children::Tree::of(child.id());
     // Read the pipes as the command runs, so a timeout still returns what it
     // printed (a test runner's last lines say how far it got).
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    let mut limit = crate::util::clock::Awake(Duration::from_secs(timeout_secs));
     let (out_buf, out_reader) = drain(child.stdout.take());
     let (err_buf, err_reader) = drain(child.stderr.take());
     let readers = async {
@@ -260,20 +260,21 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
     let keep = super::outputs::own(zone_config);
     let mut unfinished = Unfinished { chat: chat_id.map(str::to_string), keep: keep.map(str::to_string), out: out_buf.clone(), err: err_buf.clone() };
 
-    let result = match timeout_at(deadline, child.wait()).await {
-        Ok(Ok(status)) => {
+    let ended = limit.within(child.wait()).await;
+    let result = match ended {
+        Some(Ok(status)) => {
             // Finished: a job it left running in the background is its to keep.
             group.finished();
             // EOF on the pipes, bounded by the same deadline: a job the
             // command left running in the background can hold them open.
-            let _ = timeout_at(deadline, readers).await;
+            let _ = limit.within(readers).await;
             let mut v = json!({ "exit_code": status.code() });
             put_output(&mut v, &taken(&out_buf), &taken(&err_buf), keep);
             crate::sandbox::annotate(&mut v, sandboxed, project);
             Ok(v.to_string())
         }
-        Ok(Err(e)) => Ok(json!({ "error": e.to_string(), "error_kind": "runtime" }).to_string()),
-        Err(_) => {
+        Some(Err(e)) => Ok(json!({ "error": e.to_string(), "error_kind": "runtime" }).to_string()),
+        None => {
             drop(group); // before the shell: with that gone, what it started can't be found on Windows
             let _ = child.kill().await;
             let _ = timeout(Duration::from_millis(500), readers).await;
