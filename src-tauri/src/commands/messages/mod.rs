@@ -3909,7 +3909,7 @@ async fn run_participant_turn_inner(
     // results from 1, so without a shared counter a search and a `read` in
     // the same turn would both tell the model to write `[1]`. See
     // `tools::citations`.
-    let mut next_citation_ref = 1u32;
+    let mut next_citation_ref = resume::next_source(&ctx.db, chat_id, store_zone, consult_id).await?;
     // Groups every tool call of this turn, so the checkpoint taken before the
     // turn's first file change is the one every later change extends (0.10.0).
     // Per turn rather than per step: the user reverts "what the assistant just

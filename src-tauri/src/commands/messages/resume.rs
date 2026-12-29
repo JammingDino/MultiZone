@@ -170,6 +170,27 @@ pub async fn unanswered_calls(db: &SqlitePool, chat_id: &str) -> AppResult<Optio
     Ok(None)
 }
 
+/// The number the turn's next source gets: 1, or after those its answer has from before a close or a Stop.
+pub(super) async fn next_source(db: &SqlitePool, chat_id: &str, zone: Option<&str>, consult: Option<&str>) -> AppResult<u32> {
+    let results: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE chat_id = ?1 AND role = 'tool' AND zone_id IS ?2 AND consult_id IS ?3
+            AND (created_at, rowid) > (SELECT created_at, rowid FROM messages WHERE chat_id = ?1 AND role = 'user' ORDER BY created_at DESC, rowid DESC LIMIT 1)
+          ORDER BY created_at, rowid",
+    )
+    .bind(chat_id)
+    .bind(zone)
+    .bind(consult)
+    .fetch_all(db)
+    .await?;
+    let mut next = 1;
+    for part in results.iter().flat_map(|r| serde_json::from_str::<Vec<crate::llm::types::ContentPart>>(r).unwrap_or_default()) {
+        if let crate::llm::types::ContentPart::Text { text } = part {
+            crate::tools::citations::renumber_refs(text, &mut next);
+        }
+    }
+    Ok(next)
+}
+
 /// The text form of [`is_transient`]: an HTTP status if the message carries
 /// one (408, 429 and 5xx are transient), else the wording of a dead socket.
 pub fn transient_message(m: &str) -> bool {
@@ -1323,6 +1344,27 @@ mod tests {
         // Only the half was deleted: its question still waits for an answer.
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('q2', 'c', 'user', '[]', 3)").execute(&db).await.unwrap();
         assert!(interrupted_turn(&db, "c").await.is_some());
+    }
+
+    /// Two pages of one answer were both [1] when the app had closed between them.
+    #[tokio::test]
+    async fn sources_are_numbered_on_after_a_close() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('num', 'x', 0, 0)").execute(&db).await.unwrap();
+        let page = r#"{"ref":1,"source":"a.md"}"#;
+        let rows = [
+            ("user", None, "look"), ("tool", None, page), ("assistant", None, "[1]"), ("user", None, "and now?"),
+            ("tool", None, r#"{"results":[{"ref":1,"url":"a"},{"ref":2,"url":"b"}]}"#), ("tool", None, "plain words"), ("tool", None, page), ("tool", Some("z"), page),
+        ];
+        for (n, (role, zone, text)) in rows.into_iter().enumerate() {
+            let content = serde_json::json!([{ "type": "text", "text": text }]).to_string();
+            sqlx::query("INSERT INTO messages (id, chat_id, role, zone_id, content, created_at) VALUES (?1, 'num', ?2, ?3, ?4, 1)").bind(n.to_string()).bind(role).bind(zone).bind(content).execute(&db).await.unwrap();
+        }
+        assert_eq!(next_source(&db, "num", None, None).await.unwrap(), 4);
+        assert_eq!(next_source(&db, "num", Some("z"), None).await.unwrap(), 2, "a zone beside it has its own");
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('new', 'num', 'user', '[]', 2)").execute(&db).await.unwrap();
+        assert_eq!(next_source(&db, "num", None, None).await.unwrap(), 1, "a new question begins at 1");
     }
 
     /// A chat with a panel sends each zone the round without its own part of it, so the note carries that part.
