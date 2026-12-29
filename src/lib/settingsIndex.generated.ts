@@ -2147,6 +2147,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "New app password",
       "App password",
       "Type it again",
+      "Passwords don't match.",
       "Change app password",
       "Set app password",
       "Remove"
@@ -2390,13 +2391,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Reset",
-    "description": "Deletes everything. The app exits and starts fresh.",
+    "description": "Deletes your chats, settings and attached files. The app exits and starts fresh. Some things stay on this computer.",
     "keywords": [
-      "attached files",
       "This cannot be undone.",
-      "Permanently deletes all chats, zones, projects, tags, providers and attached files, then exits.",
+      "Permanently deletes all chats, boards, zones, projects, tags, memory, settings, providers and their keys, attached files and saved command results, then exits.",
+      "These stay: meeting recordings, copies of files made before the agent changed them, the agent browser's cookies and history, downloaded dictation and OCR models, your zone library, unsent drafts and how the app looks, logs, files you exported",
+      ", and sign-ins and saved secrets in Keychain Access",
       "Cancel",
-      "Yes, delete everything and exit",
+      "Yes, delete and exit",
       "Deleting… the app will exit shortly."
     ]
   }

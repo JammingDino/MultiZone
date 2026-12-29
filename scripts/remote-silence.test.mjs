@@ -14,8 +14,9 @@ const { outputFiles } = await build({ entryPoints: [root + "src/lib/remote/trans
 const t = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
 
 const silent = (_, { signal } = {}) => new Promise((_, no) => signal?.addEventListener("abort", () => no(new Error("aborted"))));
-let route; // what the computer does with everything but pairing
-globalThis.fetch = async (url, init = {}) => (url.endsWith("/api/pair") ? Response.json({ token: "tok", deviceId: "d", deviceName: "Phone" }) : route(url, init));
+let route; // what the computer does with everything but pairing and the event stream
+let stream = silent; // the app opens this one by itself, at any moment on a busy machine
+globalThis.fetch = async (url, init = {}) => (url.endsWith("/api/pair") ? Response.json({ token: "tok", deviceId: "d", deviceName: "Phone" }) : (url.endsWith("/api/events") ? stream : route)(url, init));
 await t.pair({ baseUrl: "http://10.0.0.5:8765", name: "Phone", platform: "android", code: "111111" });
 
 /** Moves the mocked clock on a second at a time, letting what each timer starts run. */
@@ -96,7 +97,7 @@ test("a read carries no key and is not asked again by itself", async (ctx) => {
 
 test("frames ended with CRLF are read, one cut across two reads too", async () => {
   const bytes = (s) => new TextEncoder().encode(s), heard = [];
-  route = (url) => url.endsWith("/api/events")
+  stream = (url) => url.endsWith("/api/events")
     ? new Response(new ReadableStream({ start: (c) => { for (const piece of ['event: x\r\ndata: {"n":1}\r\n\r', '\nevent: x\r\ndata: {"n":2}\r', "\n\r\n"]) c.enqueue(bytes(piece)); c.close(); } }))
     : Response.json({});
   await t.listen("x", (e) => heard.push(e.payload.n));

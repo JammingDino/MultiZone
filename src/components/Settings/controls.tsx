@@ -1,5 +1,6 @@
+import { wholeNumber } from "@/lib/wholeNumber";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Search } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import type { ApprovalCategory, ApprovalPolicy } from "@/lib/types";
 import { rovingKeyDown, rovingTab } from "@/lib/keyboard";
 import { TypedLines, useTyped } from "@/components/common/Typed";
@@ -64,17 +65,6 @@ export function PickList({
 
 // ─── Shared components ────────────────────────────────────────────────────────
 
-/** Standard section block: title, optional help text, and consistent spacing. */
-function Section({ title, help, children }: { title: string; help?: React.ReactNode; children?: React.ReactNode }) {
-  return (
-    <section>
-      <h3 className="mb-1 text-sm font-medium">{title}</h3>
-      {help && <p className="mb-3 text-xs text-[var(--color-text-muted)]">{help}</p>}
-      {children}
-    </section>
-  );
-}
-
 /** Styled <select> matching the app's input chrome — replaces bare native selects. */
 export function SettingSelect({
   value, onChange, children, className = "", disabled, label,
@@ -111,10 +101,6 @@ export function SettingSelect({
  * This markup was hand-copied ten times across this file and had drifted in
  * padding and in whether an option could carry a description, so two settings
  * screens away from each other looked subtly different. One component, one look.
- *
- * `layout` is only about shape: `row` for two or three short labels side by
- * side, `column` when the descriptions need the width. `align` centres a row of
- * bare values (a numeric choice) where a label with prose reads better left.
  */
 /**
  * A segmented control's two states. The selected one is a quiet fill rather
@@ -141,9 +127,6 @@ export function OptionCards<T extends string | number>({
   onChange: (value: T) => void;
   /** `[value, label]`, `[value, label, description]`, or with a small picture of it as well: then cards in a grid. */
   options: readonly (readonly [T, string] | readonly [T, string, string] | readonly [T, string, string, ReactNode])[];
-  /** Kept for callers; the shape now follows whether options are described. */
-  layout?: "row" | "column";
-  align?: "left" | "center";
 }) {
   const anyChosen = options.some((o) => o[0] === value);
   // Bare values are a segmented control: one line, the choice readable at a
@@ -352,9 +335,10 @@ export function NumberField({
   onCommit: (v: number) => void;
   width?: string;
 }) {
+  const read = (text: string) => wholeNumber(text) ?? NaN;
   const ok = (v: number) => Number.isFinite(v) && v >= min && (max === undefined || v <= max);
-  const field = useTyped(String(value), (text) => { const v = parseInt(text, 10); if (ok(v)) onCommit(v); });
-  const invalid = !ok(parseInt(field.value, 10));
+  const field = useTyped(String(value), (text) => { const v = read(text); if (ok(v)) onCommit(v); });
+  const invalid = !ok(read(field.value));
 
   return (
     <div>

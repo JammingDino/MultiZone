@@ -361,7 +361,7 @@ export function AutomationsTab() {
                     </Field>
                   )}
                   <Field label="Most to spend a day ($)">
-                    <input type="number" min={0} step={0.1} className={INPUT} value={draft.dailyCapUsd ?? ""} placeholder="no limit" onChange={(e) => set({ dailyCapUsd: e.target.value === "" ? null : Number(e.target.value) })} />
+                    <input type="number" min={0} step={0.1} className={INPUT} value={draft.dailyCapUsd ?? ""} placeholder="no limit" onChange={(e) => !e.target.validity.badInput && set({ dailyCapUsd: e.target.value === "" ? null : Number(e.target.value) })} />
                   </Field>
                   <Field label="Most runs an hour">
                     <NumberInput min={1} max={1000} className={INPUT} value={draft.maxPerHour ?? newMaxPerHour(draft.kind)} onCommit={(maxPerHour) => set({ maxPerHour })} />

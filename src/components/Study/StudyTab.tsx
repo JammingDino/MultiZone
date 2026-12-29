@@ -33,6 +33,7 @@ import { ErrorNote } from "@/components/common/ErrorNote";
 import { plainError } from "@/lib/errors";
 import type { StudyCard, StudyGrade, StudySetDetail } from "@/lib/types";
 import { smoothScroll } from "@/lib/smoothScroll";
+import { recordBefore } from "@/lib/studyRecord";
 import {
   Flashcard,
   ProbeBlock,
@@ -239,11 +240,8 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
   const [started, setStarted] = useState<number | null>(null);
   const [finishedAt, setFinishedAt] = useState<number | null>(null);
   // The record from before this tab opened, for "missed 2 of 3 times".
-  const history = useRef(new Map(detail.questions.map((q) => {
-    // An answer still on screen is this sitting's, not one from before.
-    const now = q.lastChoice === null ? 0 : 1;
-    return [q.id, { attempts: q.attempts - now, wrong: q.wrong - (now && q.lastChoice !== q.answerIndex ? 1 : 0) }];
-  })));
+  // An answer still on screen at the start is this sitting's, not one from before.
+  const history = useRef(new Map(detail.questions.map((q) => [q.id, recordBefore(q, true)])));
 
   const byId = useMemo(() => new Map(all.map((q) => [q.id, q])), [all]);
   const questions = order.map((id) => byId.get(id)).filter((q): q is QuizQuestion => !!q);
@@ -266,6 +264,7 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
 
   const restart = (ids: string[], shuffle = false) => {
     clear(ids);
+    for (const q of detail.questions) if (ids.includes(q.id)) history.current.set(q.id, recordBefore(q, false));
     setOrder(shuffle ? shuffled(ids) : ids);
     setPos(0);
     setStarted(null);

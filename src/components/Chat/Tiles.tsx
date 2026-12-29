@@ -252,6 +252,9 @@ export function Tiles({ renderTab, renderBar }: {
     if (!el) return;
     let own = -1;
     let hold: { id: number; x: number; y: number; timer: number } | null = null;
+    // A crowded strip: the tab bar takes no touch (trellis), so a sideways swipe over its tabs is scrolled from here.
+    // shortcut: no glide after the finger lifts; give it momentum if a long strip feels slow.
+    let pan: { id: number; x: number; y: number; from: number; strip: HTMLElement; on: boolean } | null = null;
     const stopHold = () => { if (hold) clearTimeout(hold.timer); hold = null; };
     const down = (e: PointerEvent) => {
       if (e.pointerType === "mouse" || e.button !== 0 || !e.isTrusted) return;
@@ -271,16 +274,36 @@ export function Tiles({ renderTab, renderBar }: {
       if (e.pointerType !== "touch" || !tab || t.closest('[data-trellis-part="tab-close"], button')) return;
       own = e.pointerId;
       stopHold();
+      const strip = tab.closest<HTMLElement>('[data-trellis-part="tabs"]');
+      pan = strip && strip.scrollWidth > strip.clientWidth + 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, from: strip.scrollLeft, strip, on: false } : null;
       hold = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: window.setTimeout(() => {
         if (!hold || el.querySelector('.trellis[data-dragging]')) return;
+        pan = null; // held: moving now drags the tab
         tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: hold.x, clientY: hold.y, button: 2 }));
         hold = null;
       }, 500) };
     };
     // Pointer events come first: a touch taken above must not also scroll a pane or start the browser's long press.
     const touch = (e: TouchEvent) => { if (own !== -1) e.preventDefault(); };
-    const move = (e: PointerEvent) => { if (hold?.id === e.pointerId && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) stopHold(); };
-    const up = (e: PointerEvent) => { if (e.pointerId === own) own = -1; if (hold?.id === e.pointerId) stopHold(); };
+    const move = (e: PointerEvent) => {
+      if (hold?.id === e.pointerId && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) stopHold();
+      if (pan?.id !== e.pointerId) return;
+      const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+      if (!pan.on) {
+        if (Math.hypot(dx, dy) <= 6) return;
+        if (Math.abs(dy) >= Math.abs(dx)) { pan = null; return; } // down or up: the tab is being dragged out
+        pan.on = true;
+        stopHold();
+        window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: e.pointerId })); // trellis drops the drag it began
+      }
+      pan.strip.scrollLeft = pan.from - dx;
+    };
+    const up = (e: PointerEvent) => {
+      if (!e.isTrusted) return; // the cancel sent above
+      if (e.pointerId === own) own = -1;
+      if (hold?.id === e.pointerId) stopHold();
+      if (pan?.id === e.pointerId) pan = null;
+    };
     el.addEventListener("pointerdown", down, true);
     el.addEventListener("touchstart", touch, { capture: true, passive: false });
     window.addEventListener("pointermove", move, true);

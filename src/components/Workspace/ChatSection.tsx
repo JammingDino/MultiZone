@@ -56,6 +56,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
   const addChatTag = useApp((s) => s.addChatTag);
   const removeChatTag = useApp((s) => s.removeChatTag);
   const toggleChatTagContext = useApp((s) => s.toggleChatTagContext);
+  const unsaved = reportError("Your change wasn't saved");
   const addPerspectiveZone = useApp((s) => s.addPerspectiveZone);
   const removePerspectiveZone = useApp((s) => s.removePerspectiveZone);
   const setChatPerspectiveMode = useApp((s) => s.setChatPerspectiveMode);
@@ -123,7 +124,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
           >
             <div>
               <MenuItem
-                onClick={() => { void setChatProject(chatId, null); setProjectOpen(false); }}
+                onClick={() => { void setChatProject(chatId, null).catch(unsaved); setProjectOpen(false); }}
                 active={!project}
               >
                 <FolderX size={12} /> No project
@@ -137,7 +138,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
                 return (
                   <MenuItem
                     key={p.id}
-                    onClick={() => { void setChatProject(chatId, p.id); setProjectOpen(false); }}
+                    onClick={() => { void setChatProject(chatId, p.id).catch(unsaved); setProjectOpen(false); }}
                     active={p.id === chat.projectId}
                   >
                     <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded" style={{ background: p.accentColor ?? "var(--color-accent)" }}>
@@ -157,7 +158,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
                 color={projectColor}
                 icon={<Zap size={9} />}
                 label="About the project"
-                onClick={() => void toggleProjectContext(chatId, !chat.projectContextEnabled)}
+                onClick={() => void toggleProjectContext(chatId, !chat.projectContextEnabled).catch(unsaved)}
                 title={
                   !projectHasSnippet
                     ? "Nothing is written about this project yet. Write it in Projects → New chats."
@@ -172,7 +173,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
                   color={projectColor}
                   icon={<Database size={9} />}
                   label="Knowledge"
-                  onClick={() => void toggleKnowledge(chatId, !chat.knowledgeEnabled)}
+                  onClick={() => void toggleKnowledge(chatId, !chat.knowledgeEnabled).catch(unsaved)}
                   title={
                     chat.knowledgeEnabled
                       ? "On: this chat can search the project's files."
@@ -203,7 +204,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
               }
             >
               <button
-                onClick={() => void toggleChatTagContext(chatId, ct.tagId, !ct.contextEnabled)}
+                onClick={() => void toggleChatTagContext(chatId, ct.tagId, !ct.contextEnabled).catch(unsaved)}
                 title={ct.contextEnabled ? "On: its note goes to the model. Click to turn off" : "Off. Click to send its note to the model"}
                 className="flex items-center gap-1 coarse:min-h-11"
               >
@@ -211,7 +212,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
                 {ct.name}
               </button>
               <button
-                onClick={() => void removeChatTag(chatId, ct.tagId)}
+                onClick={() => void removeChatTag(chatId, ct.tagId).catch(unsaved)}
                 className="rounded-full p-0.5 opacity-50 hover:opacity-100 coarse:flex coarse:h-11 coarse:w-9 coarse:items-center coarse:justify-center"
                 title="Remove tag"
               >
@@ -237,7 +238,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
               >
                 <div>
                   {unassignedTags.map((t) => (
-                    <MenuItem key={t.id} onClick={() => { void addChatTag(chatId, t.id); setTagOpen(false); }}>
+                    <MenuItem key={t.id} onClick={() => { void addChatTag(chatId, t.id).catch(unsaved); setTagOpen(false); }}>
                       <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: t.color ?? "var(--color-text-muted)" }} />
                       {t.name}
                     </MenuItem>
