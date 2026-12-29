@@ -206,9 +206,14 @@ export function SlashMenu({
       onPick(text);
     } catch (err) {
       reportError(e.kind === "run" ? "Couldn't fill in that saved run" : "Couldn't fetch that from the MCP server")(err);
+      toBox();
       onClose();
     }
   }
+
+  // The blanks form takes the focus with it when it goes: back to the message box, where the list's keys are heard.
+  const toBox = () => (rootRef.current ?? list.current)?.parentElement?.querySelector("textarea")?.focus();
+  const back = () => { toBox(); setForm(null); };
 
   // Arrow keys and Enter are handled by the composer, which owns focus — it
   // calls back in through these. Exposed on the window-less element via data
@@ -221,7 +226,7 @@ export function SlashMenu({
       if (form) {
         if (ev.key === "Escape") {
           ev.preventDefault();
-          setForm(null);
+          back();
         }
         return;
       }
@@ -286,7 +291,7 @@ export function SlashMenu({
         ))}
         <div className="flex items-center gap-2">
           <span className="mr-auto text-2xs text-[var(--color-text-muted)]">{blank.length ? `Needs ${blank.join(", ")}` : "Expands into the prompt, not sent."}</span>
-          <button type="button" onClick={() => setForm(null)} className="rounded border border-[var(--color-border)] px-2.5 py-1 text-xs coarse:min-h-11 coarse:px-3.5">Back</button>
+          <button type="button" onClick={back} className="rounded border border-[var(--color-border)] px-2.5 py-1 text-xs coarse:min-h-11 coarse:px-3.5">Back</button>
           <button type="submit" disabled={blank.length > 0} className={`rounded px-2.5 py-1 text-xs ${PRIMARY_ACTION}`}>Insert</button>
         </div>
       </form>

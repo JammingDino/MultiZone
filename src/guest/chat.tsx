@@ -9,7 +9,7 @@ import { GUEST_ICONS } from "@/lib/guestIcons";
 import { emptyAsk, onStream, refused, reread, sent, type HostAsk, HOST_LIMIT } from "@/lib/hostAsk";
 import { plainError } from "@/lib/errors";
 import { costText } from "@/lib/goals";
-import { imeEnter, sendsMessage } from "@/lib/keyboard";
+import { holdImeKeys, imeEnter, sendsMessage } from "@/lib/keyboard";
 import { paintTheme } from "@/lib/themeDom";
 import type { SharePerson } from "@/lib/types";
 import type { ThemePrefs } from "@/store/app";
@@ -418,4 +418,5 @@ function Page() {
   return why === null ? null : <Join theme={theme} why={why} onIn={enter} />;
 }
 
+holdImeKeys(window);
 createRoot(document.getElementById("root")!).render(<Page />);
