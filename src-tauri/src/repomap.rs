@@ -31,6 +31,7 @@
 //! function and one enum; swapping a parser in behind it is a contained change
 //! if the accuracy ever proves insufficient.
 
+use crate::tools::filesystem::{ignored, rules_in, SKIP_DIRS};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -255,28 +256,44 @@ struct Entry {
 /// Metadata only, because that is what the cache signature is made of: a walk
 /// is milliseconds and reading several thousand files is not, so an unchanged
 /// repository must be recognisable without reading any of it.
+///
+/// What `.gitignore` and `.ignore` name is left out, by the rules of the file searches. Not by their walk: it stops at so
+/// many files of any kind, and a folder of pictures would leave the code out.
 fn walk(root: &Path) -> Vec<Entry> {
+    walk_by(root, true)
+}
+
+fn walk_by(root: &Path, use_rules: bool) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::new();
-    let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
+    let (mut kept_any, mut left_out) = (false, false);
+    let mut stack = vec![(root.to_path_buf(), Vec::new())];
+    while let Some((dir, mut rules)) = stack.pop() {
         if out.len() >= MAX_FILES {
             break;
         }
         let Ok(rd) = std::fs::read_dir(&dir) else {
             continue;
         };
+        if use_rules {
+            rules.extend(rules_in(&dir));
+        }
         for entry in rd.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
             let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if ignored(&rules, &path, is_dir) {
+                left_out = true;
+                continue;
+            }
+            kept_any |= !is_dir;
             if is_dir {
                 // Hidden directories as well as the named ones: `.venv`,
                 // `.next` and friends are where a scan goes to die, and no
                 // dot-directory holds the code a person means by "this project".
-                if name.starts_with('.') || crate::tools::filesystem::SKIP_DIRS.contains(&name.as_str()) {
+                if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) {
                     continue;
                 }
-                stack.push(path);
+                stack.push((path, rules.clone()));
                 continue;
             }
             if lang_of(&path).is_none() {
@@ -302,6 +319,10 @@ fn walk(root: &Path) -> Vec<Entry> {
                 break;
             }
         }
+    }
+    // As for the searches: a `*` in the project's own ignore file would otherwise leave nothing.
+    if left_out && !kept_any {
+        return walk_by(root, false);
     }
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
     out
@@ -846,6 +867,24 @@ mod tests {
         assert!(!map.contains("theirs"), "{}", map);
         assert!(!map.contains("generated"), "{}", map);
         assert!(!map.contains("vendored"), "{}", map);
+    }
+
+    #[test]
+    fn what_the_ignore_files_name_is_not_in_the_map() {
+        let t = Tree::new("ignored");
+        t.write(".gitignore", "/gen/\n*.min.js\n");
+        t.write("src/.ignore", "made/*\n!made/kept.rs\n");
+        t.write("src/a.rs", "pub fn mine() {}\n");
+        t.write("src/gen/b.rs", "pub fn also_mine() {}\n");
+        t.write("src/made/c.rs", "pub fn generated_c() {}\n");
+        t.write("src/made/kept.rs", "pub fn brought_back() {}\n");
+        t.write("gen/d.rs", "pub fn generated_d() {}\n");
+        t.write("app.min.js", "function generated_e() {}\n");
+        let map = build(&t.0, 500).unwrap();
+        assert!(["mine", "also_mine", "brought_back"].iter().all(|n| map.contains(n)) && !map.contains("generated"), "{map}");
+        // One that names everything would leave no map.
+        t.write(".gitignore", "*\n");
+        assert!(build(&t.0, 500).unwrap().contains("mine"));
     }
 
     /// The cooldown is what keeps the system prompt still while the agent

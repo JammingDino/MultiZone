@@ -1973,7 +1973,7 @@ const MAX_WHOLE_BYTES: u64 = 256 << 20;
 const MAX_SEARCHABLE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// One folder's `.gitignore` and `.ignore`.
-fn rules_in(dir: &Path) -> Option<Rc<Gitignore>> {
+pub(crate) fn rules_in(dir: &Path) -> Option<Rc<Gitignore>> {
     let mut b = GitignoreBuilder::new(dir);
     let mut any = false;
     for name in [".gitignore", ".ignore"] {
@@ -1988,7 +1988,7 @@ fn rules_in(dir: &Path) -> Option<Rc<Gitignore>> {
 }
 
 /// The nearest folder's rule wins, and a `!` rule brings a file back.
-fn ignored(rules: &[Rc<Gitignore>], path: &Path, is_dir: bool) -> bool {
+pub(crate) fn ignored(rules: &[Rc<Gitignore>], path: &Path, is_dir: bool) -> bool {
     rules.iter().rev().map(|r| r.matched(path, is_dir)).find(|m| !m.is_none()).is_some_and(|m| m.is_ignore())
 }
 
