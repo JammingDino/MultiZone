@@ -644,7 +644,7 @@ async fn ask_call(
     let wait = args.get("timeout_secs").and_then(Value::as_u64).map(|s| s.max(30));
     let timed_out = async {
         match wait {
-            Some(s) => tokio::time::sleep(tokio::time::Duration::from_secs(s)).await,
+            Some(s) => _ = crate::util::clock::Awake(std::time::Duration::from_secs(s)).within(std::future::pending::<()>()).await,
             None => std::future::pending::<()>().await,
         }
     };
@@ -4130,7 +4130,8 @@ async fn run_participant_turn_inner(
             crate::llm::streaming::silence_limit(minutes, crate::llm::streaming::own_server(&provider.base_url), measure.input_tokens.max(0) as u64)
         } else {
             None
-        });
+        })
+        .far(!cli && !crate::llm::streaming::own_server(&provider.base_url));
         // The retry countdown goes to the UI on this participant's own channel,
         // and the stop button comes back the same way: one flag, checked each
         // second, so stopping a retry is the same gesture as stopping a stream.
@@ -4399,8 +4400,8 @@ async fn run_participant_turn_inner(
         })
         .await?;
         drop(slot);
-        // Silent after it had begun: the same, and the half that came is dropped.
-        if !asked_again && agg.error.as_ref() == Some(&quiet.message()) {
+        // Silent after it had begun: the same, and the half that came is dropped. One somebody watches keeps it, and Continue.
+        if !asked_again && nobody_watches(chat_id) && agg.error.as_ref() == Some(&quiet.message()) {
             asked_again = true;
             // Its half must not come back as a message of its own.
             drop(keeper);
@@ -5385,9 +5386,9 @@ async fn run_participant_turn_inner(
                     crate::triggers::restart::waits(&ctx.db, run, chat_id, true).await?;
                 }
                 let result = match timeout_secs {
-                    Some(secs) => match tokio::time::timeout(tokio::time::Duration::from_secs(secs), rx).await {
-                        Ok(answer) => answer.unwrap_or(ApprovalAnswer::denied()),
-                        Err(_) => ApprovalAnswer { unanswered: true, ..ApprovalAnswer::denied() },
+                    Some(secs) => match crate::util::clock::Awake(std::time::Duration::from_secs(secs)).within(rx).await {
+                        Some(answer) => answer.unwrap_or(ApprovalAnswer::denied()),
+                        None => ApprovalAnswer { unanswered: true, ..ApprovalAnswer::denied() },
                     },
                     None => rx.await.unwrap_or(ApprovalAnswer::denied()),
                 };
