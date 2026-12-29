@@ -39,3 +39,7 @@ export function seededTurn<T extends Totals>(turn: T, t: Timing, now: number): T
     toolMs: 0, approvalMs: 0, prefillMs: Math.max(0, t.idleMs - inFlight),
   };
 }
+
+/** Turns by chat (or by zone) with `ms` left out of their clocks: the computer slept, and nothing was written or waited for. */
+export const sleptThrough = <T extends object>(turns: Record<string, T>, ms: number): Record<string, T> =>
+  Object.fromEntries(Object.entries(turns).map(([id, t]) => [id, Object.fromEntries(Object.entries(t).map(([k, v]) => [k, k.endsWith("At") && typeof v === "number" ? v + ms : v])) as T]));
