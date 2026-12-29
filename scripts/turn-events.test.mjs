@@ -194,3 +194,26 @@ test("a reconnect reads the list of interrupted runs, and a list that comes late
   arrive(); await late;
   assert.deepEqual(Object.keys(app().interruptedByChat).sort(), ["b", "c"]);
 });
+
+test("reads side by side are one stretch of tool time, and what still runs is named", () => {
+  const c = chat([]), now = Date.now;
+  let at = now();
+  Date.now = () => at;
+  const on = (type, name) => app().applyStreamEvent(c, type === "start" ? { type: "assistant_start", messageId: name } : { type: `tool_call_${type}`, index: 0, name, result: "{}" });
+  try {
+    app().applyStreamEvent(c, { type: "user_message_saved", message: msg("q", "user") });
+    on("start", "a");
+    app().applyStreamEvent(c, { type: "token", delta: "x", at: 0 });
+    on("executing", "smart_fetch"); on("executing", "smart_search");
+    at += 1000; on("result", "smart_fetch");
+    assert.equal(app().streamingByChat[c].runningTool, "smart_search");
+    at += 500; on("result", "smart_search");
+    assert.equal(app().streamingByChat[c].runningTool, null);
+    assert.equal(app().turnByChat[c].toolMs, 1500);
+    on("executing", "read"); at += 200; on("result", "read");
+    assert.equal(app().turnByChat[c].toolMs, 1700);
+    // The loop guard's stop leaves one without an answer of its own: the next step ends its time.
+    on("executing", "read"); at += 100; on("start", "b"); at += 5000;
+    assert.deepEqual([app().turnByChat[c].toolMs, app().turnByChat[c].toolStartedAt], [1800, null]);
+  } finally { Date.now = now; }
+});

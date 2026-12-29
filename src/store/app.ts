@@ -211,6 +211,8 @@ export interface StreamingState {
   pendingTools: { index: number; name: string; args: string }[];
   /** The tool that is actively executing (between executing event and result). */
   runningTool: string | null;
+  /** Every tool executing now: reads run side by side. */
+  runningTools?: string[];
   /** Wall-clock time when the assistant turn started (request kicked off). */
   startedAt: number;
   /** Wall-clock time when we received the first content/reasoning token, or
@@ -273,6 +275,8 @@ export interface TurnAggregate {
   /** Start time of the tool currently executing (null when none is running).
    *  Lets the live banner discount the in-progress tool's time from tok/s. */
   toolStartedAt: number | null;
+  /** How many tools execute now. Side by side they are one stretch of tool time. */
+  toolsRunning?: number;
   /** Cumulative time spent waiting for a human to answer an approval (0.14.3). */
   approvalMs: number;
   /** When the approval currently on screen was raised, or null. */
@@ -403,6 +407,7 @@ function applyTurnEvent(
       // would subtract it twice.
       return {
         ...turn,
+        ...closeTools(turn, now),
         prefillStartedAt: turn.firstTokenAt === null ? null : now,
       };
     case "token":
@@ -441,7 +446,7 @@ function applyTurnEvent(
       // (the model isn't generating while a tool runs). Reaching here also means
       // any approval was answered — approved calls execute, denied ones never
       // emit this.
-      return { ...turn, toolStartedAt: now, ...closeApproval(turn, now) };
+      return { ...turn, toolStartedAt: turn.toolStartedAt ?? now, toolsRunning: (turn.toolsRunning ?? 0) + 1, ...closeApproval(turn, now) };
     case "tool_approval_required":
       // The clock that made a 50 tok/s provider report 1.0 (0.14.3). Held
       // separately from tool time: "the tools were slow" and "nobody was at the
@@ -452,13 +457,8 @@ function applyTurnEvent(
       // A denial produces a result with no execution, so the approval clock is
       // closed here too rather than only on the approved path.
       const approval = closeApproval(turn, now);
-      if (turn.toolStartedAt === null) return { ...turn, ...approval };
-      return {
-        ...turn,
-        ...approval,
-        toolMs: turn.toolMs + (now - turn.toolStartedAt),
-        toolStartedAt: null,
-      };
+      const left = (turn.toolsRunning ?? 0) - 1;
+      return { ...turn, ...approval, ...(left > 0 ? { toolsRunning: left } : closeTools(turn, now)) };
     }
     default:
       return turn;
@@ -475,6 +475,19 @@ function pushSample(
   const kept = samples.filter(([at]) => at >= cutoff);
   kept.push([now, chars]);
   return kept;
+}
+
+/** Stop the tool clock, if one is running. */
+function closeTools(turn: TurnAggregate, now: number): Partial<TurnAggregate> {
+  return { toolsRunning: 0, toolMs: turn.toolMs + (turn.toolStartedAt === null ? 0 : now - turn.toolStartedAt), toolStartedAt: null };
+}
+
+/** The live step once `name` has answered: what still runs beside it is what it is on. */
+function toolAnswered(live: StreamingState, name: string): StreamingState {
+  const runningTools = [...(live.runningTools ?? [])];
+  const at = runningTools.indexOf(name);
+  if (at >= 0) runningTools.splice(at, 1);
+  return { ...live, runningTools, runningTool: runningTools.at(-1) ?? null };
 }
 
 /** Stop the approval clock, if one is running. */
@@ -1156,7 +1169,7 @@ function withWriting(s: Pick<AppStore, "streamingByChat" | "perspectiveStreamsBy
     const next = live && caughtUp(live, w);
     if (!next || next === live) continue;
     // Still being written, so past "joined"; and what an earlier step called is not this one's.
-    if (next.phase === "joined" || next.phase === "away" || next.messageId !== live.messageId) Object.assign(next, { phase: next.content ? "answering" : "thinking", pendingTools: [], runningTool: null, firstTokenAt: next.firstTokenAt ?? Date.now() });
+    if (next.phase === "joined" || next.phase === "away" || next.messageId !== live.messageId) Object.assign(next, { phase: next.content ? "answering" : "thinking", pendingTools: [], runningTool: null, runningTools: [], firstTokenAt: next.firstTokenAt ?? Date.now() });
     if (w.zoneId) perspectiveStreamsByChat = { ...perspectiveStreamsByChat, [chatId]: { ...perspectiveStreamsByChat[chatId], [w.zoneId]: next } };
     else streamingByChat = { ...streamingByChat, [chatId]: next };
   }
@@ -2195,13 +2208,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
             break;
           case "tool_call_executing":
             if (current) {
-              chatPersp[perspectiveZoneId] = { ...current, phase: "tool_running", runningTool: event.name };
+              chatPersp[perspectiveZoneId] = { ...current, phase: "tool_running", runningTool: event.name, runningTools: [...(current.runningTools ?? []), event.name] };
             }
             pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], perspectiveZoneId);
             break;
           case "tool_call_result":
             if (current) {
-              chatPersp[perspectiveZoneId] = { ...current, runningTool: null };
+              chatPersp[perspectiveZoneId] = toolAnswered(current, event.name);
             }
             pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], perspectiveZoneId);
             if (event.name === "ask_user") dropQuestion(questionsByChat, chatId, perspectiveZoneId);
@@ -2414,6 +2427,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
               ...current,
               phase: "tool_running",
               runningTool: event.name,
+              runningTools: [...(current.runningTools ?? []), event.name],
             };
           }
           // Clear the primary's approval banner — the tool is now executing.
@@ -2422,7 +2436,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
 
         case "tool_call_result":
           if (current) {
-            streaming[chatId] = { ...current, runningTool: null };
+            streaming[chatId] = toolAnswered(current, event.name);
           }
           // Also clear any lingering approval state (e.g. denied tool).
           pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], undefined);

@@ -19,6 +19,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::{mpsc, oneshot, RwLock};
 
+mod ahead;
 mod hold;
 pub(crate) mod context;
 pub mod partial;
@@ -5091,8 +5092,60 @@ async fn run_participant_turn_inner(
         // What this step's calls brought up, told once they are all answered: between two results it parts one from its call.
         let mut found_notes: Vec<String> = Vec::new();
         loop_guard.write_offered = tools.iter().any(|t| t.function.name == "write");
-        for tc in &agg.tool_calls {
+        // The reads the step opens with run side by side; the loop below picks up each answer in its turn (`ahead`). A
+        // research run charges its reads one by one, and an MCP tool is noted in an automation's journal as it begins.
+        let mut row: Vec<&ToolCall> = Vec::new();
+        let worth_it = !researching && ahead::worth_it(&agg.tool_calls);
+        for tc in agg.tool_calls.iter().filter(|_| worth_it) {
+            let (name, raw) = (tc.function.name.as_str(), tc.function.arguments.as_str());
+            let args: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
+            let safety = mcp_danger.get(name).copied().unwrap_or_else(|| tools::tool_safety_by_name(name));
+            let unasked = ahead::reads(name)
+                && (crate::plans::allowed_in_plan_mode(name) || !planning && !asks_first && journal.is_none())
+                && (cli || req.tools.iter().flatten().any(|t| t.function.name == name))
+                && !invalid_calls.contains_key(&tc.id)
+                && !raw.contains("<secret:")
+                // The same call again is the loop guard's to judge before it runs.
+                && !row.iter().any(|c| c.function.name == name && c.function.arguments == raw)
+                && crate::key_guard::elsewhere(name, &args, &zone_config, project_dir.as_deref(), &ctx.db).await.is_none()
+                && policy.decide(name, raw, safety, project_dir.as_deref()) == crate::approvals::Decision::Auto
+                && crate::key_guard::needs(name, &args, &zone_config, project_dir.as_deref(), &ctx.db).await.is_empty();
+            if !unasked {
+                break;
+            }
+            row.push(tc);
+        }
+        if row.len() < 2 {
+            row.clear();
+        }
+        if row.iter().any(|tc| !crate::plans::allowed_in_plan_mode(&tc.function.name)) {
+            or_stopped(&cancel, crate::turn_changes::before_tool(&turn_id)).await;
+        }
+        let row_secrets = crate::secrets::loaded(&ctx.db).await;
+        let mut ahead = ahead::Ahead::start(row.iter().map(|tc| {
+            let (name, raw) = (tc.function.name.as_str(), tc.function.arguments.as_str());
+            let call = tools::dispatch(name, raw, &zone_config, &ctx.db, chat_id, &turn_id, project_dir.as_deref(), &ctx.http, ctx, sink, Some(zone.id.as_str()));
+            let call = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(crate::secrets::scope(row_secrets.clone(), call)));
+            let begins = async move {
+                sink.emit_for(chat_id, persp, StreamPayload::ToolCallExecuting { index: 0, name: name.to_string() });
+                call.await
+            };
+            (tc.id.clone(), ahead::hosts(name, raw), begins)
+        }));
+        // Stop: each read of the row still without an answer gets one, as they all end with the turn.
+        let stop_row = |from: usize| {
+            let rest = row.get(from..).unwrap_or_default().to_vec();
+            async move {
+                crate::util::children::hold_if_quitting().await;
+                for tc in rest {
+                    save_result(ctx, sink, chat_id, persp, store_zone, consult_id, &tc.id, &stopped_result(None), now_ts()).await?;
+                }
+                AppResult::Ok(())
+            }
+        };
+        for (at, tc) in agg.tool_calls.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
+                stop_row(at).await?;
                 sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
                 return Ok(());
             }
@@ -5492,14 +5545,16 @@ async fn run_participant_turn_inner(
                 crate::remote::share::is_guest_turn(chat_id),
             );
             let result = if approved {
-                sink.emit_for(
-                    chat_id,
-                    persp,
-                    StreamPayload::ToolCallExecuting {
-                        index: 0,
-                        name: tc.function.name.clone(),
-                    },
-                );
+                if !ahead.has(&tc.id) {
+                    sink.emit_for(
+                        chat_id,
+                        persp,
+                        StreamPayload::ToolCallExecuting {
+                            index: 0,
+                            name: tc.function.name.clone(),
+                        },
+                    );
+                }
                 // A tool that can write waits for the turn's baseline scan,
                 // and is credited with what it changed (0.22.1).
                 let may_write = !crate::plans::allowed_in_plan_mode(&tc.function.name);
@@ -5559,7 +5614,7 @@ async fn run_participant_turn_inner(
                 } else {
                 // A panicking tool fails as that call, not the turn: unwinding past
                 // here would skip the turn's ending and leave the chat "running" for good.
-                let mut run = Box::pin(futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(crate::secrets::scope(secrets.clone(), tools::dispatch(
+                let call = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(crate::secrets::scope(secrets.clone(), tools::dispatch(
                     &tc.function.name,
                     exec_arguments.as_deref().unwrap_or(&call_arguments),
                     allowed_once.as_ref().unwrap_or(&zone_config),
@@ -5571,7 +5626,13 @@ async fn run_participant_turn_inner(
                     ctx,
                     sink,
                     Some(zone.id.as_str()),
-                )))));
+                ))));
+                let mut run = Box::pin(async {
+                    match ahead.take(&tc.id).await {
+                        Some(out) => out,
+                        None => call.await,
+                    }
+                });
                 // Stop ends a running tool too (0.23.2): dropping it kills a
                 // shell's process rather than waiting out its timeout. The call
                 // is answered as stopped, with what a shell had printed (0.23.3),
@@ -5826,6 +5887,7 @@ async fn run_participant_turn_inner(
                 }
             }
             if stopped_mid_call {
+                stop_row(at + 1).await?;
                 sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
                 return Ok(());
             }
@@ -5896,8 +5958,9 @@ async fn run_participant_turn_inner(
             let answered: Vec<String> =
                 api_messages.iter().rev().take_while(|m| m.role == "tool").filter_map(|m| m.tool_call_id.clone()).collect();
             for tc in agg.tool_calls.iter().filter(|tc| !answered.contains(&tc.id)) {
-                let not_run = r#"{"error":"Not run: this turn was stopped for repeating itself.","error_kind":"interrupted"}"#;
-                let content = save_result(ctx, sink, chat_id, persp, store_zone, consult_id, &tc.id, not_run, now_ts()).await?;
+                let not = if ahead.has(&tc.id) { "used" } else { "run" };
+                let not = serde_json::json!({ "error": format!("Not {not}: this turn was stopped for repeating itself."), "error_kind": "interrupted" }).to_string();
+                let content = save_result(ctx, sink, chat_id, persp, store_zone, consult_id, &tc.id, &not, now_ts()).await?;
                 api_messages.push(ChatMessage {
                     role: "tool".into(),
                     content: Some(content),
@@ -5908,6 +5971,8 @@ async fn run_participant_turn_inner(
                 });
             }
         }
+
+        drop(ahead);
 
         // The results go before the note, right behind the calls they answer.
         if replaying.is_some() {
