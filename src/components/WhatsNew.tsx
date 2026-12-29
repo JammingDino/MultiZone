@@ -12,7 +12,7 @@ import { openGoals } from "@/components/Goals/openGoals";
 import { tryNotebook } from "@/components/Sidebar/BoardList";
 import { JOIN } from "@/components/Chat/ShareChat";
 import { openEverything } from "@/lib/everything";
-import { openSettingAt } from "@/components/Settings/SettingsSearch";
+import { openSettingAt } from "@/lib/openSetting";
 import { later } from "@/lib/part";
 import { reportError } from "@/lib/reportError";
 import { smoothScroll } from "@/lib/smoothScroll";

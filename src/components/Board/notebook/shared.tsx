@@ -1,4 +1,5 @@
 // What the parts of a notebook's card share: which state it is in, the app's own words for it, its photos.
+import { openSettingAt } from "@/lib/openSetting";
 import { useEffect, useState } from "react";
 import * as api from "@/lib/tauri";
 import { Modal, ModalTitle } from "@/components/common/Modal";
@@ -24,7 +25,7 @@ export async function nothingTranscribes(): Promise<boolean> {
   if (isPhoneApp()) return true; // no whisper on a phone
   return !picked && !(await api.localSttStatus().then((x) => x.models.some((m) => m.installed), () => true));
 }
-export const openVoiceSettings = () => void import("@/components/Settings/SettingsSearch").then((m) => m.openSettingAt({ tab: "voice", heading: "Notebook transcription" }));
+export const openVoiceSettings = () => openSettingAt({ tab: "voice", heading: "Notebook transcription" });
 /** A standalone phone has no whisper: it records here and its computer does the rest. */
 export const COMPUTER = () => (phoneStandalone() ? (activeConnection() ?? listConnections()[0] ?? null) : null);
 

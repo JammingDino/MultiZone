@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { openMemory } from "@/lib/openSetting";
 import { Brain, BookOpen, Settings2, ArrowRight, Clock, Layers, Check, AlertCircle, Gauge } from "lucide-react";
 import { Shaped } from "./Shaped";
 import { formatTokens } from "@/lib/format";
@@ -134,7 +135,7 @@ export function RememberedLine({ result }: { result: Record<string, unknown> }) 
       <span className="flex min-w-0 gap-1" title={`${content}${filed ? ` (in ${filed})` : ""}\nPress to see or change it`}>
         <span className="max-w-[60%] shrink-0 truncate">{undone ? "Undone:" : `${label}${filed ? ` in ${filed}` : ""}:`}</span>
         {undone ? <span className="min-w-0 truncate line-through">{str(result.title) || content}</span> : (
-          <button type="button" onClick={() => void import("@/components/Settings/SettingsSearch").then((m) => m.openMemory(id))} className="min-w-0 truncate text-[var(--color-text)] hover:underline">{str(result.title) || content}</button>
+          <button type="button" onClick={() => openMemory(id)} className="min-w-0 truncate text-[var(--color-text)] hover:underline">{str(result.title) || content}</button>
         )}
       </span>
       {action !== "unchanged" && !undone && (action !== "updated" || str(result.previous) !== content) && (

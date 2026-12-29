@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { openMemory } from "@/lib/openSetting";
 import { Disclosure } from "@/components/common/Disclosure";
 import { useRows } from "@/lib/paneChat";
 import { listMemories } from "@/lib/tauri";
@@ -33,7 +34,7 @@ export function RecalledMemories({ chatId, messageIds }: { chatId: string; messa
               <li key={id}>
                 {memory ? (
                   <button
-                    onClick={() => void import("@/components/Settings/SettingsSearch").then((m) => m.openMemory(id))}
+                    onClick={() => openMemory(id)}
                     className="w-full px-3 py-1.5 text-left coarse:min-h-11 break-words hover:bg-[var(--color-panel-hover)]"
                   >
                     {memory.content}

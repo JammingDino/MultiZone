@@ -70,7 +70,7 @@ import { attachmentKind } from "@/lib/attachFiles";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { foldedPanels, phoneNow } from "@/lib/mobileLayout";
 import { SectionBody } from "@/components/Workspace/WorkspacePanel";
-import { windowOf } from "@/lib/gridCards";
+import { windowOf } from "@/lib/windowOf";
 
 /** Not loaded by a phone before it has drawn: main.tsx waits for it in a wide window. */
 export const Tiles = part(() => import("./Tiles").then((m) => m.Tiles));

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { CircleSlash, Settings as SettingsIcon } from "lucide-react";
 import { landOn } from "@/lib/landOn";
-import { openSettingAt } from "@/components/Settings/SettingsSearch";
+import { openSettingAt } from "@/lib/openSetting";
 import { useApp } from "@/store/app";
 import { limitChat, tokenLimit } from "@/lib/tokenLimit";
 import { formatTokens } from "@/lib/format";

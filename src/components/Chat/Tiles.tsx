@@ -18,7 +18,7 @@ import { reportError } from "@/lib/reportError";
 import { IS_MAC } from "@/lib/shortcuts";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { phoneNow } from "@/lib/mobileLayout";
-import { useSettledChatId } from "@/lib/paneChat";
+import { PaneView, useSettledChatId } from "@/lib/paneChat";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { inStudyProject, studyInFront, useApp } from "@/store/app";
 import { useStagedEdits } from "@/components/Chat/ReviewQueue";
@@ -37,7 +37,7 @@ import * as api from "@/lib/tauri";
 import { getUi, setUi, useUiRowRead } from "@/lib/uiState";
 import { isRemote } from "@/lib/remote/transport";
 import { iconFor } from "@/components/Workspace/FilesPanel";
-import { windowOf } from "@/lib/gridCards";
+import { windowOf } from "@/lib/windowOf";
 import { SECTION_NAMES, nameOf, tiles } from "@/lib/tilesBridge";
 import {
   DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf, revealSection,
@@ -792,7 +792,7 @@ function Tile({ render }: { render: (tab: string) => ReactNode }) {
     drawLater(() => { if (live) setDrawn(true); }, view.visible);
     return () => { live = false; };
   }, [drawn, now, view.visible]);
-  return <TileBody tab={view.id} render={render} drawn={now} />;
+  return <PaneView.Provider value={view}><TileBody tab={view.id} render={render} drawn={now} /></PaneView.Provider>;
 }
 
 /** On its own so that picking a tab (which changes the view) does not draw its content again. */
