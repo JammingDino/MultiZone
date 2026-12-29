@@ -142,6 +142,9 @@ pub mod test {
         };
         assert!(tokio::time::timeout(Duration::from_secs(1), work()).await.is_err(), "what tokio's own does");
         assert!(Awake(Duration::from_secs(1)).within(work()).await.is_some());
+        let mut worked = Awake(Duration::MAX);
+        worked.within(work()).await;
+        assert!(Duration::MAX - worked.0 < Duration::from_secs(1), "what a goal says its worker took");
         let mut limit = Awake(Duration::from_millis(60));
         assert!(limit.within(std::future::pending::<()>()).await.is_none());
         assert!(limit.within(std::future::pending::<()>()).await.is_none(), "used up");
