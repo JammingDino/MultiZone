@@ -15,6 +15,7 @@ use crate::error::AppError;
 
 use axum::{
     extract::{Path, Query, State},
+    handler::Handler,
     http::{header::AUTHORIZATION, StatusCode},
     middleware::{self, Next},
     response::{
@@ -347,7 +348,7 @@ pub(crate) fn build_public_router(state: ApiState) -> Router {
         .route("/guest/board", get(crate::remote::share::board_page))
         .route("/api/guest/join", made_once(post(crate::remote::share::join_route).route_layer(middleware::from_fn(crate::remote::funnel::join_limit))))
         .merge(guest_routes(&state))
-        .fallback(crate::remote::funnel::public_asset)
+        .fallback(crate::remote::funnel::public_asset.layer(squeezed_well()))
         .layer(middleware::from_fn(json_errors_mw))
         .layer(middleware::from_fn(same_as_before))
         .layer(squeezed())
@@ -379,13 +380,22 @@ pub(crate) async fn start_public(app: &AppHandle) -> crate::error::AppResult<Api
 /// Answers are compressed for whoever asks for it (every browser does), so the app and its lists reach a phone on a mobile
 /// link in a quarter of the bytes. Not what is compressed already, nor an event stream, whose events must not wait to fill a block.
 fn squeezed() -> tower_http::compression::CompressionLayer<impl tower_http::compression::Predicate> {
+    squeezed_at(tower_http::CompressionLevel::Fastest)
+}
+
+/// For the app's own files, which a browser fetches once and keeps: a seventh smaller for a little more time here.
+fn squeezed_well() -> tower_http::compression::CompressionLayer<impl tower_http::compression::Predicate> {
+    squeezed_at(tower_http::CompressionLevel::Default)
+}
+
+fn squeezed_at(level: tower_http::CompressionLevel) -> tower_http::compression::CompressionLayer<impl tower_http::compression::Predicate> {
     use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
     let but = DefaultPredicate::new()
         .and(NotForContentType::const_new("font/"))
         .and(NotForContentType::const_new("audio/"))
         .and(NotForContentType::const_new("video/"))
         .and(NotForContentType::const_new("application/zip"));
-    tower_http::compression::CompressionLayer::new().quality(tower_http::CompressionLevel::Fastest).compress_when(but)
+    tower_http::compression::CompressionLayer::new().quality(level).compress_when(but)
 }
 
 /// A list or a chat read again says "the same" (304) in place of all of it, when `If-None-Match` names what it still is.
@@ -975,7 +985,7 @@ fn build_router(state: ApiState) -> Router {
             .fallback(crate::remote::local::asset);
     } else {
         // The UI on the network address too, when the user asked (`apiServeUi`).
-        public = public.fallback(crate::remote::local::network_asset);
+        public = public.fallback(crate::remote::local::network_asset.layer(squeezed_well()));
     }
     let router = public
         // Both discovery routes are unauthenticated on purpose: a caller trying
@@ -2393,6 +2403,8 @@ mod open_route_tests {
             .route("/list", get(move || { let b = big.clone(); async move { Json(b) } }))
             .route("/locked", get(refused))
             .route("/events", get(events))
+            .fallback((|| async { (0..20_000).map(|n| format!("f{};", n * 7919 % 9973)).collect::<String>() }).layer(squeezed_well()))
+            .route("/quick", get(|| async { (0..20_000).map(|n| format!("f{};", n * 7919 % 9973)).collect::<String>() }))
             .layer(middleware::from_fn(same_as_before))
             .layer(squeezed());
         let ask = |path: &str, head: &[(&str, &str)]| {
@@ -2411,6 +2423,9 @@ mod open_route_tests {
         assert!(axum::body::to_bytes(same.into_body(), usize::MAX).await.unwrap().is_empty());
         assert_eq!(ask("/list", &[("if-none-match", "\"old\"")]).await.unwrap().status(), StatusCode::OK);
         assert_eq!(ask("/locked", &[("if-none-match", &tag)]).await.unwrap().status(), StatusCode::LOCKED);
+        let sent = |path: &'static str| { let got = ask(path, &[("accept-encoding", "gzip")]); async { axum::body::to_bytes(got.await.unwrap().into_body(), usize::MAX).await.unwrap() } };
+        let (file, quick) = (sent("/assets/main.js").await, sent("/quick").await);
+        assert!(file.starts_with(&[0x1f, 0x8b]) && file.len() < quick.len(), "the app's files are made smaller still: {} and {}", file.len(), quick.len());
         assert!(!ask("/events", &[("accept-encoding", "gzip")]).await.unwrap().headers().contains_key("content-encoding"), "an event waits for no block to fill");
     }
 

@@ -1,6 +1,8 @@
 // A guest's event stream read with the token in a header. EventSource can only put it in the address, and a chat's token
 // on somebody's board stays out of addresses.
 
+import { noPage } from "../lib/plainHttp.ts";
+
 /** Puts a stream's text together again as it comes: `on` gets each event's name and data. */
 export function events(on: (name: string, data: any) => void): (text: string) => void {
   let rest = "";
@@ -26,7 +28,7 @@ export async function follow(url: string, token: string, stop: AbortSignal, on: 
   while (!stop.aborted) {
     let open = false;
     try {
-      const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: stop });
+      const r = noPage(await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: stop }));
       if (r.status === 401 || r.status === 423) return shut(r.status);
       open = r.ok;
       const read = r.ok ? r.body?.getReader() : undefined, text = new TextDecoder(), feed = events(on);

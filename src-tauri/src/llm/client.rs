@@ -1,4 +1,4 @@
-use crate::error::{AppError, AppResult};
+use crate::error::{no_web_page, AppError, AppResult};
 use crate::llm::responses::{self, Dialect};
 use crate::llm::types::*;
 use reqwest::Client;
@@ -101,6 +101,8 @@ fn set_thinking(req: &mut ChatRequest, shape: Option<crate::llm::thinking::Contr
 pub const EMBED_RETRIES: u32 = 4;
 /// An answer that is not streamed says nothing while it is made: only one that will surely never come is given up.
 const LONGEST: Duration = Duration::from_secs(3600);
+/// How long a list of models may take.
+const LIST_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 /// How long a batch of embeddings may take: 64 passages on a slow computer are minutes at most.
 const EMBED_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 300 });
 
@@ -313,7 +315,7 @@ impl<'a> LlmClient<'a> {
         }
         let req = self.auth(crate::state::awake_http(self.http).get(self.url("/models")).timeout(timeout));
         match req.send().await {
-            Ok(res) if crate::fallback::answered(Some(res.status().as_u16())) => Ok(()),
+            Ok(res) if crate::fallback::answered(Some(res.status().as_u16())) => no_web_page(res, &self.base_url).await.map(|_| ()).map_err(|e| e.to_string()),
             Ok(res) => Err(format!("models endpoint {}", res.status())),
             Err(e) => Err(e.to_string()),
         }
@@ -353,8 +355,8 @@ impl<'a> LlmClient<'a> {
         if let Some(cli) = self.cli() {
             return Ok(cli.models().into_iter().map(|id| crate::llm::types::ModelEntry { id, extra: Default::default() }).collect());
         }
-        let req = crate::state::awake_http(self.http).get(self.url("/models"));
-        let res = self.auth(req).send().await?;
+        let req = crate::state::awake_http(self.http).get(self.url("/models")).timeout(LIST_TIMEOUT);
+        let res = no_web_page(self.auth(req).send().await?, &self.base_url).await?;
         if !res.status().is_success() {
             let status = res.status();
             let body = res.text().await.unwrap_or_default();
@@ -413,7 +415,7 @@ impl<'a> LlmClient<'a> {
             let text = res.text().await.unwrap_or_default();
             return Err(AppError::Provider(format!("embeddings {status}: {text}")));
         }
-        let mut resp: EmbeddingResponse = res.json().await?;
+        let mut resp: EmbeddingResponse = no_web_page(res, &self.base_url).await?.json().await?;
         // Providers should return embeddings in input order, but sort by the
         // echoed index defensively so chunk N always maps to vector N.
         resp.data.sort_by_key(|d| d.index);
@@ -873,7 +875,8 @@ impl<'a> LlmClient<'a> {
                 AppError::Provider(format!("{} {status}: {body}{later}", &path[1..])),
             ));
         }
-        Ok(res)
+        let status = res.status();
+        no_web_page(res, &self.url(path)).await.map_err(|e| (Some(status), None, e))
     }
 }
 
@@ -958,6 +961,26 @@ mod tests {
             }).await;
             assert!(r.is_err() && tries.into_inner() == 0, "{base}");
         }
+    }
+
+    /// A hotel's sign-in page is no model list, no sign that the provider is back, and no empty answer; a list that never
+    /// comes is given up.
+    #[tokio::test]
+    async fn on_a_bad_network_nothing_is_taken_for_an_answer() {
+        use crate::error::bad_net::{behind, ends, Net};
+        let http = reqwest::Client::new();
+        let req = ChatRequest {
+            model: "m".into(), messages: vec![], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
+            reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: true,
+        };
+        let hotel = behind(Net::Hotel).await;
+        let client = LlmClient::new(&http, &hotel, None);
+        assert!(client.probe(Duration::from_secs(5)).await.unwrap_err().contains("a web page"));
+        for e in [client.list_models_detailed().await.err(), client.embed("m", &["a".into()]).await.err(), client.chat_stream(&req, &|_, _, _| panic!("asked again at once")).await.err()] {
+            let e = e.expect("taken for an answer").to_string();
+            assert!(e.starts_with(&hotel) && e.contains("sign in to it first"), "{e}");
+        }
+        assert!(ends(LlmClient::new(&http, &behind(Net::Silent).await, None).list_models_detailed()).await.is_err());
     }
 
     /// llama.cpp answers 503 "Loading model" for as long as it takes, a minute or more for a big one: none of the tries is spent on that.

@@ -183,7 +183,7 @@ pub fn transient_message(m: &str) -> bool {
         }
     }
     let m = m.to_lowercase();
-    ["dropped", "timed out", "timeout", "connection", "couldn't connect", "error sending request", "unreachable", "overloaded", "rate limit"]
+    ["dropped", "timed out", "timeout", "connection", "couldn't connect", "error sending request", "unreachable", "overloaded", "rate limit", crate::error::WEB_PAGE]
         .iter()
         .any(|w| m.contains(w))
 }

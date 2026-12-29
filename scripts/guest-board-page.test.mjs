@@ -49,7 +49,7 @@ async function open(h, { local = store(), session = store(), joined = true } = {
   if (joined && !local.getItem("mz-guest-board")) local.setItem("mz-guest-board", JSON.stringify({ token: "t".repeat(32), code: "ABCD-EFGH-JKMN" }));
   const doc = { documentElement: new El("html"), body: new El("body"), fonts: { status: "loaded", ready: Promise.resolve() }, createElement: (t) => (t === "input" ? (page.picked = new El(t)) : new El(t)), getElementById: (id) => els.get(id) ?? (els.set(id, new El(id)), els.get(id)), addEventListener() {}, visibilityState: "visible" };
   doc.activeElement = doc.body;
-  const answer = (status, body) => ({ ok: status < 400, status, json: async () => body });
+  const answer = (status, body) => ({ ok: status < 400, status, headers: new Headers(), json: async () => body });
   Object.assign(globalThis, {
     document: doc, localStorage: local, sessionStorage: session, devicePixelRatio: 1, location: { search: "", hash: "", pathname: "/guest/board", replace() {}, assign: () => page.fire("pagehide"), reload() {} },
     matchMedia: () => page, addEventListener: (n, f) => page.addEventListener(n, f), removeEventListener() {}, requestAnimationFrame: (f) => setTimeout(f, 0), prompt: () => page.typed,

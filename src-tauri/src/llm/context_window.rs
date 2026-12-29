@@ -362,8 +362,9 @@ async fn resolve(
         return found(t, "catalog");
     }
     let age = std::fs::metadata(catalog_path(app_data_dir)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    let age = age.filter(|_| kept_catalog(app_data_dir).is_some()); // a hotel's page was kept as one until 0.23.17
     if may_fetch_catalog(base, age) {
-        match fetch_into_slot(http, app_data_dir).await.map(|c| c.find(base, model)) {
+        match fetch_into_slot(http, CATALOG_URL, app_data_dir).await.map(|c| c.find(base, model)) {
             Some(Some(t)) => return found(t, "catalog"),
             Some(None) => {}
             None => read_at = None, // the list couldn't be had: what follows is a guess, not kept
@@ -760,15 +761,16 @@ fn remember(text: &str) -> Option<std::sync::Arc<Catalog>> {
     Some(parsed)
 }
 
-async fn fetch_into_slot(http: &reqwest::Client, app_data_dir: &Path) -> Option<std::sync::Arc<Catalog>> {
-    let text = fetch_catalog(http).await?;
+async fn fetch_into_slot(http: &reqwest::Client, url: &str, app_data_dir: &Path) -> Option<std::sync::Arc<Catalog>> {
+    let text = fetch_catalog(http, url).await?;
+    let read = remember(&text)?; // a sign-in page is not kept in place of the copy that is there
     let _ = tokio::fs::create_dir_all(app_data_dir).await;
     let _ = tokio::fs::write(catalog_path(app_data_dir), &text).await;
-    remember(&text)
+    Some(read)
 }
 
-async fn fetch_catalog(http: &reqwest::Client) -> Option<String> {
-    http.get(CATALOG_URL)
+async fn fetch_catalog(http: &reqwest::Client, url: &str) -> Option<String> {
+    http.get(url)
         .timeout(Duration::from_secs(20))
         .send()
         .await
@@ -938,6 +940,14 @@ mod tests {
         for public in ["http://10.example.com/v1", "http://100.200.1.1/v1", "https://openrouter.ai/api/v1"] {
             assert!(!is_private_host(public), "{public}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_hotels_page_does_not_replace_the_kept_catalogue() {
+        let (dir, url) = (tempfile::tempdir().unwrap(), crate::error::bad_net::behind(crate::error::bad_net::Net::Hotel).await);
+        std::fs::write(catalog_path(dir.path()), "kept").unwrap();
+        assert!(fetch_into_slot(&reqwest::Client::new(), &url, dir.path()).await.is_none());
+        assert_eq!(std::fs::read_to_string(catalog_path(dir.path())).unwrap(), "kept");
     }
 
     #[test]

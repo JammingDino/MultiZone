@@ -1075,7 +1075,7 @@ impl Peer {
                     Some(c) => req.query(&[("chat", c)]),
                     None => req.query(&[("since", since.to_string()), ("exclude", exclude.into()), ("limit", PAGE.to_string()), ("phone", me.into())]),
                 };
-                let res = req.send().await?;
+                let res = crate::error::no_web_page(req.send().await?, "Your computer").await?;
                 if !res.status().is_success() {
                     return Err(AppError::Other(format!("the computer answered {}", res.status())));
                 }
@@ -1094,6 +1094,7 @@ impl Peer {
         match self {
             Peer::Http { base, token, http } => {
                 let res = http.get(format!("{base}/api/sync/changes")).query(&[("marks", "1")]).timeout(WAIT).bearer_auth(token).send().await?;
+                let res = crate::error::no_web_page(res, "Your computer").await?;
                 if !res.status().is_success() {
                     return Err(AppError::Other(format!("the computer answered {}", res.status())));
                 }
@@ -1115,6 +1116,8 @@ impl Peer {
                     .json(&json!({ "origin": me, "changes": changes, "since": since, "skewMs": skew_ms, "mark": mark }))
                     .send()
                     .await?;
+                // Taken for the computer's yes, what this phone changed was never sent again.
+                let res = crate::error::no_web_page(res, "Your computer").await?;
                 if !res.status().is_success() {
                     return Err(AppError::Other(format!("the computer refused the changes ({})", res.status())));
                 }
@@ -1632,7 +1635,7 @@ async fn run_quietly(app: &tauri::AppHandle) {
             let mut st = load_state(&db).await;
             st.last_attempt = Some(crate::commands::now_ts());
             let said = take_answer(&db, &mut st).await;
-            let peer = Peer::Http { base, token, http: state.http.clone() };
+            let peer = Peer::Http { base, token, http: crate::state::awake_http(&state.http) };
             match sync_with(&db, &peer, &me, &mut st).await {
                 Ok(()) => {
                     st.last_ok = st.last_attempt;
@@ -3223,6 +3226,16 @@ mod tests {
         let peer = Peer::Http { base, token: "t".into(), http: reqwest::Client::new() };
         let ended = tokio::time::timeout(std::time::Duration::from_secs(20), peer.pull(0, "phone1", None, false)).await;
         assert!(ended.expect("still waiting").is_err());
+    }
+
+    /// Taken for the computer's yes, what the phone had changed was counted as sent.
+    #[tokio::test]
+    async fn a_hotels_page_is_not_the_computers_yes() {
+        let base = crate::error::bad_net::behind(crate::error::bad_net::Net::Hotel).await;
+        let peer = Peer::Http { base, token: "t".into(), http: reqwest::Client::new() };
+        for e in [peer.push("phone1", &[], 0, 0, None).await.err(), peer.pull(0, "phone1", None, false).await.err(), peer.marks().await.err()] {
+            assert!(error_text(&e.expect("taken for an answer").to_string()).contains("sign in to it first"));
+        }
     }
 
     /// The same answer sent again (a sync cut off after it) is not new to the goal's lead.

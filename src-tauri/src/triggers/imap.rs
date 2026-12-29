@@ -52,6 +52,11 @@ fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+/// A server that takes the call and says nothing is given up.
+async fn in_time<T>(step: impl std::future::Future<Output = std::io::Result<T>>) -> AppResult<T> {
+    tokio::time::timeout(std::time::Duration::from_secs(PATIENCE), step).await.map_err(|_| err("the server stopped answering"))?.map_err(err)
+}
+
 impl Conn {
     async fn open(cfg: &ImapConfig) -> AppResult<Self> {
         let port = cfg.port.unwrap_or(if cfg.tls { 993 } else { 143 });
@@ -70,7 +75,8 @@ impl Conn {
             .with_root_certificates(roots)
             .with_no_client_auth();
             let name = tokio_rustls::rustls::pki_types::ServerName::try_from(cfg.host.clone()).map_err(err)?;
-            Box::new(tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp).await.map_err(err)?)
+            let greeted = tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp);
+            Box::new(in_time(greeted).await?)
         } else {
             Box::new(tcp)
         };
@@ -84,10 +90,7 @@ impl Conn {
 
     async fn line(&mut self) -> AppResult<String> {
         let mut buf = Vec::new();
-        let n = tokio::time::timeout(std::time::Duration::from_secs(PATIENCE), (&mut self.io).take(self.left as u64).read_until(b'\n', &mut buf))
-            .await
-            .map_err(|_| err("the server stopped answering"))?
-            .map_err(err)?;
+        let n = in_time((&mut self.io).take(self.left as u64).read_until(b'\n', &mut buf)).await?;
         self.left -= n;
         if self.left == 0 {
             return Err(too_big());
@@ -122,8 +125,8 @@ impl Conn {
         self.tag += 1;
         self.left = MAX_ANSWER;
         let tag = format!("a{}", self.tag);
-        self.io.get_mut().write_all(format!("{tag} {command}\r\n").as_bytes()).await.map_err(err)?;
-        self.io.get_mut().flush().await.map_err(err)?;
+        let (io, line) = (self.io.get_mut(), format!("{tag} {command}\r\n"));
+        in_time(async { io.write_all(line.as_bytes()).await?; io.flush().await }).await?;
         let mut out = Vec::new();
         loop {
             let mut text = self.line().await?;
@@ -320,6 +323,15 @@ mod tests {
         let (mut c, mut got) = (answering("").await, Vec::new());
         let e = tokio::time::timeout(std::time::Duration::from_secs(20), c.literal(90_000, &mut got)).await.expect("gives up by itself").unwrap_err();
         assert!(e.to_string().contains("stopped answering") && got.capacity() < 90_000, "{e}");
+    }
+
+    /// Everything's mail waited for one without end, and with it all that is indexed.
+    #[tokio::test]
+    async fn a_server_that_never_begins_its_secure_connection_is_given_up() {
+        let port = crate::error::bad_net::behind(crate::error::bad_net::Net::Silent).await.rsplit_once(':').unwrap().1.parse().unwrap();
+        let cfg = ImapConfig { tls: true, ..cfg(port) };
+        let e = crate::error::bad_net::ends(poll(&cfg, "secret", None, 10)).await.err().unwrap();
+        assert!(e.to_string().contains("stopped answering"), "{e}");
     }
 
     #[tokio::test]

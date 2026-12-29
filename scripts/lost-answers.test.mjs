@@ -138,6 +138,36 @@ test("a guest's join or message goes again by itself, and pressed again it is st
   await say("yes"); // the fourth try got through
   assert.equal(new Set(keys).size, 1);
   assert.equal(keys.length, 4);
+  // A hotel's sign-in page on the way is no answer of the host's (T470).
+  const host = globalThis.fetch;
+  globalThis.fetch = async (_, init) => { keys.push(init.headers["X-Once-Key"]); return new Response("<html>Sign in</html>", { headers: { "Content-Type": "text/html" } }); };
+  await assert.rejects(say("maybe"), /Failed to fetch/);
+  globalThis.fetch = host;
+  await say("maybe");
+  assert.equal(new Set(keys.splice(4)).size, 1, "said again once the page is gone, it is still the same one");
   await say("yes");
   assert.notEqual(keys[4], keys[0], "answered: the next is another");
+});
+
+test("a hotel's sign-in page is not the computer's answer: nothing counts as sent, and no list becomes a page (T470)", async () => {
+  const page = (status = 200) => new Response("<!DOCTYPE html><title>Welcome to our Wi-Fi</title>", { status, headers: { "Content-Type": "text/html; charset=utf-8" } });
+  let hotel = false;
+  globalThis.fetch = async (url, init = {}) => {
+    if (hotel) return page();
+    if (url.endsWith("/api/pair")) return Response.json({ token: "tok", deviceId: "h", deviceName: "Phone" });
+    if (url.endsWith("/api/health")) return Response.json({});
+    if (url.endsWith("/api/events")) return silent(url, init);
+    return Response.json([]);
+  };
+  await t.pair({ ...computer, code: "777777" });
+  hotel = true;
+  try {
+    await assert.rejects(t.invoke("send_message", { chatId: "c", content: "hello" }), /Failed to fetch/);
+    await assert.rejects(t.invoke("list_tags"), /Failed to fetch/);
+    await assert.rejects(t.requestPairingCode(computer), /Failed to fetch/);
+    t.retryNow();
+    await until(() => t.connection() === "offline");
+    hotel = false;
+    assert.deepEqual(await t.invoke("list_tags"), []);
+  } finally { t.disconnect(); }
 });

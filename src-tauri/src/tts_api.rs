@@ -66,7 +66,7 @@ pub async fn synthesize_via_provider(
         text.chars().count(),
     );
 
-    let mut req = http.post(&url).json(&body);
+    let mut req = crate::state::awake_http(http).post(&url).json(&body).timeout(crate::stt_api::longest(base_url, 0));
     if let Some(key) = api_key {
         if !key.is_empty() {
             req = req.bearer_auth(key);
@@ -74,7 +74,7 @@ pub async fn synthesize_via_provider(
     }
 
     let res = match req.send().await {
-        Ok(r) => r,
+        Ok(r) => crate::error::no_web_page(r, base_url).await?,
         Err(e) => {
             // Connection refused / DNS / timeout — almost always the base URL is
             // wrong or the server isn't running. Surface the URL so it's obvious.
@@ -105,7 +105,7 @@ pub async fn synthesize_via_provider(
     // handled by a chat model. Catch it here rather than handing the webview a
     // Blob it can't play.
     if content_type.contains("json") || content_type.starts_with("text/") {
-        let msg = res.text().await.unwrap_or_default();
+        let msg = res.text().await?;
         tracing::error!("TTS endpoint returned non-audio body ({content_type}): {msg}");
         return Err(AppError::Provider(format!(
             "speech endpoint returned {content_type}, not audio — the model likely isn't a TTS model. Body: {msg}"
@@ -142,7 +142,7 @@ pub async fn list_voices_via_provider(
     api_key: Option<&str>,
 ) -> AppResult<Vec<String>> {
     let url = format!("{}/audio/voices", base_url.trim_end_matches('/'));
-    let mut req = http.get(&url);
+    let mut req = crate::state::awake_http(http).get(&url).timeout(std::time::Duration::from_secs(20));
     if let Some(key) = api_key {
         if !key.is_empty() {
             req = req.bearer_auth(key);

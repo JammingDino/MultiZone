@@ -107,6 +107,7 @@ fn listed(body: Value) -> AppResult<Vec<Value>> {
 }
 
 const PER_PAGE: usize = 100;
+const WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 /// shortcut: past 1000 new ones between two checks the oldest are missed, raise it when a repository is that busy.
 const MAX_PAGES: usize = 10;
 
@@ -121,15 +122,17 @@ pub async fn poll(http: &reqwest::Client, cfg: &Value, token: &str, state: &Valu
     let last = (state["ghPrimed"].as_bool() == Some(true)).then(|| state["ghLast"].as_i64().unwrap_or(0));
     let mut items = vec![];
     for page in 1..=MAX_PAGES {
-        let resp = http
+        let resp = crate::state::awake_http(http)
             .get(format!("{}/repos/{repo}/{path}per_page={PER_PAGE}&page={page}", base()))
             .bearer_auth(token)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("User-Agent", "MultiZone")
+            .timeout(WAIT)
             .send()
             .await
             .map_err(|e| AppError::Other(format!("GitHub didn't answer: {e}")))?;
+        let resp = crate::error::no_web_page(resp, "GitHub").await?;
         let status = resp.status();
         let body: Value = resp.json().await.unwrap_or(Value::Null);
         if !status.is_success() {
@@ -187,16 +190,19 @@ pub async fn act(db: &sqlx::SqlitePool, http: &reqwest::Client, name: &str, args
         _ => return Err(AppError::Invalid("Name the label.".into())),
     };
     let token = token_for(db, &repo).await?;
-    let resp = http
+    let resp = crate::state::awake_http(http)
         .post(format!("{}/repos/{repo}/issues/{number}/{path}", base()))
         .bearer_auth(token)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
         .header("User-Agent", "MultiZone")
         .json(&body)
+        .timeout(WAIT)
         .send()
         .await
-        .map_err(|e| AppError::Other(format!("GitHub didn't answer: {e}")))?;
+        // Once it went out, GitHub may have done it: tried again unasked, the comment would be there twice.
+        .map_err(|e| AppError::Other(format!("GitHub didn't answer: {e}{}", if e.is_connect() { "" } else { ". It may be done all the same: look at the issue before trying again" })))?;
+    let resp = crate::error::no_web_page(resp, "GitHub").await?;
     let status = resp.status();
     let got: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
@@ -338,6 +344,16 @@ mod tests {
         let out = run_outward("github_comment", &comment, "chat1", &db, &http).await;
         assert!(out.contains("\"posted\":true"), "{out}");
         assert!(run_outward("github_comment", &comment, "chat1", &db, &http).await.contains("needs the user's approval"), "one approval, one comment");
+        // A hotel's page is not GitHub's yes, and one that says nothing may have done it.
+        use crate::error::bad_net::{behind, ends, Net};
+        for (net, may_be) in [(Net::Hotel, false), (Net::Silent, true)] {
+            std::env::set_var("MULTIZONE_GITHUB_BASE", behind(net).await);
+            assert!(ends(poll(&http, &cfg, "ghtoken", &state, 9)).await.is_err());
+            approve_call("chat1", "github_comment", &comment.to_string());
+            let out = ends(run_outward("github_comment", &comment, "chat1", &db, &http)).await;
+            assert!(!out.contains("posted") && out.contains("may be done all the same") == may_be, "{out}");
+        }
+        std::env::set_var("MULTIZONE_GITHUB_BASE", &url);
         let label = json!({ "repo": "o/r", "issue": 2, "label": "triaged" });
         approve_call("chat1", "github_add_label", &label.to_string());
         let out = run_outward("github_add_label", &label, "chat1", &db, &http).await;
