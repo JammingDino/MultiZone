@@ -581,7 +581,7 @@ impl<'a> LlmClient<'a> {
                     // A host that can't be reached (phone off Tailscale, server down) isn't a
                     // blip: two quick retries, then say so. The chat's Retry and the
                     // network-back retry take it from there.
-                    if attempt > MAX_UNREACHABLE_RETRIES && matches!(&e, AppError::Http(re) if re.is_connect()) {
+                    if attempt > MAX_UNREACHABLE_RETRIES && matches!(&e, AppError::Http(re) if re.is_connect()) && !crate::state::just_woke() {
                         return Err(e);
                     }
                     if attempt > MAX_RETRIES {

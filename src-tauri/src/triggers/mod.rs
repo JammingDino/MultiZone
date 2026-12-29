@@ -2608,6 +2608,7 @@ pub fn start(app: AppHandle) {
                 tracing::warn!("trigger tick failed: {e}");
             }
             tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+            crate::state::still_awake();
         }
     });
 }
