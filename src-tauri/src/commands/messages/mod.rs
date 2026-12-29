@@ -5087,7 +5087,8 @@ async fn run_participant_turn_inner(
         // The reads the step opens with run side by side; the loop below picks up each answer in its turn (`ahead`). A
         // research run charges its reads one by one, and an MCP tool is noted in an automation's journal as it begins.
         let mut row: Vec<&ToolCall> = Vec::new();
-        for tc in agg.tool_calls.iter().filter(|_| !researching && agg.tool_calls.len() > 1) {
+        let worth_it = !researching && ahead::worth_it(&agg.tool_calls);
+        for tc in agg.tool_calls.iter().filter(|_| worth_it) {
             let (name, raw) = (tc.function.name.as_str(), tc.function.arguments.as_str());
             let args: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
             let safety = mcp_danger.get(name).copied().unwrap_or_else(|| tools::tool_safety_by_name(name));
@@ -5121,7 +5122,7 @@ async fn run_participant_turn_inner(
                 sink.emit_for(chat_id, persp, StreamPayload::ToolCallExecuting { index: 0, name: name.to_string() });
                 call.await
             };
-            (tc.id.clone(), ahead::hosts(name, &serde_json::from_str(raw).unwrap_or(Value::Null)), begins)
+            (tc.id.clone(), ahead::hosts(name, raw), begins)
         }));
         // Stop: each read of the row still without an answer gets one, as they all end with the turn.
         let stop_row = |from: usize| {

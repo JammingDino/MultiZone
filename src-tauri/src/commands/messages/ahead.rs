@@ -5,6 +5,7 @@
 //! that read, need nobody's yes and can't wait for each other is started together, and the loop picks up each answer in
 //! its turn. They run inside the turn's own task, so they are the same person's (a locked chat) and end with it (Stop).
 
+use crate::llm::types::ToolCall;
 use futures_util::{future::BoxFuture, stream::FuturesUnordered, FutureExt, StreamExt};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -21,7 +22,8 @@ pub(super) fn reads(name: &str) -> bool {
 }
 
 /// Whom a call asks: the sites of its pages, its MCP server, the search engines.
-pub(super) fn hosts(name: &str, args: &Value) -> BTreeSet<String> {
+pub(super) fn hosts(name: &str, arguments: &str) -> BTreeSet<String> {
+    let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
     if let Some((server, _)) = crate::mcp::parse_qualified(name) {
         return [format!("mcp {server}")].into();
     }
@@ -30,6 +32,11 @@ pub(super) fn hosts(name: &str, args: &Value) -> BTreeSet<String> {
         "smart_fetch" => args["urls"].as_array().into_iter().flatten().chain([&args["url"]]).filter_map(|u| crate::tools::web_util::host_of(u.as_str()?)).collect(),
         _ => BTreeSet::new(),
     }
+}
+
+/// Only waiting on others takes long enough to gain by: files are read in less time than it takes to look at the row.
+pub(super) fn worth_it(calls: &[ToolCall]) -> bool {
+    calls.iter().filter(|c| !hosts(&c.function.name, &c.function.arguments).is_empty()).count() > 1
 }
 
 pub(super) struct Ahead<'a, T> {
@@ -178,7 +185,7 @@ mod tests {
 
     #[test]
     fn whom_a_call_asks() {
-        let of = |name, args| hosts(name, &args).into_iter().collect::<Vec<_>>();
+        let of = |name, args| hosts(name, &args.to_string()).into_iter().collect::<Vec<_>>();
         assert_eq!(of("smart_fetch", json!({ "urls": ["https://B.org/x", "https://a.org:8080", "https://b.org/y", 3] })), ["a.org", "b.org"]);
         assert_eq!(of("smart_fetch", json!({ "url": "http://a.org" })), ["a.org"]);
         assert_eq!(of("smart_search", json!({ "query": "x" })), ["search"]);
