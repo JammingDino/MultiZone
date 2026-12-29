@@ -410,7 +410,7 @@ function EverythingBody() {
         {tab === "people" ? <PeopleTopics key={locked} onOpen={openSource} onAsk={askAbout} extracting={status?.extract !== false} /> : (<>
         {answer && tab === "results" && (
           <section className="mz-ev-answer" aria-label="Answer" data-testid="everything-answer">
-            {answer.answer ? <Markdown source={answer.answer} fontSize="inherit" plainTables /> : <p className="text-[var(--color-text-muted)]">{answer.error ? `Couldn't get an answer. ${errorText(answer.error)} The sources are below.` : answer.note}</p>}
+            {answer.answer ? <Markdown source={answer.answer} fontSize="inherit" plainTables /> : <p className="text-[var(--color-text-muted)]">{answer.error ? `${errorText(answer.error)} The sources are below.` : answer.note}</p>}
             {answer.sources.length > 0 && (
               <ol aria-label="Sources">
                 {answer.sources.map((src) => (
