@@ -1062,7 +1062,8 @@ fn changed(app: &AppHandle, payload: Value) {
 
 /// Runs of the last hour, for the cap an hour. Manual firings count but are never held.
 async fn last_hour(db: impl sqlx::SqliteExecutor<'_>, trigger_id: &str) -> AppResult<i64> {
-    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped' AND fired_at > ?2")
+    // Not one of a time still to come: the clock was ahead, and was put back.
+    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped' AND fired_at > ?2 AND fired_at < ?2 + 7200000")
         .bind(trigger_id)
         .bind(now_ts() - 3_600_000)
         .fetch_one(db)
@@ -1380,12 +1381,13 @@ fn day_start_ms<Tz: chrono::TimeZone>(now: &chrono::DateTime<Tz>) -> i64 {
 
 /// Millionths of a dollar spent today: by the runs this trigger started today, and by the tries older runs made
 /// today (one that waited for an answer, or was picked up after a restart). With those of the schedules that count towards it.
+/// The longest day has 25 hours: what is later was run while the clock was ahead.
 async fn spent_today(db: &SqlitePool, trigger_id: &str) -> i64 {
     sqlx::query_scalar(
         "WITH family(id) AS (SELECT ?1 UNION SELECT id FROM triggers WHERE made_by = ?1)
-         SELECT (SELECT COALESCE(SUM(cost_micros), 0) FROM trigger_runs WHERE trigger_id IN family AND fired_at >= ?2)
+         SELECT (SELECT COALESCE(SUM(cost_micros), 0) FROM trigger_runs WHERE trigger_id IN family AND fired_at >= ?2 AND fired_at < ?2 + 90000000)
               + (SELECT COALESCE(SUM(json_extract(a.value, '$.costMicros')), 0) FROM trigger_runs r, json_each(r.steps_log) s, json_each(s.value, '$.attempts') a
-                  WHERE r.trigger_id IN family AND r.fired_at < ?2 AND r.fired_at > ?2 - 2592000000 AND json_extract(a.value, '$.at') >= ?2)",
+                  WHERE r.trigger_id IN family AND r.fired_at < ?2 AND r.fired_at > ?2 - 2592000000 AND json_extract(a.value, '$.at') >= ?2 AND json_extract(a.value, '$.at') < ?2 + 90000000)",
     )
         .bind(trigger_id)
         .bind(local_midnight_ms())
@@ -1398,10 +1400,10 @@ async fn spent_today(db: &SqlitePool, trigger_id: &str) -> i64 {
 async fn unpriced_today(db: &SqlitePool, trigger_id: &str) -> bool {
     sqlx::query_scalar(
         "WITH family(id) AS (SELECT ?1 UNION SELECT id FROM triggers WHERE made_by = ?1)
-         SELECT EXISTS (SELECT 1 FROM trigger_runs r, json_each(r.steps_log) s WHERE r.trigger_id IN family AND r.fired_at >= ?2
+         SELECT EXISTS (SELECT 1 FROM trigger_runs r, json_each(r.steps_log) s WHERE r.trigger_id IN family AND r.fired_at >= ?2 AND r.fired_at < ?2 + 90000000
                           AND (json_extract(s.value, '$.unpriced') OR json_extract(s.value, '$.handedUnpriced')))
              OR EXISTS (SELECT 1 FROM trigger_runs r, json_each(r.steps_log) s, json_each(s.value, '$.attempts') a
-                         WHERE r.trigger_id IN family AND r.fired_at < ?2 AND r.fired_at > ?2 - 2592000000 AND json_extract(a.value, '$.at') >= ?2 AND json_extract(a.value, '$.unpriced'))",
+                         WHERE r.trigger_id IN family AND r.fired_at < ?2 AND r.fired_at > ?2 - 2592000000 AND json_extract(a.value, '$.at') >= ?2 AND json_extract(a.value, '$.at') < ?2 + 90000000 AND json_extract(a.value, '$.unpriced'))",
     )
     .bind(trigger_id)
     .bind(local_midnight_ms())
@@ -1603,7 +1605,7 @@ async fn cost_since(db: &SqlitePool, chat_id: &str, before: Cost) -> Cost {
 async fn pause_at_cap(app: &AppHandle, t: &Row, run_id: &str, chat_id: Option<&str>) {
     let db = app.state::<AppState>().db.clone();
     let Some(c) = used_up(&db, &t.id).await else { return }; // raised meanwhile, or a new day
-    let (title, message, why) = said_at_cap(t, &c, c.micros as f64 / 1e6, &spent_words(&db, &c).await, counted_with(&db, &t.id).await);
+    let (title, message, why) = said_at_cap(t, &c, c.micros as f64 / 1e6, &spent_words(&db, &c).await, counted_with(&db, &t.id).await, &Local::now().format("%a %-d %b").to_string());
     let _ = sqlx::query("UPDATE triggers SET enabled = 0, last_error = ?1, updated_at = MAX(?2, updated_at + 1) WHERE id = ?3")
         .bind(why)
         .bind(now_ts())
@@ -1629,20 +1631,21 @@ async fn counted_with(db: &SqlitePool, id: &str) -> bool {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM triggers WHERE made_by = ?1)").bind(id).fetch_one(db).await.unwrap_or(false)
 }
 
-/// What the user is told when `t` is paused at the cap `c`: the notice's title and text, and what stays on it.
-fn said_at_cap(t: &Row, c: &Cap, cap: f64, spent: &str, with_others: bool) -> (String, String, String) {
+/// What the user is told when `t` is paused at the cap `c`: the notice's title and text, and what stays on it, which names
+/// the day (`on`): read a day later, "tomorrow" was one day too many.
+fn said_at_cap(t: &Row, c: &Cap, cap: f64, spent: &str, with_others: bool, on: &str) -> (String, String, String) {
     if c.id == t.id {
         let who = if with_others { "It and the schedules it made have" } else { "It has" };
         return (
             format!("\"{}\" was paused at its spending limit", t.name),
             format!("{who} spent {spent} today, its cap is ${cap:.2}. Turn it on again to carry on (raise the cap first, or wait for tomorrow)."),
-            format!("Paused: reached its daily spending limit of ${cap:.2}. Raise the limit, or turn it on tomorrow."),
+            format!("Paused: reached its daily spending limit of ${cap:.2} on {on}. Raise the limit, or turn it on again the next day."),
         );
     }
     (
         format!("\"{}\" was paused at the spending limit of \"{}\"", t.name, c.name),
         format!("What it spends counts towards the daily cap of \"{}\": {spent} was spent today, that cap is ${cap:.2}. Turn it on again to carry on (raise that cap first, or wait for tomorrow).", c.name),
-        format!("Paused: reached the daily spending limit of ${cap:.2} of \"{}\", which it counts towards. Raise that limit, or turn it on tomorrow.", c.name),
+        format!("Paused: reached the daily spending limit of ${cap:.2} of \"{}\", which it counts towards, on {on}. Raise that limit, or turn it on again the next day.", c.name),
     )
 }
 
@@ -2765,6 +2768,8 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
                         tracing::warn!("trigger {}: {e}", t.name);
                     }
                 }
+                // Its next time moved with the clock or the time zone: who shows it hears of it.
+                Ok(None) if state["nextRunAt"].as_i64().is_some_and(|due| due > now && realigned(&t.config(), due, state["lastDue"].as_i64(), now) != due) => changed(app, json!({ "id": t.id })),
                 Ok(None) => {}
                 Err(e) => tracing::warn!("trigger {}: {e}", t.name),
             }

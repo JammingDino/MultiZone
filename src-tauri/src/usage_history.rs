@@ -997,7 +997,7 @@ pub async fn history(db: &SqlitePool, days: i64) -> AppResult<Value> {
     let first_day: Option<String> = sqlx::query_scalar("SELECT MIN(day) FROM usage_daily").fetch_one(db).await?;
     let first_sample: Option<i64> = sqlx::query_scalar("SELECT MIN(seen_at) FROM plan_usage_samples").fetch_one(db).await?;
     let since = [first_day, first_sample.map(local_day)].into_iter().flatten().min();
-    Ok(json!({"since": since, "plans": plans, "daily": daily}))
+    Ok(json!({"today": local_day(now_ts()), "since": since, "plans": plans, "daily": daily}))
 }
 
 #[tauri::command(root = "crate")]
@@ -1215,6 +1215,7 @@ mod tests {
         assert_eq!(daily[0]["providerName"], "Mock");
         assert_eq!(daily[0]["zoneId"], "");
         assert_eq!(h["since"], local_day(now_ts()));
+        assert_eq!(h["today"], local_day(now_ts()), "a phone abroad has another date");
     }
 
     /// A perspective or ask_zone turn runs in the chat but on another zone:

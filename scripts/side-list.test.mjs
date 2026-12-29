@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { thumbBox, tileNote } from "../src/lib/thumbBox.ts";
 import { byProject, chatTree, holdStill, mix, pinsFirst, projectOpen, projectTree, projectSections, recentSections, shortTime, under } from "../src/lib/sideList.ts";
+import { whenWord } from "../src/lib/gridCards.ts";
 
 const at = (d, h = 12, m = 0) => new Date(2026, 11, d, h, m).getTime(); // December 2026: the 21st is a Monday
 const NOW = at(23, 14); // Wednesday
@@ -140,4 +141,16 @@ test("in Projects a sub-agent's chat left behind hangs under its chat; your own 
   const { roots, kids } = projectTree([chat("lead", "p"), chat("worker", null, "lead", "z"), chat("helper", null, "worker", "z"), chat("branch", null, "lead")]);
   assert.deepEqual(roots.map((c) => c.id).sort(), ["branch", "lead"]);
   assert.deepEqual([kids.lead.map((c) => c.id), kids.worker.map((c) => c.id)], [["worker"], ["helper"]]);
+});
+
+test("the app left open on a journey: a time is the wall clock's where it is now, not where the app was started", () => {
+  const zone = process.env.TZ, t = Date.UTC(2026, 11, 23, 9, 5);
+  try {
+    process.env.TZ = "Pacific/Auckland";
+    assert.match(shortTime(t, t + 60_000), /10.05/);
+    assert.match(whenWord(t, new Date(t + 60_000)), /10.05/);
+    process.env.TZ = "Europe/London";
+    assert.match(shortTime(t, t + 60_000), /9.05/);
+    assert.match(whenWord(t, new Date(t + 60_000)), /09.05/);
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
 });

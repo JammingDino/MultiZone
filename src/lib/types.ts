@@ -3628,6 +3628,8 @@ export interface ProjectUsage {
 
 /** `GET /api/usage/history` (0.23.3). */
 export interface UsageHistory {
+  /** The computer's own date, as its days are named; not said by one before 0.23.17. */
+  today?: string;
   since: string | null;
   plans: Record<string, {
     samples: PlanSample[];

@@ -128,7 +128,7 @@ export function SourceFields({ draft, set, setConfig, repeats }: { repeats?: boo
                 <TypedInput type="datetime-local" className={BESIDE} value={draft.config.runAt ? toLocalInput(draft.config.runAt) : ""} onSave={(text) => text && setConfig({ runAt: new Date(text).getTime() })} />
               </Field>
             ) : (
-              <Field label="At">
+              <Field label={onComputer() ? "At" : "At (your computer's time)"}>
                 <TypedInput type="time" className={BESIDE} value={draft.config.timeOfDay ?? "09:00"} onSave={(timeOfDay) => timeOfDay && setConfig({ timeOfDay })} />
               </Field>
             )}

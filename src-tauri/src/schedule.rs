@@ -449,7 +449,17 @@ mod tests {
     /// A year of a daily run in each zone: one a day, on the nights 02:30 doesn't exist or comes twice too.
     #[test]
     fn a_daily_run_comes_once_a_day_through_every_clock_change() {
-        use chrono_tz::{America, Asia, Pacific};
+        use chrono_tz::{America, Asia, Europe, Pacific};
+        // The clocks change on a Sunday: a weekly run on Sundays, one a week. 2028-01-02 is one.
+        for zone in [Pacific::Auckland, Europe::London] {
+            for hhmm in ["01:30", "02:30"] {
+                let mut at = zone.with_ymd_and_hms(2028, 1, 1, 12, 0, 0).unwrap();
+                for sunday in chrono::NaiveDate::from_ymd_opt(2028, 1, 2).unwrap().iter_weeks().take(53) {
+                    at = zone.timestamp_millis_opt(next_after("weekly", None, Some(hhmm), &[0], at).unwrap()).unwrap();
+                    assert_eq!(at.date_naive(), sunday, "{zone} {hhmm}");
+                }
+            }
+        }
         for zone in [Pacific::Auckland, America::New_York, Asia::Kolkata, Pacific::Apia, chrono_tz::UTC, America::Santiago] {
             for hhmm in ["00:00", "00:30", "02:30", "23:30"] {
                 let mut at = zone.with_ymd_and_hms(2027, 12, 31, 23, 59, 0).unwrap();
