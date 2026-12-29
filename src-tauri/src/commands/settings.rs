@@ -639,7 +639,8 @@ mod vacuum_tests {
         sqlx::query("CREATE TABLE t (v TEXT)").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO t WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400) SELECT hex(randomblob(5000)) FROM n").execute(&db).await.unwrap();
         let calm = vacuum(&db, &path).await.unwrap().bytes_after;
-        let mut reader = db.begin().await.unwrap();
+        let mut reader = db.acquire().await.unwrap();
+        sqlx::query("BEGIN").execute(&mut *reader).await.unwrap();
         sqlx::query("SELECT COUNT(*) FROM t").execute(&mut *reader).await.unwrap();
         let r = vacuum(&db, &path).await.unwrap();
         assert!(on_disk(&path) > calm * 3 / 2, "the log was emptied: nothing tested");

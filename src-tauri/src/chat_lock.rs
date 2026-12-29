@@ -2290,7 +2290,7 @@ mod tests {
         assert!(saved > 0);
         // A long read holds quitting up no longer than it may.
         let db = crate::db::init(dir.path()).await.unwrap();
-        let _reads = db.begin().await.unwrap();
+        let _reads = db.acquire().await.unwrap();
         let last = crate::db::only_ours(&db, Duration::from_millis(50)).await;
         assert_eq!((db.size(), sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages").fetch_one(&last).await.unwrap()), (1, all));
     }
