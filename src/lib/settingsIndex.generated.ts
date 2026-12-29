@@ -1874,7 +1874,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "Too big to sync, so what you change stays on:.",
     "keywords": [
       "Sync chats",
-      "Chats, tags, memories and plans copy both ways when your computer is reachable. Deleting something on one deletes it on the other too. Nothing goes through anyone else's servers. Providers and keys stay on each device.",
+      "Chats with the pictures and files you added to them, tags, memories, plans, boards, pins, reminders and goals copy both ways when your computer is reachable. Files a chat made on your computer stay there. Deleting something on one deletes it on the other too. Nothing goes through anyone else's servers.",
+      "Also not copied: locked chats, providers and keys, zones, projects, notebooks, study sets, settings, and a board's sound and earlier versions.",
       "Sync now",
       "this phone",
       "your computer"
@@ -2146,6 +2147,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "New app password",
       "App password",
       "Type it again",
+      "Passwords don't match.",
       "Change app password",
       "Set app password",
       "Remove"
@@ -2389,13 +2391,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Reset",
-    "description": "Deletes everything. The app exits and starts fresh.",
+    "description": "Deletes your chats, settings and attached files. The app exits and starts fresh. Some things stay on this computer.",
     "keywords": [
-      "attached files",
       "This cannot be undone.",
-      "Permanently deletes all chats, zones, projects, tags, providers and attached files, then exits.",
+      "Permanently deletes all chats, boards, zones, projects, tags, memory, settings, providers and their keys, attached files and saved command results, then exits.",
+      "These stay: meeting recordings, copies of files made before the agent changed them, the agent browser's cookies and history, downloaded dictation and OCR models, your zone library, unsent drafts and how the app looks, logs, files you exported",
+      ", and sign-ins and saved secrets in Keychain Access",
       "Cancel",
-      "Yes, delete everything and exit",
+      "Yes, delete and exit",
       "Deleting… the app will exit shortly."
     ]
   }

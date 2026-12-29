@@ -78,6 +78,16 @@ test("an event cut anywhere on its way arrives once and whole", () => {
   }
 });
 
+test("a proxy's own line ends, data on several lines and an event that can't be read", (t) => {
+  t.mock.method(console, "error", () => {});
+  const text = 'event: ready\r\ndata: {"a":\r\ndata: 1}\r\n\r\n:\r\n\r\nevent: theme\r\ndata: <html>\r\n\r\nevent: odd\r\ndata: 1\r\n\r\nevent: ended\r\ndata: {}\r\n\r\n';
+  for (let i = 0; i <= text.length; i++) {
+    const got = [], feed = events((n, d) => { if (n === "odd") throw new Error("a page that trips over it"); got.push([n, d]); });
+    feed(text.slice(0, i)); feed(text.slice(i));
+    assert.deepEqual(got, [["ready", { a: 1 }], ["ended", {}]], `cut at ${i}`);
+  }
+});
+
 // ── A host, and just enough of a page to hang cards on ──
 
 class El {
@@ -221,4 +231,18 @@ test("an address whose code can't be read opens the page with an empty code, nev
     globalThis.location = { hash: "#AAAA-BBBB%2DCCCC" };
     assert.equal(linkCode(), "AAAA-BBBB-CCCC");
   } finally { globalThis.location = was; }
+});
+
+test("a stream that goes silent is taken for dead and opened again; one with only keep-alives is not", async (t) => {
+  const h = await host(), stop = new AbortController();
+  let ready = 0, dropped = 0;
+  const beat = setInterval(() => h.streams.forEach((r) => r.write(":\n\n")), 50);
+  t.after(() => { clearInterval(beat); stop.abort(); h.stop(); });
+  void follow(`${h.url}/events`, T("a"), stop.signal, (n) => n === "ready" && ready++, () => {}, () => { dropped++; }, 400);
+  await until(() => ready === 1, "open");
+  await new Promise((ok) => setTimeout(ok, 900));
+  assert.deepEqual([ready, dropped], [1, 0]);
+  clearInterval(beat);
+  await until(() => dropped === 1, "never noticed");
+  await until(() => h.streams.size === 1 && [...h.streams][0].destroyed, "the dead one is let go");
 });

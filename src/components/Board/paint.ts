@@ -275,17 +275,25 @@ export const setPictureSource = (f: (hash: string) => Promise<string>) => { pict
 export const knownPicture = (ref: string, data: string) => { if (!images.has(ref)) { const im = new Image(); im.onload = () => watching.forEach((f) => f(ref)); im.src = data; images.set(ref, im); } };
 const REF = /^blob:[0-9a-f]{64}$/;
 const coming = new Map<string, Promise<void>>();
+/** How long before one that failed is asked for again: a moment at first, as a phone drops out, then longer. */
+const retryIn = new Map<string, number>();
 
 function imageOf({ src, ask }: { src: string; ask?: boolean }) {
   if (ask) holdBack(src);
   let img = images.get(src);
   if (!img) {
     const im = (img = new Image());
-    img.onload = () => watching.forEach((f) => f(src));
-    // shortcut: one that can't be fetched stays a blank box until the page reloads; retry it if the app ever drops out mid-board.
+    im.onload = () => { retryIn.delete(src); watching.forEach((f) => f(src)); };
+    const failed = () => {
+      const wait = retryIn.get(src) ?? 2000;
+      retryIn.set(src, Math.min(60_000, wait * 2));
+      // Forgotten, and the boards told: one that shows it draws again, and that asks for it again.
+      setTimeout(() => { if (images.get(src) !== im) return; images.delete(src); watching.forEach((f) => f(src)); }, wait);
+    };
+    im.onerror = failed;
     // A web picture that is held isn't kept here, so it is fetched once it is allowed.
     if (!mayLoad(src)) { heldBack.add(src); return img; }
-    if (pictureOf && REF.test(src)) coming.set(src, pictureOf(src.slice(5)).then((d) => { im.src = d; }, () => {}).finally(() => coming.delete(src)));
+    if (pictureOf && REF.test(src)) coming.set(src, pictureOf(src.slice(5)).then((d) => { im.src = d; }, failed).finally(() => coming.delete(src)));
     else img.src = src;
     images.set(src, img);
   }

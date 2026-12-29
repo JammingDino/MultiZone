@@ -102,6 +102,25 @@ fn is_tailscale(ip: Ipv4Addr) -> bool {
     a == 100 && (64..128).contains(&b)
 }
 
+/// A phone's own addresses on networks its owner's computer can be on, the likeliest first: private before public, Wi-Fi
+/// before the rest (a hotspot, a cable). Mobile data often has a private address too, so it goes by the interface's name:
+/// one not known here, mobile data and a VPN among them, is left out, and so is the shared range of carriers and Tailscale.
+#[cfg(any(mobile, test))]
+pub fn home_networks(mine: impl IntoIterator<Item = (String, Ipv4Addr)>) -> Vec<Ipv4Addr> {
+    let place = |name: &str, ip: &Ipv4Addr| {
+        let kind = ["wlan", "wifi", "swlan", "mlan", "en", "eth", "ap", "softap", "bridge", "br", "rndis", "usb"].iter().position(|k| name.trim_end_matches(|c: char| c.is_ascii_digit()) == *k)?;
+        Some((!ip.is_private(), kind))
+    };
+    let mut out: Vec<_> = mine
+        .into_iter()
+        .filter(|(_, ip)| !ip.is_loopback() && !ip.is_link_local() && !is_tailscale(*ip))
+        .filter_map(|(name, ip)| Some((place(&name, &ip)?, ip)))
+        .collect();
+    out.sort();
+    let mut seen = std::collections::HashSet::new();
+    out.into_iter().map(|(_, ip)| ip).filter(|ip| seen.insert(ip.octets()[..3].to_vec())).collect()
+}
+
 /// The best guess at the address a phone on the same network should use.
 ///
 /// Used to pre-select the picker and to fill the QR. A private, non-loopback
@@ -210,6 +229,16 @@ mod tests {
         for (ip, private) in [("100.67.1.2", true), ("100.127.255.1", true), ("100.63.0.1", false), ("100.128.0.1", false), ("8.8.8.8", false)] {
             assert_eq!(is_private(ip.parse().unwrap()), private, "{ip}");
         }
+    }
+
+    #[test]
+    fn a_phone_looks_for_the_computer_at_home_and_never_among_a_carriers_or_a_vpns_addresses() {
+        let look = |mine: &[(&str, &str)]| home_networks(mine.iter().map(|(n, a)| (n.to_string(), a.parse().unwrap()))).iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        // As Android lists them: mobile data and Tailscale before Wi-Fi.
+        assert_eq!(look(&[("lo", "127.0.0.1"), ("rmnet_data0", "10.20.30.40"), ("v4-rmnet_data1", "192.0.0.4"), ("tun0", "100.90.1.2"), ("wlan0", "192.168.1.23")]), ["192.168.1.23"]);
+        assert!(look(&[("rmnet_data0", "10.20.30.40"), ("ccmni1", "10.9.8.7"), ("pdp_ip0", "100.70.1.1"), ("tun0", "10.8.0.2"), ("utun3", "10.7.0.2"), ("wlan0", "169.254.7.7"), ("wlan1", "100.80.1.1")]).is_empty());
+        // A hotspot of the phone's own beside Wi-Fi, a cable, and Wi-Fi with a public address (a campus).
+        assert_eq!(look(&[("eth0", "10.0.0.5"), ("wlan0", "130.10.20.30"), ("ap0", "192.168.43.1"), ("wlan1", "172.16.4.4"), ("wlan2", "172.16.4.9")]), ["172.16.4.4", "10.0.0.5", "192.168.43.1", "130.10.20.30"]);
     }
 
     #[test]

@@ -11,6 +11,7 @@ import { CHROME_QUIET } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
 import { draftOf } from "@/lib/drafts";
 import { reportError } from "@/lib/reportError";
+import { onRelease } from "@/lib/holdPress";
 
 /**
  * Shared dictation controller for a text composer (0.8.0). Wires the mic
@@ -324,27 +325,20 @@ export function useDictation({
     else beginDictation();
   }
 
-  function handleMicPressStart() {
-    if (sttActivationMode !== "hold" || voiceRecording) return;
+  function handleMicPressStart(e: { pointerId: number }) {
+    if (sttActivationMode !== "hold" || voiceRecording || heldRef.current) return;
     heldRef.current = true;
+    // Listened for from the press: the button may be left, and let go of, before the microphone has opened.
+    onRelease(e.pointerId, () => releaseRef.current());
     beginDictation(true);
   }
 
-  function handleMicPressEnd() {
-    if (!heldRef.current) return;
+  // Through a ref: what ends it is this render's `endDictation`, not the one there was at the press.
+  const releaseRef = useRef(() => {});
+  releaseRef.current = () => {
     heldRef.current = false;
     endDictation();
-  }
-
-  // Push-to-talk safety net: letting go after the pointer left the button still
-  // stops the recording rather than leaving it stuck on.
-  useEffect(() => {
-    if (sttActivationMode !== "hold" || !voiceRecording) return;
-    const onUp = () => handleMicPressEnd();
-    window.addEventListener("pointerup", onUp);
-    return () => window.removeEventListener("pointerup", onUp);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sttActivationMode, voiceRecording]);
+  };
 
   // Cancel an in-progress recording if the composer unmounts or cancelKey
   // changes — read via a ref so cleanup sees the latest recording state.
@@ -373,7 +367,6 @@ export function useDictation({
     sttActivationMode,
     handleMicClick,
     handleMicPressStart,
-    handleMicPressEnd,
     // Programmatic controls for conversation mode (0.8.2).
     startListening: () => beginDictation(),
     stopListening: endDictation,
@@ -520,15 +513,13 @@ export function MicButton({
     sttReady,
     handleMicClick,
     handleMicPressStart,
-    handleMicPressEnd,
   } = dictation;
   return (
     <button
       onClick={handleMicClick}
       onPointerDown={handleMicPressStart}
-      onPointerUp={handleMicPressEnd}
-      onPointerLeave={handleMicPressEnd}
-      onPointerCancel={handleMicPressEnd}
+      // A long press with a finger must not open a menu, which would take the pointer and end the recording.
+      onContextMenu={sttActivationMode === "hold" ? (e) => e.preventDefault() : undefined}
       style={sttActivationMode === "hold" ? { touchAction: "none" } : undefined}
       disabled={disabled || transcribing}
       title={

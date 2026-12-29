@@ -418,6 +418,7 @@ async fn summarise(
 ) -> AppResult<Option<i64>> {
     use crate::llm::types::{ChatMessage, ChatRequest, MessageContent};
 
+    crate::remote::share::refuse_cli(db, chat_id, &provider.base_url).await?;
     // From the whole history even on a guest's turn: it stands in for it on the host's (and is never given to a guest's).
     let mut messages = crate::commands::messages::history_for(db, chat_id, zone, None, None, upto).await?;
     messages.push(ChatMessage {
@@ -537,6 +538,21 @@ mod tests {
         let _turn = GuestTurn::enter("c-pays", Some(&GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: Some("p".into()) }));
         let done = condense(&pool, &reqwest::Client::new(), "c-pays", &zone, &provider, 99_000, Some(100_000)).await;
         assert!(matches!(done, Ok(None)));
+    }
+
+    /// A command-line agent sums up nothing that others have a say in.
+    #[tokio::test]
+    async fn a_joined_boards_chat_is_not_summed_up_by_a_command_line_agent() {
+        let pool = pool_with_chat().await;
+        for (i, role) in ["user", "assistant", "user", "assistant"].iter().enumerate() {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'c1', ?2, '[{\"type\":\"text\",\"text\":\"hi\"}]', ?3)").bind(format!("m{i}")).bind(role).bind(i as i64).execute(&pool).await.unwrap();
+        }
+        sqlx::query("INSERT INTO boards (id, title, created_at, updated_at) VALUES ('b', 'Plan', 0, 0)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, chat_id, created_at) VALUES ('b', 'http://127.0.0.1:9', 'g', 'Ben', 'c1', 0)").execute(&pool).await.unwrap();
+        let provider = crate::db::models::Provider { id: "p".into(), name: "P".into(), base_url: "cli://claude".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None, updated_at: 0 };
+        let zone = crate::commands::messages::quick_zone(&provider, "m".into());
+        let e = auto_compact(&pool, &reqwest::Client::new(), "c1", &zone, &provider).await.unwrap_err().to_string();
+        assert!(e.contains(crate::remote::share::CLI_REFUSAL_JOINED), "{e}");
     }
 
     /// The cutoff must not land on the assistant message carrying this very

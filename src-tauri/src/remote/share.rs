@@ -53,6 +53,10 @@ pub const CLI_REFUSAL: &str =
 pub const CLI_REFUSAL_UNSHARED: &str =
     "A guest asked this, and the zone runs a command-line agent that uses its own tools, which a guest's question must not reach. Pick a zone with an ordinary provider, or ask the question yourself.";
 
+/// The same in the room of a board joined from someone else.
+pub const CLI_REFUSAL_JOINED: &str =
+    "This chat reads a board that someone else shares, and the zone answering here runs a command-line agent (Claude Code or Codex), which has its own way to your files. Pick another zone for this chat.";
+
 /// Default daily cap for a share's guests together, in dollars (`shareGuestDailyCapUsd`).
 const DEFAULT_CAP_USD: f64 = 1.0;
 /// How long an invite link works for joining, unless the host says otherwise.
@@ -120,6 +124,26 @@ pub async fn is_shared(db: &SqlitePool, chat_id: &str) -> bool {
         .is_some()
 }
 
+/// Whether the chat's turn keeps to a guest's tools and view: it answers a guest, or it is in the room of a joined board,
+/// whose words are someone else's.
+pub async fn as_a_guest(db: &SqlitePool, chat_id: &str) -> bool {
+    is_guest_turn(chat_id) || super::joined::room(db, chat_id).await.is_some()
+}
+
+/// Whether anyone but the owner reads the chat or has a say in it: shared, a guest's turn, or a joined board's room.
+pub async fn others_in(db: &SqlitePool, chat_id: &str) -> bool {
+    is_shared(db, chat_id).await || as_a_guest(db, chat_id).await
+}
+
+/// Refuses a command-line agent where others have a say (`others_in`), whatever asks for it: an answer, a title, a summary.
+/// It brings its own tools.
+pub async fn refuse_cli(db: &SqlitePool, chat_id: &str, base_url: &str) -> AppResult<()> {
+    if crate::llm::cli::Cli::from_base_url(base_url).is_none() || !others_in(db, chat_id).await {
+        return Ok(());
+    }
+    Err(AppError::Invalid(if is_shared(db, chat_id).await { CLI_REFUSAL } else if is_guest_turn(chat_id) { CLI_REFUSAL_UNSHARED } else { CLI_REFUSAL_JOINED }.into()))
+}
+
 /// Whether the chat holds anything a guest wrote, shared now or not.
 pub async fn has_guest_words(db: &SqlitePool, chat_id: &str) -> bool {
     sqlx::query_scalar::<_, i64>("SELECT 1 FROM messages WHERE chat_id = ?1 AND author IS NOT NULL LIMIT 1").bind(chat_id).fetch_optional(db).await.ok().flatten().is_some()
@@ -130,9 +154,7 @@ pub(crate) async fn app_guest_tools(db: &SqlitePool) -> Value {
 }
 
 pub async fn apply_guest_tools(db: &SqlitePool, chat_id: &str, zone_tool_config: &str, tools: &mut Vec<Tool>) {
-    // A joined board's local chat too: the board's text comes from someone else.
-    // And a guest's turn still running when sharing stops.
-    if !is_shared(db, chat_id).await && !is_guest_turn(chat_id) && super::joined::room(db, chat_id).await.is_none() {
+    if !others_in(db, chat_id).await {
         return;
     }
     let mut allowed = guest_tool_set(&app_guest_tools(db).await, zone_tool_config);
@@ -1851,7 +1873,7 @@ pub async fn say(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>
     // Asked from a shared board: the agent reads the board as it is now, before the question (it has no board tools here).
     if let Some(b) = ctx.board_id.as_deref() {
         if let Ok(board) = crate::commands::boards::get(&st.db, b).await {
-            parts.insert(0, InputPart::HiddenText { text: format!("[The shared board this was asked from]\n{}", crate::tools::boards::read_text_for(&chat_id, &board)) });
+            parts.insert(0, InputPart::HiddenText { text: crate::handover::board_material(&crate::tools::boards::read_text_for(&chat_id, &board)) });
         }
     }
     tokio::spawn(async move {

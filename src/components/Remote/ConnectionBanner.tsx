@@ -30,6 +30,7 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
   useEffect(() => {
     if (state === "live") {
       setSettled(false);
+      setWoke("idle");
       return;
     }
     const id = setTimeout(() => setSettled(true), 2500);
@@ -82,6 +83,7 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
           </button>
           {mac && (
             <button
+              disabled={woke === "sending"}
               onClick={() => {
                 setWoke("sending");
                 wakeComputer(mac).then(() => setWoke("sent"), () => setWoke("failed"));

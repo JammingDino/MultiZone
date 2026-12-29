@@ -438,7 +438,7 @@ pub fn prepare(set: &Loaded, tool: &str, arguments: &str, allowed: &[String], gu
     }
     let refuse = |msg: String| Err(serde_json::json!({ "error": msg, "error_kind": "denied" }).to_string());
     if guest {
-        return refuse("Saved secrets are never filled in for a guest's message in a shared chat, so this didn't run. Do it without the secret, or ask the host.".into());
+        return refuse("Saved secrets are never filled in for a guest's message in a shared chat, or in the chat of a board someone else shares, so this didn't run. Do it without the secret, or ask the host.".into());
     }
     for n in &wanted {
         let unread = set.unread.iter().find(|(u, _)| u == n || u.is_empty());

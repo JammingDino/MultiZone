@@ -4,6 +4,7 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { Modal } from "@/components/common/Modal";
 import { formatTokens } from "@/lib/format";
+import { reportError } from "@/lib/reportError";
 import {
   isLean, isOn, leanSwitches, readSwitches, SECTION_SWITCHES, sectionWarning, writeSwitches,
   type FirstRequest, type Switches,
@@ -22,7 +23,7 @@ function useFirstRequest(target: Target | null) {
   const [error, setError] = useState<string | null>(null);
   const key = target ? JSON.stringify(target) : "";
   useEffect(() => {
-    if (!target) return;
+    if (!target) return setData(null);
     let live = true;
     const timer = setTimeout(() => {
       api.firstRequest(target)
@@ -43,9 +44,11 @@ export function FirstRequestViewer({ target, onClose }: { target: Target; onClos
 
   async function copy() {
     if (!data) return;
-    await navigator.clipboard.writeText(data.body);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    try {
+      await navigator.clipboard.writeText(data.body);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch (e) { reportError("Couldn't copy the request")(e); }
   }
 
   return (
@@ -166,10 +169,10 @@ export function PromptSections({
   const zone = readSwitches(toolConfig);
   const lean = isLean(zone, app, tools);
   const leanDraft = { ...draft, toolConfig: writeSwitches(draft.toolConfig, leanSwitches(tools)) };
-  const now = useFirstRequest({ draft }).data;
-  // The other side of the comparison: lean when it is not, the defaults when it is.
-  const other = useFirstRequest({ draft: lean ? { ...draft, toolConfig: writeSwitches(draft.toolConfig, {}) } : leanDraft }).data;
   const [listOpen, setListOpen] = useState(false);
+  const now = useFirstRequest({ draft }).data;
+  // The other side of the comparison: lean when it is not, the defaults when it is. Only while the list is open: it is a second dry run for every edit.
+  const other = useFirstRequest(!listOpen ? null : { draft: lean ? { ...draft, toolConfig: writeSwitches(draft.toolConfig, {}) } : leanDraft }).data;
   const [viewing, setViewing] = useState(false);
 
   const set = (next: Switches) => setToolConfig((tc) => writeSwitches(tc, next));

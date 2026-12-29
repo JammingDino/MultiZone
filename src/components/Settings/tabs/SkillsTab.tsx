@@ -520,5 +520,3 @@ function SkillEditor({
     </div>
   );
 }
-
-// ─── MCP (Model Context Protocol) ───────────────────────────────────────────────

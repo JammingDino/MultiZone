@@ -1,3 +1,4 @@
+import { wholeNumber } from "@/lib/wholeNumber";
 import { useEffect, useState } from "react";
 import { X, RefreshCw, AlertTriangle, Loader2, Copy, Check } from "lucide-react";
 import { useApp } from "@/store/app";
@@ -48,7 +49,7 @@ export function ApiTab() {
   // Falling back to loopback matches what an un-bound server would be if it
   // came up, and never overstates reach.
   const baseUrl = (isRemoteShell() && currentSession()?.baseUrl) || `http://${bind?.address || "127.0.0.1"}:${appSettings.apiPort ?? 8765}`;
-  const parsedPort = parseInt(portInput, 10);
+  const parsedPort = wholeNumber(portInput) ?? NaN;
   const portInvalid = !Number.isFinite(parsedPort) || parsedPort < 1 || parsedPort > 65535;
 
   async function apply(next: ApiChange) {
@@ -65,7 +66,7 @@ export function ApiTab() {
   }
 
   function commitPort() {
-    const p = parseInt(portInput, 10);
+    const p = wholeNumber(portInput) ?? NaN;
     if (!Number.isFinite(p) || p < 1 || p > 65535) {
       setPortInput(String(appSettings.apiPort ?? 8765));
       return;

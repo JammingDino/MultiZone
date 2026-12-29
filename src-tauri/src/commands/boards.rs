@@ -92,7 +92,7 @@ pub struct Board {
     /// The stroke items without their `t`, for clients from before items.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strokes: Option<Value>,
-    /// A board joined from another app's share (live sharing phase 4): `{host, name, chatId, ended}`.
+    /// A board joined from another app's share (live sharing phase 4): `{host, name, chatId, ended, tooBig}`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub joined: Option<Value>,
     /// Asked for `since` a revision: in place of `items`, how the list went from that revision's to this one's, one
@@ -982,7 +982,7 @@ fn inline_pictures(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
 }
 
 /// What the items weigh with their pictures beside them: what counts towards a board's limit.
-fn stored_len(text: &str) -> usize {
+pub(crate) fn stored_len(text: &str) -> usize {
     text.len() - inline_pictures(text).map(|(a, z)| z - a - REF_LEN).sum::<usize>()
 }
 

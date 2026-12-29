@@ -4996,6 +4996,10 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           ))}
         </div>
       , layerRef.current)}
+      {joined?.tooBig && !joined.ended && (
+        <p role="status" data-board-too-big className="mz-ink pointer-events-auto max-w-full rounded-2xl bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-danger-ink,#e5484d)]">
+          {joined.tooBig} Until then you see it as it was.</p>
+      )}
       {offline && joined && !joined.ended && (
         <p role="status" data-board-offline className="mz-ink pointer-events-auto max-w-full rounded-2xl bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-danger-ink,#e5484d)]">
           {joined.unread ? "macOS didn't let MultiZone read the sign-in for this board. Your changes are sent once it does: press Ask again in Settings → Secrets." : <>Offline: your changes will be sent when {(() => { try { return new URL(joined.host).hostname; } catch { return "the host"; } })()} is back.</>}</p>

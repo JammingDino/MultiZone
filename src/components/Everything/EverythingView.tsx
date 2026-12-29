@@ -3,7 +3,7 @@ import { openMemory } from "@/lib/openSetting";
 import { isolated } from "@/lib/scripts";
 import { fold } from "@/lib/foldText";
 import { useInFront } from "@/lib/paneChat";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search, Sparkles, Loader2, MessageSquare, PenLine, Brain, FileText, CheckCircle2, ListTodo, Trash2, RefreshCw, Settings2, Mail, ArrowLeft, Paperclip, Smartphone, SlidersHorizontal, Library, X, Archive, ArchiveRestore, Folder, type LucideIcon } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
@@ -128,7 +128,7 @@ function EverythingBody() {
   const [sort, setSort] = useState<"relevance" | "date">("relevance");
   const [projectId, setProjectId] = useState("");
   const chats = useApp((s) => s.chats);
-  const gone = goneChats(chats, projects);
+  const gone = useMemo(() => goneChats(chats, projects), [chats, projects]);
   const [onlyArchived, setOnlyArchived] = useState(false);
   const [tab, setTab] = useState<"results" | "decision" | "todo" | "people">("results");
   const [hits, setHits] = useState<BrainHit[]>([]);
@@ -437,6 +437,7 @@ function EverythingBody() {
           ) : (
             <ul data-testid="everything-archived">
               {/* shortcut: the newest 200 are drawn; search and the filters reach the rest. */}
+              {archived.length > 200 && <li role="status" className="px-3 py-1.5 text-xs text-[var(--color-text-muted)]">Showing 200 of {archived.length.toLocaleString()}. Search or filter to find the rest.</li>}
               {archived.slice(0, 200).map((r) => (
                 <li key={r.id} className="mz-ev-fact">
                   <button data-row onClick={() => (r.kind === "project" ? useApp.getState().openProjectsPanel(r.id) : openSource("chat", r.id, null))} className="mz-ev-row">

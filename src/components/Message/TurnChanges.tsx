@@ -19,6 +19,7 @@ import { openPath, turnChangeDiff } from "@/lib/tauri";
 import { DiffView } from "@/components/common/DiffView";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { reportError } from "@/lib/reportError";
 
 /**
@@ -333,7 +334,7 @@ function FileRow({
         )}
 
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {file.change !== "deleted" && (
+          {file.change !== "deleted" && !phoneStandalone() && (
             <button
               onClick={() => openPath(file.path).catch(reportError("Couldn't open it"))}
               className={`rounded p-0.5 ${CHROME_QUIET}`}

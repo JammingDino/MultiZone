@@ -531,7 +531,6 @@ export function AppearanceTab() {
         <section data-search="zone library page size">
           <h3 className="mb-2 text-sm font-medium">Zones on a library page</h3>
           <OptionCards
-            align="center"
             value={appSettings.zoneLibraryPageSize || 6}
             onChange={(zoneLibraryPageSize) => setAppSettings({ zoneLibraryPageSize })}
             options={[[6, "6"], [9, "9"], [12, "12"], [15, "15"], [30, "30"]]}
@@ -544,7 +543,6 @@ export function AppearanceTab() {
         <section data-search="session log|append the session log|reasoning block|every turn and tool">
           <h3 className="mb-3 text-sm font-medium">Chat export</h3>
           <OptionCards
-            layout="column"
             value={appSettings.pdfExportDetail}
             onChange={(pdfExportDetail) => setAppSettings({ pdfExportDetail })}
             options={[

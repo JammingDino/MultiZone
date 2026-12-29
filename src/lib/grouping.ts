@@ -353,6 +353,16 @@ export function groupMessages(
     byTurn.set(turnIdx, zmap);
   }
 
+  // A question only other zones answered (the main zone failed, or hasn't written) still has a turn to hold them.
+  const noReply = (): BotTurn => ({ type: "bot", messageIds: [], blocks: [], perspectives: [], zoneId: null, lastAt: 0 });
+  if (byTurn.size) {
+    for (let i = 0, asked = -1; i < units.length; i++) {
+      if (units[i].type !== "user") continue;
+      const zmap = byTurn.get(++asked);
+      if (units[i + 1]?.type !== "bot" && zmap && [...zmap.values()].some((l) => l.some((m) => m.role === "assistant"))) units.splice(i + 1, 0, noReply());
+    }
+  }
+
   let precedingUserIdx = -1;
   for (const unit of units) {
     if (unit.type === "user") {
@@ -376,15 +386,11 @@ export function groupMessages(
     }
   }
 
-  // ── Attach active streaming perspectives to the last bot turn ──────────────
+  // ── Attach active streaming perspectives to the current round ──────────────
   if (Object.keys(perspectiveStreams).length > 0) {
-    let lastBot = [...units].reverse().find((u): u is BotTurn => u.type === "bot");
-    if (!lastBot) {
-      // No primary turn yet this round (e.g. primary errored) — create one so
-      // the streaming perspectives still have somewhere to render.
-      lastBot = { type: "bot", messageIds: [], blocks: [], perspectives: [], zoneId: null, lastAt: 0 };
-      units.push(lastBot);
-    }
+    // Never the round before: a zone can be writing before the main one has begun, or after it failed.
+    let lastBot = units[units.length - 1];
+    if (lastBot?.type !== "bot") units.push((lastBot = noReply()));
     for (const [lane, st] of Object.entries(perspectiveStreams)) {
       let pt = lastBot.perspectives.find((p) => p.lane === lane);
       if (!pt) {
@@ -454,9 +460,7 @@ export function groupThread(
     settledOf.set(messages, s);
   }
   const round = messages.slice(Math.max(0, s.at));
-  // A zone answering before the round has a reply of its own joins the turn before it, which is in the head: done whole.
-  const joinsHead = Object.keys(perspectiveStreams).length > 0 && !streaming && !round.some((m) => !m.zoneId && m.role !== "user" && m.role !== "system");
-  if (s.at <= 0 || joinsHead) return groupMessages(messages, streaming, perspectiveStreams, zoneOrder);
+  if (s.at <= 0) return groupMessages(messages, streaming, perspectiveStreams, zoneOrder);
   return [...s.head, ...groupMessages(round, streaming, perspectiveStreams, zoneOrder)];
 }
 const NO_ORDER: string[] = [];
