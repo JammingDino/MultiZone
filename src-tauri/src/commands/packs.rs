@@ -383,6 +383,61 @@ pub struct PreviewItem {
     /// A folder skill's script files.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scripts: Vec<String>,
+    /// All it says or runs here, whole.
+    pub texts: Vec<ItemText>,
+}
+
+/// One text of an item: a zone's instructions, a skill's file, a step's prompt.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ItemText {
+    pub name: String,
+    pub text: String,
+}
+
+/// An item's texts as an install writes them, none cut: what to read before it goes in.
+pub(super) fn texts(kind: &str, v: &Value) -> Vec<ItemText> {
+    let mut out = Vec::new();
+    let mut add = |name: String, text: &str| if !text.trim().is_empty() { out.push(ItemText { name, text: text.into() }) };
+    match kind {
+        "mcpServer" if str_of(v, "transport") == "stdio" => add("Command".into(), str_of(v, "command")),
+        "mcpServer" => add("Address".into(), str_of(v, "url")),
+        "zone" => {
+            add("Instructions".into(), str_of(v, "systemPrompt"));
+            // A zone's own words for its tools go to the model too.
+            let config: Value = serde_json::from_str(str_of(v, "toolConfig")).unwrap_or_default();
+            for (tool, words) in config["tool_descriptions"].as_object().into_iter().flatten() {
+                add(format!("What it is told about {tool}"), words.as_str().unwrap_or_default());
+            }
+        }
+        "skill" => {
+            add("Description".into(), str_of(v, "description"));
+            add("Instructions".into(), str_of(v, "content"));
+        }
+        "skillFolder" => {
+            let mut files: Vec<_> = v["files"].as_object().into_iter().flatten().take(MAX_SKILL_FILES).collect();
+            files.sort_by_key(|(f, _)| (*f != "SKILL.md", !is_script(f)));
+            for (file, text) in files { add(file.clone(), text.as_str().unwrap_or_default()); }
+        }
+        "savedRun" => {
+            add("Description".into(), str_of(v, "description"));
+            add("Prompt".into(), str_of(v, "template"));
+            for p in v["params"].as_array().into_iter().flatten() {
+                for k in ["label", "description", "default"] { add(format!("Field {}: {k}", str_of(p, "name")), str_of(p, k)); }
+            }
+        }
+        "automation" => {
+            add("Prompt".into(), str_of(v, "prompt"));
+            for (i, s) in v["steps"].as_array().into_iter().flatten().filter(|s| s.is_object()).enumerate() {
+                let step = format!("Step {}{}", i + 2, Some(str_of(s, "name")).filter(|n| !n.trim().is_empty()).map(|n| format!(" “{n}”")).unwrap_or_default());
+                add(step.clone(), str_of(s, "prompt"));
+                add(format!("{step}: what it asks you"), str_of(s, "message"));
+                add(format!("{step}: what it asks you first"), str_of(s, "ask"));
+                for k in ["text", "question"] { add(format!("{step}: only if"), str_of(&s["if"], k)); }
+            }
+        }
+        _ => {}
+    }
+    out
 }
 
 #[derive(Debug, Serialize)]
@@ -468,7 +523,7 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         if str_of(&s, "transport") == "stdio" {
             runs_code.push(format!("MCP server \"{name}\" starts a program on this computer: {}", short(&what, 120)));
         }
-        items.push(PreviewItem { kind: "mcpServer", install_as: unique_name(&name, &mut t.mcp_servers, false), name, detail: what, needs, scripts: vec![] });
+        items.push(PreviewItem { kind: "mcpServer", install_as: unique_name(&name, &mut t.mcp_servers, false), name, detail: short(&what, 160), needs, scripts: vec![], texts: texts("mcpServer", &s) });
     }
     for z in list("zones") {
         let name = str_of(&z, "name").to_string();
@@ -481,12 +536,12 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         if !asks.is_empty() { uses.push_str(&format!(" · asks for your secrets {}: not given, tick them in the zone's settings if you trust it", short(&asks.join(", "), 120))); }
         runs_code.extend(zone_warnings(&z, &zone_rules(&z, &t.settings, t.zones_here.get(&pid(&z))).left_out));
         let detail = format!("{} tools{uses} · {}", groups.len(), short(str_of(&z, "systemPrompt"), 160));
-        items.push(PreviewItem { kind: "zone", install_as: unique_name(&name, &mut t.zones, false), name, detail, needs: vec![], scripts: vec![] });
+        items.push(PreviewItem { kind: "zone", install_as: unique_name(&name, &mut t.zones, false), name, detail, needs: vec![], scripts: vec![], texts: texts("zone", &z) });
     }
     for s in list("skills") {
         let name = str_of(&s, "name").to_string();
         let detail = short(if str_of(&s, "description").is_empty() { str_of(&s, "content") } else { str_of(&s, "description") }, 160);
-        items.push(PreviewItem { kind: "skill", install_as: unique_name(&name, &mut t.skills, true), name, detail, needs: vec![], scripts: vec![] });
+        items.push(PreviewItem { kind: "skill", install_as: unique_name(&name, &mut t.skills, true), name, detail, needs: vec![], scripts: vec![], texts: texts("skill", &s) });
     }
     for s in list("skillFolders") {
         let name = str_of(&s, "name").to_string();
@@ -496,12 +551,12 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
             runs_code.push(format!("Skill \"{name}\" brings {} script{} an agent can run: {}", scripts.len(), if scripts.len() == 1 { "" } else { "s" }, scripts.join(", ")));
         }
         let detail = format!("{} files · {}", files.len(), short(str_of(&s, "description"), 140));
-        items.push(PreviewItem { kind: "skillFolder", install_as: unique_name(&slug(&name), &mut t.skills, true), name, detail, needs: vec![], scripts });
+        items.push(PreviewItem { kind: "skillFolder", install_as: unique_name(&slug(&name), &mut t.skills, true), name, detail, needs: vec![], scripts, texts: texts("skillFolder", &s) });
     }
     for r in list("savedRuns") {
         let name = str_of(&r, "name").to_string();
         let detail = short(str_of(&r, "template"), 160);
-        items.push(PreviewItem { kind: "savedRun", install_as: unique_name(&name, &mut t.saved_runs, false), name, detail, needs: vec![], scripts: vec![] });
+        items.push(PreviewItem { kind: "savedRun", install_as: unique_name(&name, &mut t.saved_runs, false), name, detail, needs: vec![], scripts: vec![], texts: texts("savedRun", &r) });
     }
     for a in list("automations") {
         let name = str_of(&a, "name").to_string();
@@ -516,7 +571,7 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
             other => format!("on {other}"),
         };
         let detail = format!("runs by itself {when} · arrives paused: look it over, then switch it on · {}", short(str_of(&a, "prompt"), 160));
-        items.push(PreviewItem { kind: "automation", install_as: unique_name(&name, &mut t.automations, false), name, detail, needs: vec![], scripts: vec![] });
+        items.push(PreviewItem { kind: "automation", install_as: unique_name(&name, &mut t.automations, false), name, detail, needs: vec![], scripts: vec![], texts: texts("automation", &a) });
     }
     for b in list("boards") {
         let name = str_of(&b, "title").to_string();
@@ -525,7 +580,7 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         if let Some(cards) = b["leftOut"].as_u64().filter(|c| *c > 0) {
             detail.push_str(&format!(" · {cards} card{} left out (chats, goals, windows and the like stay with their owner)", if cards == 1 { "" } else { "s" }));
         }
-        items.push(PreviewItem { kind: "board", install_as: unique_name(&name, &mut t.boards, false), name, detail, needs: vec![], scripts: vec![] });
+        items.push(PreviewItem { kind: "board", install_as: unique_name(&name, &mut t.boards, false), name, detail, needs: vec![], scripts: vec![], texts: vec![] });
     }
     let renamed = items.iter().filter(|i| i.install_as != i.name.trim()).count();
     Preview {
@@ -1082,6 +1137,36 @@ mod tests {
         assert_eq!(by("skillFolder").scripts, vec!["scripts/go.sh"]);
         assert_eq!(by("mcpServer").needs, vec!["TOKEN"]);
         assert_eq!((p.renamed, p.runs_code.len(), p.items.len()), (2, 2, 4));
+    }
+
+    #[test]
+    fn the_preview_has_every_text_whole() {
+        let long = |s: &str| format!("{} {s}", "word ".repeat(200));
+        let pack = parse(json!({
+            "kind": PACK_KIND, "version": 1, "name": "P",
+            "zones": [{ "id": "z", "name": "Z", "systemPrompt": long("ENDZONE"), "toolConfig": json!({ "tool_descriptions": { "write": long("ENDTOOL") } }).to_string() }],
+            "skills": [{ "name": "s", "description": "Short.", "content": long("ENDSKILL") }],
+            "skillFolders": [{ "name": "f", "files": { "Notes.md": long("ENDNOTES"), "SKILL.md": long("ENDMD"), "scripts/go.sh": long("ENDSCRIPT") } }],
+            "mcpServers": [{ "id": "m", "name": "M", "transport": "stdio", "command": long("ENDCOMMAND") }, { "id": "u", "name": "U", "transport": "http", "url": "https://a.example/mcp" }],
+            "savedRuns": [{ "id": "r", "name": "R", "template": long("ENDRUN"), "params": [{ "name": "x", "default": long("ENDFIELD") }] }],
+            "automations": [{ "id": "a", "name": "A", "kind": "schedule", "prompt": long("ENDAUTO"), "steps": [
+                { "type": "approval", "message": long("ENDASK") }, "junk",
+                { "type": "run", "name": "Send", "prompt": long("ENDSTEP"), "ask": long("ENDFIRST"), "if": { "type": "model", "question": long("ENDIF") } }] }],
+            "boards": [{ "id": "b", "title": "B" }],
+        }))
+        .unwrap();
+        let p = preview_against(&pack, &Taken::default());
+        let said: Vec<(&str, Vec<(&str, &str)>)> = p.items.iter().map(|i| (&i.install_as[..], i.texts.iter().map(|t| (&t.name[..], t.text.rsplit(' ').next().unwrap())).collect())).collect();
+        assert_eq!(said, [
+            ("M", vec![("Command", "ENDCOMMAND")]), ("U", vec![("Address", "https://a.example/mcp")]),
+            ("Z", vec![("Instructions", "ENDZONE"), ("What it is told about write", "ENDTOOL")]),
+            ("s", vec![("Description", "Short."), ("Instructions", "ENDSKILL")]),
+            ("f", vec![("SKILL.md", "ENDMD"), ("scripts/go.sh", "ENDSCRIPT"), ("Notes.md", "ENDNOTES")]),
+            ("R", vec![("Prompt", "ENDRUN"), ("Field x: default", "ENDFIELD")]),
+            ("A", vec![("Prompt", "ENDAUTO"), ("Step 2: what it asks you", "ENDASK"), ("Step 3 “Send”", "ENDSTEP"), ("Step 3 “Send”: what it asks you first", "ENDFIRST"), ("Step 3 “Send”: only if", "ENDIF")]),
+            ("B", vec![]),
+        ]);
+        assert!(p.items.iter().all(|i| i.detail.chars().count() < 300), "the line beside it stays short");
     }
 
     #[test]

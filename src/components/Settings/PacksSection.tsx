@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, FileDown, FileUp, Loader2, Package } from "lucide-react";
+import { FileDown, FileUp, Loader2, Package } from "lucide-react";
 import { Disclosure } from "@/components/common/Disclosure";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -7,7 +7,8 @@ import { saveTextFile } from "@/lib/saveFile";
 import { errorText } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { PickList } from "./controls";
-import { LibrarySourceField } from "../Zones/PackLibrary";
+import { plainly } from "@/components/Message/visuals/families";
+import { LibrarySourceField, PackItems } from "../Zones/PackLibrary";
 import { KIND_LABEL, packFileName, packFromText, usePackRequest, type Pack, type PackInstallResult, type PackPreview, type PackSelection } from "@/lib/packs";
 
 type Row = { id: string; name: string };
@@ -164,25 +165,9 @@ export function PacksSection() {
 
       {pending && (
         <div role="region" aria-label="Pack preview" className="mt-3 flex flex-col gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 text-xs">
-          <div className="font-medium">Install “{pending.preview.name}”?</div>
-          {pending.preview.description && <div className="text-[var(--color-text-muted)]">{pending.preview.description}</div>}
-          {pending.preview.runsCode.length > 0 && (
-            <div className="flex gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2">
-              <AlertTriangle size={13} className="mt-px shrink-0 text-amber-500" />
-              <ul className="flex flex-col gap-0.5">{pending.preview.runsCode.map((l) => <li key={l} className="break-words">{l}</li>)}</ul>
-            </div>
-          )}
-          <ul className="flex flex-col gap-1.5">
-            {pending.preview.items.map((it, i) => (
-              <li key={i} className="min-w-0">
-                <span className="mr-1.5 rounded bg-[var(--color-panel)] px-1.5 py-px text-2xs text-[var(--color-text-muted)]">{KIND_LABEL[it.kind]}</span>
-                <span className="font-medium">{it.installAs}</span>
-                {it.installAs !== it.name.trim() && <span className="text-[var(--color-text-muted)]"> (you already have “{it.name}”)</span>}
-                {it.detail && <div className="truncate text-[var(--color-text-muted)]" title={it.detail}>{it.detail}</div>}
-                {!!it.needs?.length && <div className="text-amber-600">Fill in afterwards in Settings → MCP: {it.needs.join(", ")}</div>}
-              </li>
-            ))}
-          </ul>
+          <div className="font-medium">Install “{plainly(pending.preview.name)}”?</div>
+          {pending.preview.description && <div className="text-[var(--color-text-muted)] [overflow-wrap:anywhere]">{plainly(pending.preview.description)}</div>}
+          <PackItems preview={pending.preview} />
           <div className="text-[var(--color-text-muted)]">Skills arrive on, automations paused.</div>
           <div className="flex gap-2">
             <button onClick={install} disabled={busy} className={button}>

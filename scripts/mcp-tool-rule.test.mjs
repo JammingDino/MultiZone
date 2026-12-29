@@ -48,5 +48,5 @@ test("a changed tool says which part changed, and shows it before and after", ()
 test("the card agrees only to the tool it shows, and the library preview names what to fill in", () => {
   const src = (f) => readFileSync(new URL(`../src/components/${f}`, import.meta.url), "utf8");
   assert.match(src("Chat/ChatPanel.tsx"), /keepMcpTools\(mcpServer\.id, mcpServer\.toolsFingerprint, mcpToolName\)/);
-  assert.match(src("Zones/PackLibrary.tsx"), /Fill in afterwards in Settings → MCP: \{it\.needs\.join/);
+  assert.match(src("Zones/PackLibrary.tsx"), /Fill in afterwards in Settings → MCP: \{plainly\(it\.needs\.join/);
 });

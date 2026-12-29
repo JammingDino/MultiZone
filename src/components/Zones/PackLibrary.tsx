@@ -4,6 +4,8 @@ import * as api from "@/lib/tauri";
 import { errorText } from "@/lib/errors";
 import { useApp } from "@/store/app";
 import { isStale } from "@/lib/boardLive";
+import { LongText } from "@/components/common/LongText";
+import { plainly } from "@/components/Message/visuals/families";
 import { choiceHint, KIND_LABEL, type LibraryView, type PackPreview, type UpdateChoice, type UpdatePreview, type UpdateResult } from "@/lib/packs";
 
 const button =
@@ -52,6 +54,7 @@ export function PackLibrary() {
   const [install, setInstall] = useState<{ id: string; name: string; preview: PackPreview } | null>(null);
   const [update, setUpdate] = useState<{ preview: UpdatePreview; choices: Record<string, UpdateChoice> } | null>(null);
   const [done, setDone] = useState<UpdateResult | null>(null);
+  const [cut, setCut] = useCuts();
 
   const load = useCallback(() => api.libraryPacks().then(setView).catch((e) => setMsg(errorText(e))), []);
   useEffect(() => { void load(); }, [load]);
@@ -128,15 +131,8 @@ export function PackLibrary() {
       )}
       {install && (
         <div role="region" aria-label="Pack preview" className="mt-3 flex flex-col gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 text-xs">
-          <div className="font-medium">Install “{install.name}”?</div>
-          {install.preview.runsCode.length > 0 && <Warn lines={install.preview.runsCode} />}
-          <ul className="flex flex-col gap-1">
-            {install.preview.items.map((it, i) => (
-              <li key={i}><Tag>{KIND_LABEL[it.kind]}</Tag> <span className="font-medium">{it.installAs}</span>
-                {it.detail && <div className="truncate text-[var(--color-text-muted)]" title={it.detail}>{it.detail}</div>}
-                {!!it.needs?.length && <div className="text-amber-600">Fill in afterwards in Settings → MCP: {it.needs.join(", ")}</div>}</li>
-            ))}
-          </ul>
+          <div className="font-medium">Install “{plainly(install.name)}”?</div>
+          <PackItems key={install.preview.hash} preview={install.preview} />
           <div className="flex gap-2">
             <button onClick={doInstall} disabled={!!busy} className={button}>Install</button>
             <button onClick={() => setInstall(null)} className={button}>Cancel</button>
@@ -145,18 +141,19 @@ export function PackLibrary() {
       )}
 
       {update && (
-        <div role="region" aria-label="Update preview" className="mt-3 flex flex-col gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 text-xs">
-          <div className="font-medium">Update “{update.preview.name}” {update.preview.fromVersion} → {update.preview.toVersion}</div>
-          {update.preview.runsCode.length > 0 && <Warn lines={update.preview.runsCode} />}
+        <div key={update.preview.seen} role="region" aria-label="Update preview" className="mt-3 flex flex-col gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 text-xs">
+          <div className="font-medium">Update “{plainly(update.preview.name)}” {update.preview.fromVersion} → {update.preview.toVersion}</div>
+          <Warn lines={[...update.preview.runsCode, ...tooLong(update.preview.items.some((it) => cut[`${update.preview.seen} ${it.kind}:${it.packId}`]), "update")]} />
           <ul className="flex flex-col gap-2">
             {update.preview.items.map((it) => {
               const key = `${it.kind}:${it.packId}`;
               const choice = update.choices[key] ?? "mine";
               return (
                 <li key={key}>
-                  <Tag>{KIND_LABEL[it.kind]}</Tag> <span className="font-medium">{it.name}</span>{" "}
+                  <Tag>{KIND_LABEL[it.kind]}</Tag> <span className="font-medium">{plainly(it.name)}</span>{" "}
                   <span className="text-[var(--color-text-muted)]">{it.status !== "removed" ? it.status : it.deletedHere ? "no longer in the pack" : "no longer in the pack (yours stays)"}</span>
-                  {it.lines.length > 0 && <ul className="mt-0.5 flex list-disc flex-col gap-0.5 pl-4 text-[var(--color-text-muted)]">{it.lines.map((l, i) => <li key={i} className="break-words">{l}</li>)}</ul>}
+                  {it.lines.length > 0 && <ul className="mt-0.5 flex list-disc flex-col gap-0.5 pl-4 text-[var(--color-text-muted)]">{it.lines.map((l, i) => <li key={i} className="break-words">{plainly(l)}</li>)}</ul>}
+                  {!it.deletedHere && <LongText name={it.name} texts={it.texts} shown={it.lines.join(" ")} command={it.kind === "mcpServer"} onCut={(v) => setCut(`${update.preview.seen} ${key}`, v)} />}
                   {it.deletedHere && it.status !== "removed" && <div className="text-[var(--color-text-muted)]">You deleted this one; it stays deleted.</div>}
                   {it.edited && (
                     <div className="mt-1">
@@ -204,11 +201,39 @@ function Tag({ children }: { children: React.ReactNode }) {
   return <span className="mr-1 rounded bg-[var(--color-panel)] px-1.5 py-px text-2xs text-[var(--color-text-muted)]">{children}</span>;
 }
 
+const tooLong = (cut: boolean, then: "install" | "update"): string[] =>
+  cut ? [`Some of its texts are longer than what shows here. Read them all before you ${then}.`] : [];
+
+/** Which items have more to read than what shows. */
+function useCuts() {
+  const [cut, set] = useState<Record<string, boolean>>({});
+  return [cut, (key: string, v: boolean) => set((c) => (!!c[key] === v ? c : { ...c, [key]: v }))] as const;
+}
+
+/** What installing a pack brings, wherever the pack comes from: what to know first, then an item a row. */
+export function PackItems({ preview }: { preview: PackPreview }) {
+  const [cut, setCut] = useCuts();
+  return (
+    <>
+      <Warn lines={[...preview.runsCode, ...tooLong(Object.values(cut).some(Boolean), "install")]} />
+      <ul className="flex flex-col gap-1.5">
+        {preview.items.map((it, i) => (
+          <li key={i} className="min-w-0"><Tag>{KIND_LABEL[it.kind]}</Tag> <span className="font-medium">{plainly(it.installAs)}</span>
+            {it.installAs !== it.name.trim() && <span className="text-[var(--color-text-muted)]"> (you already have “{plainly(it.name)}”)</span>}
+            <LongText name={it.installAs} texts={it.texts} line={it.detail} command={it.kind === "mcpServer"} onCut={(v) => setCut(String(i), v)} />
+            {!!it.needs?.length && <div className="text-amber-600">Fill in afterwards in Settings → MCP: {plainly(it.needs.join(", "))}</div>}</li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 export function Warn({ lines }: { lines: string[] }) {
+  if (!lines.length) return null;
   return (
     <div className="flex gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2">
       <AlertTriangle size={13} className="mt-px shrink-0 text-amber-500" />
-      <ul className="flex flex-col gap-0.5">{lines.map((l) => <li key={l} className="break-words">{l}</li>)}</ul>
+      <ul className="flex flex-col gap-0.5">{lines.map((l) => <li key={l} className="break-words">{plainly(l)}</li>)}</ul>
     </div>
   );
 }
