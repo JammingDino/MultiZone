@@ -348,7 +348,7 @@ mod tests {
         use crate::error::bad_net::{behind, ends, Net};
         for (net, may_be) in [(Net::Hotel, false), (Net::Silent, true)] {
             std::env::set_var("MULTIZONE_GITHUB_BASE", behind(net).await);
-            assert!(ends(poll(&http, &cfg, "ghtoken", &state, 9)).await.is_err());
+            assert!(super::super::on_the_way(&ends(poll(&http, &cfg, "ghtoken", &state, 9)).await.unwrap_err()));
             approve_call("chat1", "github_comment", &comment.to_string());
             let out = ends(run_outward("github_comment", &comment, "chat1", &db, &http)).await;
             assert!(!out.contains("posted") && out.contains("may be done all the same") == may_be, "{out}");

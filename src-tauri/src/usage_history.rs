@@ -882,6 +882,14 @@ pub async fn cost_of(db: &SqlitePool, chats: &[String]) -> Cost {
     add_up(db, chats, true).await
 }
 
+/// What one request outside any chat cost, counted as `cost_of` does. With no word of its tokens, that is not known.
+pub(crate) async fn cost_of_one(db: &SqlitePool, base_url: &str, model: &str, usage: Option<&crate::llm::types::Usage>) -> Cost {
+    let Some(u) = usage else { return Cost { unpriced: !free(Some(base_url)), ..Default::default() } };
+    let prices = crate::limit_resume::app_setting(db, "modelPrices").await;
+    let usd = u.cost.or_else(|| crate::tools::lead::priced(&prices, model, u.prompt_tokens, u.cached_prompt_tokens(), u.cache_write_tokens(), u.completion_tokens));
+    Cost { micros: usd.map_or(0, |d| (d * 1e6).round() as i64), tokens: u.prompt_tokens + u.completion_tokens, unpriced: usd.is_none() && !free(Some(base_url)) }
+}
+
 /// How much more `cost_of` says than it did before it knew the model of each part.
 pub(crate) async fn moved_by(db: &SqlitePool, chats: &[String]) -> i64 {
     cost_of(db, chats).await.micros - add_up(db, chats, false).await.micros

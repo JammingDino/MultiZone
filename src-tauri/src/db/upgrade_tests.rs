@@ -648,3 +648,30 @@ async fn what_is_at_work_keeps_its_sum_when_costs_are_counted_by_model() {
     assert_eq!((spent("g-up").await, spent("g-down").await), (2_200_000, 19_200_000));
     assert!(crate::triggers::step_over_cap(&db, "own").await.is_some());
 }
+
+/// What automations spent on the day of the update still counts towards their daily limit after it, and no other day's does.
+#[tokio::test]
+async fn what_automations_spent_today_is_kept_by_the_day_ledger() {
+    let db = memory().await;
+    up_to(807).run(&db).await.unwrap();
+    // Midday, so that none of it falls on another day while this runs.
+    let today = "strftime('%s', 'now', 'localtime', 'start of day', '+12 hours', 'utc') * 1000";
+    sqlx::raw_sql(&format!(
+        r#"INSERT INTO triggers (id, name, kind, prompt, config, steps, enabled, daily_cap_micros, made_by, created_at, updated_at) VALUES
+          ('t', 'T', 'webhook', 'p', '{{}}', '[]', 1, 9000000, NULL, 1, 1), ('s', 'S', 'schedule', 'p', '{{}}', '[]', 1, NULL, 't', 1, 1), ('n', 'N', 'webhook', 'p', '{{}}', '[]', 1, NULL, NULL, 1, 1);
+        INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, cost_micros, steps_log) VALUES
+          ('a', 't', {today}, 's', 'done', 100, '[]'), ('b', 't', {today}, 's', 'failed', 20, 'not json'),
+          ('old', 't', {today} - 3 * 86400000, 's', 'done', 7000, json_array(json_object('status', 'done', 'attempts', json_array(json_object('costMicros', 4000, 'at', {today} - 3 * 86400000), json_object('costMicros', 3000, 'at', {today}))))),
+          ('s1', 's', {today}, 's', 'done', 500, '[]'), ('n1', 'n', {today} - 86400000, 's', 'done', 900, '[]');"#
+    ))
+    .execute(&db)
+    .await
+    .unwrap();
+    MIGRATOR.run(&db).await.unwrap();
+    let today = |id: &'static str| { let db = db.clone(); async move { sqlx::query_scalar::<_, i64>("SELECT COALESCE(SUM(micros), 0) FROM trigger_spend_daily WHERE trigger_id = ?1 AND day = date('now', 'localtime')").bind(id).fetch_one(&db).await.unwrap() } };
+    assert_eq!((today("t").await, today("s").await, today("n").await), (3120, 500, 0));
+    // From here on the database keeps it: a run that goes on, and a schedule that is deleted.
+    sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + 11 WHERE id = 'old'").execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM triggers WHERE id = 's'").execute(&db).await.unwrap();
+    assert_eq!(today("t").await, 3631);
+}

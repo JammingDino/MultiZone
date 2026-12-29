@@ -255,9 +255,9 @@ pub struct TurnOverride {
     pub journal: Option<String>,
     /// Begin with the calls the last turn left unanswered, exactly as they were, instead of a new request.
     pub replay: bool,
-    /// An automation's handed-on turn: (this chat's cost before it, micros it may still spend today, its daily cap). The turn stops
-    /// between steps once it has spent that (`triggers::over_budget`).
-    pub cost_stop: Option<(i64, i64, i64)>,
+    /// An automation handed its answer to this chat: the turn stops between steps at the automation's daily limit
+    /// (`triggers::step_over_cap`), said as a notice and not on the guest stream: the chat is the user's.
+    pub handed: bool,
     /// A Run once hands its answer to this chat: the turn asks before what has an effect (`triggers::restart::begin_turn`).
     pub asks_first: bool,
     /// Edit & resend: this message and all after it go in the same step that saves the new one, so a send that is refused
@@ -2820,7 +2820,7 @@ struct TurnParticipant {
     /// Carried from [`TurnOverride::journal`] and [`TurnOverride::replay`].
     journal: Option<String>,
     replay: bool,
-    cost_stop: Option<(i64, i64, i64)>,
+    handed: bool,
     /// Kept up to date for whoever started the turn: a usage limit is put down to these.
     on: Arc<std::sync::Mutex<Answering>>,
 }
@@ -2884,7 +2884,7 @@ async fn run_agentic_loop(
         consult_note: ov.note.clone(),
         journal: ov.journal.clone(),
         replay: ov.replay,
-        cost_stop: ov.cost_stop,
+        handed: ov.handed,
         on: on.clone(),
     };
     let result = run_participant_turn(ctx, sink, chat_id, participant, cancel.clone()).await;
@@ -3627,7 +3627,7 @@ async fn run_participant_turn_inner(
         consult_note,
         journal,
         replay,
-        cost_stop,
+        handed,
         on,
     } = participant;
     let persp = persp_zone_id.as_deref();
@@ -4070,10 +4070,9 @@ async fn run_participant_turn_inner(
         }
 
         // An automation's handed-on turn stops at its daily cap, between steps like the session limit above.
-        if let Some((before, room, cap)) = cost_stop {
-            if crate::triggers::over_budget(&ctx.db, chat_id, before, room).await {
+        if handed {
+            if let Some(note) = crate::triggers::step_over_cap(&ctx.db, chat_id).await {
                 // Said in the chat, now and after a reload (`turn_state`). Not on the guest stream.
-                let note = format!("Stopped: the automation reached its daily limit of ${:.2}. You can change it in Settings → Automations", cap as f64 / 1e6);
                 crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "spend_limit", "Stopped: the automation's daily cap was reached", Some(serde_json::json!({ "note": note }))).await;
                 sink.emit(chat_id, StreamPayload::Notice { text: note });
                 sink.emit_for(chat_id, persp, StreamPayload::Done);
@@ -4088,8 +4087,9 @@ async fn run_participant_turn_inner(
             return Ok(());
         }
 
-        // So does a goal's own turn at the goal's limit: a long one could spend several times what is left.
-        if sandbox.unattended {
+        // So does a goal's own turn at the goal's limit: a long one could spend several times what is left. Its sub-agents' turns
+        // too (`alone`, also with the sandbox off).
+        if sandbox.unattended || sandbox.alone {
             if let Some(why) = crate::goals::over_cap(&ctx.db, chat_id).await {
                 crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "spend_limit", "Stopped: the goal's spending limit was reached", Some(serde_json::json!({ "error": why }))).await;
                 sink.emit_for(chat_id, persp, StreamPayload::Error { message: why });
@@ -6439,7 +6439,7 @@ async fn run_perspective(
         consult_note: note,
         journal: None,
         replay: false,
-        cost_stop: None,
+        handed: false,
         on: Default::default(),
     };
     run_participant_turn(ctx, sink, chat_id, participant, cancel).await
@@ -6470,7 +6470,7 @@ pub fn run_consult<'a>(
             consult_note: Some(note),
             journal: None,
             replay: false,
-        cost_stop: None,
+        handed: false,
         on: Default::default(),
         };
         run_participant_turn(ctx, sink, chat_id, participant, cancel).await
