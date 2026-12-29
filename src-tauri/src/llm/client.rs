@@ -191,7 +191,8 @@ fn jitter() -> f64 {
 fn is_transient(status: Option<reqwest::StatusCode>) -> bool {
     match status {
         None => true,
-        Some(s) => s.as_u16() == 429 || s.is_server_error(),
+        // 511 is the network asking for a sign-in: asking again changes nothing.
+        Some(s) => s.as_u16() == 429 || s.is_server_error() && s != reqwest::StatusCode::NETWORK_AUTHENTICATION_REQUIRED,
     }
 }
 
@@ -315,8 +316,10 @@ impl<'a> LlmClient<'a> {
         }
         let req = self.auth(crate::state::awake_http(self.http).get(self.url("/models")).timeout(timeout));
         match req.send().await {
-            Ok(res) if crate::fallback::answered(Some(res.status().as_u16())) => no_web_page(res, &self.base_url).await.map(|_| ()).map_err(|e| e.to_string()),
-            Ok(res) => Err(format!("models endpoint {}", res.status())),
+            Ok(res) => {
+                let res = no_web_page(res, &self.base_url).await.map_err(|e| e.to_string())?;
+                if crate::fallback::answered(Some(res.status().as_u16())) { Ok(()) } else { Err(format!("models endpoint {}", res.status())) }
+            }
             Err(e) => Err(e.to_string()),
         }
     }
@@ -410,12 +413,13 @@ impl<'a> LlmClient<'a> {
             *patience -= 1;
             tokio::time::sleep(retry_after(res.headers()).unwrap_or_else(|| backoff_delay(EMBED_RETRIES.saturating_sub(*patience), jitter()))).await;
         };
+        let res = no_web_page(res, &self.base_url).await?; // before the status: a sign-in page may come as 511
         if !res.status().is_success() {
             let status = res.status();
             let text = res.text().await.unwrap_or_default();
             return Err(AppError::Provider(format!("embeddings {status}: {text}")));
         }
-        let mut resp: EmbeddingResponse = no_web_page(res, &self.base_url).await?.json().await?;
+        let mut resp: EmbeddingResponse = res.json().await?;
         // Providers should return embeddings in input order, but sort by the
         // echoed index defensively so chunk N always maps to vector N.
         resp.data.sort_by_key(|d| d.index);
@@ -608,8 +612,9 @@ impl<'a> LlmClient<'a> {
                         return Err(e);
                     }
                     // A refused or unresolvable host, with a fallback waiting:
-                    // no retry changes that in the next few seconds (0.22).
-                    if self.fail_fast && matches!(&e, AppError::Http(re) if re.is_connect()) {
+                    // no retry changes that in the next few seconds (0.22). Just after a sleep
+                    // it may be the network that isn't back yet: that is waited for first.
+                    if self.fail_fast && matches!(&e, AppError::Http(re) if re.is_connect()) && !crate::state::just_woke() {
                         return Err(e);
                     }
                     attempt += 1;
@@ -858,6 +863,8 @@ impl<'a> LlmClient<'a> {
             .send()
             .await
             .map_err(|e| (None, None, AppError::from(e)))?;
+        let status = res.status();
+        let res = no_web_page(res, &self.url(path)).await.map_err(|e| (Some(status), None, e))?;
         if !res.status().is_success() {
             let status = res.status();
             let wait = retry_after(res.headers());
@@ -875,8 +882,7 @@ impl<'a> LlmClient<'a> {
                 AppError::Provider(format!("{} {status}: {body}{later}", &path[1..])),
             ));
         }
-        let status = res.status();
-        no_web_page(res, &self.url(path)).await.map_err(|e| (Some(status), None, e))
+        Ok(res)
     }
 }
 
@@ -973,14 +979,56 @@ mod tests {
             model: "m".into(), messages: vec![], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
             reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: true,
         };
-        let hotel = behind(Net::Hotel).await;
-        let client = LlmClient::new(&http, &hotel, None);
-        assert!(client.probe(Duration::from_secs(5)).await.unwrap_err().contains("a web page"));
-        for e in [client.list_models_detailed().await.err(), client.embed("m", &["a".into()]).await.err(), client.chat_stream(&req, &|_, _, _| panic!("asked again at once")).await.err()] {
-            let e = e.expect("taken for an answer").to_string();
-            assert!(e.starts_with(&hotel) && e.contains("sign in to it first"), "{e}");
+        for net in [Net::Hotel, Net::Portal] {
+            let hotel = behind(net).await;
+            let client = LlmClient::new(&http, &hotel, None);
+            assert!(client.probe(Duration::from_secs(5)).await.unwrap_err().contains("a web page"), "{net:?}");
+            for e in [client.list_models_detailed().await.err(), client.embed_patiently("m", &["a".into()], &mut 3).await.err(), client.chat_stream(&req, &|_, _, _| panic!("asked again at once")).await.err()] {
+                let e = e.expect("taken for an answer").to_string();
+                assert!(e.starts_with(&hotel) && e.contains("sign in to it first"), "{net:?} {e}");
+            }
         }
         assert!(ends(LlmClient::new(&http, &behind(Net::Silent).await, None).list_models_detailed()).await.is_err());
+    }
+
+    /// A gateway's own error page is the provider's trouble: tried again, and said with its status.
+    #[tokio::test]
+    async fn a_gateways_error_page_is_still_tried_again_in_its_own_words() {
+        use axum::{http::StatusCode, response::Html};
+        let app = axum::Router::new().fallback(|| async { (StatusCode::BAD_GATEWAY, Html("<h1>Bad gateway</h1>")) });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let req = ChatRequest {
+            model: "m".into(), messages: vec![], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
+            reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: true,
+        };
+        let tries = std::sync::atomic::AtomicU32::new(0);
+        let http = reqwest::Client::new();
+        let client = LlmClient::new(&http, &base, None);
+        let e = client.chat_stream(&req, &|_, _, _| { tries.fetch_add(1, std::sync::atomic::Ordering::Relaxed); false }).await.err().unwrap().to_string();
+        assert!(tries.into_inner() == 1 && e.contains("chat/completions 502 Bad Gateway: <h1>"), "{e}");
+        let e = client.embed("m", &["a".into()]).await.err().unwrap().to_string();
+        assert!(e.contains("embeddings 502 Bad Gateway: <h1>"), "{e}");
+    }
+
+    /// The network isn't back yet when the computer has just woken: no reason to move to the stand-in at once.
+    #[tokio::test]
+    async fn just_woken_a_zone_with_a_stand_in_waits_for_the_network() {
+        let req = ChatRequest {
+            model: "m".into(), messages: vec![], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
+            reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: true,
+        };
+        let http = reqwest::Client::new();
+        for woke in [false, true] {
+            crate::state::WOKE.set(woke);
+            let tries = std::sync::atomic::AtomicU32::new(0);
+            let r = LlmClient::new(&http, "http://127.0.0.1:9/v1", None).fail_fast(true).chat_stream(&req, &|_, _, _| {
+                tries.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                false
+            }).await;
+            assert!(r.is_err() && tries.into_inner() == u32::from(woke), "woke: {woke}");
+        }
     }
 
     /// llama.cpp answers 503 "Loading model" for as long as it takes, a minute or more for a big one: none of the tries is spent on that.

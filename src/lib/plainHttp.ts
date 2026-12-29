@@ -14,7 +14,8 @@ export const noMicrophone = () => new Error(isSecureContext ? "This window canno
  * never pages, so that is no answer: worded as a browser words a dead network.
  */
 export function noPage(res: Response): Response {
-  if (res.ok && res.headers.get("Content-Type")?.startsWith("text/html")) throw new TypeError("Failed to fetch");
+  // 511 is the standard's own status for such a page.
+  if ((res.ok || res.status === 511) && res.headers.get("Content-Type")?.startsWith("text/html")) throw new TypeError("Failed to fetch");
   return res;
 }
 
