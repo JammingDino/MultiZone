@@ -273,6 +273,11 @@ pub async fn active(db: &SqlitePool, chat_id: &str) -> AppResult<Option<Share>> 
 /// `hours` the invite link works for. Refuses a locked chat — a guest would
 /// read it without the password.
 pub async fn start(db: &SqlitePool, chat_id: &str, cap_usd: Option<f64>, hours: Option<i64>) -> AppResult<Share> {
+    start_for(db, chat_id, None, cap_usd, hours).await
+}
+
+/// [`start`], for a board's room chat too: the new share names its board in the same write, so it is never left half made.
+async fn start_for(db: &SqlitePool, chat_id: &str, board_id: Option<&str>, cap_usd: Option<f64>, hours: Option<i64>) -> AppResult<Share> {
     let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await?;
     if exists.is_none() {
         return Err(AppError::NotFound(format!("chat {chat_id}")));
@@ -296,13 +301,17 @@ pub async fn start(db: &SqlitePool, chat_id: &str, cap_usd: Option<f64>, hours: 
         None => None,
     };
     let hours = hours.map(|h| h.clamp(1, 24 * 30));
-    if active(db, chat_id).await?.is_some() {
+    if let Some(s) = active(db, chat_id).await? {
+        // The room chat, shared as a chat meanwhile: that share becomes the board's.
+        if let Some(b) = board_id {
+            sqlx::query("UPDATE chat_shares SET board_id = ?2 WHERE id = ?1").bind(&s.id).bind(b).execute(db).await?;
+        }
         return update(db, chat_id, cap_usd, hours, false).await;
     }
     let now = now_ts();
     let id = new_id();
     sqlx::query(
-        "INSERT INTO chat_shares (id, chat_id, code, created_at, expires_at, daily_cap_micros) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO chat_shares (id, chat_id, code, created_at, expires_at, daily_cap_micros, board_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )
     .bind(&id)
     .bind(chat_id)
@@ -313,6 +322,7 @@ pub async fn start(db: &SqlitePool, chat_id: &str, cap_usd: Option<f64>, hours: 
         Some(c) => c,
         None => default_cap_micros(db).await,
     })
+    .bind(board_id)
     .execute(db)
     .await?;
     active(db, chat_id).await?.ok_or_else(|| AppError::NotFound("share".into()))
@@ -369,7 +379,9 @@ pub async fn remove_guest(db: &SqlitePool, chat_id: &str, guest_id: &str) -> App
     if n == 0 {
         return Err(AppError::NotFound(format!("no guest {guest_id} in this chat")));
     }
-    update(db, chat_id, None, None, true).await
+    // Not `update`: a new code asked for there gives a lapsed link time again, and only "New link" may do that.
+    sqlx::query("UPDATE chat_shares SET code = ?2 WHERE id = ?1").bind(&share.id).bind(new_code()).execute(db).await?;
+    active(db, chat_id).await?.ok_or_else(|| AppError::NotFound("share".into()))
 }
 
 pub async fn guests(db: &SqlitePool, share_id: &str) -> AppResult<Vec<Guest>> {
@@ -1120,8 +1132,7 @@ pub async fn start_board(db: &SqlitePool, board_id: &str, cap_usd: Option<f64>, 
             crate::commands::chats::insert_titled_chat(db, zone, board.project_id.clone(), Some(&format!("{} · shared board", board.title))).await?.id
         }
     };
-    let share = start(db, &chat_id, cap_usd, hours).await?;
-    sqlx::query("UPDATE chat_shares SET board_id = ?2 WHERE id = ?1").bind(&share.id).bind(board_id).execute(db).await?;
+    start_for(db, &chat_id, Some(board_id), cap_usd, hours).await?;
     crate::commands::boards::edit(db, board_id, |_, items| Ok(with_ids(items))).await?;
     active(db, &chat_id).await?.ok_or_else(|| AppError::NotFound("share".into()))
 }
@@ -2456,6 +2467,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn removing_a_guest_from_a_lapsed_link_leaves_it_lapsed() {
+        let db = db().await;
+        let share = start(&db, "c", None, Some(1)).await.unwrap();
+        let (_, guest, _) = join(&db, &share.code, "Sam", None, false).await.unwrap();
+        sqlx::query("UPDATE chat_shares SET expires_at = 1").execute(&db).await.unwrap();
+        let after = remove_guest(&db, "c", &guest.id).await.unwrap();
+        assert_ne!(after.code, share.code);
+        assert_eq!(after.expires_at, 1, "only New link gives the link time again");
+        assert!(join(&db, &after.code, "Ana", None, false).await.is_err());
+    }
+
+    #[tokio::test]
     async fn an_expired_invite_is_refused_and_a_locked_chat_cant_be_shared() {
         let db = db().await;
         let share = start(&db, "c", None, Some(1)).await.unwrap();
@@ -2651,6 +2674,17 @@ mod tests {
         let again = start_board(&db, "b", None, None).await.unwrap();
         assert_eq!(again.chat_id, share.chat_id, "the room chat is used again");
         assert_ne!(again.id, share.id);
+    }
+
+    #[tokio::test]
+    async fn a_board_share_is_never_half_made() {
+        let db = board_db().await;
+        // As the app stopping between two writes would leave it: nothing can be written after the share is.
+        sqlx::query("CREATE TRIGGER stop BEFORE UPDATE OF board_id ON chat_shares BEGIN SELECT RAISE(ABORT, 'stopped here'); END").execute(&db).await.unwrap();
+        let share = start_board(&db, "b", None, None).await;
+        let loose: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chat_shares WHERE board_id IS NULL").fetch_one(&db).await.unwrap();
+        assert_eq!(loose, 0, "a chat share with no board was left behind");
+        assert_eq!(share.unwrap().board_id.as_deref(), Some("b"));
     }
 
     #[tokio::test]
