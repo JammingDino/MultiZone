@@ -64,7 +64,14 @@ export function EverythingSettings() {
   const save = (patch: Partial<BrainSetting>) => void setAppSettings((s) => ({ brain: { ...DEFAULT_APP_SETTINGS.brain, ...s.brain, ...patch } }));
   const [, redraw] = useState(0);
   const [older, setOlder] = useState<number | null>(null);
-  useEffect(() => { void api.brainStatus().then((st) => setOlder(Number((st as unknown as { olderChatsUnread?: number }).olderChatsUnread ?? 0))).catch(() => {}); }, [b.extractOlder]);
+  const [local, setLocal] = useState<string[]>();
+  useEffect(() => {
+    void api.brainStatus().then((st) => {
+      setOlder(Number((st as unknown as { olderChatsUnread?: number }).olderChatsUnread ?? 0));
+      setLocal(st.localProviders);
+    }).catch(() => {});
+  }, [b.extractOlder, providers]);
+  const cloud = (id: string) => !!local && !local.includes(id);
   useEffect(() => { void loadOptouts().then(() => redraw((n) => n + 1)); }, []);
 
   return (
@@ -79,8 +86,11 @@ export function EverythingSettings() {
           <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Search by meaning with</div>
           <select value={b.embedProviderId ?? ""} onChange={(e) => save({ embedProviderId: e.target.value || null })} className="input">
             <option value="">Nothing: search by words only</option>
-            {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {providers.map((p) => <option key={p.id} value={p.id} disabled={cloud(p.id)}>{p.name}{cloud(p.id) && " (not on your network)"}</option>)}
           </select>
+          {providers.some((p) => p.id === b.embedProviderId && cloud(p.id)) && (
+            <p className="mt-1 text-2xs text-[var(--color-text-muted)]">Not used: this one is not on your computer or network, so the search goes by words only.</p>
+          )}
         </label>
         <label className="block">
           <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Embedding model</div>
