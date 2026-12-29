@@ -113,7 +113,7 @@ test("an import says each other thing it would open", () => {
     assert.match(approvals[0], words);
   };
   one({ chatLockIdleMinutes: 60 }, /after 60 min \(now: after 15 min\)/);
-  one({ chatLockIdleMinutes: 0 }, /again never/);
+  one({ chatLockIdleMinutes: 0 }, /Never locks/);
   one({ webPictureSites: ["a.example", "b.example"] }, /without asking: b\.example\.$/);
   one({ googleOAuthClient: '{"installed":{"client_secret":"s3cret"}}' }, /own app/);
   assert.doesNotMatch(riskyImportChanges({ googleOAuthClient: "s3cret" }, mine).approvals[0], /s3cret/);

@@ -205,7 +205,8 @@ export function riskyImportChanges(
   const idle = (v: unknown) => (v === 0 ? Infinity : typeof v === "number" && v > 0 && v <= 1440 ? v : 15);
   if (has("chatLockIdleMinutes") && idle(incoming.chatLockIdleMinutes) > idle(current.chatLockIdleMinutes)) {
     const say = (n: number) => (n === Infinity ? "never" : `after ${n} min`);
-    approvals.push(`Locks open chats again ${say(idle(incoming.chatLockIdleMinutes))} (now: ${say(idle(current.chatLockIdleMinutes))}).`);
+    const to = idle(incoming.chatLockIdleMinutes);
+    approvals.push(`${to === Infinity ? "Never locks open chats again" : `Locks open chats again ${say(to)}`} (now: ${say(idle(current.chatLockIdleMinutes))}).`);
   }
   const sites = (incoming.webPictureSites ?? []).filter((x) => !(current.webPictureSites ?? []).includes(x));
   if (has("webPictureSites") && sites.length) approvals.push(`Loads pictures from these sites without asking: ${sites.join(", ")}.`);
