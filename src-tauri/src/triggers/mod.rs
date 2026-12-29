@@ -1435,8 +1435,8 @@ fn day_start_ms<Tz: chrono::TimeZone>(now: &chrono::DateTime<Tz>) -> i64 {
 async fn spent_today(db: &SqlitePool, trigger_id: &str) -> i64 {
     const FAMILY: &str = "WITH family(id) AS (SELECT ?1 UNION SELECT id FROM triggers WHERE made_by = ?1)";
     let read = async {
-        // As at one moment: what is booked meanwhile must be in neither, or it counts twice.
-        let mut tx = db.begin().await?;
+        // As at one moment: what is booked meanwhile must be in neither, or it counts twice. It only reads, so it waits for no turn.
+        let mut tx = db.begin_with("BEGIN").await?;
         let booked: i64 = sqlx::query_scalar(&format!("{FAMILY} SELECT COALESCE(SUM(micros), 0) FROM trigger_spend_daily WHERE trigger_id IN family AND day = date('now', 'localtime')")).bind(trigger_id).fetch_one(&mut *tx).await?;
         let runs: Vec<RunRow> = sqlx::query_as(&format!("{FAMILY} SELECT {RUN_COLS} FROM trigger_runs WHERE trigger_id IN family AND status IN ('running', 'waiting')")).bind(trigger_id).fetch_all(&mut *tx).await?;
         let aside: Vec<(String, String, i64)> = sqlx::query_as(&format!("{FAMILY} SELECT a.chat_id, a.run_id, a.before FROM trigger_aside a JOIN trigger_runs r ON r.id = a.run_id WHERE r.trigger_id IN family")).bind(trigger_id).fetch_all(&mut *tx).await?;
