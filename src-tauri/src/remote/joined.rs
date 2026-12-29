@@ -512,7 +512,18 @@ pub fn ensure_relay(db: &SqlitePool, j: &Joined) {
 async fn follow(db: &SqlitePool, id: &str, token: &str, tell: &(dyn Fn(&str, Value) + Sync)) {
     let changes = tokio::sync::Notify::new();
     let changed = || tell("boards-changed", json!({ "id": id, "deleted": false, "source": "host" }));
-    let heard = |ev: &str, v: Value| if ev == "boards-changed" { changes.notify_one() } else { tell(ev, v) };
+    let (cursors, moved, reread) = (Mutex::new(std::collections::HashMap::new()), tokio::sync::Notify::new(), tokio::sync::Notify::new());
+    let heard = |ev: &str, v: Value| match ev {
+        "boards-changed" => changes.notify_one(),
+        // Each person's newest. More people than that are not on a board.
+        "board-cursor" => {
+            let (who, mut c) = (v["id"].as_str().unwrap_or("").to_string(), cursors.lock().unwrap_or_else(|e| e.into_inner()));
+            if c.len() < MOST_CURSORS || c.contains_key(&who) { c.insert(who, v); }
+            moved.notify_one();
+        }
+        "host-ask" if v["ready"] == true => reread.notify_one(),
+        _ => tell(ev, v),
+    };
     let stream = async {
         let (mut again, mut wait) = (false, 5);
         while let Some(j) = get(db, id).await.filter(|j| !j.ended) {
@@ -529,7 +540,22 @@ async fn follow(db: &SqlitePool, id: &str, token: &str, tell: &(dyn Fn(&str, Val
             tokio::time::sleep(rest(db, id).await).await;
         }
     };
-    tokio::select! { _ = stream => {}, () = paced => {} }
+    let pointers = async {
+        loop {
+            moved.notified().await;
+            let now = std::mem::take(&mut *cursors.lock().unwrap_or_else(|e| e.into_inner()));
+            now.into_values().for_each(|v| tell("board-cursor", v));
+            tokio::time::sleep(CURSORS_APART).await;
+        }
+    };
+    let rereads = async {
+        loop {
+            reread.notified().await;
+            tell("host-ask", json!({ "boardId": id, "ready": true }));
+            tokio::time::sleep(REREADS_APART).await;
+        }
+    };
+    tokio::select! { _ = stream => {}, () = paced => {}, () = pointers => {}, () = rereads => {} }
     if changes.notified().now_or_never().is_some() {
         changed(); // the last word, that the share is over, was still waiting its turn
     }
@@ -537,6 +563,16 @@ async fn follow(db: &SqlitePool, id: &str, token: &str, tell: &(dyn Fn(&str, Val
 
 /// The least time between two reads of a joined board that keeps changing.
 const CHANGES_APART: Duration = Duration::from_millis(250);
+/// The least time between two looks at the others' cursors (a host sends some 12 a second for each), and how many go on at once.
+const CURSORS_APART: Duration = Duration::from_millis(50);
+const MOST_CURSORS: usize = 64;
+/// The least time between two times the panel is told to read the host's chat again.
+const REREADS_APART: Duration = Duration::from_secs(2);
+/// The most a cursor weighs (`share::cursor_payload`: 200 selected items of 40 letters), and an event of the host's agent's answer.
+const MAX_CURSOR: usize = 16 << 10;
+const MAX_ASK: usize = 1 << 20;
+/// What is taken from a host in a quarter of a second, each event counted as a kilobyte more: some 900, many times a fast answer's.
+const PER_BEAT: usize = 1 << 20;
 
 /// What a heavy board waits longer, so that following it writes no more than some 16 MB a second; one too big to read, half a minute.
 async fn rest(db: &SqlitePool, id: &str) -> Duration {
@@ -561,22 +597,40 @@ pub fn sse_block(block: &str) -> (String, String) {
 /// What a host event becomes in this app: `Some((event, payload))` to emit, with the board's local id.
 /// Our own saves and cursor come back from the host too; they are dropped.
 pub fn relayed(j: &Joined, ev: &str, data: &str) -> Option<(&'static str, Value)> {
+    if ev == "board-cursor" && data.len() > MAX_CURSOR { return None; }
+    if ev == "stream" && data.len() > MAX_ASK { return Some(("host-ask", too_long(j, data))); }
     // Not an object: nothing to write the board's id into.
-    let mut v: Value = serde_json::from_str(data).ok().filter(Value::is_object).unwrap_or(json!({}));
+    let v: Value = serde_json::from_str(data).ok().filter(Value::is_object).unwrap_or(json!({}));
     match ev {
         "boards-changed" if v["source"].as_str() != Some(&format!("guest:{}", j.guest_id)) => {
             Some(("boards-changed", json!({ "id": j.board_id, "deleted": false, "source": "host" })))
         }
         "board-cursor" if v["id"].as_str() != Some(&j.guest_id) => {
-            v["boardId"] = json!(j.board_id);
-            v["kind"] = json!("peer"); // the window hides its own "host" cursor; here the host is someone else
-            Some(("board-cursor", v))
+            let mut c = crate::remote::share::cursor_payload(&v)?;
+            let short = |k: &str| v[k].as_str().unwrap_or("").chars().take(64).collect::<String>();
+            (c["id"], c["name"], c["boardId"]) = (json!(short("id")), json!(short("name")), json!(j.board_id));
+            c["kind"] = json!("peer"); // the window hides its own "host" cursor; here the host is someone else
+            Some(("board-cursor", c))
         }
         // The host's agent answering in its room chat (the stream a browser guest's page reads), for the ask panel.
         "stream" if v["perspectiveZoneId"].is_null() => Some(("host-ask", json!({ "boardId": j.board_id, "event": v["event"] }))),
         // The stream (re)connected: the panel re-reads whether the agent is still answering.
         "ready" => Some(("host-ask", json!({ "boardId": j.board_id, "ready": true }))),
         _ => None,
+    }
+}
+
+/// In place of an event too long for the panel: the end of a turn is still one, for anything else the panel reads the chat again.
+/// Only the type is looked at: taken apart whole, it would need many times its own room.
+fn too_long(j: &Joined, data: &str) -> Value {
+    #[derive(serde::Deserialize)]
+    struct Typed<'a> { #[serde(rename = "type", borrow)] kind: std::borrow::Cow<'a, str> }
+    #[derive(serde::Deserialize)]
+    struct Told<'a> { #[serde(borrow)] event: Typed<'a> }
+    let kind = serde_json::from_str::<Told>(data).ok().map(|t| t.event.kind);
+    match kind.as_deref() {
+        Some(end @ ("done" | "cancelled" | "error")) => json!({ "boardId": j.board_id, "event": { "type": end } }),
+        _ => json!({ "boardId": j.board_id, "ready": true }),
     }
 }
 
@@ -599,6 +653,7 @@ async fn relay(db: &SqlitePool, j: &Joined, token: &str, quiet: Duration, again:
     }
     let mut s = r.bytes_stream();
     let mut buf: Vec<u8> = Vec::new();
+    let (mut looked, mut taken) = (0, 0); // how far `buf` has no end of an event; what this beat has had
     while let Ok(Some(Ok(chunk))) = tokio::time::timeout(quiet, s.next()).await {
         // Inside JSON a CR is escaped, so these are only a proxy's line ends.
         buf.extend(chunk.iter().filter(|b| **b != b'\r'));
@@ -606,9 +661,16 @@ async fn relay(db: &SqlitePool, j: &Joined, token: &str, quiet: Duration, again:
         if buf.len() > MAX_EVENT {
             return true;
         }
-        while let Some(i) = buf.windows(2).position(|w| w == b"\n\n") {
+        while let Some(i) = buf[looked..].windows(2).position(|w| w == b"\n\n").map(|i| looked + i) {
             let block = String::from_utf8_lossy(&buf[..i]).into_owned();
             buf.drain(..i + 2);
+            looked = 0;
+            // Nothing is lost by waiting: the host's words stay in the line until they are read.
+            taken += i + 1024;
+            if taken > PER_BEAT {
+                taken = 0;
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
             let (ev, data) = sse_block(&block);
             if get(db, &j.board_id).await.is_none() {
                 return true; // left: the stream is dropped, so the host sees us go
@@ -622,6 +684,7 @@ async fn relay(db: &SqlitePool, j: &Joined, token: &str, quiet: Duration, again:
                 tell(name, payload);
             }
         }
+        looked = buf.len().saturating_sub(1);
     }
     true
 }
@@ -728,7 +791,7 @@ mod tests {
         sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, created_at) VALUES ('local', 'http://h', 'g1', 'Ben', 0)").execute(&db).await.unwrap();
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let j = Joined { base: format!("http://{}", l.local_addr().unwrap()), ..j() };
-        let said = "event: ready\r\ndata: {}\r\n\r\nevent: board-cursor\r\ndata: 7\r\n\r\nevent: board-cursor\r\ndata: <html>\r\n\r\nevent: board-cursor\r\ndata: {\"id\":\"g2\",\r\ndata: \"x\":3}\r\n\r\n";
+        let said = "event: ready\r\ndata: {}\r\n\r\nevent: board-cursor\r\ndata: 7\r\n\r\nevent: board-cursor\r\ndata: <html>\r\n\r\nevent: board-cursor\r\ndata: {\"id\":\"g2\",\r\ndata: \"x\":3,\"y\":4}\r\n\r\n";
         // A byte at a time: a line end can be cut in two.
         let bytes = move || axum::body::Body::from_stream(futures_util::stream::iter(said.bytes().map(|b| Ok::<_, std::convert::Infallible>(vec![b]))));
         tokio::spawn(async move { axum::serve(l, axum::Router::new().route("/api/guest/events", axum::routing::get(move || async move { bytes() }))).await.unwrap() });
@@ -736,7 +799,7 @@ mod tests {
         assert!(relay(&db, &j, "tok", QUIET, false, &|ev, v| told.lock().unwrap().push((ev.to_string(), v))).await);
         let told = told.lock().unwrap();
         assert_eq!(told.first().map(|t| &t.1["ready"]), Some(&json!(true)));
-        assert_eq!(told.last().map(|t| (t.0.as_str(), &t.1["x"], &t.1["boardId"])), Some(("board-cursor", &json!(3), &json!("local"))));
+        assert_eq!(told.last().map(|t| (t.0.as_str(), &t.1["x"], &t.1["boardId"])), Some(("board-cursor", &json!(3.0), &json!("local"))));
     }
 
     /// The host did it, and the link dropped before it could say so: pressed again, it goes out under the same key.
@@ -861,6 +924,12 @@ mod tests {
         let (n, v) = relayed(&j, "board-cursor", r#"{"id":"host","kind":"host","boardId":"hostBoard","name":"Host","x":1,"y":2}"#).unwrap();
         assert_eq!((n, v["boardId"].as_str(), v["kind"].as_str()), ("board-cursor", Some("local"), Some("peer")));
         assert!(relayed(&j, "board-cursor", r#"{"id":"g1","kind":"guest"}"#).is_none());
+        // A cursor is a few numbers, a name and what is selected: nothing else of it goes on, and a heavy one not at all.
+        let (_, v) = relayed(&j, "board-cursor", &json!({ "id": "g2", "name": "N".repeat(9000), "x": 1, "y": 2, "sel": ["a"], "more": "words" }).to_string()).unwrap();
+        assert!(v["name"].as_str().unwrap().len() == 64 && v["sel"][0] == "a" && v.get("more").is_none());
+        let most = json!({ "id": "g2", "name": "Bo", "x": 1, "y": 2, "sel": vec!["u".repeat(40); 200] }).to_string();
+        assert_eq!(relayed(&j, "board-cursor", &most).unwrap().1["sel"].as_array().unwrap().len(), 200);
+        assert!(relayed(&j, "board-cursor", &json!({ "id": "g2", "x": 1, "y": 2, "sel": vec!["u".repeat(40); 2000] }).to_string()).is_none());
         // The host's agent's answer reaches the ask panel; another zone's perspective and unrelated events do not.
         let (n, v) = relayed(&j, "stream", r#"{"chatId":"c","event":{"type":"token","delta":"Hi"}}"#).unwrap();
         assert_eq!((n, v["boardId"].as_str(), v["event"]["delta"].as_str()), ("host-ask", Some("local"), Some("Hi")));
@@ -953,6 +1022,48 @@ mod tests {
         let e = crate::commands::boards::update(&db, &id, &json!({ "items": of(25, 1, 0)["items"], "baseRev": 8 })).await.unwrap_err().to_string();
         assert!(e.contains(TOO_BIG_BOARD), "{e}");
         assert_eq!(joined().await.updated_at, 8);
+    }
+
+    /// A host that sends without end: the newest cursor of each comes at a pace, every word of an answer in its order, and what is
+    /// too long for the panel has it read the chat again.
+    #[tokio::test]
+    async fn cursors_come_at_a_pace_and_an_answer_whole_in_its_order() {
+        use axum::response::sse::{Event, Sse};
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        sqlx::query("INSERT INTO boards (id, title, created_at, updated_at) VALUES ('busy', 'B', 0, 5)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, created_at) VALUES ('busy', ?1, 'g', 'Ben', 1)").bind(format!("http://{}", l.local_addr().unwrap())).execute(&db).await.unwrap();
+        crate::secret_store::set(&db, &key("busy"), "tok").await.unwrap();
+        let events = || {
+            let one = |ev: &str, v: Value| Event::default().event(ev).data(v.to_string());
+            let said = move |event: Value| one("stream", json!({ "chatId": "c", "event": event }));
+            let long = "w".repeat(MAX_ASK);
+            let mut l: Vec<Event> = (0..2000).flat_map(|n| [
+                one("board-cursor", json!({ "id": format!("g{}", n % 2 + 2), "name": "Bo", "x": n, "y": 0, "sel": [] })),
+                said(json!({ "type": "token", "delta": format!("{n} ") })),
+            ]).collect();
+            l.extend((0..5).map(|_| said(json!({ "type": "assistant_saved", "message": { "id": "a", "role": "assistant", "content": long } }))));
+            l.push(said(json!({ "message": long, "type": "error" })));
+            let end = async move { tokio::time::sleep(REREADS_APART + Duration::from_millis(500)).await; one("ended", json!({})) };
+            Sse::new(futures_util::stream::iter(l).chain(futures_util::stream::once(end)).map(Ok::<_, std::convert::Infallible>))
+        };
+        tokio::spawn(async move { axum::serve(l, axum::Router::new().route("/api/guest/events", axum::routing::get(move || async move { events() }))).await.unwrap() });
+        let told = Mutex::new(Vec::new());
+        tokio::time::timeout(Duration::from_secs(30), follow(&db, "busy", "tok", &|ev, v| told.lock().unwrap().push((ev.to_string(), v)))).await.expect("the share is over");
+        let told = told.into_inner().unwrap();
+        assert!(told.iter().all(|(_, v)| v.to_string().len() < 1000));
+        let of = |ev: &str| told.iter().filter(|t| t.0 == ev).map(|t| &t.1).collect::<Vec<_>>();
+        let words: String = of("host-ask").iter().filter_map(|v| v["event"]["delta"].as_str()).collect();
+        assert_eq!(words, (0..2000).map(|n| format!("{n} ")).collect::<String>(), "the whole answer");
+        assert_eq!(of("host-ask").iter().filter(|v| v["event"]["type"] == "error").count(), 1, "its end frees the panel");
+        let again = of("host-ask").iter().filter(|v| v["ready"] == true).count();
+        assert!((1..=2).contains(&again), "read again, five as one: {again}");
+        let cursors = of("board-cursor");
+        assert!(cursors.len() < 200, "{}", cursors.len());
+        for (who, x) in [("g2", 1998.0), ("g3", 1999.0)] {
+            assert_eq!(cursors.iter().rfind(|c| c["id"] == who).unwrap()["x"], x, "the last place is not lost");
+        }
     }
 
     #[tokio::test]
