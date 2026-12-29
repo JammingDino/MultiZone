@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn whom_a_call_asks() {
-        let of = |name, args| hosts(name, &args.to_string()).into_iter().collect::<Vec<_>>();
+        let of = |name, args: serde_json::Value| hosts(name, &args.to_string()).into_iter().collect::<Vec<_>>();
         assert_eq!(of("smart_fetch", json!({ "urls": ["https://B.org/x", "https://a.org:8080", "https://b.org/y", 3] })), ["a.org", "b.org"]);
         assert_eq!(of("smart_fetch", json!({ "url": "http://a.org" })), ["a.org"]);
         assert_eq!(of("smart_search", json!({ "query": "x" })), ["search"]);
