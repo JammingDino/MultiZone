@@ -854,6 +854,12 @@ export class ChatCards {
     this.kinds = closer ? [() => this.placeGoals(), () => this.placeAutos(), () => this.placeNotes(), () => this.placeReviews(), () => this.placeWidgets(), () => this.placeWins()] : [];
     this.kick();
   }
+  /** The board opens at `view`: put there by the app, not on the move, so the cards don't wait for it to settle. */
+  arrive(view: View) {
+    this.scale();
+    const to = this.own(view);
+    if (!same(this.laid, to)) this.aim = to;
+  }
   /** The view the notebooks are laid out for while a big zoom is under way, when it is no longer the layer's. */
   private noteS: View | null = null;
   /** Where `e` of item `it` goes in the layer: its box in the view it is laid out for (the layer's, or for something `hidden`, or that

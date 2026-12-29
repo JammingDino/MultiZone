@@ -1702,7 +1702,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const under = land(column.v, column.first), n = (at: View) => halfSeen(at, cards.current?.boxes(at.z) ?? [], cv.clientWidth, cv.clientHeight, clear.current());
       if (n(under) < n(to)) to = under;
     }
-    o.v = view.current = to; redraw();
+    o.v = view.current = to; cards.current?.arrive(to); redraw();
   };
   /** The board's items with each goal frame's cards (its lead and sub-agents) after it, as the cards lay them out. */
   const withCards = () => cards.current?.expand(strokes.current) ?? strokes.current;
