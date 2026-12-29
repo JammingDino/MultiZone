@@ -469,6 +469,7 @@ impl Drop for Held {
             *n -= 1;
             if *n == 0 {
                 h.remove(&self.0);
+                super::kick(); // what it kept readable is encrypted now, not at the next minute
             }
         }
     }
