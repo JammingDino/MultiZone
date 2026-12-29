@@ -444,15 +444,6 @@ pub fn turn_of(queued: &[Pending]) -> crate::commands::messages::TurnOverride {
     }
 }
 
-/// Drop a queued message that hasn't been delivered yet.
-#[tauri::command(root = "crate")]
-pub async fn cancel_pending_message(state: State<'_, AppState>, chat_id: String, message_id: String) -> AppResult<bool> {
-    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
-    let removed = remove(&chat_id, &message_id);
-    forget(&state.db, &[message_id]).await;
-    Ok(removed)
-}
-
 /// The chat's queued and held messages (what a window or phone lists on opening it).
 #[tauri::command(root = "crate")]
 pub async fn list_pending_messages(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<Pending>> {

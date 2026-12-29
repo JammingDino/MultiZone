@@ -35,8 +35,8 @@ export const STREAMING: ReadonlySet<string> = new Set(["send_message", "regenera
  * `/api/chats/:id` takes `chatId`, `/api/plans/:id` takes `planId`.
  *
  * The specific name is tried *first*, and that order is load-bearing.
- * `cancel_pending_message({ chatId, id })` sends the chat as `chatId` and the
- * queued message as plain `id`, against `/api/chats/:id/queue/:messageId` — a
+ * A command given `{ chatId, id }` sends the chat as `chatId` and the queued
+ * message as plain `id`, against `/api/chats/:id/queue/:messageId` — a
  * rule that grabbed `id` for `:id` would build a URL naming the message as the
  * chat, and then fail on the parameter it had just eaten the argument for.
  *

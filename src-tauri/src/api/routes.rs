@@ -912,7 +912,6 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("mobile::discover_desktops", GuiOnly("the phone asking its own network which computers run MultiZone, before it has one to call")),
     ("layout::report_layout", GuiOnly("the window reporting its own layout; read it with GET /api/layout")),
     ("pending::queue_chat_message", Route("POST /api/chats/:id/queue")),
-    ("pending::cancel_pending_message", Route("DELETE /api/chats/:id/queue/:messageId -> removed")),
     ("pending::list_pending_messages", Route("GET /api/chats/:id/pending")),
     ("pending::send_pending_message", Route("POST /api/chats/:id/pending/:pid/send")),
     ("pending::discard_pending_message", Route("DELETE /api/chats/:id/pending/:pid -> removed")),
@@ -2728,7 +2727,7 @@ pub async fn cancel_queued(
     State(st): State<ApiState>,
     Path((chat_id, message_id)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    let removed = commands::pending::cancel_pending_message(app_state(&st), chat_id, message_id).await?;
+    let removed = commands::pending::discard_pending_message(st.app.clone(), app_state(&st), chat_id, message_id).await?;
     Ok(Json(json!({ "removed": removed })).into_response())
 }
 
