@@ -2760,6 +2760,7 @@ export interface BrainAnswer {
   answer: string | null;
   sources: BrainSource[];
   note?: string;
+  error?: string;
 }
 
 /** A person or topic found in Everything (docs/SECOND_BRAIN.md, phase 4). */

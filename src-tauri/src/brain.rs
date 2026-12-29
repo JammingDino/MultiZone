@@ -1699,7 +1699,7 @@ pub async fn ask(db: &SqlitePool, http: &reqwest::Client, question: &str, entiti
         .join("\n\n");
     match complete(db, http, &pid, &model, ASK_PROMPT, format!("Sources:\n{context}\n\nQuestion: {question}")).await {
         Ok(answer) => Ok(json!({ "answer": answer.trim(), "sources": sources })),
-        Err(e) => Ok(json!({ "answer": null, "sources": sources, "note": format!("The model could not answer ({e}); the sources are below.") })),
+        Err(e) => Ok(json!({ "answer": null, "sources": sources, "error": e.to_string(), "note": "Couldn't get an answer. The sources are below." })),
     }
 }
 

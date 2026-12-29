@@ -1198,28 +1198,30 @@ function ToolApprovalBanner({
               ) : (
                 <code className="rounded bg-[var(--color-bg)] px-1.5 py-0.5">{ruleName(chosenPrefix)}</code>
               )}
-              <button
-                onClick={() => addRule(allowList)}
-                title={
-                  editPath
-                    ? `Edit anything inside "${chosenPrefix}" without asking, from now on`
-                    : `Run anything starting with "${chosenPrefix}" without asking, from now on`
-                }
-                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
-              >
-                Always allow
-              </button>
-              <button
-                onClick={() => addRule(denyList)}
-                title={
-                  editPath
-                    ? `Refuse every edit inside "${chosenPrefix}", from now on`
-                    : `Refuse anything starting with "${chosenPrefix}", from now on`
-                }
-                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]"
-              >
-                Never allow
-              </button>
+              <span className="flex gap-2">
+                <button
+                  onClick={() => addRule(allowList)}
+                  title={
+                    editPath
+                      ? `Edit anything inside "${chosenPrefix}" without asking, from now on`
+                      : `Run anything starting with "${chosenPrefix}" without asking, from now on`
+                  }
+                  className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                >
+                  Always allow
+                </button>
+                <button
+                  onClick={() => addRule(denyList)}
+                  title={
+                    editPath
+                      ? `Refuse every edit inside "${chosenPrefix}", from now on`
+                      : `Refuse anything starting with "${chosenPrefix}", from now on`
+                  }
+                  className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]"
+                >
+                  Never allow
+                </button>
+              </span>
               <span className="text-[var(--color-text-muted)] narrow:hidden">— saved to Settings → Approvals</span>
             </div>
           )}
@@ -1231,20 +1233,22 @@ function ToolApprovalBanner({
           {mcpServer && (
             <div data-testid="mcp-server-rule" className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/50 px-3 py-2.5 text-xs">
               <span className="text-[var(--color-text-muted)]">Rule for all of <span className="font-medium text-[var(--color-text)]">{mcpServer.name}</span>'s tools</span>
-              <button
-                onClick={() => addServerRule("allow")}
-                title={`Run ${mcpServer.name}'s tools without asking, until the server is changed`}
-                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
-              >
-                Always allow
-              </button>
-              <button
-                onClick={() => addServerRule("deny")}
-                title={`Refuse every one of ${mcpServer.name}'s tools, from now on`}
-                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]"
-              >
-                Never allow
-              </button>
+              <span className="flex gap-2">
+                <button
+                  onClick={() => addServerRule("allow")}
+                  title={`Run ${mcpServer.name}'s tools without asking, until the server is changed`}
+                  className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                >
+                  Always allow
+                </button>
+                <button
+                  onClick={() => addServerRule("deny")}
+                  title={`Refuse every one of ${mcpServer.name}'s tools, from now on`}
+                  className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]"
+                >
+                  Never allow
+                </button>
+              </span>
               <span className="text-[var(--color-text-muted)] narrow:hidden">— saved to Settings → MCP</span>
             </div>
           )}

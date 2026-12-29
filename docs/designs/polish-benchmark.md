@@ -954,3 +954,48 @@ All 9 unchanged pairs were called the same. Replay 5.08 to 6.25, MCP 5.53 to 6.1
 - A waiting plan's card fills its tab to the foot, so on a tall window there is a large gap above Approve. End the card after the last step? Approve would then move with the plan's length.
 
 **Limits.** Stills, Chromium, a mock model, made-up data. One marker, one mark a pair, so half a point on one screen means little. No real phone, no real window, no motion.
+
+## Round 46: the newest build against 0.23.14, marked blind (29 Dec)
+
+T466. 0.23.14 (cd6efe9e) and the joined build (60233ad0), the same made-up data and mock model. 1600×1067 at 1.5× and
+390 px with touch, dark and light; boards, panes and home also at 4K. About 100 screens and states shot on each; a
+about half came out the same to the pixel or nearly. Two fresh Sonnet markers, one mark a pair, pictures and
+rubric only, six criteria, sides by lot.
+
+| Marking | Pairs | 0.23.14 | Newest | Newer / older / same |
+|---|---|---|---|---|
+| All | 92 | 6.99 | 7.62 | 73 / 10 / 9 |
+| Laptop | 46 | 7.11 | 7.67 | 35 / 5 / 6 |
+| Phone | 43 | 6.86 | 7.60 | 36 / 4 / 3 |
+| 4K | 3 | 7.11 | 7.06 | 2 / 1 / 0 |
+
+**Older judged better, 10 pairs.** Dictation in a browser (3, a long new paragraph); the Add menu (3: two were a fault
+of the test, taken and marked again, newer better in both; one the shorter "Find…", kept from T410); a phone's
+automation lines cut with "…" (1); the quick window without "Esc to hide" (1, gone at the window's own 640 px since
+round 45); a board zoomed in (1, the toolbar over a card, as before); goal names beside their cards far out at 4K (1,
+shipped on purpose).
+
+**Fixed, and marked again** by two other markers, before and after on the newest build: 34 pairs, 7.54 to 8.04, newer
+better 22, older 0, same 12.
+
+- Dictation in a browser says it in one line; the quick window shows "Esc to hide" again (hidden only on a phone).
+- A phone's automation detail takes up to two lines; Everything's counts wrap instead of ending in "…".
+- **Always allow** and **Never allow** wrap together. A chat says "1 from the board can't go with your message"
+  where it said "1 can't go".
+- A board's "Not saved yet" box stands below the "needs you" pill instead of over it.
+- A question Everything couldn't answer says why in the app's words, not the provider's raw error.
+
+**Six weakest of the newest build** (a third marker, its pictures alone): Everything's raw error and "1 can't go",
+fixed above; a goal page and a phone board that were faults of the test (a goal that isn't there; a zoom onto empty
+paper); and a board zoomed far in (toolbars over cards) or far out to 8% (tiny cards), left.
+
+**For you to say**
+- Far out at 4K, goals are named beside their cards. The marker liked the names inside better.
+- The Add menu's search says "Find…". Both markers preferred "Find something to add", which didn't fit docked.
+
+**Left, small.** On a phone: a chat card on the Grid cuts "A plan is waiting for you"; one icon under a quick answer
+wraps alone; the API page's example leaves a "\" alone on a line.
+
+**Limits.** Stills, Chromium, a mock model, made-up data; one mark a pair. No real phone or window, no motion, pen or
+hover. Not shot: an automation's frame, review cards and a self-filling frame on a board, Export on a phone, searched
+Help. The first run differed by under 0.2% and was not marked. The fixes were shot through the dev server.

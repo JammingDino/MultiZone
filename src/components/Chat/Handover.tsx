@@ -56,7 +56,7 @@ export function HandoverRow({ h, onTakeOff }: { h: Handover | null; onTakeOff: (
       })}
       {(waiting.length > 0 || shut.length > 0) && (
         <span className="text-xs text-[var(--color-text-muted)]" title={[...waiting.map((w) => `${w.label}: drawn by an agent or a guest. Connect it on the board to hand it over.`), ...shut.map((s) => `${s.label}: ${s.why}`)].join("\n")}>
-          {[waiting.length ? `${waiting.length} arrow${waiting.length === 1 ? "" : "s"} to Connect on the board` : "", shut.length ? `${shut.length} can't go` : ""].filter(Boolean).join(" · ")}
+          {[waiting.length ? `${waiting.length} arrow${waiting.length === 1 ? "" : "s"} to Connect on the board` : "", shut.length ? `${shut.length} from the board can't go with your message` : ""].filter(Boolean).join(" · ")}
         </span>
       )}
     </div>
