@@ -473,11 +473,11 @@ export function AutomationsTab() {
                         // One plain step says only what the run's own line says: its chat's link goes there instead.
                         const st = r.steps[0], one = r.steps.length === 1 && !st.carried && !st.condition && (st.attempts?.length ?? 0) < 2 && st.status === r.status;
                         const chat = one ? st.chatId : r.status === "running" ? r.chatId : null;
-                        const shut = r.status === "running" && isShut(r); // it can't be stopped in its chat
+                        const shut = r.status === "running" && isShut(r), rests = shut || isResting(r); // a shut one can't be stopped in its chat
                         return (
                         <li key={r.id} className="flex flex-col gap-0.5 text-xs">
                           <div className="flex items-start gap-2 narrow:flex-wrap">
-                            <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" || shut ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{shut ? "Waiting" : STATUS(r.status)}</span>
+                            <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" || rests ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{rests ? "Waiting" : STATUS(r.status)}</span>
                             <div className="min-w-0 flex-1 narrow:basis-[calc(100%-4.5rem)]">
                               <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.locked ? <span className="text-[var(--color-text-muted)]">{r.unlock ?? "Unlock its chat to see this"}</span> : r.source}
                               {runCost(r) && <span className="text-[var(--color-text-muted)]" title={r.unpriced ? COST_UNKNOWN : undefined}> · {runCost(r)}</span>}
@@ -506,7 +506,7 @@ export function AutomationsTab() {
                             {r.steps.map((st, i) => st.status !== "later" && st.status !== "none" && ( // not come to, or not there
                               <li key={i} className="flex items-start gap-2" data-step-status={st.status}>
                                 <span className="shrink-0 text-[var(--color-text-muted)]">{triggers.find((x) => x.id === r.triggerId)?.steps.find((x) => x.id && x.id === st.id)?.name || `Step ${i + 1}`}</span>
-                                <span className={`shrink-0 ${st.status === "failed" ? "text-[var(--color-danger-ink)]" : st.status === "skipped" || st.status === "cut_off" ? "text-amber-500" : ""}`}>{st.status === "off" ? "Not this way" : STATUS(st.status)}</span>
+                                <span className={`shrink-0 ${st.status === "failed" ? "text-[var(--color-danger-ink)]" : st.status === "skipped" || st.status === "cut_off" || st.waits ? "text-amber-500" : ""}`}>{st.status === "off" ? "Not this way" : st.waits ? "Waiting" : STATUS(st.status)}</span>
                                 <span className="min-w-0 flex-1 text-[var(--color-text-muted)]">
                                   {st.carried ? <span className="block">carried on after MultiZone closed{st.carried > 1 ? ` (${st.carried} times)` : ""}</span> : null}
                                   {st.status === "cut_off" && <span className="block">waiting for you, above</span>}
@@ -653,10 +653,12 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
 
 /** It waits, and a chat of it is locked: until that is opened, or behind other runs. */
 const isShut = (r: TriggerRun) => !!r.locked && !!r.queuedFor;
+/** Every step it is on waits. */
+const isResting = (r: TriggerRun) => r.steps.some((s) => s.waits) && r.steps.every((s) => s.waits || (s.status !== "running" && s.status !== "retrying"));
 
 /** What a run of it is doing, in a word beside its name; whether it is on, its switch says, and what went wrong has a line of its own. */
 function AutoState({ waiting, running }: { waiting: boolean; running: TriggerRun[] }) {
-  const [dot, word] = waiting ? ["bg-amber-500", "Waiting for you"] : running.length && running.every(isShut) ? ["bg-amber-500", "Waiting for a locked chat"] : running.length ? ["bg-[var(--color-accent)] animate-pulse motion-reduce:animate-none", "Running"] : [];
+  const [dot, word] = waiting || running.some((r) => isResting(r) && !isShut(r)) ? ["bg-amber-500", "Waiting for you"] : running.length && running.every(isShut) ? ["bg-amber-500", "Waiting for a locked chat"] : running.length ? ["bg-[var(--color-accent)] animate-pulse motion-reduce:animate-none", "Running"] : [];
   return word && <span className="flex shrink-0 items-center gap-1.5"><span aria-hidden className={`size-1.5 rounded-full ${dot}`} />{word}</span>;
 }
 

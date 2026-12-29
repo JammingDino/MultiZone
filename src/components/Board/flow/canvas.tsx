@@ -46,7 +46,7 @@ const Node = memo(function Node({ s, b, open, sel, first, land, held, press, rev
           {(open || !acts) && <Chip d={d} />}{/* one that asks says so with its buttons and its colour */}
         </div>
         {open ? <div className="fe-body"><StepEditor s={s} /></div> : <>
-          <div className="fe-what"><p>{d?.error ? <span className="fe-err">{d.error}</span> : d?.asks ? d.asks : d?.out && s.kind === "run" ? plain(d.out) : s.kind === "run" ? <Pills text={s.prompt || "Nothing to do yet"} at={s.id} /> : sayStep(f, s)}</p>{s.kind === "on" && d && <CameIn />}</div>
+          <div className="fe-what"><p>{d?.error ? <span className="fe-err">{d.error}</span> : d?.asks ? d.asks : d?.out && s.kind === "run" ? plain(d.out) : s.kind === "run" ? <Pills text={s.prompt || "Nothing to do yet"} at={s.id} /> : (s.kind === "ask" && d?.asked) || sayStep(f, s)}</p>{s.kind === "on" && d && <CameIn />}</div>
           {acts ? <Acts id={s.id} d={d} /> : <Badges s={s} />}
         </>}
         <i className="fe-run" aria-hidden><i /></i>

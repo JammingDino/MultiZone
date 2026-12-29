@@ -2738,9 +2738,15 @@ const STILL_GOES: &str = "Skipped: the run before it was still going.";
 /// that run began, so one that comes round every minute doesn't fill it. `asking`: the chats that wait for the user.
 async fn skipped_for(db: &SqlitePool, trigger_id: &str, asking: &[String]) -> AppResult<Option<&'static str>> {
     let open: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE trigger_id = ?1 AND status IN ('running', 'waiting')")).bind(trigger_id).fetch_all(db).await?;
-    // One that only waits at an approval step, or for its locked chat, holds nothing up.
+    // One that only waits at an approval step, for an answer in a chat of its own, or for its locked chat, holds nothing up.
     let parked = results::parked_runs();
-    let going: Vec<&RunRow> = open.iter().filter(|r| (r.status == "running" || r.log().iter().any(flow::working)) && !parked.contains(&r.id)).collect();
+    let aside = |e: &Value| flow::asks(e) && e["costBefore"].is_null();
+    let at_work = |r: &RunRow| {
+        let mut log = r.log();
+        log.retain(flow::working);
+        if log.is_empty() { r.status == "running" } else { !log.iter().all(aside) }
+    };
+    let going: Vec<&RunRow> = open.iter().filter(|r| at_work(r) && !parked.contains(&r.id)).collect();
     let Some(since) = going.iter().map(|r| r.fired_at).min() else { return Ok(None) };
     let said: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM trigger_runs WHERE trigger_id = ?1 AND status = 'skipped' AND fired_at >= ?2 AND error IN (?3, ?4))")
         .bind(trigger_id).bind(since).bind(STILL_ASKS).bind(STILL_GOES).fetch_one(db).await?;
@@ -2783,13 +2789,17 @@ async fn clock(db: &SqlitePool, t: &Row, now: i64, running: bool, plan: Option<&
     let mark = Mark::Clock(json!({ "nextRunAt": next_time(&c, now), "lastDue": due }), t.updated_at);
     let at = |ms: i64, f: &str| chrono::TimeZone::timestamp_millis_opt(&Local, ms).single().map(|d| d.format(f).to_string()).unwrap_or_default();
     let (n, late) = (passed(&c, due, now), now - due > 120_000);
+    let waited = t.notice.as_deref().is_some_and(|w| w.starts_with(crate::limit_resume::WAITING));
+    let first = at(due, "%a %-d %b %H:%M");
     let source = match (late, n) {
+        (_, 1) if waited => format!("its scheduled time ({first}) had to wait for the plan's limit"),
+        (_, n) if waited => format!("{n} scheduled times had to wait for the plan's limit (the first {first}): one run for all of them"),
         (false, _) => format!("it was {}, its scheduled time", at(now, "%H:%M")),
-        (true, 1) => format!("its scheduled time ({}) passed while MultiZone was closed or the computer slept", at(due, "%a %-d %b %H:%M")),
-        (true, n) => format!("{n} scheduled times passed while MultiZone was closed or the computer slept (the first {}): one run for all of them", at(due, "%a %-d %b %H:%M")),
+        (true, 1) => format!("its scheduled time ({first}) passed while MultiZone was closed or the computer slept"),
+        (true, n) => format!("{n} scheduled times passed while MultiZone was closed or the computer slept (the first {first}): one run for all of them"),
     };
     let what = (source, json!({ "scheduledFor": due, "missed": n - 1 }));
-    let skip = format!("{SKIPPED}{}: the previous run was still going.", at(now, "%H:%M"));
+    let skip = format!("{SKIPPED}{}: the previous run was still going.", at(now, "%H:%M on %a %-d %b"));
     set_notice(db, &t.id, Some(&*skip).filter(|_| running && t.as_schedule)).await?;
     if running {
         return Ok(Some((vec![], skipped_for(db, &t.id, asking).await?.map(|why| (what, why.to_string())).into_iter().collect(), mark)));

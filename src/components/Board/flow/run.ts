@@ -13,6 +13,8 @@ export interface Did {
   raw?: string; cost: { costMicros?: number; unpriced?: boolean }; tries: number; note?: string; chat?: string;
   /** What it asks you. */
   asks?: string;
+  /** What it asked you, once answered. */
+  asked?: string;
   /** MultiZone closed in the middle of it, and it asks whether to go on (or, when it can, do it again). */
   cut?: { canRepeat: boolean };
 }
@@ -29,10 +31,10 @@ export function didOf(r: TriggerRun): Record<string, Did> {
     const w = WORD[e.status]; if (!w) return;
     const tries = e.attempts?.length ?? 0, yes = e.type === "split" && e.status === "done" && !r.locked ? e.output === "yes" : undefined, ask = r.waiting?.find((x) => x.step === i + 1);
     out[e.id ?? `s${i + 1}`] = {
-      state: w[0], word: yes === undefined ? (e.status === "retrying" ? `Trying again (${tries + 1})` : w[1]) : yes ? "Yes" : "No", n: i + 1, cost: e, tries, yes,
+      state: w[0], word: yes === undefined ? (e.waits ? "Waiting" : e.status === "retrying" ? `Trying again (${tries + 1})` : w[1]) : yes ? "Yes" : "No", n: i + 1, cost: e, tries, yes,
       ...(e.output && e.type !== "split" ? { out: e.output } : {}), ...failure(e.error || (w[0] === "failed" ? r.error : undefined)),
       ...((e.chatId ?? e.attempts?.at(-1)?.chatId) ? { chat: (e.chatId ?? e.attempts!.at(-1)!.chatId)! } : {}),
-      ...(w[0] === "waiting" ? { asks: ask?.message || e.message || "Shall I go on?" } : {}), ...(e.status === "cut_off" ? { cut: { canRepeat: !!e.canRepeat } } : {}),
+      ...(w[0] === "waiting" ? { asks: ask?.message || e.message || "Shall I go on?" } : e.type === "approval" && e.message ? { asked: e.message } : {}), ...(e.status === "cut_off" ? { cut: { canRepeat: !!e.canRepeat } } : {}),
       ...(e.note ? { note: e.note } : e.status === "off" ? { note: "The run went the other way" } : e.status === "skipped" ? { note: "The check said no, so it was skipped" } : e.status === "rejected" ? { note: "You turned it down" } : {}),
     };
   });

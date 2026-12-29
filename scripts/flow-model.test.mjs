@@ -101,6 +101,12 @@ test("a failed step keeps the provider's reply for Details", () => {
   assert.ok(!did.a.error.includes("{"), did.a.error);
 });
 
+test("an answered question keeps the words it was asked in, and a step that waits says so", () => {
+  const did = didOf({ event: {}, steps: [{ id: "a", type: "approval", status: "approved", message: "Send it to Ana?" }, { id: "b", type: "approval", status: "waiting", message: "And Ben?" }, { id: "c", type: "run", status: "running", waits: true }, { id: "d", type: "run", status: "running" }] });
+  assert.deepEqual([did.a.asked, did.a.asks, did.b.asked, did.b.asks], ["Send it to Ana?", undefined, undefined, "And Ben?"]);
+  assert.deepEqual([did.c.word, did.d.word], ["Waiting", "Working"]);
+});
+
 test("words typed beside an answer that stands alone go on their own line, and a prompt written on purpose is left", () => {
   const p = "{{previous}}";
   assert.deepEqual(apart(p, `s${p}`), { token: p, before: true, after: false });
