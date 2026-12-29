@@ -5,8 +5,7 @@ import { ModelCombobox } from "@/components/common/ModelCombobox";
 import { isRemote } from "@/lib/remote/transport";
 import { isPhoneApp } from "@/lib/remote/phone";
 
-import { Toggle, ToggleRow } from "@/components/common/Toggle";
-import type { Provider } from "@/lib/types";
+import { ToggleRow } from "@/components/common/Toggle";
 import { reportError } from "@/lib/reportError";
 import { OptionCards, SettingSelect, SliderRow } from "../controls";
 import { LocalDictation, LOCAL_STT_PROVIDER } from "../LocalDictation";
@@ -15,22 +14,28 @@ import { TypedInput } from "@/components/common/Typed";
 // The phone app (0.24) records in its window too, and has no local engine.
 const recordsHere = () => isRemote() || isPhoneApp();
 
+/** The provider's models for a model box; asked for only once one is chosen, and none for one that can't list them. */
+function useProviderModels(providerId: string | null | undefined): string[] {
+  const [models, setModels] = useState<string[]>([]);
+  useEffect(() => {
+    setModels([]); // never the last provider's list under the new one
+    if (!providerId || providerId === LOCAL_STT_PROVIDER) return;
+    let cancelled = false;
+    api.fetchModels(providerId).then((m) => { if (!cancelled) setModels(m); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [providerId]);
+  return models;
+}
+
 export function VoiceTab() {
   const appSettings = useApp((s) => s.appSettings);
   const setAppSettings = useApp((s) => s.setAppSettings);
   const providers = useApp((s) => s.providers);
   const voiceInputDevices = useApp((s) => s.voiceInputDevices);
   const refreshVoiceInputDevices = useApp((s) => s.refreshVoiceInputDevices);
-  const [providerModels, setProviderModels] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (!appSettings.sttProviderId || appSettings.sttProviderId === LOCAL_STT_PROVIDER) { setProviderModels([]); return; }
-    let cancelled = false;
-    api.fetchModels(appSettings.sttProviderId)
-      .then((m) => { if (!cancelled) setProviderModels(m); })
-      .catch(() => { if (!cancelled) setProviderModels([]); });
-    return () => { cancelled = true; };
-  }, [appSettings.sttProviderId]);
+  const providerModels = useProviderModels(appSettings.sttProviderId);
+  const notebookModels = useProviderModels(appSettings.notebookSttProviderId);
+  const photoModels = useProviderModels(appSettings.notebookVisionProviderId);
 
   useEffect(() => {
     refreshVoiceInputDevices().catch(reportError("Couldn't list microphones"));
@@ -111,7 +116,7 @@ export function VoiceTab() {
               label="Notebook transcription model"
               value={appSettings.notebookSttModel}
               onChange={(v) => setAppSettings({ notebookSttModel: v })}
-              options={[]}
+              options={notebookModels}
               placeholder="Model, e.g. whisper-1"
               className="input"
             />
@@ -157,9 +162,10 @@ export function VoiceTab() {
           </SettingSelect>
           {appSettings.notebookVisionProviderId && (
             <ModelCombobox
+              label="Photo reading model"
               value={appSettings.notebookVisionModel}
               onChange={(v) => setAppSettings({ notebookVisionModel: v })}
-              options={[]}
+              options={photoModels}
               placeholder="Model (blank: the provider's default)"
               className="input"
             />

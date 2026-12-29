@@ -1382,6 +1382,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Photo reading provider",
       "The base zone's model",
+      "Photo reading model",
       "Model (blank: the provider's default)"
     ]
   },
