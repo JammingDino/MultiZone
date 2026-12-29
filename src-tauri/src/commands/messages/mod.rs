@@ -2736,8 +2736,12 @@ async fn run_turn_inner(
         }
         for zone_id in persp_ids {
             if cancel.load(Ordering::Relaxed) {
-                match keep_unstarted(&ctx.db, chat_id, &zone_id).await {
-                    Ok(saved) => sink.emit_persp(chat_id, &zone_id, StreamPayload::AssistantSaved { message: &saved }),
+                match keep_unsaid(&ctx.db, chat_id, &zone_id).await {
+                    Ok(Some(saved)) => {
+                        crate::events::record(&ctx.db, chat_id, None, Some(&zone_id), "cancelled", "You stopped the turn", None).await;
+                        sink.emit_persp(chat_id, &zone_id, StreamPayload::AssistantSaved { message: &saved });
+                    }
+                    Ok(None) => {}
                     Err(e) => tracing::warn!("the answer {zone_id} never started was not marked as stopped: {e}"),
                 }
                 sink.emit_persp(chat_id, &zone_id, StreamPayload::Cancelled);
@@ -2755,19 +2759,24 @@ async fn run_turn_inner(
     }
 }
 
-/// Stop came while this zone waited its turn: an empty answer and the log's "stopped", so that its column says so and can
-/// be asked again. No history sends an empty answer to a model.
-async fn keep_unstarted(db: &SqlitePool, chat_id: &str, zone_id: &str) -> AppResult<Message> {
+/// Stop came before this zone's first word, or while it waited its turn: an empty answer, which with the log's "stopped"
+/// after it has its column say so and be asked again. No history sends an empty answer to a model. None when the zone has
+/// said something to the latest question.
+async fn keep_unsaid(db: &SqlitePool, chat_id: &str, zone_id: &str) -> AppResult<Option<Message>> {
     let id = new_id();
-    sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES (?1, ?2, 'assistant', '[]', ?3, ?4)")
-        .bind(&id)
-        .bind(chat_id)
-        .bind(zone_id)
-        .bind(now_ts())
-        .execute(db)
-        .await?;
-    crate::events::record(db, chat_id, None, Some(zone_id), "cancelled", "You stopped the turn", None).await;
-    Ok(sqlx::query_as::<_, Message>(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1")).bind(&id).fetch_one(db).await?)
+    sqlx::query(
+        "INSERT INTO messages (id, chat_id, role, content, zone_id, created_at)
+         SELECT ?1, ?2, 'assistant', '[]', ?3, ?4 WHERE NOT EXISTS (
+             SELECT 1 FROM messages WHERE chat_id = ?2 AND role = 'assistant' AND zone_id = ?3 AND consult_id IS NULL
+                AND created_at >= COALESCE((SELECT MAX(created_at) FROM messages WHERE chat_id = ?2 AND role = 'user'), 0))",
+    )
+    .bind(&id)
+    .bind(chat_id)
+    .bind(zone_id)
+    .bind(now_ts())
+    .execute(db)
+    .await?;
+    Ok(sqlx::query_as::<_, Message>(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1")).bind(&id).fetch_optional(db).await?)
 }
 
 /// The chats whose latest turn nobody watches: an automation's, a goal's, a scheduled one, and what those start. Not the
@@ -3510,6 +3519,17 @@ async fn run_participant_turn(
     // What the ending is, as owned values, for the work that may outlive this call.
     let stopped = cancel.load(Ordering::Relaxed);
     let finished = result.is_ok() && !stopped;
+    // The chat's own answer has its card for this, and a zone another one asked (`zone~consult`) has no column.
+    if let Some(zone_id) = persp.as_deref().filter(|z| stopped && result.is_ok() && !z.contains('~')) {
+        match keep_unsaid(&ctx.db, chat_id, zone_id).await {
+            Ok(Some(saved)) => {
+                sink.emit_persp(chat_id, zone_id, StreamPayload::AssistantSaved { message: &saved });
+                sink.emit_persp(chat_id, zone_id, StreamPayload::Cancelled);
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!("the answer {zone_id} was stopped before was not marked as stopped: {e}"),
+        }
+    }
     // Before this returns, never in the detached work below: an automation reads how its turn ended from this line.
     if !resume::turn_ended(&ctx.db, chat_id, &turn_id).await {
         let (kind, label, detail) = match result.as_ref().err() {
@@ -7516,6 +7536,20 @@ mod tests {
         crate::commands::zones::delete_zone_in(&pool, "zb").await.unwrap();
         assert!(require_participant(&pool, "c1", "zb").await.unwrap_err().to_string().contains("was deleted"));
         assert_eq!(sqlx::query_scalar::<_, String>("SELECT zone_id FROM messages WHERE id = 'b1'").fetch_one(&pool).await.unwrap(), "zb");
+    }
+
+    #[tokio::test]
+    async fn a_zone_stopped_before_its_first_word_has_one_column() {
+        let pool = pool_with_two_zones("parallel").await;
+        let rows = || async { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages WHERE chat_id = 'c1' AND zone_id = 'zb'").fetch_one(&pool).await.unwrap() };
+        let before = rows().await;
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('q9', 'c1', 'user', '[]', ?1)").bind(now_ts() - 10).execute(&pool).await.unwrap();
+        let kept = keep_unsaid(&pool, "c1", "zb").await.unwrap().unwrap();
+        assert_eq!((kept.role.as_str(), kept.content.as_str(), kept.zone_id.as_deref()), ("assistant", "[]", Some("zb")));
+        assert!(keep_unsaid(&pool, "c1", "zb").await.unwrap().is_none() && rows().await == before + 1, "it has one");
+        // The next question, answered in part.
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES ('q10', 'c1', 'user', '[]', NULL, ?1), ('b10', 'c1', 'assistant', '[]', 'zb', ?1 + 1)").bind(now_ts() + 10).execute(&pool).await.unwrap();
+        assert!(keep_unsaid(&pool, "c1", "zb").await.unwrap().is_none());
     }
 
     /// Chat c1 on zone "za" with "zb" added, one round asked, and za's reply to
