@@ -9,6 +9,15 @@ export const uuid = () =>
 export const noMicrophone = () => new Error(isSecureContext ? "This window cannot record sound."
   : "Your browser only lets a secure (https) page use the microphone. Turn on Tailscale HTTPS in Settings → Phone & remote, or use the phone app.");
 
+/**
+ * On plain http a hotel's or a train's network answers in the computer's place, with its sign-in page. Its own answers are
+ * never pages, so that is no answer: worded as a browser words a dead network.
+ */
+export function noPage(res: Response): Response {
+  if (res.ok && res.headers.get("Content-Type")?.startsWith("text/html")) throw new TypeError("Failed to fetch");
+  return res;
+}
+
 async function writeText(text: string) {
   const back = document.activeElement as HTMLElement | null, box = document.createElement("textarea");
   box.value = text;

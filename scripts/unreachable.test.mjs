@@ -122,3 +122,23 @@ test("on the computer MultiZone runs on, the held message and the toasts use the
   onThisComputer(false);
   assert.equal(unreachableText(gone).headline, "Can't reach your computer");
 });
+
+test("a hotel's sign-in page that answers for the service is said to be one, by the service's name (T470)", () => {
+  knowProviders([{ name: "Far", baseUrl: "http://far.test/v1" }, { name: "Attic box", baseUrl: "http://192.168.1.9:8000/v1" }]);
+  const said = (whom) => `provider error: ${whom} didn't answer: a web page came back instead. On a hotel, train or café network, open a browser and sign in to it first. Otherwise check the address. Then try again.`;
+  const far = classifyUnreachable(said("http://far.test/v1/chat/completions"));
+  assert.equal(far?.kind, "model");
+  assert.equal(unreachableText(far).headline, "Far didn't answer: a web page came back instead.");
+  assert.match(unreachableText(far).hint, /open a browser and sign in to it first.*saved.*Retry/);
+  const own = unreachableText(classifyUnreachable(said("http://192.168.1.9:8000/v1/chat/completions")));
+  assert.match(own.hint, /address/);
+  assert.doesNotMatch(own.hint, /hotel/, "that is no hotel's doing: something else answers there");
+  // Over https such a network can only show a certificate that isn't the service's.
+  const cert = unreachableText(classifyUnreachable("http error: couldn't connect to https://api.far.test/v1: invalid peer certificate: UnknownIssuer. On a hotel, train or café network, open a browser and sign in to it first"));
+  assert.match(cert.headline, /^Can't reach/);
+  assert.match(cert.hint, /sign in to it first/);
+  assert.equal(errorText(said("http://far.test/v1/models")), "Far didn't answer: a web page came back instead. On a hotel, train or café network, open a browser and sign in to it first. Otherwise check the address.");
+  assert.match(errorText(said("Google")), /^Google didn't answer/);
+  assert.match(errorText(said("http://cal.test:4040/a?key=1")), /^cal\.test didn't answer/);
+  knowProviders([]);
+});

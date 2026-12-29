@@ -187,7 +187,8 @@ pub async fn import_connectors(
             if !crate::tools::web_util::is_http_link(url) {
                 return Err(AppError::Invalid("a catalog URL must start with https://".into()));
             }
-            let mut resp = state.http.get(url).send().await?;
+            let resp = crate::state::awake_http(&state.http).get(url).timeout(std::time::Duration::from_secs(60)).send().await?;
+            let mut resp = crate::error::no_web_page(resp, url).await?;
             let status = resp.status();
             if !status.is_success() {
                 return Err(AppError::Other(format!("{url} returned HTTP {status}")));

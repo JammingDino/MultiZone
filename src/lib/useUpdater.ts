@@ -99,10 +99,10 @@ export function useUpdater() {
       }
       try {
         const endpoint = "https://raw.githubusercontent.com/JammingDino/MultiZone2/main/updater/latest.json";
-        const update = await check().catch(async (e) => {
+        const update = await check({ timeout: 30_000 }).catch(async (e) => {
           const auth = await retryAuthorization([endpoint]);
           if (!auth) throw e;
-          return check({ headers: { Authorization: auth } });
+          return check({ headers: { Authorization: auth }, timeout: 30_000 });
         });
         updateRef.current = update;
         if (update) {

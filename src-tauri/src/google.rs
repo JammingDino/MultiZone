@@ -13,7 +13,7 @@
 //! `MULTIZONE_GOOGLE_BASE` points every endpoint at a fake server for tests
 //! (never a setting: a model could set one and be handed the token).
 
-use crate::error::{AppError, AppResult};
+use crate::error::{no_web_page, AppError, AppResult};
 use base64::Engine;
 use serde_json::{json, Value};
 use sha2::Digest;
@@ -256,15 +256,30 @@ fn id_token_email(id_token: &str) -> Option<String> {
     serde_json::from_slice::<Value>(&bytes).ok()?["email"].as_str().map(String::from)
 }
 
+/// Ask Google. A network that swallows the request, or answers it with a page of its own, is no answer.
+async fn ask(http: &reqwest::Client, req: impl FnOnce(reqwest::Client) -> reqwest::RequestBuilder) -> AppResult<reqwest::Response> {
+    no_web_page(req(crate::state::awake_http(http)).timeout(WAIT).send().await?, "Google").await
+}
+
+/// Google's answer. One cut off on the way is an error: read as empty, an event or a message in it was never told of.
+async fn said(res: reqwest::Response) -> AppResult<(reqwest::StatusCode, Value)> {
+    let status = res.status();
+    match res.json().await {
+        Err(e) if status.is_success() => Err(e.into()),
+        body => Ok((status, body.unwrap_or_default())),
+    }
+}
+
+/// The longest one request may take, a big message on a slow line included.
+const WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
+
 async fn exchange(db: &SqlitePool, http: &reqwest::Client, code: &str, verifier: &str, redirect: &str) -> AppResult<()> {
     let (id, secret) = client(db).await?;
     let mut form = vec![("grant_type", "authorization_code".to_string()), ("code", code.into()), ("code_verifier", verifier.into()), ("redirect_uri", redirect.into()), ("client_id", id)];
     if let Some(s) = secret {
         form.push(("client_secret", s));
     }
-    let res = http.post(endpoints().token).form(&form).send().await?;
-    let status = res.status();
-    let body: Value = res.json().await.unwrap_or_default();
+    let (status, body) = said(ask(http, |h| h.post(endpoints().token).form(&form)).await?).await?;
     if !status.is_success() {
         return Err(err(format!("Google refused the sign-in: {}", body["error_description"].as_str().or(body["error"].as_str()).unwrap_or("unknown error"))));
     }
@@ -295,7 +310,7 @@ fn remember_access(body: &Value) {
 pub async fn disconnect(db: &SqlitePool, http: &reqwest::Client) -> AppResult<()> {
     if let Ok(Some(t)) = crate::secret_store::get(db, REFRESH_KEY).await {
         // Best effort: the token is forgotten here whatever Google answers.
-        let _ = http.post(endpoints().revoke).form(&[("token", t)]).send().await;
+        let _ = ask(http, |h| h.post(endpoints().revoke).form(&[("token", t)])).await;
     }
     crate::secret_store::delete(db, REFRESH_KEY).await?;
     if let Ok(mut c) = token_cache().lock() {
@@ -320,9 +335,7 @@ async fn access_token(db: &SqlitePool, http: &reqwest::Client, force: bool) -> A
     if let Some(s) = secret {
         form.push(("client_secret", s));
     }
-    let res = http.post(endpoints().token).form(&form).send().await?;
-    let status = res.status();
-    let body: Value = res.json().await.unwrap_or_default();
+    let (status, body) = said(ask(http, |h| h.post(endpoints().token).form(&form)).await?).await?;
     if !status.is_success() {
         let mut s = read_status(db).await;
         if body["error"] == "invalid_grant" {
@@ -341,12 +354,11 @@ async fn access_token(db: &SqlitePool, http: &reqwest::Client, force: bool) -> A
 async fn get_json(db: &SqlitePool, http: &reqwest::Client, url: &str, query: &[(&str, String)]) -> AppResult<Value> {
     for attempt in 0..2 {
         let token = access_token(db, http, attempt > 0).await?;
-        let res = http.get(url).bearer_auth(token).query(query).send().await?;
+        let res = ask(http, |h| h.get(url).bearer_auth(token).query(query)).await?;
         if res.status() == reqwest::StatusCode::UNAUTHORIZED && attempt == 0 {
             continue;
         }
-        let status = res.status();
-        let body: Value = res.json().await.unwrap_or_default();
+        let (status, body) = said(res).await?;
         if !status.is_success() {
             let why = format!("Google answered {status}: {}", body["error"]["message"].as_str().unwrap_or(""));
             return Err(if status == reqwest::StatusCode::NOT_FOUND { AppError::NotFound(why) } else { err(why) });
@@ -451,7 +463,11 @@ pub async fn create_draft(db: &SqlitePool, http: &reqwest::Client, args: &Value)
     let url = format!("{}/users/me/drafts", endpoints().gmail);
     for attempt in 0..2 {
         let token = access_token(db, http, attempt > 0).await?;
-        let res = http.post(&url).bearer_auth(token).json(&json!({ "message": message })).send().await?;
+        let res = ask(http, |h| h.post(&url).bearer_auth(token).json(&json!({ "message": message }))).await.map_err(|e| match e {
+            // It went out, and Google may have kept it: tried again unasked, there would be two.
+            AppError::Http(e) if !e.is_connect() => err("Google didn't answer. The draft may be saved all the same: look in Gmail's Drafts before trying again."),
+            e => e,
+        })?;
         if res.status() == reqwest::StatusCode::UNAUTHORIZED && attempt == 0 {
             continue;
         }
@@ -895,6 +911,21 @@ mod live_fake {
         let added = poll_calendar(&db, &http, &row("calendar", json!({ "mode": "new" }), state).await).await.unwrap();
         assert_eq!(added.events.iter().map(|e| e.1["id"].as_str().unwrap()).collect::<Vec<_>>(), ["weekly", "one-of-theirs"]);
 
+        // On a bad network nothing is taken for an answer: the bookmarks stay, so what came meanwhile is told of later.
+        use crate::error::bad_net::{self, ends, Net};
+        for net in [Net::Hotel, Net::Cut, Net::Silent] {
+            std::env::set_var("MULTIZONE_GOOGLE_BASE", bad_net::behind(net).await);
+            let t = row("calendar", json!({ "mode": "new" }), json!({ "since": now - 3_600_000 })).await;
+            let e = ends(poll_calendar(&db, &http, &t)).await.err().unwrap_or_else(|| panic!("{net:?}: a calendar with nothing on it"));
+            assert!(net != Net::Hotel || e.to_string().contains("sign in to it first"), "{e}");
+            let t = row("gmail", json!({}), json!({ "seen": ["m1"], "from": now })).await;
+            assert!(ends(poll_gmail(&db, &http, &t, None, now)).await.is_err(), "{net:?}");
+            assert_eq!(ends(fetch(&db, &http)).await.1.len(), 1, "{net:?}: said on the mailbox");
+            assert!(ends(access_token(&db, &http, true)).await.is_err(), "{net:?}");
+            assert!(status(&db).await.unwrap()["connected"] == true, "{net:?}: still signed in");
+        }
+        std::env::set_var("MULTIZONE_GOOGLE_BASE", &base);
+
         // Drafts: refused without the user's approval; with it, off until opted in and reconnected.
         use crate::tools::{approve_call, run_outward};
         let draft = json!({ "to": "b@bank.example", "subject": "Re: Statement — merci", "body": "Thanks, got it.\nAnn", "replyTo": found[0]["id"] });
@@ -920,6 +951,14 @@ mod live_fake {
         assert_eq!(drafts.len(), 1);
         assert_eq!((drafts[0]["to"].clone(), drafts[0]["subject"].clone(), drafts[0]["body"].clone()), (json!("b@bank.example"), json!("Re: Statement — merci"), json!("Thanks, got it.\nAnn")));
         assert_eq!((drafts[0]["inReplyTo"].clone(), drafts[0]["threadId"].clone()), (json!("<1@fake>"), json!("t1")));
+
+        for (net, may_be) in [(Net::Hotel, false), (Net::Silent, true)] {
+            std::env::set_var("MULTIZONE_GOOGLE_BASE", bad_net::behind(net).await);
+            approve_call("c", "gmail_create_draft", &json!({ "to": "b@bank.example", "subject": "x", "body": "y" }).to_string());
+            let said = ends(run_outward("gmail_create_draft", &json!({ "to": "b@bank.example", "subject": "x", "body": "y" }), "c", &db, &http)).await;
+            assert!(!said.contains("not sent") && said.contains("may be saved all the same") == may_be, "{said}");
+        }
+        std::env::set_var("MULTIZONE_GOOGLE_BASE", &base);
 
         disconnect(&db, &http).await.unwrap();
         assert!(f.lock().unwrap().revoked);

@@ -739,7 +739,8 @@ async fn get_text(url: &str) -> AppResult<String> {
         .user_agent("MultiZone-library")
         .build()
         .map_err(|e| AppError::Other(e.to_string()))?;
-    let mut res = client.get(url).send().await.map_err(|e| AppError::Other(format!("Couldn't reach the library: {e}")))?;
+    let res = client.get(url).send().await?;
+    let mut res = crate::error::no_web_page(res, "The library").await?;
     if !res.status().is_success() {
         return Err(AppError::Other(format!("The library answered {} for {url}.", res.status())));
     }

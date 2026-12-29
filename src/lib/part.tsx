@@ -32,6 +32,8 @@ export function part<P extends object>(load: () => Promise<ComponentType<P>>, di
 
 /** Loads every part, one per idle moment. */
 export function warmParts() {
+  // Half a megabyte of screens that may never be opened: each still loads when it is.
+  if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
   const idle = window.requestIdleCallback ?? ((f: () => void) => window.setTimeout(f, 50));
   const next = () => {
     const get = waiting.shift();

@@ -310,6 +310,12 @@ async fn install_inner(app: &AppHandle, http: &reqwest::Client, data_dir: &Path,
     Ok(())
 }
 
+/// [`or_cancelled`], and given up when nothing comes for a minute: a dropped network says nothing either.
+async fn heard<T>(work: impl std::future::Future<Output = T>) -> AppResult<T> {
+    or_cancelled(tokio::time::timeout(QUIET, work)).await?.map_err(|_| AppError::Other("The download stopped: nothing came for a minute. Check your connection, then start it again.".into()))
+}
+const QUIET: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
+
 /// `work`, given up when the download is cancelled: a server that goes quiet never hands over a next piece to check that at.
 async fn or_cancelled<T>(work: impl std::future::Future<Output = T>) -> AppResult<T> {
     tokio::pin!(work);
@@ -336,7 +342,7 @@ async fn download(
     stage: &str,
 ) -> AppResult<()> {
     use tokio::io::AsyncWriteExt;
-    let res = or_cancelled(http.get(url).send()).await??;
+    let res = crate::error::no_web_page(heard(crate::state::awake_http(http).get(url).send()).await??, "The download").await?;
     if !res.status().is_success() {
         return Err(AppError::Other(format!("couldn't download {url}: {}", res.status())));
     }
@@ -348,13 +354,13 @@ async fn download(
     let mut last_emit = Instant::now();
     let mut stream = res.bytes_stream();
     loop {
-        let chunk = match or_cancelled(stream.next()).await {
+        let chunk = match heard(stream.next()).await {
             Ok(Some(chunk)) => chunk?,
             Ok(None) => break,
-            Err(cancelled) => {
+            Err(ended) => {
                 drop(file);
                 let _ = tokio::fs::remove_file(&part).await;
-                return Err(cancelled);
+                return Err(ended);
             }
         };
         hasher.update(&chunk);
@@ -749,6 +755,7 @@ mod tests {
     async fn a_download_that_has_gone_quiet_can_be_cancelled() {
         CANCEL.store(false, Ordering::Relaxed);
         assert_eq!(or_cancelled(async { 7 }).await.unwrap(), 7);
+        assert!(crate::error::bad_net::ends(heard(std::future::pending::<()>())).await.unwrap_err().to_string().contains("nothing came"), "nor for ever without");
         let cancel = async {
             tokio::time::sleep(Duration::from_millis(50)).await;
             cancel_install();

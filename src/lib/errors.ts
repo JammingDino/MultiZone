@@ -12,7 +12,7 @@
  * Pure, with one pure import, so `scripts/errors.test.mjs` can import it directly.
  */
 
-import { classifyUnreachable, isOnThisComputer, OWN_AWAY } from "./unreachable.ts";
+import { classifyUnreachable, isOnThisComputer, OWN_AWAY, SIGN_IN } from "./unreachable.ts";
 
 export type ErrorAction = "settings" | "retry" | null;
 
@@ -67,6 +67,12 @@ const OWN_SERVER = /^(?:provider error: )?(.+ has room for \d+ tokens and this n
 function classify(s: string, body: string): Fallback | null {
   const own = OWN_SERVER.exec(body);
   if (own) return rule(own[1], own[2], "retry");
+  // Our own words (error.rs `no_web_page`): who was asked, by name where it is a provider.
+  const page = /^(?:[a-z0-9 ]+ error: )?(.+?) didn't answer: a web page came back/i.exec(body);
+  if (page) {
+    const at = classifyUnreachable(body);
+    return rule(`${at?.name ?? at?.host ?? page[1]} didn't answer: a web page came back instead`, `${SIGN_IN} Otherwise check the address.`, "retry");
+  }
   if (FROM_PROVIDER.test(s)) {
     const known = classifyProvider(s);
     if (known) return known;
@@ -128,7 +134,9 @@ function classifyRest(s: string, body: string): Fallback | null {
         : rule("Can't reach your computer", "It may be asleep, or your connection may be down. Try again when it's back.", "retry");
     return rule(
       at?.name ? `Couldn't connect to ${at.name}` : "Couldn't connect",
-      at?.local === false
+      at?.instead && !at.local
+        ? SIGN_IN
+        : at?.local === false
         ? "Check your internet connection, and the provider's address."
         : at?.local
           ? "Check the server is running, and the address."
