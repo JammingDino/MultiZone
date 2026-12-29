@@ -134,7 +134,7 @@ export function QuickApp() {
         <span className="font-medium" data-tauri-drag-region>
           Quick
         </span>
-        <span className="text-[var(--color-text-muted)] narrow:hidden" data-tauri-drag-region>
+        <span className="text-[var(--color-text-muted)] coarse:narrow:hidden" data-tauri-drag-region>
           Esc to hide
         </span>
         <div className="ml-auto flex items-center gap-1">

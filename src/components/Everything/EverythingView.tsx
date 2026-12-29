@@ -15,6 +15,7 @@ import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { takePendingQuery, takePendingMail, openMail } from "@/lib/everything";
 import { phoneStandalone, setPhoneMode } from "@/lib/remote/phone";
 import { reportError } from "@/lib/reportError";
+import { errorText } from "@/lib/errors";
 import { isNotFound } from "@/lib/goneIsDone";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { PRIMARY_ACTION } from "@/lib/chrome";
@@ -409,7 +410,7 @@ function EverythingBody() {
         {tab === "people" ? <PeopleTopics key={locked} onOpen={openSource} onAsk={askAbout} extracting={status?.extract !== false} /> : (<>
         {answer && tab === "results" && (
           <section className="mz-ev-answer" aria-label="Answer" data-testid="everything-answer">
-            {answer.answer ? <Markdown source={answer.answer} fontSize="inherit" plainTables /> : <p className="text-[var(--color-text-muted)]">{answer.note}</p>}
+            {answer.answer ? <Markdown source={answer.answer} fontSize="inherit" plainTables /> : <p className="text-[var(--color-text-muted)]">{answer.error ? `Couldn't get an answer. ${errorText(answer.error)} The sources are below.` : answer.note}</p>}
             {answer.sources.length > 0 && (
               <ol aria-label="Sources">
                 {answer.sources.map((src) => (
@@ -515,7 +516,7 @@ function EverythingBody() {
       </div>
 
       <div className="mz-ev-foot">
-        <span className="min-w-0 truncate" title={status?.embeddingNote ?? undefined}>
+        <span className="line-clamp-2 min-w-0" title={status?.embeddingNote ?? undefined}>
           {status ? `${counts || "Nothing read yet"}${status.pendingChanges ? ` · ${status.pendingChanges} ${status.pendingChanges === 1 ? "change" : "changes"} to read` : ""}${status.search === "keyword" ? "" : " · by words and meaning"}` : ""}
         </span>
         <button onClick={() => void refresh()} title="Read new changes now" aria-label="Refresh" className="ml-auto"><RefreshCw size={13} /></button>

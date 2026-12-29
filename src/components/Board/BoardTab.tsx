@@ -5076,7 +5076,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         </div>
       ) : state !== "ready" && (
         state === "loading" ? <p className="absolute inset-x-0 top-14 text-center text-xs text-[var(--color-text-muted)]">Loading the board…</p>
-          : <p role="alert" className="pointer-events-none absolute left-1/2 top-16 z-20 max-w-[min(512px,90%)] -translate-x-1/2 rounded-lg border border-[var(--color-danger)] bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-text)] shadow-md">{state}</p>
+          : <p role="alert" className={`pointer-events-none absolute left-1/2 z-20 ${needs.length && !present && !narrow ? "top-28" : "top-16"} max-w-[min(512px,90%)] -translate-x-1/2 rounded-lg border border-[var(--color-danger)] bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-text)] shadow-md`}>{state}</p>
       )}
     </div>
     {addMode === "side" && addPanel}
