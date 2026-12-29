@@ -1391,6 +1391,7 @@ pub(crate) async fn history_for(
     .await?;
     rows.retain(|m| upto.is_none_or(|t| m.created_at <= t));
     crate::chat_lock::say_unreadable(&mut rows);
+    own_row_ids(&mut rows);
 
     if let Some(guest) = guest {
         as_the_guest_sees(&mut rows, guest);
@@ -1788,6 +1789,59 @@ pub(super) async fn build_identity_preamble(
     );
 
     Ok(Some(text))
+}
+
+/// Give every call in `rows` (oldest first) an id of its own, and its result the same. Calls get one as they come (`own_ids`),
+/// but older versions saved what the server sent: nothing, or one id for all. In memory only: a saved chat stays as it is.
+/// Made from the message and the place in it, so every request says the same. A result belongs to its lane's latest step.
+pub(crate) fn own_row_ids(rows: &mut [Message]) {
+    #[derive(serde::Deserialize)]
+    struct Id {
+        #[serde(default)]
+        id: Option<String>,
+    }
+    let ids = |m: &Message| m.tool_calls.as_deref().and_then(|c| serde_json::from_str::<Vec<Id>>(c).ok()).unwrap_or_default();
+    let mut seen = std::collections::HashSet::new();
+    if rows.iter().flat_map(&ids).all(|c| c.id.is_some_and(|id| !id.is_empty() && seen.insert(id))) {
+        return;
+    }
+    seen.clear();
+    // Per lane, the latest step's calls still without a result: the id they were saved with, and their own.
+    let mut open: std::collections::HashMap<(Option<String>, Option<String>), Vec<(String, String)>> = Default::default();
+    for m in rows {
+        let lane = (m.zone_id.clone(), m.consult_id.clone());
+        if m.role == "tool" {
+            let was = m.tool_call_id.as_deref().unwrap_or_default();
+            if let Some(calls) = open.get_mut(&lane) {
+                if let Some(i) = calls.iter().position(|(id, _)| id == was) {
+                    m.tool_call_id = Some(calls.remove(i).1);
+                }
+            }
+            continue;
+        }
+        let was = ids(m);
+        if was.is_empty() {
+            continue;
+        }
+        let own: Vec<(String, String)> = was
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let was = c.id.unwrap_or_default();
+                let own = if was.is_empty() || seen.contains(&was) { format!("call_{}_{i}", m.id) } else { was.clone() };
+                seen.insert(own.clone());
+                (was, own)
+            })
+            .collect();
+        if own.iter().any(|(was, own)| was != own) {
+            let mut calls: Vec<serde_json::Value> = m.tool_calls.as_deref().and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
+            for (c, (_, own)) in calls.iter_mut().zip(&own) {
+                c["id"] = own.as_str().into();
+            }
+            m.tool_calls = serde_json::to_string(&calls).ok();
+        }
+        open.insert(lane, own);
+    }
 }
 
 /// Drop `tool` messages that no surviving assistant message called for.

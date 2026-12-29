@@ -373,9 +373,10 @@ impl Translator {
                             };
                             let index = self.blocks.len();
                             self.blocks.insert(block, index);
-                            let id = b["id"].as_str().unwrap_or("");
-                            self.calls.push((id.to_string(), name.to_string(), String::new()));
-                            Ok(vec![call(index, Some(id), Some(name), "")])
+                            let id = b["id"].as_str().filter(|i| !i.is_empty() && !self.calls.iter().any(|c| c.0 == *i)).map_or_else(own_id, String::from);
+                            let out = call(index, Some(&id), Some(name), "");
+                            self.calls.push((id, name.to_string(), String::new()));
+                            Ok(vec![out])
                         }
                         Some("content_block_delta") => {
                             let d = &ev["delta"];
@@ -466,11 +467,13 @@ impl Translator {
                         Value::Null => "{}".to_string(),
                         a => a.to_string(),
                     };
-                    let (id, name) = (item["id"].as_str().unwrap_or(""), item["tool"].as_str().unwrap_or(""));
+                    // Codex counts its items anew in every run ("item_1"), so its own id is not one in the chat.
+                    let (id, name) = (own_id(), item["tool"].as_str().unwrap_or(""));
                     let index = self.calls.len();
-                    self.calls.push((id.to_string(), name.to_string(), args.clone()));
+                    let out = call(index, Some(&id), Some(name), &args);
+                    self.calls.push((id, name.to_string(), args));
                     self.cut = true;
-                    Ok(vec![call(index, Some(id), Some(name), &args)])
+                    Ok(vec![out])
                 }
                 "item.completed" => {
                     let item = &v["item"];
@@ -540,6 +543,11 @@ fn mcp_tools(tools: &[Tool]) -> Value {
             })
             .collect(),
     )
+}
+
+/// An id for a call that came without one to go by. The CLI never sees either: its call is matched by name (`claim`).
+fn own_id() -> String {
+    format!("call_{}", uuid::Uuid::new_v4())
 }
 
 /// A tool call the model made and the app has yet to answer. The app's half
@@ -1723,9 +1731,15 @@ mod tests {
         let ours = json!({"type":"item.started","item":{"id":"item_2","type":"mcp_tool_call","server":"multizone","tool":"list_dir","arguments":{"path":"."}}});
         let out = t.line(Cli::Codex, &ours).unwrap();
         let c: StreamChunk = serde_json::from_value(out[0].clone()).unwrap();
-        let f = c.choices[0].delta.tool_calls.as_ref().unwrap()[0].function.clone().unwrap();
+        let tc = c.choices[0].delta.tool_calls.as_ref().unwrap()[0].clone();
+        let f = tc.function.unwrap();
         assert_eq!((f.name.as_deref(), f.arguments.as_deref()), (Some("list_dir"), Some("{\"path\":\".\"}")));
         assert!(t.cut);
+        // The next run counts from item_1 again: its call is another one, and the bridge waits for it under the id the chat has.
+        assert!(tc.id.as_deref() == Some(t.calls[0].0.as_str()) && tc.id.as_deref() != Some("item_2"));
+        let mut next = Translator::default();
+        next.line(Cli::Codex, &ours).unwrap();
+        assert_ne!(next.calls[0].0, t.calls[0].0);
     }
 
     #[tokio::test]
@@ -1747,8 +1761,8 @@ mod tests {
 
         assert!(t.cut && t.done);
         assert_eq!(t.calls.len(), 2);
-        assert_eq!(t.calls[0].0, "item_1");
-        assert_eq!(t.calls[1].0, "item_2");
+        assert_eq!(t.calls[0].2, "{\"path\":\"a.rs\"}");
+        assert_eq!(t.calls[1].2, "{\"path\":\"b.rs\"}");
         assert!(sse.contains(r#""index":0"#) && sse.contains(r#""index":1"#), "{sse}");
         assert!(sse.contains(r#""finish_reason":"tool_calls""#), "{sse}");
     }

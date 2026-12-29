@@ -10,11 +10,16 @@
  */
 import React from "react";
 import { AlertTriangle } from "lucide-react";
+import { Modal, ModalTitle } from "@/components/common/Modal";
 
 type Props = {
   children: React.ReactNode;
-  /** Named in the message, so "Chat settings" beats "something". */
-  label?: string;
+  /** Named in the message, so "Chat settings" beats "something". Null: nobody asked for it, so nothing is said. */
+  label?: string | null;
+  /** It opens over the page: what closes it. The message is a dialog then too. */
+  close?: () => void;
+  /** Gets the children anew (a screen whose file didn't load), before "Try again" draws them. */
+  retry?: () => void;
   /** Changing this remounts the children — a tab id, so leaving and coming
    * back is a real retry rather than the same broken render. */
   resetKey?: unknown;
@@ -40,29 +45,33 @@ export class ErrorBoundary extends React.Component<Props, State> {
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
-    return (
+    const { label, close, retry } = this.props;
+    if (label === null) return null;
+    const missing = /module script|imported module|preload CSS/i.test(error.message);
+    const said = (
       <div className="m-auto flex max-w-md flex-col items-center gap-3 p-6 text-center">
         <AlertTriangle size={20} className="text-amber-500" />
         <div className="text-sm font-medium">
-          {this.props.label ? `${this.props.label} didn't open` : "Something here couldn't be shown"}
+          {label ? `${label} didn't open` : "Something here couldn't be shown"}
         </div>
         <p className="text-xs text-[var(--color-text-muted)]">
-          This is a bug in MultiZone, not something you did. Try again; if it keeps happening, report the details.
+          {missing ? `Its files couldn't be loaded.${retry ? " The rest of MultiZone still works." : ""}` : "This is a bug in MultiZone, not something you did. Try again; if it keeps happening, report the details."}
         </p>
+        <button
+          // React keeps a screen file that couldn't be fetched, so without `retry` only loading the page again asks for it anew.
+          onClick={() => { if (missing && !retry) location.reload(); else { if (missing) retry!(); this.setState({ error: null }); } }}
+          className="mz-hit rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+        >
+          Try again
+        </button>
         <details className="w-full text-left">
           <summary className="cursor-pointer text-center text-2xs text-[var(--color-text-muted)]">Details</summary>
           <pre className="mt-1.5 max-h-40 w-full overflow-auto rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-2 font-mono text-2xs text-[var(--color-text-muted)]">
             {error.message || String(error)}
           </pre>
         </details>
-        <button
-          // React keeps a screen file that couldn't be fetched, so only loading the page again asks for it anew.
-          onClick={() => (/module script|imported module/i.test(error.message) ? location.reload() : this.setState({ error: null }))}
-          className="mz-hit rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
-        >
-          Try again
-        </button>
       </div>
     );
+    return close ? <Modal size="dialog" className="w-[26rem]" onClose={close} header={<ModalTitle>{label}</ModalTitle>}>{said}</Modal> : said;
   }
 }

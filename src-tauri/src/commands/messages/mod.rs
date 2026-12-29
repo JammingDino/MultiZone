@@ -3302,6 +3302,21 @@ async fn call_ids(db: &SqlitePool, chat_id: &str) -> std::collections::HashSet<S
     ids.into_iter().flatten().collect()
 }
 
+type CallIds = Arc<std::sync::Mutex<std::collections::HashSet<String>>>;
+
+/// The ids of the chat's calls, shared by its turns that run now: side by side, two zones on one server are each sent
+/// "call_0", and neither's is saved yet when the other looks.
+async fn used_call_ids(db: &SqlitePool, chat_id: &str) -> CallIds {
+    static LIVE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, std::sync::Weak<std::sync::Mutex<std::collections::HashSet<String>>>>>> = std::sync::LazyLock::new(Default::default);
+    let saved = call_ids(db, chat_id).await;
+    let mut live = LIVE.lock().unwrap();
+    live.retain(|_, ids| ids.strong_count() > 0);
+    let ids: CallIds = live.get(chat_id).and_then(std::sync::Weak::upgrade).unwrap_or_default();
+    live.insert(chat_id.into(), Arc::downgrade(&ids));
+    ids.lock().unwrap().extend(saved);
+    ids
+}
+
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
     let note = ChatMessage {
         role: "user".into(),
@@ -3777,7 +3792,12 @@ async fn run_participant_turn_inner(
     }
 
     // The calls a close left unanswered run first; the note follows their results.
-    let mut replay = if replay { resume::unanswered_calls(&ctx.db, chat_id).await? } else { None };
+    let mut replay = if replay {
+        resume::own_ids_in_last_step(&ctx.db, chat_id).await?;
+        resume::unanswered_calls(&ctx.db, chat_id).await?
+    } else {
+        None
+    };
     if let Some(note) = consult_note.as_ref().filter(|_| replay.is_none()) {
         push_system_note(&mut api_messages, note.clone());
     }
@@ -3910,7 +3930,7 @@ async fn run_participant_turn_inner(
     let mut schema_shown: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut rescued_calls = 0usize;
     // The ids of the chat's calls, read at the turn's first call.
-    let mut used_ids: Option<std::collections::HashSet<String>> = None;
+    let mut used_ids: Option<CallIds> = None;
     // Whether this turn has said that the model's own server had no room for all of it.
     let mut told_no_room = false;
     // Whether this turn has already spent its one fallback zone (0.14.1).
@@ -4510,11 +4530,11 @@ async fn run_participant_turn_inner(
         agg
         };
         if replaying.is_none() && !cli && !agg.tool_calls.is_empty() {
-            let used = match &mut used_ids {
+            let used = match &used_ids {
                 Some(used) => used,
-                none => none.insert(call_ids(&ctx.db, chat_id).await),
+                None => used_ids.insert(used_call_ids(&ctx.db, chat_id).await),
             };
-            own_ids(&mut agg.tool_calls, used);
+            own_ids(&mut agg.tool_calls, &mut used.lock().unwrap());
             for r in agg.tool_calls.iter_mut().filter_map(|c| c.replay.as_mut()) {
                 r.base_url = provider.base_url.clone();
                 r.model = zone.model.clone();
@@ -5166,21 +5186,31 @@ async fn run_participant_turn_inner(
             (tc.id.clone(), ahead::hosts(name, raw), begins)
         }));
         // Stop: each read of the row still without a result gets one, as they all end with the turn. One that was done keeps what it read.
-        let left = |from: usize, ahead: &mut ahead::Ahead<'_, Outcome>, next_ref: &mut u32| -> Vec<(String, String)> {
+        let left = |from: usize, ahead: &mut ahead::Ahead<'_, Outcome>, next_ref: &mut u32| -> Vec<(ToolCall, Option<String>)> {
             let mut result = |tc: &ToolCall| {
-                let Some(out) = ahead.ready(&tc.id) else { return stopped_result(None) };
-                let read = row_secrets.redact(&tools::citations::renumber_refs(outcome(&tc.function.name, out), next_ref));
-                match repaired_calls.get(&tc.id) {
+                let read = row_secrets.redact(&tools::citations::renumber_refs(outcome(&tc.function.name, ahead.ready(&tc.id)?), next_ref));
+                Some(match repaired_calls.get(&tc.id) {
                     Some(fixes) => annotate_repair(read, fixes),
                     None => read,
-                }
+                })
             };
-            row.get(from..).unwrap_or_default().iter().map(|tc| (tc.id.clone(), result(tc))).collect()
+            row.get(from..).unwrap_or_default().iter().map(|tc| ((*tc).clone(), result(tc))).collect()
         };
-        let stop_row = |results: Vec<(String, String)>| async move {
+        let (turn, zone_id) = (turn_id.as_str(), zone.id.as_str());
+        let stop_row = |results: Vec<(ToolCall, Option<String>)>| async move {
             crate::util::children::hold_if_quitting().await;
-            for (id, result) in results {
-                save_result(ctx, sink, chat_id, persp, store_zone, consult_id, &id, &result, now_ts()).await?;
+            for (tc, done) in results {
+                // One that was done is told of like any other call: Replay and the zone's tool counts know of it.
+                if let Some(result) = &done {
+                    let (name, failed) = (tc.function.name.clone(), crate::commands::tool_usage::result_is_error(result));
+                    let (kind, label) = if failed { ("tool_error", format!("`{name}` failed")) } else { ("tool_call", format!("Ran `{name}`")) };
+                    let detail = serde_json::json!({ "tool": name, "arguments": crate::events::summarize_args(&tc.function.arguments), "approvalRequired": false });
+                    crate::events::record(&ctx.db, chat_id, Some(turn), persp, kind, label, Some(detail)).await;
+                    crate::commands::tool_usage::record(&ctx.db, zone_id, &name, failed).await;
+                    sink.emit_for(chat_id, persp, StreamPayload::ToolCallResult { index: 0, name, result: result.clone() });
+                }
+                let result = done.unwrap_or_else(|| stopped_result(None));
+                save_result(ctx, sink, chat_id, persp, store_zone, consult_id, &tc.id, &result, now_ts()).await?;
             }
             AppResult::Ok(())
         };
@@ -7533,6 +7563,81 @@ mod tests {
         own_ids(&mut calls, &mut used);
         let ids: std::collections::HashSet<&str> = calls.iter().map(|c| c.id.as_str()).collect();
         assert!(ids.len() == 5 && !ids.contains("call_0") && !ids.contains("") && calls[1].id == "new", "{ids:?}");
+    }
+
+    /// Two zones side by side on one local server, each sent "call_0" before the other's is saved.
+    #[tokio::test]
+    async fn zones_at_work_side_by_side_share_no_call_id() {
+        let pool = pool_with_two_zones("parallel").await;
+        let step = || vec![ToolCall { id: "call_0".into(), call_type: "function".into(), function: crate::llm::types::FunctionCall { name: "read".into(), arguments: "{}".into() }, replay: None }];
+        let (a, b) = (used_call_ids(&pool, "c1").await, used_call_ids(&pool, "c1").await);
+        let (mut one, mut two) = (step(), step());
+        own_ids(&mut one, &mut a.lock().unwrap());
+        own_ids(&mut two, &mut b.lock().unwrap());
+        assert!(one[0].id == "call_0" && two[0].id != "call_0", "the first keeps the server's own");
+        drop((a, b));
+        assert!(used_call_ids(&pool, "c1").await.lock().unwrap().is_empty(), "kept only while a turn runs");
+    }
+
+    /// A chat an older version saved with what the server sent: no ids, one for a whole step, the same in every step.
+    #[tokio::test]
+    async fn an_older_chats_calls_and_results_are_told_apart_and_the_chat_stays_as_it_was() {
+        let pool = pool_with_two_zones("parallel").await;
+        sqlx::query("DELETE FROM messages").execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM chat_zones").execute(&pool).await.unwrap();
+        let calls = |ids: &[&str]| serde_json::to_string(&ids.iter().enumerate().map(|(i, id)| serde_json::json!({ "id": id, "type": "function", "function": { "name": "read", "arguments": format!("{{\"n\":{i}}}") } })).collect::<Vec<_>>()).unwrap();
+        let said = |t: &str| serde_json::json!([{ "type": "text", "text": t }]).to_string();
+        let mut at = 0;
+        // (role, its calls, whose result, its words)
+        for (id, role, ids, of, words) in [
+            ("u1", "user", None, None, "go"),
+            ("a1", "assistant", Some(vec!["", ""]), None, ""),
+            ("t1", "tool", None, Some(""), "one"),
+            ("t2", "tool", None, Some(""), "two"),
+            ("a2", "assistant", Some(vec!["call_0", "call_0", "good"]), None, ""),
+            ("t3", "tool", None, Some("call_0"), "three"),
+            ("t4", "tool", None, Some("call_0"), "four"),
+            ("t5", "tool", None, Some("good"), "five"),
+            // The app closed after the first of these.
+            ("a3", "assistant", Some(vec!["call_0", "call_0"]), None, ""),
+            ("t6", "tool", None, Some("call_0"), "six"),
+        ] {
+            at += 10;
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, created_at) VALUES (?1, 'c1', ?2, ?3, ?4, ?5, ?6)")
+                .bind(id).bind(role).bind(said(words)).bind(ids.map(|i| calls(&i))).bind(of).bind(at).execute(&pool).await.unwrap();
+        }
+        let saved = || async { sqlx::query_as::<_, (String, Option<String>, Option<String>)>("SELECT id, tool_calls, tool_call_id FROM messages ORDER BY created_at").fetch_all(&pool).await.unwrap() };
+        let before = saved().await;
+
+        // Sent on: each result right behind its own call, by position; the one cut off by the close is answered too.
+        let sent = build_message_history(&pool, "c1", &zone_with_compact_tool(), None).await.unwrap();
+        let mut all = std::collections::HashSet::new();
+        let mut pairs = Vec::new();
+        for (i, m) in sent.iter().enumerate() {
+            for (n, c) in m.tool_calls.iter().flatten().enumerate() {
+                assert!(!c.id.is_empty() && c.id.len() <= 64 && all.insert(c.id.clone()), "{:?} again or empty", c.id);
+                let r = &sent[i + 1 + n];
+                assert_eq!(r.tool_call_id.as_ref(), Some(&c.id));
+                pairs.push(match &r.content { Some(MessageContent::Text(t)) => t.clone(), _ => String::new() });
+            }
+        }
+        assert_eq!(pairs[..6], ["one", "two", "three", "four", "five", "six"]);
+        assert!(pairs.len() == 7 && pairs[6].contains("did not finish"), "{pairs:?}");
+        assert!(all.contains("good") && all.contains("call_0"), "a good id is left alone");
+        let again = build_message_history(&pool, "c1", &zone_with_compact_tool(), None).await.unwrap();
+        assert_eq!(serde_json::to_string(&sent).unwrap(), serde_json::to_string(&again).unwrap(), "the same every time, for the provider's cache");
+
+        // Opened: the window gets them told apart as well.
+        let shown = crate::commands::chats::read_messages(&pool, "c1", None).await.unwrap();
+        assert_eq!(shown.iter().filter_map(|m| m.tool_call_id.as_deref()).collect::<std::collections::HashSet<_>>().len(), 6);
+        assert_eq!(saved().await, before, "opened and sent on, nothing in the chat was changed");
+
+        // Run again after a close: only that step gets ids of its own, and only the call without a result is made.
+        assert_eq!(resume::unanswered_calls(&pool, "c1").await.unwrap().unwrap().1.len(), 1);
+        resume::own_ids_in_last_step(&pool, "c1").await.unwrap();
+        let (step, left) = resume::unanswered_calls(&pool, "c1").await.unwrap().unwrap();
+        assert!(step == "a3" && left.len() == 1 && left[0].function.arguments == "{\"n\":1}" && left[0].id != "call_0", "{left:?}");
+        assert_eq!(saved().await[..8], before[..8]);
     }
 
     // T327: some servers call every first call "call_0". One that was condensed away is in no request, and still in the chat.

@@ -548,22 +548,38 @@ where
     Ok(agg)
 }
 
-/// Which call a delta belongs to. Its index says so, except from a server that sends none (Gemini's endpoint) or 0 for
-/// every call (Ollama, for some models): there another id, or a name with no index and no id, begins the next call.
-fn slot_of(acc: &HashMap<usize, ToolCall>, d: &StreamToolCall) -> usize {
-    let last = acc.keys().max().copied();
-    let next = last.map_or(0, |l| l + 1);
-    let named = d.function.as_ref().and_then(|f| f.name.as_deref()).is_some_and(|n| !n.is_empty());
+/// Which call a delta belongs to; `None`: one that is there whole, said again. Its index says so, except from a server that
+/// sends none (Gemini's endpoint) or 0 for every call (Ollama, for some models). There another id begins the next call, and
+/// so does a name after a call that is whole, whatever its id: a server may give every call the same one, or none.
+fn slot_of(acc: &HashMap<usize, ToolCall>, d: &StreamToolCall) -> Option<usize> {
+    let whole = |c: &ToolCall| c.function.arguments.trim_end().ends_with('}') && serde_json::from_str::<serde::de::IgnoredAny>(&c.function.arguments).is_ok();
+    let Some(last) = acc.keys().max().copied() else { return Some(d.index.unwrap_or(0)) };
+    let next = last + 1;
+    let newest = &acc[&last];
+    let name = d.function.as_ref().and_then(|f| f.name.as_deref()).filter(|n| !n.is_empty());
+    let args = d.function.as_ref().and_then(|f| f.arguments.as_deref()).unwrap_or_default();
     let id = d.id.as_deref().filter(|i| !i.is_empty());
-    let known = id.and_then(|id| acc.iter().find(|(_, c)| c.id == id).map(|(k, _)| *k));
-    match d.index {
-        Some(i) => match (acc.get(&i), id) {
-            (Some(open), Some(id)) if named && !open.id.is_empty() && open.id != id => known.unwrap_or(next),
-            _ => i,
+    let known = id.and_then(|id| acc.iter().filter(|(_, c)| c.id == id).map(|(k, _)| *k).max());
+    let at = match (d.index, id) {
+        (Some(i), Some(id)) if acc.get(&i).is_some_and(|c| !c.id.is_empty() && c.id != id) => known.unwrap_or(if name.is_some() { next } else { i }),
+        // The rest of a call that got a slot of its own, still sent under the number of the first.
+        (Some(i), _) if i != last && name.is_none() && id.is_none_or(|id| newest.id == id) && !whole(newest) && acc.get(&i).is_some_and(whole) => last,
+        (Some(i), _) => i,
+        (None, Some(_)) => known.unwrap_or(if name.is_none() && newest.id.is_empty() && !whole(newest) { last } else { next }),
+        (None, None) => match name {
+            // Its name with every piece.
+            Some(n) if newest.function.name == n && !newest.function.arguments.is_empty() && !whole(newest) => last,
+            Some(_) => next,
+            None => last,
         },
-        None if id.is_some() => known.unwrap_or(next),
-        None if named => next,
-        None => last.unwrap_or(0),
+    };
+    match (acc.get(&at), name) {
+        (Some(open), Some(name)) if whole(open) => {
+            let same = |c: &ToolCall| c.function.name == name && (args.is_empty() || args == c.function.arguments);
+            let again = same(open) || same(newest) && id.is_none_or(|id| newest.id == id);
+            (!again).then_some(next)
+        }
+        _ => Some(at),
     }
 }
 
@@ -574,7 +590,7 @@ fn apply_tool_call_delta<F>(
 ) where
     F: FnMut(StreamEvent),
 {
-    let idx = slot_of(acc, &delta);
+    let Some(idx) = slot_of(acc, &delta) else { return };
     // `ToolCallStart` opens the UI block that the arg deltas then fill in, so it
     // has to be announced the moment this index first appears — NOT only once a
     // function name has arrived. Providers disagree about what the opening delta
@@ -613,7 +629,8 @@ fn apply_tool_call_delta<F>(
     let mut args_delta = None;
     if let Some(fnd) = delta.function {
         if let Some(name) = fnd.name {
-            if !name.is_empty() {
+            // The same once more is a server that says it with every piece.
+            if name != entry.function.name {
                 entry.function.name.push_str(&name);
             }
         }
@@ -881,6 +898,51 @@ mod tests {
         let piece = r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":"\"a\"}"}}]}}]}"#;
         let agg = answer("text/event-stream", &(call(serde_json::Value::Null, "a", r#"{"path":"#) + piece + "\n\n" + end), false).await;
         assert_eq!((agg.tool_calls.len(), agg.tool_calls[0].function.arguments.as_str()), (1, r#"{"path":"a"}"#));
+    }
+
+    /// Local servers: no id, one id for every call, a call said again at its end, the pieces of all of them under one number.
+    #[tokio::test]
+    async fn calls_that_share_an_id_or_have_none_are_kept_apart() {
+        type Piece = (Option<u32>, Option<&'static str>, Option<&'static str>, &'static str); // index, id, name, arguments
+        const A: &str = r#"{"path":"a"}"#;
+        const B: &str = r#"{"path":"b"}"#;
+        const C: &str = r#"{"path":"c"}"#;
+        let r = Some("read");
+        let cases: Vec<(&str, Vec<Piece>, Vec<&str>)> = vec![
+            ("one id for three, no index", vec![(None, Some("x"), r, A), (None, Some("x"), r, B), (None, Some("x"), r, C)], vec![A, B, C]),
+            ("one id for three, index 0", vec![(Some(0), Some("x"), r, A), (Some(0), Some("x"), r, B), (Some(0), Some("x"), r, C)], vec![A, B, C]),
+            ("one id for three, good indexes", vec![(Some(0), Some("x"), r, A), (Some(1), Some("x"), r, B), (Some(2), Some("x"), r, A)], vec![A, B, A]),
+            ("empty ids, index 0", vec![(Some(0), Some(""), r, A), (Some(0), Some(""), r, B)], vec![A, B]),
+            ("no ids, no index", vec![(None, None, r, A), (None, None, r, A)], vec![A, A]),
+            ("no id in the second piece", vec![(None, Some("x"), r, r#"{"path""#), (None, None, None, r#":"a"}"#), (None, Some("y"), r, r#"{"path""#), (None, None, None, r#":"b"}"#)], vec![A, B]),
+            ("the same, all under 0", vec![(Some(0), Some("x"), r, r#"{"path""#), (Some(0), None, None, r#":"a"}"#), (Some(0), Some("y"), r, r#"{"path""#), (Some(0), None, None, r#":"b"}"#)], vec![A, B]),
+            ("the same, under one id", vec![(Some(0), Some("x"), r, r#"{"path""#), (Some(0), None, None, r#":"a"}"#), (Some(0), Some("x"), r, r#"{"path""#), (Some(0), Some("x"), None, r#":"b"}"#)], vec![A, B]),
+            ("the id only in the second piece", vec![(None, None, r, r#"{"path""#), (None, Some("x"), None, r#":"a"}"#)], vec![A]),
+            ("name and id with every piece", vec![(Some(0), Some("x"), r, r#"{"path""#), (Some(0), Some("x"), r, r#":"a"}"#)], vec![A]),
+            ("name with every piece", vec![(None, None, r, r#"{"path""#), (None, None, r, r#":"a"}"#)], vec![A]),
+            ("two whole calls under 0, the last again", vec![(Some(0), Some("x"), r, A), (Some(0), Some("x"), r, B), (Some(0), Some("x"), r, B)], vec![A, B]),
+            ("the first of two again at the end", vec![(Some(0), Some("x"), r, A), (Some(1), Some("y"), r, B), (Some(0), Some("x"), r, A)], vec![A, B]),
+            ("the whole call again at the end", vec![(Some(0), Some("x"), r, r#"{"path""#), (Some(0), None, None, r#":"a"}"#), (Some(0), Some("x"), r, A), (Some(0), Some("x"), r, "")], vec![A]),
+        ];
+        for (what, pieces, want) in cases {
+            let sent: String = pieces
+                .iter()
+                .map(|(index, id, name, args)| {
+                    let mut c = serde_json::json!({ "function": { "arguments": args } });
+                    index.map(|i| c["index"] = i.into());
+                    id.map(|i| c["id"] = i.into());
+                    name.map(|n| c["function"]["name"] = n.into());
+                    format!("data: {}\n\n", serde_json::json!({ "choices": [{ "index": 0, "delta": { "tool_calls": [c] } }] }))
+                })
+                .collect();
+            let agg = answer("text/event-stream", &(sent + "data: [DONE]\n\n"), false).await;
+            let got: Vec<(&str, &str)> = agg.tool_calls.iter().map(|c| (c.function.name.as_str(), c.function.arguments.as_str())).collect();
+            assert_eq!(got, want.iter().map(|a| ("read", *a)).collect::<Vec<_>>(), "{what}");
+        }
+        // The same from a server that doesn't stream.
+        let call = |args: &str| serde_json::json!({ "id": "x", "type": "function", "function": { "name": "read", "arguments": args } });
+        let body = serde_json::json!({ "choices": [{ "message": { "content": null, "tool_calls": [call(A), call(B), call(C)] } }] }).to_string();
+        assert_eq!(answer("application/json", &body, false).await.tool_calls.len(), 3);
     }
 
     #[tokio::test]
