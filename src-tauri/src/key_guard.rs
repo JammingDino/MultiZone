@@ -302,7 +302,7 @@ async fn app_needs(reads: bool, args: &Value, zone_config: &Value, project_dir: 
 }
 
 /// Every string in a body with the field it is under, those inside a field that holds JSON as text (a zone's `toolConfig`) too.
-fn strings(key: &str, v: &Value, out: &mut Vec<(String, String)>) {
+pub(crate) fn strings(key: &str, v: &Value, out: &mut Vec<(String, String)>) {
     match v {
         Value::String(s) => match s.trim_start().starts_with(['{', '[']).then(|| serde_json::from_str::<Value>(s).ok()).flatten() {
             Some(inner) => strings(key, &inner, out),

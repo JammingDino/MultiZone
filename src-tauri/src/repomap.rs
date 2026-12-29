@@ -31,7 +31,6 @@
 //! function and one enum; swapping a parser in behind it is a contained change
 //! if the accuracy ever proves insufficient.
 
-use serde::Serialize;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -90,16 +89,6 @@ pub struct Def {
 struct FileDefs {
     rel: String,
     defs: Vec<Def>,
-}
-
-/// The map, plus what it was built from — the counts are what the settings
-/// panel shows so "a repo map" is not an opaque line in the context meter.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoMap {
-    pub text: String,
-    pub files: usize,
-    pub symbols: usize,
 }
 
 // ── Languages ───────────────────────────────────────────────────────────────
@@ -187,6 +176,11 @@ fn patterns(lang: Lang) -> &'static [Pattern] {
             "interface" => r"(?m)^\s*(?:(?:public|private|protected|internal)\s+)*interface\s+([A-Za-z_][A-Za-z0-9_]*)",
             "enum"   => r"(?m)^\s*(?:(?:public|private|protected|internal)\s+)*enum\s+(?:class\s+)?([A-Za-z_][A-Za-z0-9_]*)",
             "func"   => r"(?m)^\s*(?:(?:public|private|protected|internal|static|final|override|open|suspend|inline)\s+)*fun\s+([A-Za-z_][A-Za-z0-9_]*)",
+            "func"   => r"(?m)^\s*(?:@\w+\s+)*(?:[a-z]+(?:\([a-z]+\))?\s+)*func\s+([A-Za-z_][A-Za-z0-9_]*)",
+            // C, C++, C#, Java: a type (or several words), a name and its bracket, on a line that doesn't end the statement.
+            "func"   => r"(?m)^[ \t]*(?:@?[A-Za-z_][\w:.<>,\[\]?]*[*&]*[ \t]+[*&]*)+(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)\([^;{}\n]*?(?:\{|=>|$)",
+            // Objective-C.
+            "func"   => r"(?m)^[-+] ?\([^)\n]*\)[ \t]*([A-Za-z_]\w*)[^;\n]*$",
             "define" => r"(?m)^\s*#define\s+([A-Za-z_][A-Za-z0-9_]*)",
         ]
     });
@@ -208,6 +202,11 @@ pub fn definitions(path: &Path, text: &str) -> Vec<Def> {
     let Some(lang) = lang_of(path) else {
         return Vec::new();
     };
+    // What starts a statement, not a declaration: `return f(`, `else if (`, `throw new E(`.
+    const STATEMENT: &[&str] = &[
+        "return", "else", "if", "while", "for", "switch", "catch", "throw", "new", "delete", "goto", "case", "await", "yield", "try", "guard", "let", "var", "val", "in", "using",
+        "co_return", "co_await", "co_yield", "typedef", "sizeof",
+    ];
     let mut seen: HashSet<String> = HashSet::new();
     let mut out: Vec<Def> = Vec::new();
     for p in patterns(lang) {
@@ -215,6 +214,9 @@ pub fn definitions(path: &Path, text: &str) -> Vec<Def> {
             let Some(name) = caps.get(1).map(|m| m.as_str()) else {
                 continue;
             };
+            if lang == Lang::Brace && caps[0].split('(').next().unwrap_or("").split_whitespace().any(|w| STATEMENT.contains(&w)) {
+                continue;
+            }
             // One- and two-character names carry no information in a map and
             // collide with everything when references are counted.
             if name.len() < 3 || !seen.insert(name.to_string()) {
@@ -368,7 +370,7 @@ fn pagerank(edges: &[HashMap<usize, usize>], n: usize) -> Vec<f64> {
 /// decide whether the build is needed at all. This is the tests' door in, and
 /// the composition of the two halves is exactly what they need to exercise.
 #[cfg(test)]
-pub fn build(root: &Path, token_budget: usize) -> Option<RepoMap> {
+pub fn build(root: &Path, token_budget: usize) -> Option<String> {
     let entries = walk(root);
     if entries.is_empty() {
         return None;
@@ -376,7 +378,7 @@ pub fn build(root: &Path, token_budget: usize) -> Option<RepoMap> {
     build_from(&entries, token_budget)
 }
 
-fn build_from(entries: &[Entry], token_budget: usize) -> Option<RepoMap> {
+fn build_from(entries: &[Entry], token_budget: usize) -> Option<String> {
     // Read once. Everything below works off these strings.
     let texts: Vec<String> = entries
         .iter()
@@ -439,7 +441,7 @@ fn render(
     order: &[usize],
     symbol_refs: &HashMap<&str, usize>,
     token_budget: usize,
-) -> Option<RepoMap> {
+) -> Option<String> {
     let header = "# Repository map\n\nThe definitions this project is organised around, ranked by \
                   how much of the rest of the code refers to them. Names only — read a file when \
                   you need a body. This is a map rather than an index: a symbol missing from it is \
@@ -447,7 +449,6 @@ fn render(
     let budget = token_budget.saturating_mul(CHARS_PER_TOKEN);
     let mut body = String::new();
     let mut shown_files = 0usize;
-    let mut shown_symbols = 0usize;
 
     for &i in order {
         let f = &files[i];
@@ -459,7 +460,12 @@ fn render(
         for d in &defs {
             chunk.push_str(&format!("  {} {}\n", d.kind, d.name));
         }
-        if body.len() + chunk.len() > budget {
+        // The top file alone can be over a small budget: as many of its names as fit, and never none.
+        while body.is_empty() && chunk.len() > budget && defs.len() > 1 {
+            defs.pop();
+            chunk.truncate(chunk.trim_end().rfind('\n').map_or(0, |i| i + 1));
+        }
+        if !body.is_empty() && body.len() + chunk.len() > budget {
             // Stop at the first file that does not fit rather than skipping it
             // for a smaller one further down: the order is the ranking, and
             // reordering it to pack the budget would quietly promote small
@@ -468,10 +474,9 @@ fn render(
         }
         body.push_str(&chunk);
         shown_files += 1;
-        shown_symbols += defs.len();
     }
 
-    if shown_symbols == 0 {
+    if body.is_empty() {
         return None;
     }
     let omitted = order.len().saturating_sub(shown_files);
@@ -482,7 +487,7 @@ fn render(
              `grep` for anything not listed.\n"
         ));
     }
-    Some(RepoMap { text, files: shown_files, symbols: shown_symbols })
+    Some(text)
 }
 
 // ── Cache ───────────────────────────────────────────────────────────────────
@@ -495,7 +500,7 @@ fn render(
 /// made again until it has rested a hundred times as long as it took. What the
 /// cache saves is reading and parsing several thousand files, which is the part
 /// that would otherwise be paid at the start of every session.
-pub async fn cached(db: &SqlitePool, root: &Path, token_budget: usize) -> Option<RepoMap> {
+pub async fn cached(db: &SqlitePool, root: &Path, token_budget: usize) -> Option<String> {
     if token_budget == 0 {
         return None;
     }
@@ -535,20 +540,18 @@ pub async fn cached(db: &SqlitePool, root: &Path, token_budget: usize) -> Option
     last_map(db, &key, token_budget).await
 }
 
-async fn last_map(db: &SqlitePool, key: &str, token_budget: usize) -> Option<RepoMap> {
-    let last: Option<(String, i64)> =
-        sqlx::query_as("SELECT content, symbols FROM repo_maps WHERE directory = ?1 AND token_budget = ?2")
-            .bind(key)
-            .bind(token_budget as i64)
-            .fetch_optional(db)
-            .await
-            .ok()
-            .flatten();
-    last.map(|(text, symbols)| RepoMap { text, files: 0, symbols: symbols as usize })
+async fn last_map(db: &SqlitePool, key: &str, token_budget: usize) -> Option<String> {
+    sqlx::query_scalar("SELECT content FROM repo_maps WHERE directory = ?1 AND token_budget = ?2")
+        .bind(key)
+        .bind(token_budget as i64)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Walk `root`, and use the cached map or build and cache a new one.
-async fn map_now(db: &SqlitePool, key: &str, root: PathBuf, budget: usize) -> Option<RepoMap> {
+async fn map_now(db: &SqlitePool, key: &str, root: PathBuf, budget: usize) -> Option<String> {
     let resting = key.to_string();
     let (entries, sig) = tokio::task::spawn_blocking(move || {
         let began = std::time::Instant::now();
@@ -565,8 +568,8 @@ async fn map_now(db: &SqlitePool, key: &str, root: PathBuf, budget: usize) -> Op
     if entries.is_empty() {
         return None;
     }
-    let hit: Option<(String, i64, String, i64)> = sqlx::query_as(
-        "SELECT content, symbols, signature, generated_at FROM repo_maps
+    let hit: Option<(String, String, i64)> = sqlx::query_as(
+        "SELECT content, signature, generated_at FROM repo_maps
           WHERE directory = ?1 AND token_budget = ?2",
     )
     .bind(key)
@@ -575,7 +578,7 @@ async fn map_now(db: &SqlitePool, key: &str, root: PathBuf, budget: usize) -> Op
     .await
     .ok()
     .flatten();
-    if let Some((content, symbols, cached_sig, generated_at)) = hit {
+    if let Some((content, cached_sig, generated_at)) = hit {
         // Fresh, or freshly stale. The cooldown is what keeps the map *stable
         // within a session*: an agent editing files changes the signature on
         // almost every turn, and a system prompt that moves on every turn is a
@@ -586,7 +589,7 @@ async fn map_now(db: &SqlitePool, key: &str, root: PathBuf, budget: usize) -> Op
         let fresh = cached_sig == sig
             || chrono::Utc::now().timestamp() - generated_at < REFRESH_COOLDOWN_SECS;
         if fresh {
-            return Some(RepoMap { text: content, files: 0, symbols: symbols as usize });
+            return Some(content);
         }
     }
 
@@ -595,23 +598,20 @@ async fn map_now(db: &SqlitePool, key: &str, root: PathBuf, budget: usize) -> Op
         tokio::time::sleep(build_wait() * 2).await;
     }
     let built = tokio::task::spawn_blocking(move || build_from(&entries, budget)).await.ok().flatten()?;
+    // `files` and `symbols` count nothing any more; the columns stay, as dropping them would stop an older app from opening this database.
     let _ = sqlx::query(
         "INSERT INTO repo_maps (directory, signature, token_budget, content, files, symbols, generated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         VALUES (?1, ?2, ?3, ?4, 0, 0, ?5)
          ON CONFLICT(directory) DO UPDATE SET
              signature = excluded.signature,
              token_budget = excluded.token_budget,
              content = excluded.content,
-             files = excluded.files,
-             symbols = excluded.symbols,
              generated_at = excluded.generated_at",
     )
     .bind(key)
     .bind(&sig)
     .bind(budget as i64)
-    .bind(&built.text)
-    .bind(built.files as i64)
-    .bind(built.symbols as i64)
+    .bind(&built)
     .bind(chrono::Utc::now().timestamp())
     .execute(db)
     .await;
@@ -719,6 +719,32 @@ mod tests {
         assert_eq!(names(&go).into_iter().collect::<HashSet<_>>(), HashSet::from(["Serve", "Config"]));
     }
 
+    #[test]
+    fn functions_of_the_brace_languages_are_found_and_what_only_looks_like_one_is_not() {
+        for (file, text, want) in [
+            ("a.c", "/*\n Compute the sum (see below)\n*/\nstatic const char *name_of(int id) {\n  if (id) return look_up(id);\n  else if (other(id)) {\n  }\n  return look_up(id,\n    1);\n}\nint main(int argc,\n         char **argv)\n{\n  foo bar(1);\n}\nint later(void);\n", vec!["name_of", "main"]),
+            ("a.cpp", "void Engine::ignite(int n = 3) const {\n  throw make_error(\n    n);\n}\nstd::vector<int> all_of() { return x; }\n  delete thing(x);\n", vec!["ignite", "all_of"]),
+            ("a.cs", "public class Shop {\n  public async Task<List<int>> LoadAsync(string id)\n  {\n    var x = await Fetch(id);\n    return new Order(\n      id);\n  }\n  int Twice(int x) => x * 2;\n  foreach (var a in Items()) {\n  }\n}\n", vec!["Shop", "LoadAsync", "Twice"]),
+            ("a.java", "public class Cart {\r\n  @Override public Map<String, List<Item>> items(int page) throws IOException {\r\n    } else if (full(page)) {\r\n  }\r\n  int size();\r\n}\r\n", vec!["Cart", "items"]),
+            ("a.swift", "public struct Kettle {\n  @discardableResult public static func boil(_ x: Int) -> Int {\n    try heat(x) {\n    }\n    guard let y = z else { return cool(x) }\n  }\n  override func pour() {}\n}\n", vec!["Kettle", "boil", "pour"]),
+            ("a.m", "- (void)drawRect:(NSRect)r {\n}\n+ (instancetype)shared {\n}\n", vec!["drawRect", "shared"]),
+            ("a.kt", "class Lamp {\n  private val glow by lazy(mode) {\n  }\n  fun light(x: Int) {\n  }\n}\n", vec!["Lamp", "light"]),
+        ] {
+            assert_eq!(names(&definitions(Path::new(file), text)), want, "{file}");
+        }
+    }
+
+    /// The top file alone can be over a small budget: its first names are shown, not an empty map.
+    #[test]
+    fn one_big_file_on_a_small_budget_is_trimmed_not_dropped() {
+        let t = Tree::new("trim");
+        t.write("src/core.rs", &(0..12).map(|i| format!("pub fn a_rather_long_name_{i:02}() {{}}\n")).collect::<String>());
+        t.write("src/user.rs", "fn main() { a_rather_long_name_07(); }\n");
+        let map = build(&t.0, 40).expect("a map");
+        assert!(map.contains("src/core.rs\n  fn a_rather_long_name_07\n"), "the most used name first: {map}");
+        assert!(!map.contains("a_rather_long_name_11") && map.contains("1 more files"), "{map}");
+    }
+
     /// A name declared twice in one file is one symbol.
     #[test]
     fn a_name_is_counted_once_per_file() {
@@ -739,9 +765,9 @@ mod tests {
             );
         }
         let map = build(&t.0, 500).expect("expected a map");
-        let core = map.text.find("src/core.rs").expect("core.rs missing");
-        let user = map.text.find("src/user0.rs").unwrap_or(usize::MAX);
-        assert!(core < user, "the referenced file should rank first:\n{}", map.text);
+        let core = map.find("src/core.rs").expect("core.rs missing");
+        let user = map.find("src/user0.rs").unwrap_or(usize::MAX);
+        assert!(core < user, "the referenced file should rank first:\n{}", map);
     }
 
     /// Being referenced by something that is itself referenced counts for more
@@ -782,8 +808,8 @@ mod tests {
             );
         }
         let map = build(&t.0, 60).expect("expected a map");
-        assert!(map.text.len() <= 60 * CHARS_PER_TOKEN + 600, "len {}", map.text.len());
-        assert!(map.text.contains("more files"), "{}", map.text);
+        assert!(map.len() <= 60 * CHARS_PER_TOKEN + 600, "len {}", map.len());
+        assert!(map.contains("more files"), "{}", map);
     }
 
     /// Two scans of an unchanged tree must produce identical bytes, or the
@@ -793,8 +819,8 @@ mod tests {
         let t = Tree::new("stable");
         t.write("src/a.rs", "pub struct Alpha;\npub fn alpha() {}\n");
         t.write("src/b.rs", "fn use_alpha() { Alpha; alpha(); }\n");
-        let first = build(&t.0, 500).unwrap().text;
-        let second = build(&t.0, 500).unwrap().text;
+        let first = build(&t.0, 500).unwrap();
+        let second = build(&t.0, 500).unwrap();
         assert_eq!(first, second);
     }
 
@@ -816,10 +842,10 @@ mod tests {
         t.write("target/debug/build.rs", "pub fn generated() {}\n");
         t.write(".venv/lib/thing.py", "def vendored(): pass\n");
         let map = build(&t.0, 500).unwrap();
-        assert!(map.text.contains("mine"));
-        assert!(!map.text.contains("theirs"), "{}", map.text);
-        assert!(!map.text.contains("generated"), "{}", map.text);
-        assert!(!map.text.contains("vendored"), "{}", map.text);
+        assert!(map.contains("mine"));
+        assert!(!map.contains("theirs"), "{}", map);
+        assert!(!map.contains("generated"), "{}", map);
+        assert!(!map.contains("vendored"), "{}", map);
     }
 
     /// The cooldown is what keeps the system prompt still while the agent
@@ -836,13 +862,13 @@ mod tests {
         let t = Tree::new("cooldown");
         t.write("src/a.rs", "pub fn one() {}
 ");
-        let first = cached(&pool, &t.0, 500).await.unwrap().text;
+        let first = cached(&pool, &t.0, 500).await.unwrap();
         t.write("src/a.rs", "pub fn one() {}
 pub fn two() {}
 ");
         t.write("src/b.rs", "pub fn three() {}
 ");
-        let second = cached(&pool, &t.0, 500).await.unwrap().text;
+        let second = cached(&pool, &t.0, 500).await.unwrap();
         assert_eq!(first, second, "the map moved under the prefix cache mid-session");
     }
 
@@ -864,7 +890,7 @@ pub fn two() {}
             if !BUILDING.lock().unwrap().contains(&key) { break; }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-        assert!(cached(&pool, &t.0, 500).await.unwrap().text.contains("one"));
+        assert!(cached(&pool, &t.0, 500).await.unwrap().contains("one"));
     }
 
     /// The signature has to move when a file's content does, or an edited

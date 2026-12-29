@@ -314,21 +314,17 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     }
 }
 
-/// The first string in `v` that names one of the files as a path, `~/` path or `file:` address.
+/// The first string in `v` that names one of the files as a path, `~/` path or `file:` address, in quotes or not, in a field
+/// that holds JSON as text too: whatever the route it goes to would take for a path.
 pub fn named_in(v: &Value) -> Option<String> {
-    fn find(h: &Held, home: &Path, v: &Value) -> Option<String> {
-        match v {
-            Value::String(s) => {
-                let t = s.trim();
-                let p = file_url(t).unwrap_or_else(|| t.strip_prefix('~').map_or_else(|| t.into(), |r| home.join(r.trim_start_matches(['/', '\\']))));
-                (!t.is_empty() && h.has(&p)).then(|| why(t))
-            }
-            Value::Array(a) => a.iter().find_map(|x| find(h, home, x)),
-            Value::Object(o) => o.values().find_map(|x| find(h, home, x)),
-            _ => None,
-        }
-    }
-    find(&held(), &crate::secret_places::own_home(|v| std::env::var_os(v), cfg!(windows)).unwrap_or_default(), v)
+    let (h, home) = (held(), crate::secret_places::own_home(|v| std::env::var_os(v), cfg!(windows)).unwrap_or_default());
+    let mut said = Vec::new();
+    crate::key_guard::strings("", v, &mut said);
+    said.iter().find_map(|(_, s)| {
+        let t = crate::grants::clean_input(s);
+        let p = file_url(&t).unwrap_or_else(|| t.strip_prefix('~').map_or_else(|| PathBuf::from(&t), |r| home.join(r.trim_start_matches(['/', '\\']))));
+        (!t.is_empty() && h.has(&p)).then(|| why(&t))
+    })
 }
 
 /// The file a `file:` address opens, `view-source:` or not.
@@ -553,7 +549,7 @@ mod tests {
         let d = test_folder();
         let db = d.join("multizone.db").to_string_lossy().into_owned();
         let url = reqwest::Url::from_file_path(&db).unwrap().to_string();
-        for v in [json!([db]), json!({ "a": [{ "path": format!(" {db} ") }] }), json!(url), json!(format!("View-Source:{url}")), json!(url.replace("file:///", "file://localhost/"))] {
+        for v in [json!([db]), json!({ "a": [{ "path": format!(" {db} ") }] }), json!(format!("\"{db}\"")), json!(format!(" '{db}' ")), json!({ "toolConfig": json!({ "a": [db] }).to_string() }), json!(url), json!(format!("View-Source:{url}")), json!(url.replace("file:///", "file://localhost/"))] {
             assert!(named_in(&v).is_some(), "{v}");
         }
         for v in [json!({ "path": d.join("plans/p.md") }), json!(""), json!("the multizone.db file"), json!("https://example.com/multizone.db"), json!("ünï"), json!(null)] {

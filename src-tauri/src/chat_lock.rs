@@ -1518,7 +1518,7 @@ mod tests {
     #[test]
     fn the_windows_chat_commands_ask_for_the_lock() {
         let left_open = [
-            "rename_chat", "set_chat_project", "add_board_card", "grant_chat_path", "quick_open_in_main", "kept_edits",
+            "rename_chat", "set_chat_project", "add_board_card", "quick_open_in_main", "kept_edits",
             "start_chat_share", "end_chat_share", // refused for a locked chat by itself; stopping is always allowed
             "get_chat_tail", // says it is locked
             "summarize_for_speech", "setup_new_project", "draw_project_icon", "list_skill_commands", "invoke_skill", // its zone or its project's folder, nothing it says

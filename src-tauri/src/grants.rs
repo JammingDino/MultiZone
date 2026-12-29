@@ -285,12 +285,23 @@ pub async fn within_known_roots(db: &SqlitePool, p: &Path) -> AppResult<bool> {
     .bind(hidden)
     .fetch_all(db)
     .await?;
-    let projects: Vec<(String,)> =
-        sqlx::query_as("SELECT directory FROM projects WHERE directory IS NOT NULL AND TRIM(directory) <> ''")
+    let projects: Vec<String> =
+        sqlx::query_scalar("SELECT TRIM(directory) FROM projects WHERE TRIM(directory) <> '' AND deleting_at IS NULL")
             .fetch_all(db)
             .await?;
     let inside = |root: &str, dir: bool| if dir { path_contains(Path::new(root), p) } else { path_contains(Path::new(root), p) && path_contains(p, Path::new(root)) };
-    Ok(grants.iter().any(|(root, dir)| inside(root, *dir)) || projects.iter().any(|(d,)| inside(d, true)))
+    if grants.iter().any(|(root, dir)| inside(root, *dir)) || projects.iter().any(|d| inside(d, true)) {
+        return Ok(true);
+    }
+    // A project's folder is kept as it was given, and can have another name (`/var` is `/private/var`). A grant is kept
+    // by its real one, so one that leads elsewhere now was swapped, and is not followed.
+    for d in projects.into_iter().map(PathBuf::from).filter(|d| d.is_absolute()) {
+        let real = crate::util::folder_read::read(&d.clone(), move || crate::own_data::real(&d)).await;
+        if real.is_some_and(|r| path_contains(&r, p)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Revoke on this chat only. An inherited grant is revoked where it was made.
@@ -434,6 +445,15 @@ mod tests {
         assert!(!known("granted2").await, "a sibling that shares the name's start");
         assert!(!known("other").await && !known("other/secret.txt").await, "a granted file opens nothing beside it");
         assert!(!known("").await, "the folder above");
+        // A project saved by another name of its folder (macOS: `/var` is `/private/var`), until it is deleted.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("other"), root.join("link")).unwrap();
+            sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('l', 'l', ?1, 0, 0)").bind(format!(" {} ", root.join("link").display())).execute(&db).await.unwrap();
+            assert!(known("other/secret.txt").await, "the project's folder, by its real name");
+            sqlx::query("UPDATE projects SET deleting_at = 1").execute(&db).await.unwrap();
+            assert!(!known("other/secret.txt").await && !known("proj/src").await, "a project being deleted");
+        }
     }
 
     async fn pool() -> SqlitePool {

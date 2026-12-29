@@ -266,7 +266,8 @@ pub async fn make(db: &SqlitePool, running: &HashSet<String>) -> AppResult<Value
         None => (boards::create(db, &json!({ "title": TITLE })).await?.id, true),
     };
     if let Some(why) = refused(db, &id).await? { return Err(AppError::Invalid(why.into())); }
-    let goals: Vec<String> = sqlx::query_scalar("SELECT id FROM goals WHERE status IN ('planning', 'running', 'paused', 'capped') ORDER BY updated_at DESC LIMIT 6").fetch_all(db).await?;
+    let goals: Vec<String> = sqlx::query_scalar("SELECT id FROM goals WHERE status IN ('planning', 'running', 'paused', 'capped') AND IFNULL(lead_chat_id, '') NOT IN (SELECT value FROM json_each(?1)) ORDER BY updated_at DESC LIMIT 6")
+        .bind(crate::chat_lock::hidden_chats_json(db).await?).fetch_all(db).await?;
     let projects: Vec<String> = sqlx::query_scalar(
         "SELECT p.id FROM projects p JOIN chats c ON c.project_id = p.id WHERE p.archived_at IS NULL AND p.deleting_at IS NULL AND c.archived_at IS NULL AND c.deleting_at IS NULL GROUP BY p.id ORDER BY MAX(c.updated_at) DESC LIMIT 12").fetch_all(db).await?;
     // Goals along the top (their frames are a fixed height); then a row of columns that grow downwards: running now, then projects.
@@ -469,6 +470,12 @@ mod tests {
         assert_eq!(again["made"], false);
         assert_eq!(again["board"]["id"], out["board"]["id"]);
         assert_eq!(again["board"]["items"].as_array().unwrap().iter().filter(|i| rule_of(i).is_some()).count(), 3);
+        // A goal under way has its frame, but not while its lead chat is locked: the board would tell of it.
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, lead_chat_id, created_at, updated_at) VALUES ('g-open', 'Open', '', '', '', '', 'running', 'free', 0, 0), ('g-shut', 'Shut', '', '', '', '', 'running', 'gl', 0, 1)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES ('gl', 'x', 'app', 0, 0)").execute(&db).await.unwrap();
+        let goals: Vec<Value> = make(&db, &HashSet::new()).await.unwrap()["board"]["items"].as_array().unwrap().iter().filter(|i| i["t"] == "goal").map(|i| i["goal"].clone()).collect();
+        assert_eq!(goals, ["g-open"]);
+        let again = make(&db, &HashSet::new()).await.unwrap();
         // With what needs you and today's spend, left of the frames, once.
         let widgets: Vec<&Value> = again["board"]["items"].as_array().unwrap().iter().filter(|i| i["t"] == "widget").collect();
         assert_eq!(widgets.iter().map(|w| w["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["needs", "spend"]);

@@ -365,6 +365,8 @@ pub(crate) async fn sync_tools(
     discovered: &[DiscoveredTool],
 ) -> AppResult<()> {
     let now = now_ts();
+    // All or nothing: a crash or another reconnect halfway must not leave half a list.
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     let mut seen: Vec<String> = Vec::with_capacity(discovered.len());
     for tool in discovered {
         seen.push(tool.name.clone());
@@ -383,14 +385,14 @@ pub(crate) async fn sync_tools(
         .bind(&tool.description)
         .bind(&schema)
         .bind(now)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
     }
 
     // A tool seen for the first time is taken as it is; one that changes later is asked about (`changed_tools`).
     sqlx::query("INSERT OR IGNORE INTO mcp_tool_seen SELECT server_id, name, description, input_schema FROM mcp_tools WHERE server_id = ?1")
         .bind(server_id)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
 
     // Prune tools the server no longer advertises.
@@ -398,16 +400,17 @@ pub(crate) async fn sync_tools(
         "SELECT id, name FROM mcp_tools WHERE server_id = ?1",
     )
     .bind(server_id)
-    .fetch_all(db)
+    .fetch_all(&mut *tx)
     .await?;
     for (tool_id, name) in existing {
         if !seen.contains(&name) {
             sqlx::query("DELETE FROM mcp_tools WHERE id = ?1")
                 .bind(&tool_id)
-                .execute(db)
+                .execute(&mut *tx)
                 .await?;
         }
     }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -695,6 +698,16 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(tool_names(&db).await, vec!["read", "write"]);
+    }
+
+    /// All of a server's new list or none of it: one that fails halfway leaves the list there was.
+    #[tokio::test]
+    async fn a_sync_that_fails_halfway_changes_nothing() {
+        let db = fixture().await;
+        sync_tools(&db, "s1", &[tool("read", "reads")]).await.unwrap();
+        sqlx::query("CREATE TRIGGER full BEFORE DELETE ON mcp_tools BEGIN SELECT RAISE(ABORT, 'disk full'); END").execute(&db).await.unwrap();
+        assert!(sync_tools(&db, "s1", &[tool("write", "writes")]).await.is_err());
+        assert_eq!(tool_names(&db).await, vec!["read"]);
     }
 
     /// The reason the rows are persisted at all: the danger level is the user's,

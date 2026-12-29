@@ -20,7 +20,7 @@
 //!   would spend the context budget on directories the turn never visits.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Filenames read as instructions, in the order they are emitted.
 ///
@@ -211,12 +211,19 @@ pub fn triggered(
 
     // Outermost first, matching `collect`, and stopping at the working
     // directory: a file two folders down picks up both folders' rules in the
-    // order a person would read them.
+    // order a person would read them. One not named as in the project is
+    // compared by where it really is: a folder can go by two names (`/var` and
+    // `/private/var`, a link, another letter case on Windows).
+    let real_root = crate::own_data::real(&root);
     let mut dirs: Vec<PathBuf> = Vec::new();
     for raw in paths.iter().filter(|p| !p.is_empty()) {
         // As the file tools read it: `~/x`, `/x` and `project-name/x` can be a file of the project.
-        let Some(file) = crate::tools::filesystem::readings(raw, working_dir).into_iter().find(|p| p.starts_with(&root)) else { continue };
-        let mut above: Vec<PathBuf> = file.ancestors().skip(1).take_while(|d| *d != root && d.starts_with(&root)).map(PathBuf::from).collect();
+        let below = |p: PathBuf| {
+            let named = p.strip_prefix(&root).ok().filter(|r| !r.components().any(|c| c == Component::ParentDir)).map(Path::to_path_buf);
+            named.or_else(|| crate::own_data::real(&p).strip_prefix(&real_root).map(Path::to_path_buf).ok())
+        };
+        let Some(file) = crate::tools::filesystem::readings(raw, working_dir).into_iter().find_map(below) else { continue };
+        let mut above: Vec<PathBuf> = file.ancestors().skip(1).filter(|d| !d.as_os_str().is_empty()).map(|d| root.join(d)).collect();
         above.reverse();
         dirs.extend(above);
     }
@@ -421,6 +428,29 @@ mod tests {
         for path in ["~/mz-sub/x.ts".to_string(), "/mz-sub/x.ts".into(), format!("{}/mz-sub/x.ts", t.0.file_name().unwrap().to_string_lossy())] {
             assert!(triggered("read", &read(&path), Some(&dir), &mut HashSet::new()).is_some(), "{path}");
         }
+    }
+
+    /// macOS keeps `/var` in `/private/var`, and a project can be opened through a link: one folder, two names.
+    #[cfg(unix)]
+    #[test]
+    fn a_working_directory_by_another_name_is_the_same_folder() {
+        let t = Tree::new("twonames");
+        t.write("real/src/AGENTS.md", "Never edit these by hand.");
+        t.write("real/src/x.ts", "");
+        t.write("beside/AGENTS.md", "Not this project's.");
+        std::os::unix::fs::symlink(t.0.join("real"), t.0.join("link")).unwrap();
+        let (real, link) = (t.0.join("real").canonicalize().unwrap(), t.0.join("link"));
+        for (dir, by) in [(&link, &real), (&real, &link)] {
+            // One that is there, and one about to be written.
+            for file in ["src/x.ts", "src/new.ts"] {
+                let path = by.join(file).to_string_lossy().to_string();
+                let mut seen = HashSet::new();
+                assert!(triggered("read", &read(&path), dir.to_str(), &mut seen).is_some(), "{path} in {dir:?}");
+                assert!(triggered("read", &read("src/y.ts"), dir.to_str(), &mut seen).is_none(), "said twice");
+            }
+        }
+        let out = format!("{}/../beside/a.ts", real.display());
+        assert!(triggered("read", &read(&out), real.to_str(), &mut HashSet::new()).is_none(), "a way out of the project");
     }
 
     /// The point of the mechanism: it fires once. A model working through
