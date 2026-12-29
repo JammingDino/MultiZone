@@ -78,6 +78,12 @@ fn thinking_in(req: &ChatRequest) -> Option<bool> {
     said.into_iter().flatten().reduce(|a, b| a && b)
 }
 
+/// Both switches against thinking at once, as only `request_quietly` sends them (titles and the like). That they are
+/// refused is remembered apart (`refused_sampling`, "quiet"): a chat sends one of them, which may be fine.
+fn quiet(req: &ChatRequest) -> bool {
+    req.reasoning_effort.as_deref() == Some("none") && req.chat_template_kwargs.is_some()
+}
+
 /// Is it the setting itself that is refused? A value out of range, or two that can't go together, is this request's
 /// fault only: the next may be fine.
 fn says_unsupported(lower: &str) -> bool {
@@ -774,6 +780,8 @@ impl<'a> LlmClient<'a> {
                         );
                         if req.thinking_ask.is_some() {
                             shape = Some(next);
+                        } else if quiet(&req) {
+                            unsupported.push("quiet");
                         }
                         set_thinking(&mut req, next);
                         // Thinking was refused without the counts too, so they were not shown to be at fault.
@@ -810,8 +818,12 @@ impl<'a> LlmClient<'a> {
         if let Ok(set) = refused_sampling().lock() {
             let key = |f| (self.base_url.clone(), req.model.clone(), thinking_in(&req), f);
             let (temp, top_p) = (set.contains(&key("temperature")), set.contains(&key("top_p")));
+            let plain = quiet(&req) && set.contains(&key("quiet"));
             req.temperature = req.temperature.filter(|_| !temp);
             req.top_p = req.top_p.filter(|_| !top_p);
+            if plain {
+                set_thinking(&mut req, None);
+            }
         }
         // Only a guess is corrected from memory. A shape the user picked is
         // sent as picked every time — they may have picked it *because* the
@@ -1099,6 +1111,45 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(ask("picky").await, [(true, true), (false, true)]);
         }
+    }
+
+    /// A local server that takes no switch for thinking was asked with it first on every message, and every title.
+    #[tokio::test]
+    async fn a_local_server_that_refuses_the_switch_is_asked_with_it_once() {
+        use crate::llm::thinking::{controls_with, Control, Hint};
+        use axum::{http::StatusCode, response::IntoResponse, routing::post, Json};
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        static REFUSED: AtomicUsize = AtomicUsize::new(0);
+        let app = axum::Router::new().route("/v1/chat/completions", post(|Json(b): Json<serde_json::Value>| async move {
+            if b.get("chat_template_kwargs").is_some() || b.get("reasoning_effort").is_some() {
+                REFUSED.fetch_add(1, SeqCst);
+                return (StatusCode::BAD_REQUEST, "unknown field chat_template_kwargs").into_response();
+            }
+            Json(serde_json::json!({ "choices": [{ "message": { "role": "assistant", "content": "ok" } }] })).into_response()
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let http = reqwest::Client::new();
+        let client = LlmClient::new(&http, &base, None);
+        let request = |on: bool, control: Option<Control>| {
+            let c = controls_with("small-model", &base, on, "medium", &Hint { control, ..Default::default() });
+            ChatRequest {
+                model: "small-model".into(), messages: vec![], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
+                reasoning_effort: c.reasoning_effort, chat_template_kwargs: c.chat_template_kwargs, thinking_extra: c.extra, thinking_ask: c.ask, stream_options: None, stream: false,
+            }
+        };
+        for (on, control, times, refused) in [(true, None, 3, 1), (false, None, 3, 1), (true, Some(Control::Toggle), 2, 2)] {
+            for _ in 0..times {
+                client.chat_completion(&request(on, control)).await.unwrap();
+            }
+            assert_eq!(REFUSED.swap(0, SeqCst), refused, "thinking {on}, chosen by the user: {}", control.is_some());
+        }
+        let plain = ChatRequest { reasoning_effort: None, chat_template_kwargs: None, thinking_ask: None, ..request(false, None) };
+        for _ in 0..3 {
+            crate::commands::chats::request_quietly(&client, plain.clone()).await.unwrap();
+        }
+        assert!(REFUSED.load(SeqCst) <= 1, "titles: {}", REFUSED.load(SeqCst));
     }
 
     /// Refused only while thinking, the setting was left out with thinking off too: where the shape is not a guess, the two
