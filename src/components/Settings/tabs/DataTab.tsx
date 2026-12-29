@@ -622,9 +622,8 @@ function SettingsTransferSection() {
     });
   }
 
-  function setAll(key: "providerIds" | "zoneIds" | "skillIds" | "mcpServerIds", all: { id: string }[], on: boolean) {
+  function setAll(key: "providerIds" | "zoneIds" | "skillIds" | "mcpServerIds", on: boolean) {
     setSel((s) => ({ ...s, [key]: on ? null : [] }));
-    void all;
   }
 
   async function doExport() {
@@ -723,22 +722,22 @@ function SettingsTransferSection() {
           <PickList
             title="Providers" rows={providers} selected={sel.providerIds}
             onToggle={(id) => toggleRow("providerIds", providers, id)}
-            onAll={(on) => setAll("providerIds", providers, on)}
+            onAll={(on) => setAll("providerIds", on)}
           />
           <PickList
             title="Zones" rows={zones} selected={sel.zoneIds}
             onToggle={(id) => toggleRow("zoneIds", zones, id)}
-            onAll={(on) => setAll("zoneIds", zones, on)}
+            onAll={(on) => setAll("zoneIds", on)}
           />
           <PickList
             title="Skills" rows={skills} selected={sel.skillIds}
             onToggle={(id) => toggleRow("skillIds", skills, id)}
-            onAll={(on) => setAll("skillIds", skills, on)}
+            onAll={(on) => setAll("skillIds", on)}
           />
           <PickList
             title="MCP servers" rows={mcpServers} selected={sel.mcpServerIds}
             onToggle={(id) => toggleRow("mcpServerIds", mcpServers, id)}
-            onAll={(on) => setAll("mcpServerIds", mcpServers, on)}
+            onAll={(on) => setAll("mcpServerIds", on)}
           />
         </div>
       )}

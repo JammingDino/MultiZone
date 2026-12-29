@@ -335,7 +335,6 @@ export function ApprovalsTab() {
         <h3 className="mb-1 text-sm font-medium">What runs without asking</h3>
 
         <OptionCards
-          layout="column"
           value={appSettings.autoApproveLevel}
           onChange={(autoApproveLevel) => setAppSettings({ autoApproveLevel })}
           options={[
@@ -797,7 +796,6 @@ export function AgentsTab() {
         <h3 className="mb-1 text-sm font-medium">Sub-agents of sub-agents</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">How many levels deep. 1: a zone's helpers can't start their own.</p>
         <OptionCards
-          align="center"
           value={appSettings.subchatDepthLimit || 3}
           onChange={(subchatDepthLimit) => setAppSettings({ subchatDepthLimit })}
           options={[[1, "1"], [2, "2"], [3, "3"], [4, "4"], [5, "5"]]}
