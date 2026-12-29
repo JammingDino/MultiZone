@@ -1844,6 +1844,24 @@ pub(crate) fn own_row_ids(rows: &mut [Message]) {
     }
 }
 
+/// The chat's rows, oldest first, as they were saved and as they are shown (`own_row_ids`): what was recorded against a
+/// shown id (a repair) or a saved one (a turn's changed files) finds its call through the pair.
+pub(crate) async fn saved_and_shown(db: &SqlitePool, chat_id: &str) -> AppResult<(Vec<Message>, Vec<Message>)> {
+    let saved = sqlx::query_as::<_, Message>(&format!("SELECT {} FROM messages WHERE chat_id = ?1 ORDER BY created_at, rowid", super::MSG_COLS))
+        .bind(chat_id)
+        .fetch_all(db)
+        .await?;
+    let mut shown = saved.clone();
+    own_row_ids(&mut shown);
+    Ok((saved, shown))
+}
+
+/// The ids of a row's calls, in their order.
+pub(crate) fn row_call_ids(m: &Message) -> Vec<String> {
+    let calls: Vec<serde_json::Value> = m.tool_calls.as_deref().and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
+    calls.iter().map(|c| c["id"].as_str().unwrap_or_default().to_string()).collect()
+}
+
 /// Drop `tool` messages that no surviving assistant message called for.
 ///
 /// Only the `tool` side is repaired here. The mirror case — an assistant message
