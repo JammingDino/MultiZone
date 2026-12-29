@@ -563,7 +563,11 @@ impl P<'_> {
             if x.m.is_some() || is_c(&x) { return Err(format!("{name} must be a real number")); }
             let (f, a, h) = (this.fx(body, name, x.d), x.v, 1e-3 * x.v.abs().max(1.0));
             let v = (8.0 * (f(a + h) - f(a - h)) - (f(a + 2.0 * h) - f(a - 2.0 * h))) / (12.0 * h);
-            if !v.is_finite() { return Err(format!("no slope at {name} = {}", trim(a))); }
+            // How much steeper it is on the right than on the left goes to nothing close by, unless there is a pole, a jump or a corner.
+            let fa = f(a);
+            let turn = |h: f64| (f(a + h) - 2.0 * fa + f(a - h)).abs();
+            let near = turn(h / 100.0);
+            if !v.is_finite() || !fa.is_finite() || (near * 200.0 > turn(h) && near > 1e-8 * fa.abs()) { return Err(format!("no slope at {name} = {}", trim(a))); }
             return Ok(Q { v: precision(v, 10), d: with(this.units_of(body, name, a, x.d)?, x.d, -1.0), ..Q::default() });
         }
         if func == "int" {
@@ -655,6 +659,7 @@ fn gk15(f: Fallible, a: f64, b: f64) -> Res<(f64, f64)> {
     }
     Ok((k * h, ((k - g) * h).abs()))
 }
+const ENDLESS: &str = "the integral did not settle: is it finite over that range?";
 fn integrate(f: Fx, a: f64, b: f64) -> Res<f64> {
     if a == b { return Ok(0.0); }
     if a > b { return Ok(-integrate(f, b, a)?); }
@@ -669,18 +674,20 @@ fn integrate(f: Fx, a: f64, b: f64) -> Res<f64> {
     let evals = Cell::new(0u32);
     let g = |x: f64| {
         evals.set(evals.get() + 1);
-        if evals.get() > 60_000 { return Err("the integral did not settle: is it finite over that range?".to_string()); }
+        if evals.get() > 60_000 { return Err(ENDLESS.to_string()); }
         let y = f(x);
         if y.is_finite() { Ok(y) } else { Err(format!("the integrand is not finite at {}", trim(x))) }
     };
-    fn rec(g: Fallible, lo: f64, hi: f64, (whole, err): (f64, f64), tol: f64, depth: usize) -> Res<f64> {
-        if err <= tol || depth > 40 { return Ok(whole); }
+    fn rec(g: Fallible, lo: f64, hi: f64, (whole, err): (f64, f64), tol: f64, lost: f64, depth: usize) -> Res<f64> {
+        if err <= tol { return Ok(whole); }
+        if depth > 40 { return if err > lost { Err(ENDLESS.into()) } else { Ok(whole) }; }
         let m = (lo + hi) / 2.0;
         let (l, r) = (gk15(g, lo, m)?, gk15(g, m, hi)?);
-        Ok(rec(g, lo, m, l, tol / 2.0, depth + 1)? + rec(g, m, hi, r, tol / 2.0, depth + 1)?)
+        Ok(rec(g, lo, m, l, tol / 2.0, lost, depth + 1)? + rec(g, m, hi, r, tol / 2.0, lost, depth + 1)?)
     }
     let whole = gk15(&g, a, b)?;
-    rec(&g, a, b, whole, (1e-11 * whole.0.abs()).max(1e-13), 0)
+    let lost = 1e-3 * (whole.0.abs() + whole.1); // beside a pole a slice counts as much however thin it is
+    rec(&g, a, b, whole, (1e-11 * whole.0.abs()).max(1e-13), lost, 0)
 }
 /// Brent's method between a and b, where f changes sign.
 fn brent(f: Fx, mut a: f64, mut b: f64, mut fa: f64, mut fb: f64) -> f64 {
