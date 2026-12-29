@@ -1433,7 +1433,7 @@ pub(crate) async fn complete(db: &SqlitePool, http: &reqwest::Client, provider_i
             None => None,
         })
         .unwrap_or_default();
-    Ok(crate::llm::thinking::strip_thinking_blocks(&text))
+    Ok(crate::llm::thinking::strip_thinking_of_reply(&text))
 }
 
 /// The provider and model that read a chat for facts: the setting's, else the

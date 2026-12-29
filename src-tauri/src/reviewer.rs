@@ -242,7 +242,7 @@ pub struct Finding {
 /// the object ignored. A reply with no readable object is an error ("could not
 /// review"), never "ok". Only high and medium findings make it `issues`.
 pub fn parse_reply(raw: &str) -> Result<(bool, Vec<Finding>), String> {
-    let text = crate::llm::thinking::strip_thinking_blocks(raw);
+    let text = crate::llm::thinking::strip_thinking_of_reply(raw);
     let (Some(a), Some(b)) = (text.find('{'), text.rfind('}')) else {
         return Err("the reviewer's reply had no JSON object".into());
     };

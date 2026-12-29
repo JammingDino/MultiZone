@@ -340,6 +340,53 @@ fn room(window: i64) -> i64 {
     window - (window / 4).min(crate::tools::compact::RESERVE_TOKENS / 2)
 }
 
+/// The step a cut moves on by, and how much must be free before what is out comes back: between the two a cut stays where it is.
+fn step(window: i64) -> i64 {
+    (room(window) * 3 / 10).max(1)
+}
+
+/// Whether a request of `input` tokens is big enough for a cut made before to matter to it.
+pub fn nearly_full(input: i64, window: i64) -> bool {
+    input > room(window) - step(window) / 2
+}
+
+/// What was left out of the chat's last request with a cut, from its event.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LeftOut {
+    pub count: usize,
+    /// How many were out when the user was last told.
+    pub told: usize,
+    pub window: i64,
+    pub model: String,
+}
+
+impl LeftOut {
+    /// As it stands for `lane`; none after the chat was summed up or trimmed, or for another model or window.
+    pub async fn of(db: &SqlitePool, chat_id: &str, lane: Option<&str>, model: &str, window: i64) -> Self {
+        let detail: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT detail FROM session_events WHERE chat_id = ?1 AND kind = 'compacted' AND zone_id IS ?2 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        )
+        .bind(chat_id)
+        .bind(lane)
+        .fetch_optional(db)
+        .await
+        .unwrap_or_default();
+        let last = detail.flatten().and_then(|d| serde_json::from_str::<Self>(&d).ok()).filter(|l| l.model == model && l.window == window);
+        last.unwrap_or_else(|| Self { model: model.into(), window, ..Self::default() })
+    }
+
+    /// Is this worth telling: it starts, or twice as many went as when it was last told? `Some(true)` for the start.
+    pub fn news(&mut self) -> Option<bool> {
+        let first = self.told == 0;
+        if self.count == 0 || !first && self.count < 2 * self.told {
+            return None;
+        }
+        self.told = self.count;
+        Some(first)
+    }
+}
+
 pub fn outgrown(input: i64, window: i64) -> bool {
     input > room(window)
 }
@@ -352,11 +399,31 @@ pub fn make_room(msgs: &mut Vec<ChatMessage>, input: i64, window: i64, cpt: f64)
     if !outgrown(input, window) {
         return 0;
     }
+    let step = step(window);
+    let (gone, _) = oldest(msgs, (input - room(window) + step - 1) / step * step, 0, cpt);
+    leave_out(msgs, gone)
+}
+
+/// The `count` messages left out of the chat's last request are left out of this one too, so that the server has the rest
+/// as it was, whatever the model's rate has become since. [`make_room`] moves on from there once that no longer fits.
+/// Nothing goes when all of it fits again, or when far less would stay than has room (messages were deleted).
+pub fn hold_cut(msgs: &mut Vec<ChatMessage>, input: i64, window: i64, cpt: f64, count: usize) -> usize {
+    if count == 0 || !nearly_full(input, window) {
+        return 0;
+    }
+    let (gone, weight) = oldest(msgs, 0, count, cpt);
+    if input - weight < room(window) - 2 * step(window) {
+        return 0;
+    }
+    leave_out(msgs, gone)
+}
+
+/// The oldest messages, of `over` tokens or more and `count` or more, and what they weigh.
+fn oldest(msgs: &[ChatMessage], mut over: i64, count: usize, cpt: f64) -> (Vec<bool>, i64) {
     let ours = |m: &ChatMessage| m.role != "system" && !crate::llm::cli::is_note(m);
     let question = msgs.iter().rposition(|m| m.role == "user" && ours(m));
     let last = msgs.iter().rposition(ours).unwrap_or(0);
-    let step = (room(window) * 3 / 10).max(1);
-    let (mut over, mut gone, mut i) = ((input - room(window) + step - 1) / step * step, vec![false; msgs.len()], 0);
+    let (mut gone, mut out, mut weight, mut i) = (vec![false; msgs.len()], 0, 0, 0);
     while i < msgs.len() {
         // A call goes with its results.
         let end = i + 1 + msgs[i + 1..].iter().take_while(|m| m.role == "tool").count();
@@ -364,16 +431,21 @@ pub fn make_room(msgs: &mut Vec<ChatMessage>, input: i64, window: i64, cpt: f64)
             break;
         }
         // Not from an answer on: some models want a question first.
-        let half = msgs[i].role == "assistant" && question.is_some_and(|q| i < q) && gone.contains(&true);
-        if over <= 0 && !half {
+        let half = msgs[i].role == "assistant" && question.is_some_and(|q| i < q) && out > 0;
+        if over <= 0 && out >= count && !half {
             break;
         }
         if ours(&msgs[i]) && Some(i) != question {
-            over -= conversation_weight(&msgs[i..end], cpt);
+            let w = conversation_weight(&msgs[i..end], cpt);
+            (over, weight, out) = (over - w, weight + w, out + end - i);
             gone[i..end].fill(true);
         }
         i = end;
     }
+    (gone, weight)
+}
+
+fn leave_out(msgs: &mut Vec<ChatMessage>, gone: Vec<bool>) -> usize {
     let left_out = gone.iter().filter(|g| **g).count();
     if left_out > 0 {
         let at = gone.iter().position(|g| *g).unwrap_or(0);
@@ -381,11 +453,15 @@ pub fn make_room(msgs: &mut Vec<ChatMessage>, input: i64, window: i64, cpt: f64)
         msgs.retain(|_| !gone.next().unwrap_or(false));
         let note = ChatMessage { role: "user".into(), content: Some(MessageContent::Text(LEFT_OUT.into())), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None };
         crate::llm::cli::mark_note(&note);
-        if !msgs.iter().any(|m| matches!(&m.content, Some(MessageContent::Text(t)) if t == LEFT_OUT)) {
+        if !is_cut(msgs) {
             msgs.insert(at, note);
         }
     }
     left_out
+}
+/// Whether older messages are left out of these already.
+pub fn is_cut(msgs: &[ChatMessage]) -> bool {
+    msgs.iter().any(|m| matches!(&m.content, Some(MessageContent::Text(t)) if t == LEFT_OUT))
 }
 const LEFT_OUT: &str = "[Older messages of this chat are left out here: there is no room for them. The user can still see them.]";
 
@@ -578,6 +654,54 @@ mod tests {
         }
         starts.dedup();
         assert!(starts.len() <= 5, "30 turns of 200 tokens, the cut moved {} times", starts.len() - 1);
+    }
+
+    /// T467: the rate is learned with every answer, and the cut went back and forth with it, each time for the server to read
+    /// all of the chat again.
+    #[test]
+    fn a_cut_stays_where_it_is_while_the_learned_rate_wobbles() {
+        let word = |role: &str, i: usize| ChatMessage { role: role.into(), content: Some(MessageContent::Text(format!("{i:04}{}", "x".repeat(396)))), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None };
+        let chat = |turns: usize| (0..turns).flat_map(|i| [word("user", i), word("assistant", i)]).chain([word("user", turns)]).collect::<Vec<_>>();
+        let (mut out, mut moves, mut told, mut most) = (LeftOut::default(), 0, 0, 0);
+        for turns in 28..128 {
+            let cpt = [4.0, 3.7, 3.9, 3.6][turns % 4];
+            let mut v = chat(turns);
+            let whole = conversation_weight(&v, cpt);
+            let held = hold_cut(&mut v, whole, 8_192, cpt, out.count);
+            assert!(held == out.count, "{turns}: {held} of {}", out.count);
+            let size = conversation_weight(&v, cpt);
+            let more = make_room(&mut v, size, 8_192, cpt);
+            assert!(!outgrown(conversation_weight(&v, cpt), 8_192), "it fits after {turns} turns");
+            assert_eq!(v.iter().filter(|m| is_cut(std::slice::from_ref(m))).count(), usize::from(held + more > 0));
+            out.count += more;
+            moves += usize::from(more > 0);
+            told += usize::from(out.news().is_some());
+            most = most.max(size);
+        }
+        assert!((8..=16).contains(&moves), "100 turns of 200 tokens, the cut moved {moves} times");
+        assert!((2..=5).contains(&told), "told {told} times");
+        // Most of the chat deleted since, or all of it fitting again: nothing stays out for nothing.
+        for (turns, window) in [(31, 8_192), (127, 32_768)] {
+            let mut v = chat(turns);
+            let whole = conversation_weight(&v, 4.0);
+            assert!(hold_cut(&mut v, whole, window, 4.0, out.count) == 0 && !is_cut(&v), "{turns}");
+        }
+    }
+
+    /// The cut is read back for the next turn, each lane its own, until the chat is summed up.
+    #[tokio::test]
+    async fn what_was_left_out_is_known_to_the_next_turn() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c','t',0,0)").execute(&db).await.unwrap();
+        let out = LeftOut { count: 12, told: 12, window: 4096, model: "m".into() };
+        crate::events::record(&db, "c", None, None, "compacted", "Older messages left out: 12", serde_json::to_value(&out).ok()).await;
+        assert_eq!(LeftOut::of(&db, "c", None, "m", 4096).await, out);
+        for (lane, model, window) in [(Some("z"), "m", 4096), (None, "other", 4096), (None, "m", 8192)] {
+            assert_eq!(LeftOut::of(&db, "c", lane, model, window).await.count, 0);
+        }
+        crate::events::record(&db, "c", None, None, "compacted", "Summed up", Some(json!({ "contextTokens": 1, "window": 4096 }))).await;
+        assert_eq!(LeftOut::of(&db, "c", None, "m", 4096).await.count, 0);
     }
 
     /// T459: a model's rate is mostly learned from English instructions, so a chat in Japanese ran to twice its limit.

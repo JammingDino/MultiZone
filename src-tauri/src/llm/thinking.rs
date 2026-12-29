@@ -101,6 +101,8 @@ pub struct Controls {
     pub extra: Map<String, Value>,
     /// Watch the content stream for inline `<think>` tags and split them out.
     pub parse_inline: bool,
+    /// The model thinks for this request, being asked to or because it always does.
+    pub thinks: bool,
     /// Set when the shape was a guess the client may swap for the next one in
     /// [`FALLBACK_CHAIN`] if the provider refuses it.
     pub ask: Option<Ask>,
@@ -389,6 +391,8 @@ pub fn controls_with(model: &str, base_url: &str, enabled: bool, effort: &str, h
         _ => None,
     };
     let mut c = fields_for(prof.control, enabled, &level, off);
+    let always = prof.control == Control::Always || !prof.can_disable && prof.control != Control::Inline;
+    c.thinks = prof.control != Control::None && (enabled || always);
     let sends_something =
         c.reasoning_effort.is_some() || c.chat_template_kwargs.is_some() || !c.extra.is_empty();
     let chosen = hint.control.is_some() || hint.detected.is_some();
@@ -562,7 +566,7 @@ async fn resolve_detect(base: &str, api_key: Option<&str>, model: &str) -> Optio
     }
     if cw::is_private_host(base) {
         let origin = cw::origin_of(base);
-        let show = http.post(format!("{origin}/api/show")).json(&json!({ "model": model })).send().await;
+        let show = cw::with_key(http.post(format!("{origin}/api/show")), key).json(&json!({ "model": model })).send().await;
         if let Some(body) = match show {
             Ok(r) if r.status().is_success() => r.json::<Value>().await.ok(),
             _ => None,
@@ -571,7 +575,7 @@ async fn resolve_detect(base: &str, api_key: Option<&str>, model: &str) -> Optio
                 return Some(d);
             }
         }
-        let list = http.get(format!("{origin}/api/v1/models")).send().await;
+        let list = cw::with_key(http.get(format!("{origin}/api/v1/models")), key).send().await;
         if let Some(body) = match list {
             Ok(r) if r.status().is_success() => r.json::<Value>().await.ok(),
             _ => None,
@@ -681,12 +685,27 @@ const TAG_PAIRS: &[(&str, &str)] = &[
     ("<reasoning>", "</reasoning>"),
 ];
 
+/// What of a reply's text is looked at for thinking a model wrote into it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum InText {
+    Nothing,
+    Tags,
+    /// Also a block of which only the end came, see [`split_unopened`]. From a model that isn't thinking, it is the answer.
+    TagsAndUnopened,
+}
+
+/// [`strip_thinking_blocks`] for a reply straight from the model, with [`split_unopened`]: in one that was split as it came
+/// and saved, a lone end is one the answer talks about.
+pub fn strip_thinking_of_reply(reply: &str) -> String {
+    strip_thinking_blocks(split_unopened(reply).map_or(reply, |(_, answer)| answer))
+}
+
 /// Removes every inline thinking block from `input`. Handles unterminated
 /// blocks too — if the closing tag is missing (the response was truncated
 /// mid-thought), everything from the opening tag onward is dropped. A tag in
 /// quotes or backticks is one the answer talks about, and stays.
 pub fn strip_thinking_blocks(input: &str) -> String {
-    let mut working = split_unopened(input).map_or(input, |(_, answer)| answer).to_string();
+    let mut working = input.to_string();
     for (open, close) in TAG_PAIRS {
         working = strip_pair(&working, open, close);
     }
@@ -708,7 +727,8 @@ pub fn split_unopened(text: &str) -> Option<(&str, &str)> {
     let at = text.find("\n</think>")?;
     let (thought, answer) = (&text[..at], &text[at + "\n</think>".len()..]);
     let alone = answer.is_empty() || answer.starts_with(['\n', '\r']);
-    (alone && !thought.contains("<think>") && thought.matches("```").count() % 2 == 0).then_some((thought, answer))
+    let in_code = ["```", "~~~"].iter().any(|fence| thought.matches(fence).count() % 2 == 1);
+    (alone && !thought.contains("<think>") && !in_code).then_some((thought, answer))
 }
 
 fn strip_pair(input: &str, open: &str, close: &str) -> String {
@@ -744,10 +764,29 @@ mod tests {
     /// A template that opens the block itself leaves only its end in the text.
     #[test]
     fn a_block_whose_start_never_came_is_stripped_too() {
-        assert_eq!(strip_thinking_blocks("They want a colour.\n</think>\n\nGreen."), "\n\nGreen.");
-        for talk in ["End it with `</think>` first.", "Like so:\n```\nhm\n</think>\n```\nThat ends it.", "a </think> b"] {
-            assert_eq!(strip_thinking_blocks(talk), talk);
+        assert_eq!(strip_thinking_of_reply("They want a colour.\n</think>\n\nGreen."), "\n\nGreen.");
+        assert_eq!(strip_thinking_of_reply("They want a colour.\n</think>\n\n<think>hm</think>Green."), "\n\nGreen.");
+        for talk in ["End it with `</think>` first.", "Like so:\n```\nhm\n</think>\n```\nThat ends it.", "Like so:\n~~~\nhm\n</think>\n~~~\nThat ends it.", "a </think> b"] {
+            assert_eq!(strip_thinking_of_reply(talk), talk);
         }
+        // T467: once saved, it is part of the answer.
+        let kept = "A line of its own ends it:\n</think>\nThat is all.";
+        assert_eq!(strip_thinking_blocks(kept), kept);
+    }
+
+    /// T467: with thinking off, only a model known to think all the same has a thought in front of a lone `</think>`.
+    #[test]
+    fn a_model_thinks_when_it_is_asked_to_or_always() {
+        let own = "http://localhost:8080/v1";
+        let thinks = |model: &str, on: bool| controls(model, own, on, "medium").thinks;
+        for model in ["qwen3-8b", "gemma-3-12b", "some-finetune"] {
+            assert_eq!((thinks(model, true), thinks(model, false)), (true, false), "{model}");
+        }
+        for model in ["deepseek-r1-distill-8b", "qwq-32b", "magistral-small", "qwen3-30b-thinking", "deepseek-reasoner", "gpt-oss-20b"] {
+            assert!(thinks(model, false), "{model}");
+        }
+        let plain = Detected { family: "Ollama", control: Some(Control::None), levels: None, can_disable: None, note: String::new() };
+        assert!(!controls_with("llama3", own, true, "high", &Hint { detected: Some(plain), ..Default::default() }).thinks);
     }
 
     #[test]
@@ -909,8 +948,9 @@ mod tests {
 
     #[test]
     fn always_reasoning_models_are_left_alone() {
-        assert_eq!(controls("deepseek-r1:14b", "http://localhost:11434/v1", true, "high"), Controls::default());
-        assert_eq!(controls("qwq-32b", "http://localhost:1234/v1", false, "high"), Controls::default());
+        let nothing_sent = Controls { thinks: true, ..Default::default() };
+        assert_eq!(controls("deepseek-r1:14b", "http://localhost:11434/v1", true, "high"), nothing_sent);
+        assert_eq!(controls("qwq-32b", "http://localhost:1234/v1", false, "high"), nothing_sent);
     }
 
     #[test]

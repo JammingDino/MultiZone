@@ -829,15 +829,16 @@ pub(super) async fn turn_toolset(
 }
 
 /// One step's request. Shared by the turn and the dry run so the body the
-/// viewer copies is the body that is sent. Also returns whether the stream is
-/// to be watched for inline `<think>` tags.
+/// viewer copies is the body that is sent. Also returns what thinking the
+/// stream's text is to be watched for.
 pub(super) async fn step_request(
     db: &SqlitePool,
     zone: &Zone,
     provider: &Provider,
     messages: Vec<ChatMessage>,
     tools: Option<Vec<Tool>>,
-) -> (ChatRequest, bool) {
+) -> (ChatRequest, crate::llm::thinking::InText) {
+    use crate::llm::thinking::InText;
     // How this model is asked to think — or told not to — is its own
     // business (0.17.9): `reasoning_effort` for OpenAI-style reasoning
     // models and hosted gateways, a chat-template toggle for local Qwen and
@@ -875,7 +876,12 @@ pub(super) async fn step_request(
         stream: true,
     };
     // A server of one's own may pass on the text as the model wrote it, thinking and all, whatever the model's name says.
-    (req, thinking.parse_inline || crate::llm::context_window::is_private_host(&provider.base_url))
+    let in_text = match thinking.parse_inline || crate::llm::context_window::is_private_host(&provider.base_url) {
+        true if thinking.thinks => InText::TagsAndUnopened,
+        true => InText::Tags,
+        false => InText::Nothing,
+    };
+    (req, in_text)
 }
 
 /// One section of the system prompt, as the first-request viewer shows it.

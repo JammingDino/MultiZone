@@ -84,9 +84,10 @@ pub(crate) async fn complete(
         stream: false,
     };
     let mut client = LlmClient::new(http, &provider.base_url, provider.api_key.as_deref());
-    if let Some(c) = chat_id {
-        client = client.for_chat(c);
-    }
+    client = match chat_id {
+        Some(c) => client.for_chat(c),
+        None => client.waits_for_load(), // a notebook's write-up, an icon asked for in the project's settings
+    };
     let resp = crate::commands::chats::request_quietly(&client, req).await?;
     Ok(resp
         .choices

@@ -599,6 +599,12 @@ fn repeating(text: &str) -> bool {
     distinct.len() * 4 < lines.len()
 }
 
+/// What to say of a stopped reply whose calls would have run with the setting for that on (off, as text can quote anyone).
+pub fn could_have_run(reply: &str, tools: &[crate::llm::types::Tool]) -> Option<&'static str> {
+    let calls = crate::llm::repair::rescue_text_calls(&crate::llm::thinking::strip_thinking_blocks(reply), tools);
+    (!calls.is_empty()).then_some("To have such calls run, turn on \"Run tool calls written as text\" in Settings → Chat, under \"Fix broken tool calls\"")
+}
+
 /// Why a reply full of fake calls happened, when the zone's setup explains it
 /// (0.23.3): the zone offers no tools, or not the ones the model is writing.
 /// `offered` are the tool names this step sent; `cli` names the CLI the zone
@@ -1036,6 +1042,21 @@ mod tests {
     fn lm_studios_and_mistrals_markers_are_fake_calls_too() {
         for text in [r#"[TOOL_REQUEST]{"name": "read", "arguments": {}}[END_TOOL_REQUEST]"#, r#"[TOOL_CALLS]read[ARGS]{"path": "a"}"#] {
             assert!(matches!(ReplyGuard::default().check(text, false, true), Runaway::PseudoCalls { .. }), "{text}");
+        }
+    }
+
+    /// T467: the setting that would have run it is named, where it would have.
+    #[test]
+    fn a_stopped_call_names_the_setting_that_runs_it() {
+        let read = crate::llm::types::Tool {
+            tool_type: "function".into(),
+            function: crate::llm::types::ToolFunction { name: "read".into(), description: String::new(), parameters: serde_json::json!({ "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] }) },
+        };
+        let said = could_have_run(r#"[TOOL_CALLS]read[ARGS]{"path": "a"}"#, std::slice::from_ref(&read)).unwrap();
+        let tab = include_str!("../../../src/components/Settings/tabs/ChatTab.tsx");
+        assert!(said.split('"').skip(1).step_by(2).all(|label| tab.contains(&format!("label=\"{label}\""))), "{said}");
+        for (text, tools) in [(r#"[TOOL_CALLS]write[ARGS]{"path": "a"}"#, vec![read]), (r#"[TOOL_CALLS]read[ARGS]{"path": "a"}"#, vec![])] {
+            assert_eq!(could_have_run(text, &tools), None, "{text}");
         }
     }
 

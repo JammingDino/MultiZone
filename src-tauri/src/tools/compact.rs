@@ -452,7 +452,7 @@ async fn summarise(
     if crate::llm::context_window::loaded(&provider.base_url, &zone.model).is_some_and(|w| size > w.tokens * 3 / 4) {
         return Err(crate::error::AppError::Provider(format!("This chat is longer than the context window {} is loaded with.", zone.model)));
     }
-    let client = crate::llm::client::LlmClient::new(http, &provider.base_url, provider.api_key.as_deref());
+    let client = crate::llm::client::LlmClient::new(http, &provider.base_url, provider.api_key.as_deref()).waits_for_load();
     let resp = client.chat_completion(&req).await?;
     crate::llm::tokens::record_request(db, chat_id, &provider.id, &zone.model, &measure, resp.usage.as_ref()).await;
 
@@ -474,7 +474,7 @@ async fn summarise(
             None => None,
         })
         .unwrap_or_default();
-    let summary = crate::llm::thinking::strip_thinking_blocks(&text);
+    let summary = crate::llm::thinking::strip_thinking_of_reply(&text);
     let summary = summary.trim();
     if summary.len() < MIN_SUMMARY_CHARS {
         tracing::warn!("auto-compaction of {chat_id} produced no usable summary");

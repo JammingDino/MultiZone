@@ -1,6 +1,7 @@
 use crate::error::AppResult;
 use crate::llm::client::LlmStream;
 use crate::llm::responses::{Dialect, Translator};
+use crate::llm::thinking::InText;
 use crate::llm::types::{FunctionCall, Replay, StreamChunk, StreamToolCall, ToolCall, Usage};
 use eventsource_stream::{Event, Eventsource};
 use futures_util::StreamExt;
@@ -290,7 +291,7 @@ pub async fn end_when_stopped<T: Send + 'static>(
 pub async fn consume_stream<F>(
     stream: LlmStream,
     cancel: Arc<AtomicBool>,
-    parse_inline_think: bool,
+    in_text: InText,
     reply_guard: bool,
     mut on_event: F,
 ) -> AppResult<StreamAggregate>
@@ -299,7 +300,7 @@ where
 {
     let mut agg = StreamAggregate::default();
     let mut tool_acc: HashMap<usize, ToolCall> = HashMap::new();
-    let mut think_parser = if parse_inline_think {
+    let mut think_parser = if in_text != InText::Nothing {
         Some(InlineThinkParser::new())
     } else {
         None
@@ -485,7 +486,7 @@ where
     if let Some(parser) = &mut think_parser {
         parser.flush(&mut agg, &mut on_event);
         // Its start may never come. The page has shown it as the answer until now, and takes what is saved.
-        if agg.reasoning.is_empty() {
+        if in_text == InText::TagsAndUnopened && agg.reasoning.is_empty() {
             if let Some((thought, answer)) = crate::llm::thinking::split_unopened(&agg.content) {
                 (agg.reasoning, agg.content) = (thought.trim().to_string(), answer.trim_start().to_string());
             }
@@ -674,9 +675,12 @@ mod tests {
 
     /// What a server that answers `body` as `content_type` and then hangs up is read as.
     async fn answer(content_type: &str, body: &str, inline_think: bool) -> StreamAggregate {
+        answer_in(content_type, body, if inline_think { InText::TagsAndUnopened } else { InText::Nothing }).await
+    }
+    async fn answer_in(content_type: &str, body: &str, in_text: InText) -> StreamAggregate {
         let r = axum::http::Response::builder().header("content-type", content_type).body(body.to_string()).unwrap();
         let s = LlmStream { response: reqwest::Response::from(r), dialect: Dialect::ChatCompletions, quiet: Quiet::new(None) };
-        consume_stream(s, Arc::default(), inline_think, true, |_| {}).await.unwrap()
+        consume_stream(s, Arc::default(), in_text, true, |_| {}).await.unwrap()
     }
     fn chunk(text: &str) -> String {
         format!("data: {}\n\n", serde_json::json!({ "choices": [{ "index": 0, "delta": { "content": text } }] }))
@@ -697,8 +701,10 @@ mod tests {
         let body: String = ["They want a ", "colour.\n</th", "ink>\n\nGreen."].iter().map(|t| chunk(t)).collect::<String>() + "data: [DONE]\n\n";
         let agg = answer("text/event-stream", &body, true).await;
         assert_eq!((agg.reasoning.trim(), agg.content.trim()), ("They want a colour.", "Green."));
-        let agg = answer("text/event-stream", &body, false).await;
-        assert_eq!(agg.reasoning, "", "only where it is looked for");
+        for in_text in [InText::Nothing, InText::Tags] {
+            let agg = answer_in("text/event-stream", &body, in_text).await;
+            assert_eq!((agg.reasoning.as_str(), agg.content.as_str()), ("", "They want a colour.\n</think>\n\nGreen."), "only where it is looked for");
+        }
     }
 
     #[tokio::test]
@@ -765,7 +771,7 @@ mod tests {
         let r = axum::http::Response::builder().header("content-type", "text/event-stream").body(reqwest::Body::wrap_stream(parts)).unwrap();
         let s = LlmStream { response: reqwest::Response::from(r), dialect: Dialect::ChatCompletions, quiet: Quiet::new(Some(ms(200))) };
         let quiet = s.quiet.clone();
-        let agg = consume_stream(s, Arc::default(), false, true, |_| {}).await.unwrap();
+        let agg = consume_stream(s, Arc::default(), InText::Nothing, true, |_| {}).await.unwrap();
         assert_eq!(agg.content, "Half");
         // These very words are how a turn knows to ask once more.
         assert!(agg.error == Some(quiet.message()) && quiet.message().contains("timed out") && !agg.cancelled);
@@ -812,7 +818,7 @@ mod tests {
             let parts = futures_util::stream::iter([Ok(body), Err(std::io::Error::other("connection reset"))]);
             let r = axum::http::Response::builder().header("content-type", "text/event-stream").body(reqwest::Body::wrap_stream(parts)).unwrap();
             let s = LlmStream { response: reqwest::Response::from(r), dialect: Dialect::ChatCompletions, quiet: Quiet::new(None) };
-            consume_stream(s, Arc::default(), false, true, |_| {}).await.unwrap()
+            consume_stream(s, Arc::default(), InText::Nothing, true, |_| {}).await.unwrap()
         };
         let whole = broken(chunk("All of it") + reason + "\n\n").await;
         assert_eq!((whole.content.as_str(), whole.error), ("All of it", None));

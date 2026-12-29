@@ -12,7 +12,7 @@ use tauri::State;
 use crate::audio::{self, CaptureHandle, VoiceInputDevice};
 use crate::error::{AppError, AppResult};
 use crate::llm::client::LlmClient;
-use crate::llm::thinking::strip_thinking_blocks;
+use crate::llm::thinking::strip_thinking_of_reply;
 use crate::llm::types::{ChatMessage, ChatRequest, MessageContent};
 use crate::state::AppState;
 
@@ -849,7 +849,7 @@ Respond with ONLY the spoken summary — no preamble, no markdown.\n\nResponse:\
         })
         .unwrap_or_default();
 
-    let summary = strip_thinking_blocks(&summary);
+    let summary = strip_thinking_of_reply(&summary);
     let summary = summary.trim().to_string();
     if summary.is_empty() {
         // Fall back to the original text if the model returned nothing usable.

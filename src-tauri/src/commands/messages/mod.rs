@@ -2569,7 +2569,7 @@ async fn route_zone_id(
             None => None,
         })
         .unwrap_or_default();
-    let answer = strip_thinking_blocks(&raw);
+    let answer = crate::llm::thinking::strip_thinking_of_reply(&raw);
 
     // Prefer the first number in the reply (1-based index into `zones`).
     if let Some(idx) = first_number(&answer) {
@@ -3170,6 +3170,16 @@ async fn save_injected_call(
     api_messages.push(ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![call.clone()]), tool_call_id: None, name: None, reasoning_content: None });
     api_messages.push(ChatMessage { role: "tool".into(), content: Some(api_content), tool_call_id: Some(call.id), tool_calls: None, name: None, reasoning_content: None });
     Ok(())
+}
+
+/// Told in the chat when its older messages begin to be left out, and when many more were (`LeftOut::news`).
+fn left_out_notice(model: &str, more_room: &str, first: bool) -> String {
+    let what = if first {
+        format!("This chat is now longer than {model} has room for, so it no longer gets the oldest messages")
+    } else {
+        format!("{model} gets still fewer of this chat's older messages now, as it has no room for them")
+    };
+    format!("{what}. You can still see them here. {more_room} for it to get more")
 }
 
 /// Whether a call the model only wrote out is run. Off unless the user switches it on: such text is the
@@ -4083,7 +4093,7 @@ async fn run_participant_turn_inner(
                 return Err(AppError::Invalid(if shared { CLI_REFUSAL } else { CLI_REFUSAL_UNSHARED }.into()));
             }
         }
-        let (mut req, parse_inline_think) = step_request(
+        let (mut req, in_text) = step_request(
             &ctx.db,
             &zone,
             &provider,
@@ -4107,15 +4117,28 @@ async fn run_participant_turn_inner(
             // It may never have been looked up, or been loaded anew since with more or less.
             asked_room = true;
             room = or_stopped(&cancel, crate::llm::context_window::loaded_soon(&ctx.http, &provider, &zone.model)).await.flatten().or(room);
-            let (window, whole) = (room.as_ref().map_or(i64::MAX, |w| w.tokens), size(&req));
-            let left_out = if outgrown(&req, &room) { crate::tools::rolling::make_room(&mut api_messages, whole, window, room_cpt) } else { 0 };
-            if left_out > 0 {
-                if room.as_ref().is_some_and(|w| !w.cuts_silently()) {
-                    whole_context = whole;
-                }
+        }
+        if let Some(w) = room.as_ref().filter(|w| crate::tools::rolling::nearly_full(size(&req), w.tokens)) {
+            use crate::tools::rolling;
+            let (window, whole) = (w.tokens, size(&req));
+            // What the last request with a cut left out stays out; more goes only when that is too long as well.
+            let mut out = rolling::LeftOut::of(&ctx.db, chat_id, persp, &zone.model, window).await;
+            if !rolling::is_cut(&api_messages) {
+                out.count = rolling::hold_cut(&mut api_messages, whole, window, room_cpt, out.count);
                 req.messages = api_messages.clone();
-                let label = format!("Older messages left out: {left_out}. {} is loaded with room for {window} tokens", zone.model);
-                crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "compacted", label, None).await;
+            }
+            let more = if outgrown(&req, &room) { rolling::make_room(&mut api_messages, size(&req), window, room_cpt) } else { 0 };
+            if rolling::is_cut(&api_messages) && !w.cuts_silently() {
+                whole_context = whole_context.max(whole);
+            }
+            if more > 0 {
+                req.messages = api_messages.clone();
+                out.count += more;
+                if let Some(first) = out.news() {
+                    sink.emit_for(chat_id, persp, StreamPayload::Notice { text: left_out_notice(&zone.model, w.more_room(""), first) });
+                }
+                let label = format!("Older messages left out: {}. {} is loaded with room for {window} tokens", out.count, zone.model);
+                crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "compacted", label, serde_json::to_value(&out).ok()).await;
             }
         }
         let mut measure = crate::llm::tokens::measure_request(&req, cpt);
@@ -4297,7 +4320,11 @@ async fn run_participant_turn_inner(
                     Some(&turn_id),
                     persp,
                     "zone_fallback",
-                    format!("{} could not answer — {} is taking over", zone.name, fz.name),
+                    if crate::llm::client::is_loading(&e.to_string()) {
+                        format!("{} is still loading its model — {} is answering meanwhile", zone.name, fz.name)
+                    } else {
+                        format!("{} could not answer — {} is taking over", zone.name, fz.name)
+                    },
                     Some(serde_json::json!({
                         "from": zone.name,
                         "to": fz.name,
@@ -4361,7 +4388,7 @@ async fn run_participant_turn_inner(
             };
             partial::keep(&ctx.db, answer, said.clone())
         });
-        let agg = consume_stream(response, cancel.clone(), parse_inline_think, reply_guard, move |ev| {
+        let agg = consume_stream(response, cancel.clone(), in_text, reply_guard, move |ev| {
             let persp = persp_for_emit.as_deref();
             match ev {
                 StreamEvent::Token { delta } => {
@@ -4862,6 +4889,9 @@ async fn run_participant_turn_inner(
                     let cli = crate::llm::cli::Cli::from_base_url(&provider.base_url).map(|c| c.label());
                     if let Some(why) = crate::llm::runaway::tool_mismatch(names, &offered, cli) {
                         label = format!("{label}. {why}");
+                    }
+                    if let Some(how) = crate::llm::runaway::could_have_run(&agg.content, req.tools.as_deref().unwrap_or_default()).filter(|_| !rescue_calls) {
+                        label = format!("{}. {how}", label.trim_end_matches('.'));
                     }
                 }
                 tracing::info!("reply guard stopped step {step}/{max_steps}: {label}");
