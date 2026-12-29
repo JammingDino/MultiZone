@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { isWhole, zoneTexts } from "../src/lib/itemTexts.ts";
+import { firstOf, isWhole } from "../src/lib/itemTexts.ts";
 
 test("a text counts as shown only when all of it is in the line", () => {
   assert.ok(isWhole("Be brief.\n\nBe kind.", "2 tools · Be brief. Be kind."));
@@ -12,10 +12,13 @@ test("a text counts as shown only when all of it is in the line", () => {
   assert.ok(!isWhole("Be brief.\u200b", "Be brief."), "a character that doesn't show");
 });
 
-test("a library zone's texts are its instructions and its own words for its tools", () => {
-  const config = JSON.stringify({ tool_descriptions: { write: "Writes a file." }, read_only: true });
-  assert.deepEqual(zoneTexts({ systemPrompt: "Be brief.", toolConfig: config }), [{ name: "Instructions", text: "Be brief." }, { name: "What it is told about write", text: "Writes a file." }]);
-  for (const toolConfig of ["", "{", "null", "[]", "{}"]) assert.deepEqual(zoneTexts({ systemPrompt: null, toolConfig }), [], toolConfig);
+test("a long text is drawn in parts, and the parts reach its end", () => {
+  const texts = [{ name: "a", text: "x".repeat(10) }, { name: "b", text: "y".repeat(10) }];
+  assert.deepEqual(firstOf(texts, 0), []);
+  assert.deepEqual(firstOf(texts, 6), [{ name: "a", text: "xxxxx" }]);
+  assert.deepEqual(firstOf(texts, 14), [texts[0], { name: "b", text: "yy" }]);
+  assert.deepEqual(firstOf(texts, 22), texts);
+  assert.equal(firstOf([{ name: "", text: "a\u{1f600}b" }], 2)[0].text, "a", "no half an emoji");
 });
 
 test("every preview shows its items through the one component", () => {
@@ -24,5 +27,6 @@ test("every preview shows its items through the one component", () => {
   assert.match(read("Settings/PacksSection.tsx"), /<PackItems preview=\{pending\.preview\} \/>/);
   assert.match(library, /<PackItems key=\{install\.preview\.hash\} preview=\{install\.preview\} \/>/);
   assert.equal(library.match(/<LongText /g)?.length, 2, "an install's items and an update's");
+  assert.match(read("Zones/ZoneLibrary.tsx"), /const texts = entry\.texts/);
   assert.match(read("Zones/ZoneLibrary.tsx"), /<LongText /);
 });

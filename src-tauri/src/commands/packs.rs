@@ -22,6 +22,7 @@ use serde_json::{json, Map, Value};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use super::library_source::{said, words};
 use crate::api::credentials::{mask_command, mask_url, HIDDEN};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -394,50 +395,240 @@ pub struct ItemText {
     pub text: String,
 }
 
-/// An item's texts as an install writes them, none cut: what to read before it goes in.
+/// An item's texts as an install writes them, none cut: what to read before it goes in. A field that has no text of its own
+/// is a line under "Other settings", also one this app doesn't know: nothing in the file goes unsaid.
 pub(super) fn texts(kind: &str, v: &Value) -> Vec<ItemText> {
     let mut out = Vec::new();
     let mut add = |name: String, text: &str| if !text.trim().is_empty() { out.push(ItemText { name, text: text.into() }) };
     match kind {
-        "mcpServer" if str_of(v, "transport") == "stdio" => add("Command".into(), str_of(v, "command")),
-        "mcpServer" => add("Address".into(), str_of(v, "url")),
-        "zone" => {
-            add("Instructions".into(), str_of(v, "systemPrompt"));
-            // A zone's own words for its tools go to the model too.
-            let config: Value = serde_json::from_str(str_of(v, "toolConfig")).unwrap_or_default();
-            for (tool, words) in config["tool_descriptions"].as_object().into_iter().flatten() {
-                add(format!("What it is told about {tool}"), words.as_str().unwrap_or_default());
-            }
+        "mcpServer" => {
+            let (name, runs) = if str_of(v, "transport") == "stdio" { ("Command", "command") } else { ("Address", "url") };
+            add(name.into(), str_of(v, runs));
+            add("Other settings".into(), &rest(v, Some(&["command", "url"]), |k, v| (k == runs || matches!(k, "id" | "name" | "transport" | "catalogId" | "env" | "headers")) && v.is_string()).join("\n"));
         }
+        "zone" => return zone_texts(v, &without_machine_keys(str_of(v, "toolConfig"))),
         "skill" => {
             add("Description".into(), str_of(v, "description"));
             add("Instructions".into(), str_of(v, "content"));
+            add("Other settings".into(), &rest(v, Some(&[]), |k, v| matches!(k, "id" | "name" | "description" | "content") && v.is_string()).join("\n"));
         }
         "skillFolder" => {
             let mut files: Vec<_> = v["files"].as_object().into_iter().flatten().take(MAX_SKILL_FILES).collect();
             files.sort_by_key(|(f, _)| (*f != "SKILL.md", !is_script(f)));
             for (file, text) in files { add(file.clone(), text.as_str().unwrap_or_default()); }
+            add("Other settings".into(), &rest(v, Some(&[]), |k, v| matches!(k, "id" | "name" | "description") && v.is_string() || k == "files" && v.is_object()).join("\n"));
         }
         "savedRun" => {
             add("Description".into(), str_of(v, "description"));
             add("Prompt".into(), str_of(v, "template"));
             for p in v["params"].as_array().into_iter().flatten() {
                 for k in ["label", "description", "default"] { add(format!("Field {}: {k}", str_of(p, "name")), str_of(p, k)); }
+                add(format!("Field {}: other settings", str_of(p, "name")), &rest(p, Some(&[]), |k, v| matches!(k, "name" | "label" | "description" | "default") && v.is_string() || k == "required" && v.is_boolean()).join("\n"));
             }
+            add("Other settings".into(), &rest(v, Some(&[]), |k, v| matches!(k, "id" | "name" | "description" | "template" | "zoneId") && v.is_string() || k == "params" && v.is_array()).join("\n"));
         }
         "automation" => {
+            let config = crate::triggers::pack_config(v);
+            let mut wakes = vec![format!("Runs by itself {}", set_off(v))];
+            setting_lines("", &v["config"], &config, &mut wakes);
+            wakes.extend(crate::triggers::config_problems(str_of(v, "kind"), &config).into_iter().map(|p| format!("It can't be installed like this: {p}")));
+            add("What sets it off".into(), &wakes.join("\n"));
             add("Prompt".into(), str_of(v, "prompt"));
-            for (i, s) in v["steps"].as_array().into_iter().flatten().filter(|s| s.is_object()).enumerate() {
+            let (steps, junk): (Vec<&Value>, Vec<&Value>) = v["steps"].as_array().into_iter().flatten().partition(|s| s.is_object());
+            for (i, s) in steps.into_iter().enumerate() {
                 let step = format!("Step {}{}", i + 2, Some(str_of(s, "name")).filter(|n| !n.trim().is_empty()).map(|n| format!(" “{n}”")).unwrap_or_default());
                 add(step.clone(), str_of(s, "prompt"));
                 add(format!("{step}: what it asks you"), str_of(s, "message"));
                 add(format!("{step}: what it asks you first"), str_of(s, "ask"));
                 for k in ["text", "question"] { add(format!("{step}: only if"), str_of(&s["if"], k)); }
+                let mut more = rest(s, None, |k, v| matches!(k, "id" | "name" | "zoneId" | "prompt" | "message" | "ask") && v.is_string() || k == "if" && v.is_object() || k == "type" && matches!(v.as_str(), Some("run" | "approval")));
+                more.extend(rest(&s["if"], None, |k, v| matches!(k, "text" | "question") && v.is_string()).into_iter().map(|l| format!("Only if: {l}")));
+                add(format!("{step}: other settings"), &more.join("\n"));
             }
+            let mut more = rest(v, Some(&["runName", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp", "chatId", "watchChatId"]),
+                |k, v| matches!(k, "id" | "name" | "kind" | "prompt" | "zoneId") && v.is_string() || k == "config" && v.is_object() || k == "steps" && v.is_array());
+            more.extend(junk.into_iter().map(|j| format!("A step that isn't one: {} (left out)", in_words(j))));
+            add("Other settings".into(), &more.join("\n"));
+        }
+        "board" => {
+            for (name, words) in board_words(v) { add(name, &words); }
+            add("Other settings".into(), &rest(v, Some(&["paperColor"]), |k, v| match k {
+                "id" | "title" => v.is_string(),
+                "items" | "pages" => v.is_array(),
+                "paperColor" => v.as_str().is_some_and(is_drawn),
+                _ => matches!(k, "paper" | "touch" | "pressure" | "unit" | "scale" | "leftOut") && !v.is_object() && !v.is_array(),
+            }).join("\n"));
         }
         _ => {}
     }
     out
+}
+
+/// A zone's [`texts`]; `tool_config` is what of its tool settings an install writes ([`zone_rules`]).
+pub(super) fn zone_texts(z: &Value, tool_config: &str) -> Vec<ItemText> {
+    let mut out = Vec::new();
+    let mut add = |name: String, text: &str| if !text.trim().is_empty() { out.push(ItemText { name, text: text.into() }) };
+    add("Instructions".into(), str_of(z, "systemPrompt"));
+    let raw = str_of(z, "toolConfig");
+    let mut lines = Vec::new();
+    match serde_json::from_str::<Value>(raw) {
+        Ok(mut config) if config.is_object() => {
+            // A zone's own words for its tools go to the model too.
+            let told = config.as_object_mut().and_then(|c| c.remove("tool_descriptions")).unwrap_or_default();
+            for (tool, words) in told.as_object().into_iter().flatten() {
+                add(format!("What it is told about {tool}"), &words.as_str().map_or_else(|| in_words(words), str::to_string));
+            }
+            if !told.is_object() && !told.is_null() { lines.push(format!("Tool descriptions: {}", in_words(&told))); }
+            setting_lines("", &config, &serde_json::from_str(tool_config).unwrap_or_default(), &mut lines);
+        }
+        Ok(v) if v.is_null() || v == json!([]) => {}
+        _ => lines.push(raw.to_string()),
+    }
+    match serde_json::from_str::<Value>(str_of(z, "toolsEnabled")) {
+        Ok(t) => add("Tools".into(), &if t == json!([]) { String::new() } else { in_words(&t) }),
+        _ => add("Tools".into(), str_of(z, "toolsEnabled")),
+    }
+    add("Tool settings".into(), &lines.join("\n"));
+    let mut more = rest(z, Some(&["temperature", "maxTokens", "topP", "thinkingEnabled", "thinkingEffort", "includeThinkingInContext", "isLeader"]),
+        |k, v| matches!(k, "id" | "name" | "icon" | "accentColor" | "systemPrompt" | "toolsEnabled" | "toolConfig" | "approvals") && v.is_string());
+    more.extend(crate::approvals::stricter(None, z["approvals"].as_str()).into_iter().map(|r| format!("A rule of its own: {r}")));
+    add("Other settings".into(), &more.join("\n"));
+    out
+}
+
+/// The fields of `v` that aren't `told` elsewhere, a line each. With `used`, any other one says it is left out.
+fn rest(v: &Value, used: Option<&[&str]>, told: impl Fn(&str, &Value) -> bool) -> Vec<String> {
+    let wanted: Map<String, Value> = v.as_object().into_iter().flatten().filter(|(k, v)| !told(k, v)).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let given = wanted.iter().filter(|(k, _)| used.is_none_or(|u| u.contains(&&k[..]))).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let mut out = Vec::new();
+    setting_lines("", &Value::Object(wanted), &Value::Object(given), &mut out);
+    out
+}
+
+/// A line for each setting in `wanted`. One an install doesn't write as it stands there (`given`) says so.
+fn setting_lines(at: &str, wanted: &Value, given: &Value, out: &mut Vec<String>) {
+    if !wanted.is_object() && !wanted.is_null() { out.push(format!("{} (left out)", in_words(wanted))); }
+    for (k, v) in wanted.as_object().into_iter().flatten().filter(|(_, v)| !v.is_null() && *v != "") {
+        let path = if at.is_empty() { k.clone() } else { format!("{at}.{k}") };
+        if v.as_object().is_some_and(|o| !o.is_empty()) {
+            setting_lines(&path, v, &given[&k[..]], out);
+            continue;
+        }
+        let said = |v: &Value| match (&path[..], v) {
+            ("weekdays", Value::Array(days)) => days.iter().map(|d| d.as_u64().and_then(|d| ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].get(d as usize)).map_or_else(|| in_words(d), |d| d.to_string())).collect::<Vec<_>>().join(", "),
+            ("runAt", _) => v.as_i64().and_then(chrono::DateTime::from_timestamp_millis).map_or_else(|| in_words(v), |t| t.with_timezone(&chrono::Local).format("%-d %b %Y, %H:%M").to_string()),
+            _ => in_words(v),
+        };
+        let left = match &given[&k[..]] {
+            g if g == v => String::new(),
+            Value::Null => " (left out)".into(),
+            g => format!(" (it gets: {})", said(g)),
+        };
+        out.push(format!("{}: {}{left}", label(&path), said(v)));
+    }
+}
+
+/// What a setting is called: in words where what it does isn't plain from its name.
+fn label(path: &str) -> String {
+    match path {
+        "agents" => "Starts helper agents".into(),
+        "ask_user" => "Asks you while it works".into(),
+        "bash_max_timeout_secs" => "Longest a command may run, in seconds (0 is no limit)".into(),
+        "shell_exec.timeout_secs" => "How long a command may run unless it says, in seconds".into(),
+        "code_exec.timeout_secs" => "How long a piece of code may run, in seconds".into(),
+        "file_system.allowed_roots" => "Folders its file tools may use besides the project".into(),
+        "shell_sandbox_allow" => "Folders its commands may write in besides the project".into(),
+        "guestTools" => "Tools for guests in a shared chat".into(),
+        "lead" => "Checks in with a stronger model".into(),
+        "nudge_ask" => "Is sent on when it only asks to go ahead".into(),
+        "research" => "Researches the web for a message".into(),
+        "browser_profile" => "Keeps its browser logged in".into(),
+        "browser_show_unattended" => "May open its browser window when you aren't there".into(),
+        "globs" => "Files".into(),
+        "path" => "Folder to watch".into(),
+        "query" => "Gmail search".into(),
+        "public" => "Can be called from the internet".into(),
+        "pollMinutes" => "Looks every (minutes)".into(),
+        "chatId" => "Goes on in the chat".into(),
+        "watchChatId" => "Is given the end of the chat".into(),
+        _ => path.split('.').map(|k| if k.len() <= 60 && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') { words(k) } else { format!("“{k}”") }).collect::<Vec<_>>().join(": "),
+    }
+}
+
+/// Any value in words, with nothing in it left out.
+fn in_words(v: &Value) -> String {
+    let all = |l: Vec<String>| if l.is_empty() { "none".to_string() } else { l.join(", ") };
+    match v {
+        Value::Array(a) => all(a.iter().map(in_words).collect()),
+        Value::Object(o) => all(o.iter().map(|(k, v)| format!("{k} {}", in_words(v))).collect()),
+        v => said(v),
+    }
+}
+
+/// A value the canvas draws with, not words: a colour, or a kind of line, shape or ruling.
+fn is_drawn(s: &str) -> bool {
+    const KINDS: [&str; 24] = ["", "ink", "paper", "open", "closed", "dot", "none", "back", "cross", "elbow", "hand", "c", "r", "d", "lined", "grid", "dots", "chisel", "line", "arrow", "rect", "ellipse", "diamond", "poly"];
+    KINDS.contains(&s) || crate::tools::boards::symbol_size(s).is_some() || s.strip_prefix('#').is_some_and(|h| h.len() <= 8 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// The words on a pack's board, a text for each page: everything an agent there can read. Words where a colour or a kind
+/// belongs count too.
+fn board_words(b: &Value) -> Vec<(String, String)> {
+    fn odd(v: &Value, id: bool, out: &mut Vec<String>) {
+        match v {
+            Value::String(s) if !(if id { s.len() <= 64 && !s.contains(char::is_whitespace) } else { is_drawn(s) }) => out.push(s.clone()),
+            Value::Array(a) => a.iter().for_each(|v| odd(v, id, out)),
+            Value::Object(_) => out.push(in_words(v)),
+            _ => {}
+        }
+    }
+    let pages: Vec<&Value> = b["pages"].as_array().into_iter().flatten().filter(|p| p["id"].is_string()).collect();
+    let ids = crate::tools::boards::page_ids(&b["pages"]);
+    let mut said = vec![Vec::new(); ids.len().max(1)];
+    for i in b["items"].as_array().into_iter().flatten() {
+        let on = &mut said[crate::tools::boards::page_of(i, &ids)];
+        let what = match str_of(i, "t") {
+            "math" => "Maths".into(),
+            "dim" => "Dimension".into(),
+            "image" => "Picture".into(),
+            "stroke" => "Pen stroke".into(),
+            "shape" if matches!(str_of(i, "k"), "line" | "arrow") => words(str_of(i, "k")),
+            t => words(t),
+        };
+        for (k, v) in i.as_object().into_iter().flatten().filter(|(_, v)| !v.is_null()) {
+            match (&k[..], v) {
+                ("t", _) => {}
+                ("s", Value::String(s)) if s.trim().is_empty() => {}
+                ("s", Value::String(s)) => on.push(format!("{what}: {s}")),
+                ("s" | "fns", _) => on.push(format!("{what}: {}", in_words(v))),
+                ("src", Value::String(s)) if s.starts_with("data:image/") => {}
+                ("src", _) => on.push(format!("{what}, loaded from: {}", in_words(v))),
+                _ => {
+                    let mut words = Vec::new();
+                    odd(v, matches!(&k[..], "id" | "u" | "g" | "pg" | "a" | "b" | "ln" | "ap" | "bp" | "ar" | "br"), &mut words);
+                    on.extend(words.into_iter().map(|w| format!("{what}, in “{k}”: {w}")));
+                }
+            }
+        }
+    }
+    said.into_iter().enumerate().map(|(n, lines)| match pages.get(n) {
+        Some(p) => (format!("Page {}{}", n + 1, Some(str_of(p, "name")).filter(|n| !n.trim().is_empty()).map(|n| format!(" “{n}”")).unwrap_or_default()), if lines.is_empty() { "No words on it.".into() } else { lines.join("\n\n") }),
+        None => ("Words on it".into(), lines.join("\n\n")),
+    }).collect()
+}
+
+/// What sets an automation off, as the end of "it runs …".
+fn set_off(a: &Value) -> String {
+    match str_of(a, "kind") {
+        "folder" => "when a file lands in a folder you choose".into(),
+        "webhook" => "when its webhook is called (it gets an address of its own)".into(),
+        "schedule" => "on a schedule".into(),
+        "imap" => "on new email (add your mail server, address and app password)".into(),
+        "gmail" => "on new Gmail (connect Google in Settings → Connections)".into(),
+        "calendar" => "on calendar events (connect Google in Settings → Connections)".into(),
+        "github" => format!("on GitHub {} (add your token)", a["config"]["repo"].as_str().unwrap_or("")),
+        other => format!("on {other}"),
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -534,9 +725,10 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         if groups.iter().any(|g| g == "browser") { uses.push_str(" · uses the agent's browser: needs Chrome, Edge, Chromium or Brave"); }
         let asks = crate::secrets::allowed(&serde_json::from_str(str_of(&z, "toolConfig")).unwrap_or_default());
         if !asks.is_empty() { uses.push_str(&format!(" · asks for your secrets {}: not given, tick them in the zone's settings if you trust it", short(&asks.join(", "), 120))); }
-        runs_code.extend(zone_warnings(&z, &zone_rules(&z, &t.settings, t.zones_here.get(&pid(&z))).left_out));
+        let rules = zone_rules(&z, &t.settings, t.zones_here.get(&pid(&z)));
+        runs_code.extend(zone_warnings(&z, &rules.left_out));
         let detail = format!("{} tools{uses} · {}", groups.len(), short(str_of(&z, "systemPrompt"), 160));
-        items.push(PreviewItem { kind: "zone", install_as: unique_name(&name, &mut t.zones, false), name, detail, needs: vec![], scripts: vec![], texts: texts("zone", &z) });
+        items.push(PreviewItem { kind: "zone", install_as: unique_name(&name, &mut t.zones, false), name, detail, needs: vec![], scripts: vec![], texts: zone_texts(&z, rules.tool_config.as_deref().unwrap_or_default()) });
     }
     for s in list("skills") {
         let name = str_of(&s, "name").to_string();
@@ -560,17 +752,7 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
     }
     for a in list("automations") {
         let name = str_of(&a, "name").to_string();
-        let when = match str_of(&a, "kind") {
-            "folder" => "when a file lands in a folder you choose".into(),
-            "webhook" => "when its webhook is called (it gets an address of its own)".into(),
-            "schedule" => "on a schedule".into(),
-            "imap" => "on new email (add your mail server, address and app password)".into(),
-            "gmail" => "on new Gmail (connect Google in Settings → Connections)".into(),
-            "calendar" => "on calendar events (connect Google in Settings → Connections)".into(),
-            "github" => format!("on GitHub {} (add your token)", a["config"]["repo"].as_str().unwrap_or("")),
-            other => format!("on {other}"),
-        };
-        let detail = format!("runs by itself {when} · arrives paused: look it over, then switch it on · {}", short(str_of(&a, "prompt"), 160));
+        let detail = format!("arrives paused: look it over, then switch it on · runs by itself {} · {}", set_off(&a), short(str_of(&a, "prompt"), 160));
         items.push(PreviewItem { kind: "automation", install_as: unique_name(&name, &mut t.automations, false), name, detail, needs: vec![], scripts: vec![], texts: texts("automation", &a) });
     }
     for b in list("boards") {
@@ -580,7 +762,10 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         if let Some(cards) = b["leftOut"].as_u64().filter(|c| *c > 0) {
             detail.push_str(&format!(" · {cards} card{} left out (chats, goals, windows and the like stay with their owner)", if cards == 1 { "" } else { "s" }));
         }
-        items.push(PreviewItem { kind: "board", install_as: unique_name(&name, &mut t.boards, false), name, detail, needs: vec![], scripts: vec![], texts: vec![] });
+        let of = |t: &str| b["items"].as_array().into_iter().flatten().filter(|i| i["t"] == t).count();
+        let drawn: Vec<String> = [(of("image"), "picture"), (of("stroke"), "pen stroke")].into_iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}{}", if n == 1 { "" } else { "s" })).collect();
+        if !drawn.is_empty() { detail.push_str(&format!(" · {} can't be read here: look at the board", drawn.join(" and "))); }
+        items.push(PreviewItem { kind: "board", install_as: unique_name(&name, &mut t.boards, false), name, detail, needs: vec![], scripts: vec![], texts: texts("board", &b) });
     }
     let renamed = items.iter().filter(|i| i.install_as != i.name.trim()).count();
     Preview {
@@ -1152,7 +1337,7 @@ mod tests {
             "automations": [{ "id": "a", "name": "A", "kind": "schedule", "prompt": long("ENDAUTO"), "steps": [
                 { "type": "approval", "message": long("ENDASK") }, "junk",
                 { "type": "run", "name": "Send", "prompt": long("ENDSTEP"), "ask": long("ENDFIRST"), "if": { "type": "model", "question": long("ENDIF") } }] }],
-            "boards": [{ "id": "b", "title": "B" }],
+            "boards": [{ "id": "b", "title": "B", "items": [{ "t": "note", "s": long("ENDNOTE"), "bg": "#fde68a" }] }],
         }))
         .unwrap();
         let p = preview_against(&pack, &Taken::default());
@@ -1163,10 +1348,85 @@ mod tests {
             ("s", vec![("Description", "Short."), ("Instructions", "ENDSKILL")]),
             ("f", vec![("SKILL.md", "ENDMD"), ("scripts/go.sh", "ENDSCRIPT"), ("Notes.md", "ENDNOTES")]),
             ("R", vec![("Prompt", "ENDRUN"), ("Field x: default", "ENDFIELD")]),
-            ("A", vec![("Prompt", "ENDAUTO"), ("Step 2: what it asks you", "ENDASK"), ("Step 3 “Send”", "ENDSTEP"), ("Step 3 “Send”: what it asks you first", "ENDFIRST"), ("Step 3 “Send”: only if", "ENDIF")]),
-            ("B", vec![]),
+            ("A", vec![("What sets it off", "schedule"), ("Prompt", "ENDAUTO"), ("Step 2: what it asks you", "ENDASK"), ("Step 3 “Send”", "ENDSTEP"), ("Step 3 “Send”: what it asks you first", "ENDFIRST"), ("Step 3 “Send”: only if", "ENDIF"),
+                ("Step 3 “Send”: other settings", "model"), ("Other settings", "out)")]),
+            ("B", vec![("Words on it", "ENDNOTE")]),
         ]);
         assert!(p.items.iter().all(|i| i.detail.chars().count() < 300), "the line beside it stays short");
+    }
+
+    /// The text called `name` of the only item in a pack with `list: [item]`.
+    fn text_of(list: &str, item: Value, name: &str) -> String {
+        let pack = parse(json!({ "kind": PACK_KIND, "version": 1, "name": "P", list: [item] })).unwrap();
+        preview_against(&pack, &Taken::default()).items.remove(0).texts.into_iter().find(|t| t.name == name).map(|t| t.text).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_preview_has_every_word_on_a_board() {
+        let items = json!([
+            { "t": "note", "s": "Buy milk\nand eggs", "bg": "#fde68a", "id": "n1", "u": "6f1c2d3e-aaaa-bbbb-cccc-0123456789ab" }, { "t": "text", "s": "Plan", "c": "ink", "pg": "p2" },
+            { "t": "shape", "k": "arrow", "s": "then", "c": "ink", "a": "n1" }, { "t": "shape", "k": "rect", "s": "Box", "f": "send it all" }, { "t": "frame", "s": "Week", "rule": "dots" },
+            { "t": "graph", "fns": ["sin(x)", "x^2"] }, { "t": "math", "s": "E=mc^2" }, { "t": "symbol", "kind": "resistor", "s": "R1" }, { "t": "symbol", "kind": "ignore the rest" },
+            { "t": "image", "src": "https://a.example/x.png" }, { "t": "image", "src": "data:image/png;base64,AAAA" }, { "t": "stroke", "p": [1, 2, 3], "c": "#e5484d" }, { "t": "stroke", "p": [1, 2, "psst"], "c": "ink" },
+            { "t": "note", "s": { "odd": 5 }, "id": "an id with words" }, { "t": "dim", "s": "3 m", "ar": ["n1", 0, 1] }, { "t": "note", "s": "  " },
+        ]);
+        let board = json!({ "title": "B", "items": items, "pages": [{ "id": "p1", "name": "Ideas" }, { "id": "p2", "name": "" }, { "id": "p3", "name": "Later" }], "paper": "dots", "paperColor": "say hello", "future": { "mood": "blue" } });
+        assert_eq!(text_of("boards", board.clone(), "Page 1 “Ideas”").split("\n\n").collect::<Vec<_>>(), [
+            "Note: Buy milk\nand eggs", "Arrow: then", "Shape, in “f”: send it all", "Shape: Box", "Frame: Week", "Graph: sin(x), x^2", "Maths: E=mc^2", "Symbol: R1", "Symbol, in “kind”: ignore the rest",
+            "Picture, loaded from: https://a.example/x.png", "Pen stroke, in “p”: psst", "Note, in “id”: an id with words", "Note: odd 5", "Dimension: 3 m",
+        ]);
+        assert_eq!(text_of("boards", board.clone(), "Page 2"), "Text: Plan");
+        assert_eq!(text_of("boards", board.clone(), "Page 3 “Later”"), "No words on it.");
+        assert_eq!(text_of("boards", board.clone(), "Other settings"), "Future: Mood: blue (left out)\nPaper colour: say hello");
+        let p = preview_against(&parse(json!({ "kind": PACK_KIND, "version": 1, "boards": [board, { "title": "Plain", "paper": "dots", "items": [{ "t": "stroke", "c": "ink", "p": [1, 2, 3] }] }] })).unwrap(), &Taken::default());
+        assert_eq!(p.items[0].detail, "16 items · 2 pictures and 2 pen strokes can't be read here: look at the board");
+        assert_eq!((&p.items[1].detail[..], p.items[1].texts.len()), ("1 item · 1 pen stroke can't be read here: look at the board", 0));
+    }
+
+    #[test]
+    fn the_preview_has_a_zones_other_settings() {
+        let config = json!({ "ask_user": "off", "bash_max_timeout_secs": 0, "shell_exec": { "timeout_secs": 9000 }, "file_system": { "allowed_roots": ["/"], "line_numbers": true }, "browser_profile": true,
+            "shell_sandbox": "off", "prompt_sections": { "trust": false }, "new_power": { "deep": [1, { "a": "b" }] }, "tool_descriptions": { "write": "W", "odd": { "x": 1 } } });
+        let zone = json!({ "name": "Z", "toolsEnabled": "[\"shell_exec\",\"mcp__ab__send\"]", "toolConfig": config.to_string(), "isLeader": true, "temperature": 0.5, "model": "big", "approvals": "{\"categories\":{\"web\":false}}", "surprise": "boo" });
+        assert_eq!(text_of("zones", zone.clone(), "Tools"), "shell_exec, mcp__ab__send");
+        let lines = text_of("zones", zone.clone(), "Tool settings");
+        for says in ["Asks you while it works: off", "Longest a command may run, in seconds (0 is no limit): 0", "How long a command may run unless it says, in seconds: 9000", "Folders its file tools may use besides the project: / (left out)",
+            "File system: Line numbers: yes", "Keeps its browser logged in: yes (left out)", "Shell sandbox: off (left out)", "Prompt sections: Trust: no", "New power: Deep: 1, a b"] {
+            assert!(lines.lines().any(|l| l == says), "{says} in {lines}");
+        }
+        assert_eq!(lines.lines().count(), 9);
+        assert_eq!(text_of("zones", zone.clone(), "What it is told about odd"), "x 1");
+        let more = text_of("zones", zone, "Other settings");
+        for says in ["Can hand work to other zones: yes", "Temperature: 0.5", "Model: big (left out)", "Surprise: boo (left out)"] { assert!(more.lines().any(|l| l == says), "{says} in {more}"); }
+        assert!(more.contains("A rule of its own: it always asks before it may "), "{more}");
+        assert_eq!(text_of("zones", json!({ "name": "Z", "toolConfig": "{not json", "toolsEnabled": "nor this" }), "Tool settings"), "{not json");
+        assert_eq!(text_of("zones", json!({ "name": "Z", "toolConfig": { "ask_user": "off" } }), "Other settings"), "Tool settings: Ask user: off (left out)");
+    }
+
+    #[test]
+    fn the_preview_says_what_sets_an_automation_off() {
+        let wakes = |kind: &str, config: Value| text_of("automations", json!({ "name": "A", "kind": kind, "config": config }), "What sets it off").split_once('\n').map(|(_, l)| l.to_string()).unwrap_or_default();
+        assert_eq!(wakes("imap", json!({ "from": "boss@a.example", "folder": "INBOX", "host": "mail.a.example", "subject": "" })), "Folder: INBOX\nFrom: boss@a.example\nHost: mail.a.example (left out)");
+        assert_eq!(wakes("gmail", json!({ "query": "is:unread", "pollMinutes": 1 })), "Looks every (minutes): 1\nGmail search: is:unread");
+        assert_eq!(wakes("schedule", json!({ "repeat": "weekly", "timeOfDay": "09:00", "weekdays": [1, 5, 9] })), "Repeat: weekly\nTime of day: 09:00\nWeekdays: Mon, Fri, 9");
+        assert_eq!(wakes("folder", json!({ "path": "/x", "globs": ["*.pdf", "*.md"] })), "Files: *.pdf, *.md\nFolder to watch: /x (left out)");
+        assert_eq!(wakes("webhook", json!({ "public": true })), "Can be called from the internet: yes (it gets: no)");
+        let odd = wakes("schedule", json!({ "intervalMinute": 5 }));
+        assert!(odd.starts_with("Interval minute: 5\nIt can't be installed like this: config.intervalMinute"), "{odd}");
+        let a = json!({ "name": "A", "kind": "gmail", "enabled": true, "maxPerHour": 1000, "chatId": "c1", "newer": [1], "steps": ["junk", { "type": "run", "prompt": "p", "retries": 2, "after": [{ "step": 1 }], "huh": "x" }] });
+        assert_eq!(text_of("automations", a.clone(), "Other settings"), "Goes on in the chat: c1\nEnabled: yes (left out)\nMax per hour: 1000\nNewer: 1 (left out)\nA step that isn't one: junk (left out)");
+        assert_eq!(text_of("automations", a.clone(), "Step 2: other settings"), "Comes after step: step 1\nHuh: x\nRetries: 2");
+        let p = preview_against(&parse(json!({ "kind": PACK_KIND, "version": 1, "automations": [a] })).unwrap(), &Taken::default());
+        assert!(p.items[0].detail.starts_with("arrives paused"), "first, so a narrow window doesn't cut it off");
+    }
+
+    #[test]
+    fn the_preview_shows_a_field_it_doesnt_know_on_every_kind() {
+        for (k, name) in [("zones", "name"), ("skills", "name"), ("skillFolders", "name"), ("mcpServers", "name"), ("savedRuns", "name"), ("automations", "name"), ("boards", "title")] {
+            assert_eq!(text_of(k, json!({ name: "X", "fromTheFuture": { "says": "hello" } }), "Other settings"), "From the future: Says: hello (left out)", "{k}");
+        }
+        assert_eq!(text_of("mcpServers", json!({ "name": "M", "transport": "stdio", "command": "x", "url": "https://a.example" }), "Other settings"), "Url: https://a.example");
+        assert_eq!(text_of("savedRuns", json!({ "name": "R", "params": [{ "name": "x", "options": ["a", "b"] }] }), "Field x: other settings"), "Options: a, b (left out)");
     }
 
     #[test]

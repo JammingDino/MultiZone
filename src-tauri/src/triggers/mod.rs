@@ -688,6 +688,18 @@ pub fn pack_update(cur: &Row, v: &Value, zones: &std::collections::HashMap<Strin
     }
 }
 
+/// The `config` of a pack's automation as [`from_pack`] writes it.
+pub fn pack_config(v: &Value) -> Value {
+    if v["kind"] == "webhook" {
+        return json!({ "public": false });
+    }
+    let mut config = v["config"].clone();
+    if let Some(c) = config.as_object_mut() {
+        NOT_PACKED.iter().for_each(|k| drop(c.remove(*k)));
+    }
+    config
+}
+
 /// Make one that came in a pack, under `name`, its zones being those the pack made. It arrives paused, and a webhook
 /// closed to the internet: what runs by itself here is the user's to switch on.
 pub async fn from_pack(db: &SqlitePool, v: &Value, name: &str, zones: &std::collections::HashMap<String, String>) -> AppResult<String> {
@@ -700,12 +712,7 @@ pub async fn from_pack(db: &SqlitePool, v: &Value, name: &str, zones: &std::coll
     for s in v["steps"].as_array_mut().into_iter().flatten() {
         s["zoneId"] = here(&s["zoneId"]);
     }
-    if v["kind"] == "webhook" {
-        v["config"] = json!({ "public": false });
-    }
-    if let Some(c) = v["config"].as_object_mut() {
-        NOT_PACKED.iter().for_each(|k| drop(c.remove(*k)));
-    }
+    v["config"] = pack_config(&v);
     let input: TriggerInput = serde_json::from_value(v).map_err(|e| bad(e.to_string()))?;
     let input = TriggerInput { id: None, name: name.into(), project_id: None, enabled: Some(false), password: None, unfinished: true, ..input };
     Ok(upsert(db, input).await?.id)
