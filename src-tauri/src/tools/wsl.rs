@@ -340,13 +340,13 @@ async fn run_in(args: &Value, chat_id: &str, fence: Option<Fence>) -> AppResult<
     };
 
     let (mut out, mut cut) = (Vec::new(), false);
-    let result = tokio::time::timeout(timeout, session.run(command, &mut out, &mut cut)).await;
+    let result = crate::util::clock::Awake(timeout).within(session.run(command, &mut out, &mut cut)).await;
     slot.last_used = Instant::now();
     let output = printed(&out, cut);
 
     // The shell is not kept after either: the command still owns it, or has ended it. The command may well have
     // taken effect, so it is not run again.
-    let Ok((code, ended)) = result else {
+    let Some((code, ended)) = result else {
         return Ok(json!({
             "error": format!("timed out after {}s", timeout.as_secs()),
             "error_kind": "timeout",
@@ -404,20 +404,20 @@ async fn one_shot(command: &str, timeout: Duration, fence: Option<&Fence>) -> St
     let pid = child.id();
     let mut ran = Box::pin(super::shell::output_of(child));
     let mut tree = crate::util::children::Tree::of(pid); // after the child, so it goes first
-    let ran = tokio::time::timeout(timeout, &mut ran).await;
-    if matches!(ran, Ok(Ok(_))) {
+    let ran = crate::util::clock::Awake(timeout).within(&mut ran).await;
+    if matches!(ran, Some(Ok(_))) {
         tree.finished();
     }
     match ran {
-        Err(_) => json!({
+        None => json!({
             "error": format!("timed out after {}s", timeout.as_secs()),
             "error_kind": "timeout",
             "note": "Raise timeout_s for slow commands, or use persist=true to keep a shell \
                      alive across calls.",
         })
         .to_string(),
-        Ok(Err(e)) => json!({ "error": format!("WSL command failed: {e}"), "error_kind": "wsl_error" }).to_string(),
-        Ok(Ok(out)) => {
+        Some(Err(e)) => json!({ "error": format!("WSL command failed: {e}"), "error_kind": "wsl_error" }).to_string(),
+        Some(Ok(out)) => {
             let mut raw = out.stdout;
             if !out.stderr.trim_ascii().is_empty() {
                 raw.extend(out.stderr);

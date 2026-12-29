@@ -182,7 +182,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
     let (err, err_reader) = super::shell::drain(child.stderr.take());
     let mut readers = Box::pin(async { tokio::join!(out_reader, err_reader) });
 
-    let result = timeout(Duration::from_secs(timeout_secs), async {
+    let result = crate::util::clock::Awake(Duration::from_secs(timeout_secs)).within(async {
         let status = child.wait().await?;
         let _ = (&mut readers).await;
         std::io::Result::Ok(status)
@@ -190,12 +190,12 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
     .await;
 
     let mut v = match result {
-        Ok(Ok(status)) => {
+        Some(Ok(status)) => {
             group.finished(); // finished: what it left running is its to keep
             json!({ "exit_code": status.code(), "executable": used_program })
         }
-        Ok(Err(e)) => return Ok(json!({ "error": e.to_string(), "error_kind": "runtime" }).to_string()),
-        Err(_) => {
+        Some(Err(e)) => return Ok(json!({ "error": e.to_string(), "error_kind": "runtime" }).to_string()),
+        None => {
             drop(group); // before the child: with that gone, what it started can't be found on Windows
             let _ = child.kill().await;
             let _ = timeout(Duration::from_millis(500), readers).await;
