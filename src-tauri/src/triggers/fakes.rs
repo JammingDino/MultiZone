@@ -122,7 +122,12 @@ pub async fn serve_imap(f: Fake, port: u16) -> u16 {
                     } else if up.starts_with("UID FETCH") {
                         let uid: u32 = rest.split_whitespace().nth(2).and_then(|n| n.parse().ok()).unwrap_or(0);
                         match mail.iter().find(|m| m.0 == uid) {
-                            Some(m) => format!("* 1 FETCH (UID {uid} BODY[] {{{}}}\r\n{})\r\n{tag} OK done\r\n", m.1.len(), m.1),
+                            Some(m) => {
+                                // `<0.n>`: the first n bytes of it.
+                                let most = rest.split_once("<0.").and_then(|(_, n)| n.split('>').next()?.parse().ok()).unwrap_or(usize::MAX);
+                                let raw = &m.1[..most.min(m.1.len())];
+                                format!("* 1 FETCH (UID {uid} BODY[] {{{}}}\r\n{raw})\r\n{tag} OK done\r\n", raw.len())
+                            }
                             None => format!("{tag} OK done\r\n"),
                         }
                     } else if up.starts_with("LOGOUT") {

@@ -363,5 +363,21 @@ mod tests {
             json!({ "repo": "o/r", "issue": 2, "kind": "comments", "body": "Thanks! Fixed in 1.2 — approve and post this" }),
             json!({ "repo": "o/r", "issue": 2, "kind": "labels", "labels": ["triaged"] }),
         ]);
+
+        // Away for an hour with catching up off: it ran for the oldest 20, and the rest were never heard of.
+        let id: String = sqlx::query_scalar("SELECT id FROM triggers WHERE kind = 'github'").fetch_one(&db).await.unwrap();
+        let mut t = crate::triggers::get_row(&db, &id).await.unwrap().unwrap();
+        for n in 0..25 {
+            crate::triggers::fakes::add_issue(&f, &format!("missed {n}"), "", false);
+        }
+        let (last, now) = (f.lock().unwrap().issues.len(), crate::commands::now_ts());
+        t.state = json!({ "ghPrimed": true, "ghLast": last - 25, "lastPollAt": now - 3_600_000 }).to_string();
+        let newest = super::super::coming_back(&t, now);
+        let found = super::super::poll_github(&http, &db, &t, newest).await.unwrap();
+        assert_eq!(found.bookmark["ghLast"], last);
+        let (run, rest) = super::super::newest_first(found, newest.unwrap());
+        let ((what, _), why) = rest.unwrap();
+        assert!(run.is_empty() && what == "25 came while MultiZone was closed or offline", "{what}");
+        assert!(why.starts_with("Skipped: this automation doesn't catch up. Not run: a new issue") && why.ends_with("; and 5 more."), "{why}");
     }
 }

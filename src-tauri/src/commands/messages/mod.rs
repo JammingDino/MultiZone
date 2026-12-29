@@ -1669,10 +1669,12 @@ pub async fn run_send_entry(
                     return Ok(());
                 }
                 let asks = crate::triggers::restart::turn_asks(&ctx.db, chat_id, &ov, true).await;
+                // Also what tells the queue that you didn't write it.
+                let since = ov.stops_before.or_else(|| (!crate::triggers::restart::by_you(&ov, true)).then(stops_so_far));
                 let mode = crate::commands::pending::Mode::Next;
                 let pick = crate::commands::pending::Pick::new(ov.zone_id.clone(), ov.model.clone());
                 let tell = |id: &str| sink.emit(chat_id, StreamPayload::PendingQueued { id: id.into(), text: text.clone(), mode, pick: pick.clone() });
-                if crate::commands::pending::queue_if_running(&ctx.db, &ctx.active_streams, chat_id, None, text.clone(), hidden, mode, pick.clone(), asks, ov.agent_driven, ov.stops_before, tell).await.is_none() {
+                if crate::commands::pending::queue_if_running(&ctx.db, &ctx.active_streams, chat_id, None, text.clone(), hidden, mode, pick.clone(), asks, ov.agent_driven, since, tell).await.is_none() {
                     continue; // the turn ended meanwhile: this one is ours
                 }
                 // Queued again under a new id (another turn got there first): the old row would offer it twice.

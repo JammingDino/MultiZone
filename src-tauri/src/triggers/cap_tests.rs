@@ -114,7 +114,7 @@ async fn a_chat_that_was_there_before_is_the_automations_only_while_it_runs() {
     assert!(put_aside(&db, "handed", "r", 0, true).await);
     assert_eq!(works_for(&db, "handed").await.unwrap().as_deref(), Some("night"));
     assert!(is_going(&db, "night").await.unwrap(), "its run is over, that isn't");
-    book_aside(&db, "handed", true).await.unwrap();
+    book_aside(&db, "handed", "r", true).await.unwrap();
     assert_eq!((works_for(&db, "handed").await.unwrap(), is_going(&db, "night").await.unwrap()), (None, false));
 }
 
@@ -553,7 +553,7 @@ async fn the_chats_an_answer_goes_to_share_what_is_left() {
     assert!(held(&db, "night").await);
     // Booked as it goes and at the end, once.
     for over in [false, false, true] {
-        book_aside(&db, "y", over).await.unwrap();
+        book_aside(&db, "y", "r", over).await.unwrap();
         assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (1_600_000, 2_000_000));
     }
     // The app closed on the other: the next start books it, and the chat is the user's again.
@@ -570,7 +570,7 @@ async fn sub_agents_left_at_work_are_the_runs_still() {
     costs(&db, "c", 1_500_000).await;
     assert!(put_aside(&db, "c", "r", 1_500_000, true).await);
     costs(&db, "c", 1_700_000).await;
-    book_aside(&db, "c", false).await.unwrap();
+    book_aside(&db, "c", "r", false).await.unwrap();
     assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (0, 1_700_000), "while the step is at it, it is the step's");
     // The step ends with what it had counted; what comes after is added.
     sqlx::query("UPDATE trigger_runs SET status = 'done', cost_micros = 1700000, steps_log = json_set(steps_log, '$[0].status', 'done')").execute(&db).await.unwrap();
@@ -578,7 +578,7 @@ async fn sub_agents_left_at_work_are_the_runs_still() {
     costs(&db, "c", 2_000_000).await;
     assert_eq!(spent_today(&db, "night").await, 300_000);
     assert_eq!(run_spending_in(&db, "c").await.as_deref(), Some("r"));
-    book_aside(&db, "c", true).await.unwrap();
+    book_aside(&db, "c", "r", true).await.unwrap();
     assert_eq!((spent_today(&db, "night").await, booked(&db, "r").await), (300_000, 2_000_000));
 }
 
@@ -615,4 +615,104 @@ async fn what_judging_a_condition_costs_counts() {
     assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (250_000, 250_000));
     assert!(ask("mumble").await.is_err());
     assert_eq!(booked(&db, "r").await, 500_000);
+}
+
+/// What a sub-agent spent between the step's sum and its booking was in both, once the step was over.
+#[tokio::test]
+async fn what_sub_agents_spend_as_the_step_ends_counts_once() {
+    let db = db().await;
+    going(&db, "night", "r", "s", json!({ "type": "run", "status": "running", "chatId": "c" })).await;
+    costs(&db, "c", 500_000).await;
+    // One of its requests ends as soon as they are put aside.
+    sqlx::query("CREATE TRIGGER more AFTER INSERT ON trigger_aside BEGIN UPDATE chat_usage SET reported_cost_micros = 700000 WHERE chat_id = 'c'; END").execute(&db).await.unwrap();
+    let (spent, goes_on) = end_try(&db, "r", 0, Some("c"), Cost::default(), 0, Some(true)).await.unwrap();
+    assert_eq!((spent.micros, goes_on), (500_000, true));
+    sqlx::query("UPDATE trigger_runs SET status = 'done', steps_log = json_set(steps_log, '$[0].status', 'done')").execute(&db).await.unwrap();
+    assert_eq!(spent_today(&db, "night").await, 700_000);
+    book_under(&db, "c", "r", true).await.unwrap();
+    assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (700_000, 700_000));
+}
+
+/// You write in a chat that works for a run: that turn, and what follows, was counted and held as the automation's.
+#[tokio::test]
+async fn from_your_own_message_on_a_chat_spends_for_you() {
+    use crate::commands::messages::TurnOverride;
+    for handed in [true, false] {
+        let db = db().await;
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+        costs(&db, "c", 5_000_000).await; // yours, from before
+        for sub in ["early", "late"] {
+            sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES (?1, 's', 'c', 'z', 0, 0)").bind(sub).execute(&db).await.unwrap();
+        }
+        let step = if handed { json!({ "type": "run", "status": "done" }) } else { json!({ "type": "run", "status": "running", "chatId": "c", "costBefore": 5000000 }) };
+        going(&db, "night", "r", "s", step).await;
+        assert!(!handed || put_aside(&db, "c", "r", 5_000_000, true).await);
+        costs(&db, "c", 5_400_000).await;
+        costs(&db, "early", 100_000).await;
+        // An agent's, a guest's or an automation's message changes nothing.
+        restart::begin_turn(&db, "c", &TurnOverride { autonomous: true, ..Default::default() }, true).await.unwrap();
+        restart::begin_turn(&db, "early", &TurnOverride::default(), true).await.unwrap(); // nor yours to a sub-agent of it
+        assert!(run_spending_in(&db, "c").await.is_some());
+        yours_from_here(&db, "c", vec!["early".into()]).await.unwrap();
+        // Your turn, and a sub-agent it starts. The one from before goes on for the run.
+        costs(&db, "c", 9_000_000).await;
+        costs(&db, "late", 1_000_000).await;
+        assert_eq!(spent_today(&db, "night").await, 500_000, "handed: {handed}");
+        costs(&db, "early", 1_700_000).await;
+        assert_eq!(spent_today(&db, "night").await, 2_100_000);
+        assert_eq!((step_over_cap(&db, "c").await, step_over_cap(&db, "late").await, step_over_cap(&db, "early").await.is_some()), (None, None, true));
+        restart::begin_turn(&db, "c", &TurnOverride::default(), true).await.unwrap(); // and again
+        if !handed {
+            assert_eq!(restart::book(&db, "r", 0).await.unwrap(), 500_000);
+            let before = Cost { micros: 5_000_000, ..Default::default() };
+            let (spent, goes_on) = end_try(&db, "r", 0, Some("c"), before, 0, None).await.unwrap();
+            assert_eq!((spent.micros, goes_on), (500_000, true));
+            sqlx::query("UPDATE trigger_runs SET status = 'done', steps_log = json_set(steps_log, '$[0].status', 'done')").execute(&db).await.unwrap();
+        }
+        book_under(&db, "c", "r", true).await.unwrap();
+        assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (2_100_000, 2_100_000), "handed: {handed}");
+        assert!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM trigger_aside").fetch_one(&db).await.unwrap() == 0);
+    }
+}
+
+/// A run by hand is never held: also not when it hands its answer on.
+#[tokio::test]
+async fn a_run_by_hand_hands_on_at_the_limit() {
+    let db = db().await;
+    ran(&db, "night", "done", 2_000_000).await;
+    for (id, source, holds) in [("once", ONCE, false), ("now", BY_HAND, false), ("auto", "s", true)] {
+        going(&db, "night", id, source, json!({ "type": "run", "status": "done" })).await;
+        assert_eq!(at_cap(&db, id).await, holds, "{id}");
+        let held = !run_row(&db, id).await.unwrap().by_hand();
+        assert!(put_aside(&db, id, id, 0, held).await);
+        assert_eq!(step_over_cap(&db, id).await.is_some(), holds, "{id}");
+    }
+}
+
+/// A schedule deleted in the middle of a run: what it had spent since it was last booked was gone with it.
+#[tokio::test]
+async fn deleting_a_schedule_at_work_books_it_first() {
+    let db = db().await;
+    for id in ["a", "b"] {
+        made(&db, id, Some("night")).await;
+        going(&db, id, &format!("r{id}"), "s", json!({ "type": "run", "status": "running", "chatId": id })).await;
+        costs(&db, id, 300_000).await;
+        costs(&db, &format!("handed{id}"), 100_000).await;
+        assert!(put_aside(&db, &format!("handed{id}"), &format!("r{id}"), 0, true).await);
+    }
+    assert!(schedule::delete(&db, "a").await.unwrap());
+    assert!(delete(&db, "b").await.unwrap().is_some());
+    assert_eq!(spent_today(&db, "night").await, 800_000);
+}
+
+/// A message that waited its turn in the queue is still an agent's (`run_send_entry` gives it `stops_before`), so it doesn't take the chat from the run.
+#[test]
+fn an_agents_queued_message_is_not_yours() {
+    use crate::commands::pending::{self, Mode};
+    let push = |since| pending::push_as("cap-queue", None, "x".into(), vec![], Mode::Next, Default::default(), false, false, since);
+    push(Some(0));
+    assert!(!restart::by_you(&pending::turn_of(&pending::take_all("cap-queue")), true));
+    push(Some(0));
+    push(None);
+    assert!(restart::by_you(&pending::turn_of(&pending::take_all("cap-queue")), true), "one of them is");
 }

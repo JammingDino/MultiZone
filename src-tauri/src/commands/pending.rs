@@ -439,6 +439,7 @@ pub fn turn_of(queued: &[Pending]) -> crate::commands::messages::TurnOverride {
         model: pick.model,
         asks_first: queued.iter().any(|p| p.asks_first),
         agent_driven: !queued.is_empty() && queued.iter().all(|p| p.from_agent),
+        not_yours: !queued.is_empty() && queued.iter().all(|p| p.stops_before.is_some()),
         from_queue: queued.to_vec(),
         ..Default::default()
     }

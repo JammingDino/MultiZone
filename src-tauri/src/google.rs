@@ -562,7 +562,7 @@ pub async fn poll_gmail(db: &SqlitePool, http: &reqwest::Client, t: &crate::trig
             continue;
         }
         // More at once than one check runs for: still new at the next one. After a long gap they are passed over.
-        if events.len() == newest.unwrap_or(10) && newest.is_none() && !crate::triggers::long_gap(t, now) {
+        if events.len() == newest.unwrap_or(10) && newest.is_none() {
             ids.retain(|i| *i != id);
             continue;
         }
