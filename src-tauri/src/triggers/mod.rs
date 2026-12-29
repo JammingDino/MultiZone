@@ -2603,12 +2603,12 @@ pub fn start(app: AppHandle) {
             }
         });
         loop {
+            crate::state::still_awake();
             crate::usage_history::sample(&db).await;
             if let Err(e) = tick(&app).await {
                 tracing::warn!("trigger tick failed: {e}");
             }
             tokio::time::sleep(std::time::Duration::from_secs(20)).await;
-            crate::state::still_awake();
         }
     });
 }
