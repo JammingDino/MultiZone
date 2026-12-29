@@ -78,12 +78,18 @@ const VARS: &[(&str, &str)] = &[
     ("GRADLE_USER_HOME", "gradle.properties"),
 ];
 
+/// What may be read in `.ssh` and in `.gnupg`.
+const PUBLIC: [&str; 2] = [
+    r"config|config\.d(/[^/]+)?|conf\.d(/[^/]+)?|known_hosts[^/]*|allowed_signers|authorized_keys|[^/]+\.pub",
+    r"[^/]+\.conf|pubring\.(kbx|gpg)|trustdb\.gpg|public-keys\.d(/[^/]+)?",
+];
+
 /// What in a place holds no secret and is needed by work that never opens a key itself: ssh and git through the ssh
 /// agent, signing through gpg's. A regular expression for the path below the place.
 fn public(place: &Path) -> Option<&'static str> {
     match place.file_name()?.to_str()? {
-        ".ssh" => Some(r"config|config\.d(/[^/]+)?|conf\.d(/[^/]+)?|known_hosts[^/]*|allowed_signers|authorized_keys|[^/]+\.pub"),
-        ".gnupg" => Some(r"[^/]+\.conf|pubring\.(kbx|gpg)|trustdb\.gpg|public-keys\.d(/[^/]+)?"),
+        ".ssh" => Some(PUBLIC[0]),
+        ".gnupg" => Some(PUBLIC[1]),
         // The file itself.
         n if SETTINGS_TOO.contains(&n) && std::fs::read_to_string(place).is_ok_and(|t| only_settings(&t)) => Some(""),
         _ => None,
@@ -99,12 +105,18 @@ const SETTINGS_TOO: &[&str] = &["gradle.properties", "settings.xml", ".yarnrc.ym
 fn only_settings(text: &str) -> bool {
     static SECRET: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let secret = SECRET.get_or_init(|| regex::Regex::new(r#"(?i)pass|phrase|pwd|pw\b|token|secret|auth|cred|key|login|cookie|bearer|://[^/\s"'<]*@"#).unwrap());
+    // "key" and "auth" in a comment that is only words ("# the key settings, by the author") say nothing. A key has digits, capitals
+    // or length, a word given as one an "is", and a line switched off with a `#` has its `=` or `:`, so either still counts, as does every other telling word.
+    let words_only = |c: &str| c.chars().all(|c| c.is_ascii_alphabetic() || " \t,.'-".contains(c)) && c.split(|c: char| !c.is_ascii_alphabetic()).all(|w| w != "is" && w.len() < 16 && !w.chars().skip(1).any(|c| c.is_ascii_uppercase()));
+    let comment = |l: &str| { let l = l.trim(); l.strip_prefix(['#', ';']).or_else(|| l.strip_prefix("<!--")?.strip_suffix("-->")).filter(|c| words_only(c)).map(|c| c.to_lowercase().replace("key", "").replace("auth", "")) };
+    let text = &text.lines().map(|l| comment(l).unwrap_or_else(|| l.into())).collect::<Vec<_>>().join("\n");
     let random = |w: &str| w.len() >= 16 && w.contains(|c: char| c.is_ascii_digit()) && w.contains(|c: char| c.is_ascii_alphabetic());
     text.contains(['=', ':', '<']) && !secret.is_match(text) && !text.split(|c: char| !c.is_ascii_alphanumeric()).any(random)
 }
 
 pub(crate) fn is_public(place: &Path, name: &str) -> bool {
-    public(place).is_some_and(|re| regex::Regex::new(&format!("^({re})$")).is_ok_and(|re| re.is_match(name)))
+    static RE: std::sync::LazyLock<[regex::Regex; 2]> = std::sync::LazyLock::new(|| PUBLIC.map(|re| regex::Regex::new(&format!("^({re})$")).unwrap()));
+    public(place).is_some_and(|re| PUBLIC.iter().position(|p| *p == re).map_or(name.is_empty(), |i| RE[i].is_match(name)))
 }
 
 /// The user's home folder. In tests a made-up one, so none ever looks at the real places.
@@ -653,12 +665,16 @@ mod tests {
         for plain in [
             "org.gradle.jvmargs=-Xmx4g\norg.gradle.java.home=/Users/me/jdk-21\n", "<settings><localRepository>/data/m2</localRepository><mirrors><mirror><url>https://repo.example.com/m2</url></mirror></mirrors></settings>",
             "nodeLinker: node-modules\nyarnPath: .yarn/releases/yarn-4.1.0.cjs\n", "registry=https://npm.example.com/\n", "[global]\nindex-url = https://pypi.example.com/simple\n",
+            "# The key settings, by the author of the mirror.\nregistry=https://npm.example.com/\n", "<settings>\n  <!-- no auth here, the mirror serves anyone -->\n  <offline>true</offline>\n</settings>",
         ] {
             assert!(only_settings(plain), "{plain}");
         }
         for secret in [
             "sk-made-up", "", "signing.password=x", "nexusPwd=x", "npmAuthToken: x", "//registry.npmjs.org/:_authToken=x", "index-url = https://me:x@pypi.example.com/simple",
             "github=ghp16C7e42F292c6912E7", "<server><id>a</id><passphrase>x</passphrase></server>", "apiKey=x",
+            // A line switched off with a `#` still holds what it held.
+            "offline=true\n#//registry.npmjs.org/:_authToken=x", "a=b\n# apiKey=x", "a=b\n; auth: x", "a=b\n# the key is hunter2", "a=b\n# the key is \"swordfish\"", "a=b\n# the key is sWordFish", "a=b\n# the password is swordfish", "a=b\n# the key is swordfish",
+            "a=b\n# key abcdefghijklmnopqrstuvwxyz", "<a>\n<!-- <key>x</key> -->\n</a>", "<a>\n<!-- the key --> <key>x</key>\n</a>", "a=b # the key",
         ] {
             assert!(!only_settings(secret), "{secret}");
         }
