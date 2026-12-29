@@ -3061,8 +3061,7 @@ pub fn private_address(ip: std::net::IpAddr) -> bool {
 type Calls = std::collections::HashMap<(String, String, u64), (String, i64)>;
 
 /// A locked chat seals its run's copy of the body, and nothing readable of it may be stored to compare instead, so this is
-/// kept in memory only. One that waits for its chat after that is known by the id alone. shortcut: a sealed run that is
-/// over isn't, so its call made again after the app closed runs again.
+/// kept in memory only. A sealed run from before this start is known by the id alone.
 fn calls() -> std::sync::MutexGuard<'static, Calls> {
     static MAP: std::sync::LazyLock<std::sync::Mutex<Calls>> = std::sync::LazyLock::new(Default::default);
     MAP.lock().unwrap_or_else(|p| p.into_inner())
@@ -3081,8 +3080,8 @@ async fn delivered(db: impl sqlx::SqliteExecutor<'_>, id: &str, delivery: &str, 
         return Ok(None);
     }
     let kept = calls().get(&call_key(id, delivery, body)).map(|(run, _)| run.clone());
-    Ok(sqlx::query_scalar("SELECT id FROM trigger_runs WHERE trigger_id = ?1 AND fired_at > ?2 AND status NOT IN ('failed', 'skipped') AND (id = ?5 OR (json_extract(event, '$.deliveryId') = ?3 AND (json_extract(event, '$.body') = ?4 OR json_extract(event, '$.sealed') IS NOT NULL AND id IN (SELECT value FROM json_each(?6))))) LIMIT 1")
-        .bind(id).bind(now_ts() - 86_400_000).bind(delivery).bind(body).bind(kept).bind(json!(results::parked_runs()).to_string()).fetch_optional(db).await?)
+    Ok(sqlx::query_scalar("SELECT id FROM trigger_runs WHERE trigger_id = ?1 AND fired_at > ?2 AND status NOT IN ('failed', 'skipped') AND (id = ?5 OR (json_extract(event, '$.deliveryId') = ?3 AND (json_extract(event, '$.body') = ?4 OR json_extract(event, '$.sealed') IS NOT NULL AND fired_at < ?6))) LIMIT 1")
+        .bind(id).bind(now_ts() - 86_400_000).bind(delivery).bind(body).bind(kept).bind(started()).fetch_optional(db).await?)
 }
 
 /// A webhook arrived. Checks the token and where it came from, then fires.
@@ -3526,6 +3525,10 @@ mod tests {
         assert_eq!(call("d1", "a").await, (ids.clone(), vec![]), "still the first one's run");
         assert_eq!(call("d1", "c").await.1.len(), 1, "another message under that id still runs");
         assert_eq!((call("d2", "a").await.1.len(), call("", "a").await.1.len(), call("", "a").await.1.len()), (1, 1, 1));
+        // From before this start, over and sealed: what it said is in no memory.
+        let old = started() - 60_000;
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, steps_log) VALUES ('before', ?1, ?2, '', '{\"sealed\":\"x\",\"deliveryId\":\"d3\"}', 'done', '[]')").bind(&t.id).bind(old).execute(&db).await.unwrap();
+        assert_eq!(call("d3", "a").await, (vec!["before".to_string()], vec![]), "made again after the app closed");
         sqlx::query("UPDATE trigger_runs SET status = 'failed'").execute(&db).await.unwrap();
         assert_eq!(call("d1", "a").await.1.len(), 1, "the app closed on it: the second call runs");
     }
