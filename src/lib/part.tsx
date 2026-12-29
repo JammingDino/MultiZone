@@ -18,16 +18,22 @@ function HoldKeys({ cancel }: { cancel: () => void }) {
  * after the app has started (`warmParts`); once loaded it draws at once, in the same frame as any other component.
  * `dialog`: for one that opens over the box being typed in, what closes it. Keys are held until it is there.
  */
-export function part<P extends object>(load: () => Promise<ComponentType<P>>, dialog?: () => void): FC<P> {
+export function part<P extends object>(load: () => Promise<ComponentType<P>>, dialog?: () => void): FC<P> & { load: () => Promise<unknown> } {
   let ready: ComponentType<P> | null = null;
   const get = () => load().then((c) => { ready = c; return { default: c }; });
   const Later = lazy(() => far(get));
   waiting.push(get);
-  return function Part(props: P) {
+  return Object.assign(function Part(props: P) {
     // Pinned for this mount: swapping `Later` for the component itself would remount it and lose its state.
     const [C] = useState<ComponentType<P>>(() => ready ?? (Later as unknown as ComponentType<P>));
     return <Suspense fallback={dialog ? <HoldKeys cancel={dialog} /> : null}><C {...props} /></Suspense>;
-  };
+  }, { load: get });
+}
+
+/** For code that is no screen: kept out of the start-up script, and loaded with the parts, so it is there when the network is not. */
+export function later<T>(load: () => Promise<T>): () => Promise<T> {
+  waiting.push(load);
+  return () => far(load);
 }
 
 /** Loads every part, one per idle moment. */
