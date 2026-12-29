@@ -647,8 +647,8 @@ pub async fn index_project(
     .await?
     .into_iter()
     .collect();
-    // From before the first file is read: one saved while a long run goes on is newer than this.
-    let mut started = now_ts();
+    // From before the first file is read: one saved while the run goes on is newer than this, also in its first millisecond.
+    let mut started = now_ts() - 1;
     let mut patience = crate::llm::client::EMBED_RETRIES;
     // Why the embedding server can't be reached: each try waits up to 10 seconds, so the files after it don't ask again.
     let mut unreachable: Option<String> = None;
