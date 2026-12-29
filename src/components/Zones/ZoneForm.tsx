@@ -1305,7 +1305,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
           {tools.includes("ask_user") && (
             <ToggleRow
               label="Ask me while it works"
-              description="It asks when a choice is yours. Off: it decides itself. Scheduled runs and sub-agents never wait."
+              description="It asks when a choice is yours. Off: it decides itself. An automation waits for your answer too; sub-agents never do."
               checked={askUserOn}
               onChange={(on) => {
                 try {

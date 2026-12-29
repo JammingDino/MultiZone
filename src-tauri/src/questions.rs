@@ -117,7 +117,7 @@ pub fn zone_off(tool_config: &str) -> bool {
 }
 
 /// Why a question must not wait, or `None` when the user is there to be asked: a run nobody is at
-/// (a schedule, an API caller waiting on the reply, a sub-agent or compete candidate) or a zone with questions off.
+/// (an API caller waiting on the reply, a sub-agent or compete candidate) or a zone with questions off.
 pub fn nobody_to_ask(unattended: bool, tool_config: &str) -> Option<&'static str> {
     if unattended {
         Some("Nobody is at the window for this run.")
