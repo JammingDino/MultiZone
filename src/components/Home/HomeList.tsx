@@ -12,6 +12,7 @@ import { getZoneIcon } from "@/lib/zoneIcons";
 import { useZoneById } from "@/lib/zoneById";
 import { familyOf, plainly, wantsTo } from "@/components/Message/visuals/families";
 import { openEverything } from "@/lib/everything";
+import { openAutomation } from "@/lib/openAutomation";
 import { openConnections } from "@/lib/connections";
 import { openGoals } from "@/components/Goals/openGoals";
 import { openBoard } from "@/components/Sidebar/BoardList";
@@ -136,7 +137,7 @@ export function openRow(r: HomeRow, where: "here" | "right" | "tab" = "here") {
   else if (r.kind === "study") s.openStudyTab(studyReviewTab(r.id), "Review");
   else if (r.kind === "automation") {
     if (r.chatId) void s.setActiveChat(r.chatId, where);
-    else { s.setSettingsTab("automations"); s.openSettings(); }
+    else openAutomation(r.id);
   }
   else openBoard(r.id);
 }

@@ -21,6 +21,7 @@ import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { focusBack, rovingTab } from "@/lib/keyboard";
+import { useWantedAutomation } from "@/lib/openAutomation";
 import { isReply, lastRunProblem, replyWords } from "@/lib/errors";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { KeychainNote } from "../KeychainNote";
@@ -112,6 +113,14 @@ export function AutomationsTab() {
   const jobs = history?.runs.some((r) => r.background?.length) ? history.id : null;
   usePoll(() => void api.listTriggerRuns({ triggerId: jobs!, limit: 30 }).then((runs) => setHistory((cur) => (cur?.id === jobs ? { id: jobs, runs } : cur))).catch(() => {}), 5000, !!jobs);
 
+  // A notice or the home list leads here, to one of them. A form being filled in stays.
+  const wanted = useWantedAutomation((s) => s.id);
+  useEffect(() => {
+    if (!wanted || !loaded) return;
+    useWantedAutomation.setState({ id: null });
+    show(wanted);
+  }, [wanted, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function openChat(id: string | null, show?: "terminals") {
     if (!id) return;
     useApp.getState().closeSettings();
@@ -125,6 +134,10 @@ export function AutomationsTab() {
   /** The list is away while the form is open: back to the row it was opened from, or the one just made. */
   function leave(id?: string) {
     setDraft(null);
+    show(id);
+  }
+
+  function show(id?: string) {
     requestAnimationFrame(() => page.current?.querySelector(`[data-automation="${id ?? ""}"]`)?.scrollIntoView({ block: "center" }));
     focusBack(id ? `[data-automation="${id}"] [data-row-menu]` : "[data-new-automation]");
   }
@@ -494,7 +507,7 @@ export function AutomationsTab() {
                             </div>
                             {/* On a phone, under the text, which needs the width. */}
                             <div className="flex shrink-0 gap-2 empty:hidden narrow:w-full narrow:gap-4 narrow:pl-[4.5rem]">
-                            {!r.locked && (r.status === "failed" || (r.status === "skipped" && !r.event.leftOut)) && (
+                            {!r.locked && (r.status === "failed" || r.status === "skipped") && r.event.leftOut === undefined && (
                               <button className="shrink-0 text-[var(--color-accent)] hover:underline coarse:min-h-11" title={r.status === "failed" ? "Goes on from the step that failed" : "Starts it now"} onClick={(e) => e.detail < 2 && api.retryTriggerRun(r.id).catch(reportError("Couldn't start the run"))}>
                                 {r.status === "failed" ? "Try again" : "Run it"}
                               </button>
