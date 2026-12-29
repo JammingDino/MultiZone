@@ -2289,7 +2289,7 @@ static ENDED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// Wait `ms` for step entry `at`'s next try. False: it was stopped meanwhile, or the run is gone.
 async fn wait_for_try(db: &SqlitePool, run_id: &str, at: usize, ms: i64) -> bool {
-    let over = tokio::time::sleep(std::time::Duration::from_millis(ms.max(0) as u64));
+    let over = crate::util::clock::wait(std::time::Duration::from_millis(ms.max(0) as u64));
     tokio::pin!(over);
     loop {
         let ended = ENDED.notified();
