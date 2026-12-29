@@ -1414,7 +1414,8 @@ fn dir_tree<'a>(
         let mut map = serde_json::Map::new();
         for name in dirs {
             let child = path.join(&name);
-            let subtree = if depth < max_depth && is_within_roots(&child, roots) {
+            // Dependency and build folders are named, not opened; ask for one by its path to see inside.
+            let subtree = if depth < max_depth && !SKIP_DIRS.contains(&name.as_str()) && is_within_roots(&child, roots) {
                 dir_tree(&child, depth + 1, max_depth, roots).await.unwrap_or_else(|_| Value::Object(Default::default()))
             } else {
                 // At the depth limit (or outside the allowed roots) we don't
@@ -4844,6 +4845,17 @@ mod tests {
         let dir = sb.root.join("proj").to_string_lossy().into_owned();
         let out = search_file_text(&json!({ "query": "needle" }), &json!({}), Some(&dir)).await.unwrap();
         assert_eq!(found(&out), ["a.py", "b.txt"], "{out}");
+    }
+
+    #[tokio::test]
+    async fn list_dir_does_not_open_dependency_folders() {
+        let sb = Sandbox::new("listdeps");
+        sb.write("node_modules/dep/index.js", "x");
+        sb.write("src/a.js", "x");
+        let out = list_directory(&json!({ "path": "." }), &sb.zone_config(), sb.dir()).await.unwrap();
+        assert!(out.contains("a.js") && !out.contains("\"dep\""), "{out}");
+        let out = list_directory(&json!({ "path": "node_modules" }), &sb.zone_config(), sb.dir()).await.unwrap();
+        assert!(out.contains("index.js"), "{out}");
     }
 
     /// A cut result says so and how to get the rest, and is the same files every time.
