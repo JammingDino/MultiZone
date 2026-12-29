@@ -191,7 +191,7 @@ export function ImportSettingsDialog() {
                 ? "The theme is applied too. "
                 : ""}
               Your chats, projects and folders stay as they are.
-              {plan.unset.length > 0 && ` Left unset, as the file names one that won't be here: ${plan.unset.join(", ")}.`}
+              {plan.unset?.length > 0 && ` Left unset, as the file names one that won't be here: ${plan.unset.join(", ")}.`}
               {plan.keptLocal.length > 0 && ` Kept from your computer: ${keptWords(plan.keptLocal)}.`}
               {!carriesKeys(pending.bundle) &&
                 " No API keys in this export; add them after."}
