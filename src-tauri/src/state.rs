@@ -1,6 +1,6 @@
 use crate::db;
 use crate::error::AppResult;
-use crate::util::clock::Moment;
+use crate::util::clock::{self, Moment};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -52,23 +52,31 @@ fn http_client() -> reqwest::Result<reqwest::Client> {
 /// dead, and a request put on one waits minutes to find out. By itself it drops one unused for 90 s, counted with a clock that
 /// stands still in sleep.
 pub fn awake_http(http: &reqwest::Client) -> reqwest::Client {
-    awoken(|a| a.client_at((Moment::now(), std::time::Instant::now()))).unwrap_or_else(|| http.clone())
+    awoken(|a| a.client_at((Moment::now(), clock::awake()))).unwrap_or_else(|| http.clone())
 }
 
 /// Every 20 s, from the automations' loop: a gap in it is a sleep too, also where every clock ran on (Windows).
 pub fn still_awake() {
-    awoken(|a| a.ticked_at((Moment::now(), std::time::Instant::now())));
+    awoken(|a| a.ticked_at((Moment::now(), clock::awake())));
 }
 
 /// The computer woke in the last two minutes: the network may not be back, and a host that can't be reached is asked for longer.
 /// What a sleep held up goes as it wakes, and one run of a day was lost to a Wi-Fi three seconds away.
 pub fn just_woke() -> bool {
+    #[cfg(test)]
+    if WOKE.get() {
+        return true;
+    }
     awoken(|a| a.just_woke(Moment::now()))
 }
 
+// A test's own "just woken": the real one is every test's at once.
+#[cfg(test)]
+thread_local!(pub static WOKE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
 fn awoken<T>(f: impl FnOnce(&mut Awoken) -> T) -> T {
     static SINCE: std::sync::LazyLock<std::sync::Mutex<Awoken>> = std::sync::LazyLock::new(|| {
-        let now = (Moment::now(), std::time::Instant::now());
+        let now = (Moment::now(), clock::awake());
         std::sync::Mutex::new(Awoken { at: now, ticked: now.0, client: None })
     });
     f(&mut SINCE.lock().unwrap_or_else(|p| p.into_inner()))
@@ -76,18 +84,18 @@ fn awoken<T>(f: impl FnOnce(&mut Awoken) -> T) -> T {
 
 struct Awoken {
     /// Awake since then at least.
-    at: (Moment, std::time::Instant),
+    at: (Moment, std::time::Duration),
     ticked: Moment,
     /// Made after the first sleep.
     client: Option<reqwest::Client>,
 }
 
 impl Awoken {
-    fn woke(&mut self, now: (Moment, std::time::Instant)) {
+    fn woke(&mut self, now: (Moment, std::time::Duration)) {
         (self.at, self.client) = (now, http_client().ok());
     }
 
-    fn ticked_at(&mut self, now: (Moment, std::time::Instant)) {
+    fn ticked_at(&mut self, now: (Moment, std::time::Duration)) {
         if now.0.duration_since(self.ticked) > std::time::Duration::from_secs(120) {
             self.woke(now);
         }
@@ -98,8 +106,9 @@ impl Awoken {
         self.client.is_some() && now.duration_since(self.at.0) < std::time::Duration::from_secs(120)
     }
 
-    fn client_at(&mut self, now: (Moment, std::time::Instant)) -> Option<reqwest::Client> {
-        let slept = now.0.duration_since(self.at.0).saturating_sub(now.1.duration_since(self.at.1));
+    fn client_at(&mut self, now: (Moment, std::time::Duration)) -> Option<reqwest::Client> {
+        // What one clock counted and the other left out. Not `Instant`: on Windows it counts sleep too.
+        let slept = now.0.duration_since(self.at.0).saturating_sub(now.1.saturating_sub(self.at.1));
         if slept > std::time::Duration::from_secs(30) {
             self.woke(now);
         }
@@ -131,27 +140,27 @@ mod tests {
             let r = c.get(&url).send();
             async { tokio::time::timeout(std::time::Duration::from_secs(2), async { r.await.unwrap().text().await.unwrap() }).await }
         };
-        let (http, i) = (http_client().unwrap(), std::time::Instant::now());
+        let (http, i) = (http_client().unwrap(), clock::awake());
         let mut since = Awoken { at: (Moment::now(), i), ticked: Moment::now(), client: None };
         assert!(since.client_at((Moment::now(), i)).is_none(), "awake all along: the client it had");
         assert_eq!(ask(http.clone()).await.unwrap(), "ok");
         assert!(ask(http.clone()).await.is_err(), "the kept connection is dead, and nothing says so");
         assert_eq!(ask(http.clone()).await.unwrap(), "ok", "a new one");
         crate::util::clock::test::sleep(std::time::Duration::from_secs(8 * 3600));
-        let fresh = since.client_at((Moment::now(), std::time::Instant::now())).expect("a new client");
+        let fresh = since.client_at((Moment::now(), clock::awake())).expect("a new client");
         assert_eq!(ask(fresh.clone()).await.unwrap(), "ok");
-        assert!(since.client_at((Moment::now(), std::time::Instant::now())).is_some(), "kept from then on");
+        assert!(since.client_at((Moment::now(), clock::awake())).is_some(), "kept from then on");
     }
 
     #[test]
     fn a_gap_in_the_20_s_loop_is_a_sleep_and_the_two_minutes_after_it_have_just_woken() {
         let secs = std::time::Duration::from_secs;
-        let (m, i) = (Moment::now(), std::time::Instant::now());
+        let (m, i) = (Moment::now(), clock::awake());
         let mut a = Awoken { at: (m, i), ticked: m, client: None };
         a.ticked_at((m + secs(20), i + secs(20)));
         assert!(!a.just_woke(m + secs(20)), "only just started, and awake");
         let night = secs(8 * 3600);
-        a.ticked_at((m + night, i + night)); // Windows: both clocks ran on
+        a.ticked_at((m + night, i + night)); // as if neither clock had stood still
         assert!(a.just_woke(m + night + secs(60)) && !a.just_woke(m + night + secs(130)));
         assert!(a.client.is_some(), "and the connections from before are left");
     }

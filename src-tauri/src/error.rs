@@ -138,6 +138,8 @@ pub(crate) mod bad_net {
     pub enum Net {
         /// Every address gets the hotel's sign-in page.
         Hotel,
+        /// The same, said the way the standard has it: 511.
+        Portal,
         /// Takes the call and never answers.
         Silent,
         /// Breaks off in the middle of the answer.
@@ -155,7 +157,8 @@ pub(crate) mod bad_net {
                     let _ = s.read(&mut [0; 65536]).await;
                     let page = "<!DOCTYPE html><h1>Welcome! Sign in to use the Wi-Fi</h1>";
                     match net {
-                        Net::Hotel => { let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{page}", page.len()).as_bytes()).await; }
+                        Net::Hotel | Net::Portal => { let code = if net == Net::Portal { "511 Network Authentication Required" } else { "200 OK" };
+                            let _ = s.write_all(format!("HTTP/1.1 {code}\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{page}", page.len()).as_bytes()).await; }
                         Net::Cut => { let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 5000\r\n\r\n{\"items\":[").await; }
                         Net::Silent => std::future::pending().await,
                     }
