@@ -66,3 +66,23 @@ test("a guest's web picture is not fetched when the board is drawn or exported",
 test("dotted paper on a pane squeezed to nothing draws nothing, and doesn't throw", () => {
   for (const [w, h] of [[0, 600], [800, 0]]) assert.doesNotThrow(() => paintGrid(/** @type {any} */ ({}), "dots", { x: 0, y: 0, z: 1 }, 1, w, h, "#000"));
 });
+
+test("one that failed is asked for again after a moment, and then longer (T480)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let asked = 0;
+  setPictureSource(() => { asked++; return Promise.reject(new Error("dropped")); });
+  const told = [];
+  const stop = onImageLoaded((s) => told.push(s));
+  const draw = () => picturesIn([img(ref("d"))]);
+  await draw();
+  await draw();
+  assert.equal(asked, 1, "not once a frame");
+  t.mock.timers.tick(2000);
+  assert.deepEqual(told, [ref("d")], "the boards are told to draw again");
+  await draw();
+  assert.equal(asked, 2);
+  t.mock.timers.tick(2000);
+  await draw();
+  assert.equal(asked, 2, "the second wait is longer");
+  stop();
+});
