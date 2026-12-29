@@ -7832,7 +7832,7 @@ mod save_sent_tests {
         assert_eq!((unsaid.created_at, send("next", 4000, None).await), (ahead + 1, ahead + 2));
         let copy = "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('b', 'B', 1, 1)";
         sqlx::query(copy).execute(&db).await.unwrap();
-        let mut tx = db.begin().await.unwrap();
+        let mut tx = db.begin_with(crate::db::WRITE).await.unwrap();
         crate::commands::chats::copy_messages_and_attachments(&mut tx, "c", "b", ahead).await.unwrap();
         assert_eq!(message_time(&mut *tx, "b", 4000).await.unwrap(), ahead + 1, "a branch goes on after its own last message");
         tx.commit().await.unwrap();
