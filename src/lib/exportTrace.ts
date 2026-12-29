@@ -300,6 +300,8 @@ export type CondensedItem = TraceItem | TraceRunItem;
 export function condenseRuns(items: TraceItem[]): CondensedItem[] {
   const out: CondensedItem[] = [];
   let run: TraceRunItem | null = null;
+  // Each call's time counts from its step's start, so of a step only the longest is the run's time.
+  let step = { at: -1, ms: 0 };
 
   const close = () => {
     if (!run) return;
@@ -342,7 +344,11 @@ export function condenseRuns(items: TraceItem[]): CondensedItem[] {
     } else {
       run.toolCalls++;
       if (item.status === "error") run.errors++;
-      if (item.durationMs !== null) run.toolTimeMs = (run.toolTimeMs ?? 0) + item.durationMs;
+      if (item.durationMs !== null) {
+        if (step.at !== item.timestamp) step = { at: item.timestamp, ms: 0 };
+        run.toolTimeMs = (run.toolTimeMs ?? 0) + Math.max(0, item.durationMs - step.ms);
+        step.ms = Math.max(step.ms, item.durationMs);
+      }
       if (item.status === "ok" && VISUAL_TOOLS.has(item.call.function.name)) {
         run.visuals.push(item);
       }
