@@ -1,5 +1,5 @@
 import { parseTools } from "@/lib/zoneTools";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   X, Download, Check, Layers, AlertTriangle, Loader2, Sparkles, Bookmark, Package, ChevronLeft, ChevronRight,
   ChevronDown, Plus, Upload, Settings as SettingsIcon, MessageSquare, Trash2, Star, Crown,
@@ -1033,6 +1033,20 @@ function DetailView({
   const accent = entry.accentColor ?? "var(--color-accent)";
   const tools = parseTools(entry.toolsEnabled).filter(toolOnThisDevice);
   const meta = [entry.author, entry.version, entry.source].filter(Boolean).join("   ·   ");
+  // The instructions show their first lines; `cut` when there are more than fit.
+  const [all, setAll] = useState(false);
+  const [cut, setCut] = useState(false);
+  const words = useRef<HTMLPreElement>(null);
+  useLayoutEffect(() => {
+    const pre = words.current, box = pre?.parentElement;
+    if (!pre || !box) return;
+    const look = () => setCut(box.scrollHeight > box.clientHeight + 1);
+    look();
+    const seen = new ResizeObserver(look);
+    seen.observe(pre);
+    return () => seen.disconnect();
+  }, [all, entry.systemPrompt]);
+  const warnings = [...(entry.runsCode ?? []), ...(cut && !installed && !entry.curated && !entry.savedHere ? ["Its instructions are longer than what shows here. Read them all before you install."] : [])];
 
   return (
     <>
@@ -1080,7 +1094,7 @@ function DetailView({
           </div>
         </div>
 
-        {!!entry.runsCode?.length && <div className="mb-4 max-w-[40rem] text-xs"><Warn lines={entry.runsCode} /></div>}
+        {!!warnings.length && <div className="mb-4 max-w-[40rem] text-xs"><Warn lines={warnings} /></div>}
         <div className="max-w-[40rem] text-[0.875rem] leading-relaxed text-[var(--color-text)]">{entry.description || "—"}</div>
 
         {tools.length > 0 && (
@@ -1100,10 +1114,15 @@ function DetailView({
         {entry.systemPrompt && (
           <>
             <DetailLabel>Instructions</DetailLabel>
-            <div className="relative max-h-40 overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]/50 p-4">
-              <pre className="whitespace-pre-wrap font-mono text-[0.75rem] leading-relaxed text-[var(--color-text-muted)]">{entry.systemPrompt}</pre>
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-b from-transparent to-[var(--color-panel)]" />
+            <div className={`relative overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]/50 p-4 ${all ? "" : "max-h-40"}`}>
+              <pre ref={words} className="whitespace-pre-wrap font-mono text-[0.75rem] leading-relaxed text-[var(--color-text-muted)]">{entry.systemPrompt}</pre>
+              {cut && <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-b from-transparent to-[var(--color-panel)]" />}
             </div>
+            {(cut || all) && (
+              <button type="button" aria-expanded={all} onClick={() => setAll((v) => !v)} className="mx-auto mt-2 block text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:min-h-11 coarse:px-4">
+                {all ? "Show less" : "Show all"}
+              </button>
+            )}
           </>
         )}
 
