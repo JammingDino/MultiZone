@@ -6442,6 +6442,8 @@ pub struct ToolFunctionInfo {
     pub name: String,
     /// The shipped description — the default an override replaces.
     pub description: String,
+    /// A read-only zone is offered it.
+    pub read_ok: bool,
 }
 
 /// The tool presets the zone editor and `spawn_subagent` offer (0.20.0).
@@ -6473,6 +6475,7 @@ pub async fn list_tool_functions(state: State<'_, AppState>) -> AppResult<Vec<To
         for def in id.definitions(&ctx) {
             out.push(ToolFunctionInfo {
                 tool_id: id.as_str().to_string(),
+                read_ok: crate::tools::presets::read_only_allows(&def.function.name),
                 name: def.function.name,
                 description: def.function.description,
             });

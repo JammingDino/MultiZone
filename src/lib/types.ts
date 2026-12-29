@@ -2630,6 +2630,8 @@ export interface ToolFunctionInfo {
   name: string;
   /** The shipped description an override replaces. */
   description: string;
+  /** A read-only zone's model is offered it; not said by a computer before 0.23.18. */
+  readOk?: boolean;
 }
 
 /**

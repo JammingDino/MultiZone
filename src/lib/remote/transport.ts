@@ -673,9 +673,9 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
     ? setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS + (typeof body === "string" ? Math.ceil(body.length / 100_000) * 1000 : 0))
     : null;
   const had = method === "GET" ? answers.get(url) : undefined;
-  let res: Response;
-  const { token } = session;
-  const ask = () => fetch(url, {
+  let res: Response, text = "";
+  const { token, baseUrl } = session;
+  const ask = (signal: AbortSignal) => fetch(url, {
     method,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -685,21 +685,18 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
     },
     body,
     cache: "no-store", // a browser holds a second read of an address back, up to 20 s, behind a first that hangs on a dead link
-    signal: controller.signal,
+    signal,
     // A page that is going drops what it asked, unless told to keep it; browsers keep up to 64 KB.
     keepalive: leaving && typeof body === "string" && body.length < 20_000,
   }).then(noPage);
-  // The computer does a change once for each key, so one whose answer was lost can be asked again. A page from the computer
-  // itself knows it keeps them; the phone app may be newer than the computer. A turn is held and sent again by the outbox.
+  // The computer does a change once for each key, so one whose answer was lost can be asked again. A turn is held and sent
+  // again by the outbox.
   const what = makes(command, args) ? `${url}\n${String(body)}` : null, before = unheard.get(command);
   const once = method === "GET" ? null : what && before?.what === what ? before.key : crypto.randomUUID();
   if (what) unheard.set(command, { what, key: once! });
   try {
-    res = await ask().catch(async (e) => {
-      if (!once || STREAMING.has(command) || !browserRemote || controller.signal.aborted) throw e;
-      await sleep(700);
-      return ask();
-    });
+    if (STREAMING.has(command)) res = await ask(controller.signal);
+    else ({ res, text } = await onceMore(baseUrl, once, ask));
   } catch (e) {
     if (method === "GET") missed = true; // a list that didn't come is read again once the stream is up
     // Worded as the browser words a dead network, which `classifyUnreachable` reads.
@@ -728,7 +725,7 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
   }
 
   const same = had && res.status === 304;
-  const text = same ? had.text : res.status === 204 ? "" : await res.text();
+  if (same) text = had.text;
   answered();
   if (method === "GET" && !same) keepAnswer(url, res.ok ? res.headers.get("ETag") : null, text);
   const parsed = parseBody(text);
@@ -752,10 +749,85 @@ export async function invokeJson<T>(command: string, raw: string, path: Record<s
   const binding = ROUTE_MAP[command];
   if (!binding) throw new Error(`That can't be used from here. Use it on the computer (${command}).`);
   const { method, url } = buildRequest(binding, command, path, session.baseUrl);
-  const res = await fetch(url, { method, headers: { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json", "X-Once-Key": crypto.randomUUID() }, body: json }).then(noPage);
-  const parsed = await readBody(res);
+  const headers = { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json", "X-Once-Key": crypto.randomUUID() };
+  const { res, text } = await onceMore(session.baseUrl, headers["X-Once-Key"], (signal) => fetch(url, { method, headers, body: json, signal }).then(noPage));
+  const parsed = parseBody(text);
   if (!res.ok) throw new Error(errorMessage(parsed, res.status));
   return unwrapValue(binding, parsed) as T;
+}
+
+/** How long an answer may be awaited, or its words stop coming, before the computer's silence counts. */
+const QUIET_MS = 10_000, STOPPED_MS = 20_000;
+/** When the event stream last said anything, its keep-alives included. */
+let streamHeard = 0;
+
+async function stillThere(baseUrl: string): Promise<boolean> {
+  if (Date.now() - streamHeard < QUIET_MS) return true;
+  // Twice: a link full of an upload can be slow to answer one question.
+  const ask = () => heard(`${baseUrl}/api/health`).then(({ res }) => res.ok, () => false);
+  return (await ask()) || ask();
+}
+
+/**
+ * A request and the words of its answer, given up when the computer falls silent, never for being slow. Until the answer
+ * starts (a model's work there can take minutes, and so can an upload on a slow link) the computer is asked now and then
+ * whether it is there; once it starts, the words must keep coming.
+ * shortcut: a connection that dies while the computer stays reachable still waits for the system to give it up; to end that
+ * one too, the computer has to say something while it works.
+ */
+async function inTouch(baseUrl: string, ask: (signal: AbortSignal) => Promise<Response>) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>, waiting = true;
+  const watch = () => {
+    timer = setTimeout(async () => {
+      const there = await stillThere(baseUrl);
+      if (!waiting) return;
+      if (there) watch(); else controller.abort();
+    }, QUIET_MS);
+  };
+  watch();
+  try {
+    const res = await ask(controller.signal);
+    waiting = false;
+    clearTimeout(timer!);
+    return { res, text: await readText(res) };
+  } catch (e) {
+    // Worded as a browser words a dead network, which `classifyUnreachable` reads.
+    throw controller.signal.aborted ? new Gone("Failed to fetch") : e;
+  } finally {
+    waiting = false;
+    clearTimeout(timer!);
+  }
+}
+/** Given up because the computer itself says nothing: asking again at once is no use. */
+class Gone extends TypeError {}
+
+/** `inTouch`, and once more if the answer was lost on the way: only a change with a key, to a computer that keeps them. */
+async function onceMore(baseUrl: string, once: string | null, ask: (signal: AbortSignal) => Promise<Response>) {
+  try {
+    return await inTouch(baseUrl, ask);
+  } catch (e) {
+    if (!once || e instanceof Gone) throw e;
+    await sleep(700);
+    // A page from the computer itself knows it keeps them. The phone app may be newer than the computer, so that one has to
+    // say which it is: with no word from it, nothing is sent again.
+    if (!browserRemote && !localBrowser) {
+      const has = (await aboutComputer(baseUrl).catch(() => ({ version: undefined }))).version;
+      if (!has || olderVersion(has, "0.23.14")) throw e;
+    }
+    return inTouch(baseUrl, ask);
+  }
+}
+
+async function readText(res: Response): Promise<string> {
+  if (!res.body) return res.text();
+  const reader = res.body.getReader(), decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await readWithin(reader, STOPPED_MS).catch(() => { throw new TypeError("Failed to fetch"); });
+    if (done) return text + decoder.decode();
+    text += decoder.decode(value, { stream: true });
+  }
 }
 
 /** One short question and its answer. An address nobody is at says nothing for over a minute: it is given up sooner, in the words of a dead network. */
@@ -980,7 +1052,9 @@ async function consumeEventStream(body: ReadableStream<Uint8Array>) {
   for (;;) {
     const { done, value } = await readWithin(reader, STALL_MS);
     if (done) return;
-    buffer += decoder.decode(value, { stream: true });
+    streamHeard = Date.now();
+    // Something in between may end lines with CRLF; one cut across two reads is joined on the second.
+    buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
 
     let split: number;
     while ((split = buffer.indexOf("\n\n")) !== -1) {

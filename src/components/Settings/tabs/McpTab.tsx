@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from "react";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
 import { X, Plus, Trash2, RefreshCw, Loader2, Wifi, WifiOff, Library, ChevronRight, Stethoscope, ExternalLink, Download } from "lucide-react";
-import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { useAutosave } from "@/lib/useAutosave";
@@ -1051,6 +1050,7 @@ export function McpServerEditor({
   const [makes, setMakes] = useState(start.makes);
   const [name, setName] = useState(start.name);
   const [transport, setTransport] = useState(start.transport);
+  const review = useApp((s) => s.appSettings.mcpCommandReview ?? "ask");
   const [command, setCommand] = useState(start.command);
   const [url, setUrl] = useState(start.url);
   const [env, setEnv] = useState(start.env);
@@ -1205,10 +1205,10 @@ export function McpServerEditor({
         )}
       </div>
       <p className="text-2xs text-[var(--color-text-muted)]">
-        Once saved and on, it connects and lists its tools.
+        {transport !== "stdio" ? "Once saved and on, it connects and lists its tools."
+          : review === "claude" ? "Once saved and on, it connects and lists its tools. An odd command waits for your approval first."
+          : "Once saved and on, it waits for your approval, then connects and lists its tools."}
       </p>
     </div>
   );
 }
-
-// ─── Knowledge (default embedding + global KB) ──────────────────────────────────

@@ -30,7 +30,13 @@ let known: Known[] = [];
 export const knowProviders = (providers: Known[]) => { known = providers; };
 
 function isLocalHost(host: string): boolean {
-  return isTailscaleHost(host) || /^(localhost|\[::1\]|0\.0\.0\.0|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|\.(local|lan)$|^[^.\[]+$/i.test(host);
+  return isTailscaleHost(host) || /^(localhost|\[(::1?|f[cd][0-9a-f]{2}:.*|fe[89ab][0-9a-f]:.*)\]|0\.0\.0\.0|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)|\.(local|localhost|lan|internal|home\.arpa)$|^[^.\[]+$/i.test(host);
+}
+
+/** An address on this computer or a network of the user's own: the same answer as Rust's `is_private_host`. */
+export function isLocalAddress(url: string | undefined): boolean {
+  if (!/^https?:\/\//i.test(url ?? "")) return false;
+  try { return isLocalHost(new URL(url!).hostname.replace(/\.$/, "")); } catch { return false; }
 }
 
 /** The provider an address belongs to: the longest base URL it starts under, none if two names tie. */
