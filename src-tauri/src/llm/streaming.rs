@@ -330,7 +330,7 @@ where
     F: FnMut(StreamEvent),
 {
     let mut agg = StreamAggregate::default();
-    let mut tool_acc: HashMap<usize, ToolCall> = HashMap::new();
+    let mut tool_acc: HashMap<usize, Slot> = HashMap::new();
     let mut think_parser = if in_text != InText::Nothing {
         Some(InlineThinkParser::new())
     } else {
@@ -534,13 +534,7 @@ where
         }
     }
 
-    // Flatten tool calls in index order
-    let mut keys: Vec<usize> = tool_acc.keys().copied().collect();
-    keys.sort();
-    agg.tool_calls = keys
-        .into_iter()
-        .map(|k| tool_acc.remove(&k).unwrap())
-        .collect();
+    agg.tool_calls = calls_of(tool_acc);
 
     on_event(StreamEvent::Done {
         finish_reason: agg.finish_reason.clone(),
@@ -548,49 +542,93 @@ where
     Ok(agg)
 }
 
-/// Which call a delta belongs to; `None`: one that is there whole, said again. Its index says so, except from a server that
-/// sends none (Gemini's endpoint) or 0 for every call (Ollama, for some models). There another id begins the next call, and
-/// so does a name after a call that is whole, whatever its id: a server may give every call the same one, or none.
-fn slot_of(acc: &HashMap<usize, ToolCall>, d: &StreamToolCall) -> Option<usize> {
-    let whole = |c: &ToolCall| c.function.arguments.trim_end().ends_with('}') && serde_json::from_str::<serde::de::IgnoredAny>(&c.function.arguments).is_ok();
-    let Some(last) = acc.keys().max().copied() else { return Some(d.index.unwrap_or(0)) };
-    let next = last + 1;
-    let newest = &acc[&last];
+/// A call as it comes in.
+struct Slot {
+    call: ToolCall,
+    /// The number it was sent under, which may be another's too.
+    index: usize,
+    /// It opened as a whole call before it did, without arguments: another call of that tool, or that one said again. Its
+    /// arguments tell; until they come nobody hears of it.
+    maybe: bool,
+    /// It began with arguments and no name.
+    unnamed: bool,
+}
+
+/// The calls of a reply that has ended, in the order of their numbers.
+fn calls_of(acc: HashMap<usize, Slot>) -> Vec<ToolCall> {
+    let mut slots: Vec<(usize, Slot)> = acc.into_iter().filter(|(_, s)| !s.maybe).collect(); // no arguments followed: said again
+    slots.sort_by_key(|(k, s)| (s.index, *k));
+    slots.into_iter().map(|(_, s)| s.call).collect()
+}
+
+/// A call's arguments, or a piece of them, that are all there.
+fn whole(args: &str) -> bool {
+    args.trim_end().ends_with('}') && serde_json::from_str::<serde::de::IgnoredAny>(args).is_ok()
+}
+
+/// Which call a delta belongs to, and whether that is a new one only [`Slot::maybe`]; `None`: one that is there whole, said
+/// again. Its index says so, except from a server that sends none (Gemini's endpoint) or 0 for every call (Ollama, for some
+/// models). There another id begins the next call, and so does a name after a call that is whole, whatever its id: a server
+/// may give every call the same one, or none. Nothing is ever put behind arguments that are whole.
+fn slot_of(acc: &HashMap<usize, Slot>, d: &StreamToolCall) -> Option<(usize, bool)> {
     let name = d.function.as_ref().and_then(|f| f.name.as_deref()).filter(|n| !n.is_empty());
-    let args = d.function.as_ref().and_then(|f| f.arguments.as_deref()).unwrap_or_default();
+    let args = d.function.as_ref().and_then(|f| f.arguments.as_deref()).unwrap_or_default().trim();
     let id = d.id.as_deref().filter(|i| !i.is_empty());
-    let known = id.and_then(|id| acc.iter().filter(|(_, c)| c.id == id).map(|(k, _)| *k).max());
-    let at = match (d.index, id) {
-        (Some(i), Some(id)) if acc.get(&i).is_some_and(|c| !c.id.is_empty() && c.id != id) => known.unwrap_or(if name.is_some() { next } else { i }),
-        // The rest of a call that got a slot of its own, still sent under the number of the first.
-        (Some(i), _) if i != last && name.is_none() && id.is_none_or(|id| newest.id == id) && !whole(newest) && acc.get(&i).is_some_and(whole) => last,
-        (Some(i), _) => i,
-        (None, Some(_)) => known.unwrap_or(if name.is_none() && newest.id.is_empty() && !whole(newest) { last } else { next }),
-        (None, None) => match name {
-            // Its name with every piece.
-            Some(n) if newest.function.name == n && !newest.function.arguments.is_empty() && !whole(newest) => last,
-            Some(_) => next,
-            None => last,
-        },
-    };
-    match (acc.get(&at), name) {
-        (Some(open), Some(name)) if whole(open) => {
-            let same = |c: &ToolCall| c.function.name == name && (args.is_empty() || args == c.function.arguments);
-            let again = same(open) || same(newest) && id.is_none_or(|id| newest.id == id);
-            (!again).then_some(next)
+    let under = |s: &Slot| d.index.is_none_or(|i| s.index == i);
+    let with_id = |s: &Slot| id.is_some_and(|id| s.call.id == id);
+    let last = |f: &dyn Fn(&Slot) -> bool| acc.iter().filter(|(_, s)| f(s)).max_by_key(|(k, _)| **k).map(|(k, s)| (*k, s));
+    let newest = last(&|_| true);
+    let next = (d.index.filter(|i| !acc.contains_key(i)).unwrap_or_else(|| newest.map_or(0, |(k, _)| k + 1)), false);
+    let found = last(&|s| under(s) && with_id(s)).or_else(|| last(&under).map(|u| last(&with_id).unwrap_or(u)));
+    let (Some((at, open)), Some((newest, newer))) = (found, newest) else { return Some(next) };
+    let (here, had) = (Some((at, false)), open.call.function.arguments.trim());
+    let another_id = id.is_some_and(|id| !open.call.id.is_empty() && open.call.id != id);
+
+    let Some(name) = name else {
+        // Of a server that sends the arguments before the name, these begin the next call.
+        let first = acc.values().any(|s| s.unnamed);
+        if args.is_empty() || !whole(had) && !(first && (open.maybe || another_id)) {
+            return here;
         }
-        _ => Some(at),
+        // The rest of a call that got a slot of its own, still sent under the number of the first.
+        if !whole(&newer.call.function.arguments) && !newer.maybe && !another_id && id.is_none_or(|id| newer.call.id == id) {
+            return Some((newest, false));
+        }
+        return if another_id { Some(next) } else if had == args { None } else if had == "{}" && !first { here } else { Some(next) };
+    };
+    if open.call.function.name.is_empty() && (args.is_empty() || !whole(had) || had == args || had == "{}") {
+        return here;
     }
+    if another_id {
+        return Some(next);
+    }
+    // Nothing but its name says which call it is.
+    let bare = d.index.is_none() && id.is_none();
+    let before = |same_args: bool| {
+        !bare && acc.iter().any(|(k, s)| {
+            let f = &s.call.function;
+            (*k == at || under(s)) && (id.is_none() || s.call.id.is_empty() || with_id(s)) && f.name == name && whole(&f.arguments) && (!same_args || f.arguments.trim() == args)
+        })
+    };
+    if (open.maybe || whole(had)) && !args.is_empty() && before(true) {
+        return None;
+    }
+    if whole(had) {
+        return Some((next.0, args.is_empty() && before(false)));
+    }
+    // Its name with every piece, or its name in pieces.
+    let goes_on = if bare { open.call.function.name == name && !(had.is_empty() && args.is_empty()) } else { !open.maybe || open.call.function.name == name };
+    if goes_on { here } else { Some(next) }
 }
 
 fn apply_tool_call_delta<F>(
-    acc: &mut HashMap<usize, ToolCall>,
+    acc: &mut HashMap<usize, Slot>,
     delta: StreamToolCall,
     on_event: &mut F,
 ) where
     F: FnMut(StreamEvent),
 {
-    let Some(idx) = slot_of(acc, &delta) else { return };
+    let Some((idx, maybe)) = slot_of(acc, &delta) else { return };
     // `ToolCallStart` opens the UI block that the arg deltas then fill in, so it
     // has to be announced the moment this index first appears — NOT only once a
     // function name has arrived. Providers disagree about what the opening delta
@@ -600,16 +638,22 @@ fn apply_tool_call_delta<F>(
     // build-up was dropped on the floor for the latter group, which is why tool
     // calls appeared to stream on some models and to materialise fully-formed on
     // others.
-    let is_new = !acc.contains_key(&idx);
-    let entry = acc.entry(idx).or_insert_with(|| ToolCall {
-        id: String::new(),
-        call_type: "function".to_string(),
-        function: FunctionCall {
-            name: String::new(),
-            arguments: String::new(),
+    let mut is_new = !acc.contains_key(&idx);
+    let slot = acc.entry(idx).or_insert_with(|| Slot {
+        call: ToolCall {
+            id: String::new(),
+            call_type: "function".to_string(),
+            function: FunctionCall {
+                name: String::new(),
+                arguments: String::new(),
+            },
+            replay: None,
         },
-        replay: None,
+        index: delta.index.unwrap_or(idx),
+        maybe,
+        unnamed: delta.function.as_ref().is_some_and(|f| f.name.as_deref().is_none_or(str::is_empty) && f.arguments.as_deref().is_some_and(|a| !a.is_empty())),
     });
+    let entry = &mut slot.call;
     let had_name = !entry.function.name.is_empty();
 
     if let Some(id) = delta.id {
@@ -636,10 +680,21 @@ fn apply_tool_call_delta<F>(
         }
         if let Some(args) = fnd.arguments {
             if !args.is_empty() {
+                // Opened with `{}`, and now come the real ones.
+                if !args.trim().is_empty() && whole(&entry.function.arguments) {
+                    entry.function.arguments.clear();
+                }
                 entry.function.arguments.push_str(&args);
                 args_delta = Some(args);
             }
         }
+    }
+
+    if slot.maybe {
+        if entry.function.arguments.trim().is_empty() {
+            return;
+        }
+        (slot.maybe, is_new) = (false, true);
     }
 
     // Open the block on first sight, and re-announce once the name is known so
@@ -688,7 +743,7 @@ mod tests {
         for d in deltas {
             apply_tool_call_delta(&mut acc, d, &mut |e| events.push(e));
         }
-        (events, acc)
+        (events, acc.into_iter().map(|(k, s)| (k, s.call)).collect())
     }
 
     /// Google's endpoint signs the first of the calls it makes side by side.
@@ -923,6 +978,15 @@ mod tests {
             ("two whole calls under 0, the last again", vec![(Some(0), Some("x"), r, A), (Some(0), Some("x"), r, B), (Some(0), Some("x"), r, B)], vec![A, B]),
             ("the first of two again at the end", vec![(Some(0), Some("x"), r, A), (Some(1), Some("y"), r, B), (Some(0), Some("x"), r, A)], vec![A, B]),
             ("the whole call again at the end", vec![(Some(0), Some("x"), r, r#"{"path""#), (Some(0), None, None, r#":"a"}"#), (Some(0), Some("x"), r, A), (Some(0), Some("x"), r, "")], vec![A]),
+            ("no arguments, sent before the name", vec![(Some(0), Some("x"), None, "{}"), (Some(0), None, r, "")], vec!["{}"]),
+            ("the same, without index or id", vec![(None, None, None, "{}"), (None, None, r, "")], vec!["{}"]),
+            ("a second call under one id and 0, opened without arguments", vec![(Some(0), Some("x"), r, ""), (Some(0), None, None, A), (Some(0), Some("x"), r, ""), (Some(0), None, None, r#"{"path""#), (Some(0), None, None, r#":"b"}"#)], vec![A, B]),
+            ("the same, the first said again before it", vec![(Some(0), Some("x"), r, A), (Some(0), Some("x"), r, ""), (Some(0), Some("x"), r, ""), (Some(0), Some("x"), None, B), (Some(0), Some("x"), r, "")], vec![A, B]),
+            ("a second call under one id and 0, its name with every piece", vec![(Some(0), Some("x"), r, A), (Some(0), Some("x"), r, r#"{"path""#), (Some(0), Some("x"), r, r#":"b"}"#)], vec![A, B]),
+            ("opened with {}, the real ones after", vec![(Some(0), Some("x"), r, "{}"), (Some(0), None, None, r#"{"path""#), (Some(0), None, None, r#":"a"}"#)], vec![A]),
+            ("the arguments again at the end, without the name", vec![(Some(0), Some("x"), r, A), (Some(0), Some("x"), None, A)], vec![A]),
+            ("the id in a piece of its own", vec![(Some(0), Some("x"), None, ""), (Some(0), Some("x"), r, ""), (Some(0), Some("x"), None, A), (Some(0), Some("x"), r, ""), (Some(0), Some("x"), None, B)], vec![A, B]),
+            ("numbered well after two under 0", vec![(Some(0), None, r, A), (Some(0), None, r, B), (Some(1), None, r, ""), (Some(1), None, None, C)], vec![A, B, C]),
         ];
         for (what, pieces, want) in cases {
             let sent: String = pieces
@@ -943,6 +1007,72 @@ mod tests {
         let call = |args: &str| serde_json::json!({ "id": "x", "type": "function", "function": { "name": "read", "arguments": args } });
         let body = serde_json::json!({ "choices": [{ "message": { "content": null, "tool_calls": [call(A), call(B), call(C)] } }] }).to_string();
         assert_eq!(answer("application/json", &body, false).await.tool_calls.len(), 3);
+    }
+
+    /// Calls sent the way servers do, in every mix of it, come out as they went in.
+    #[test]
+    fn calls_come_out_as_they_went_in_however_they_are_sent() {
+        let mut seed = 484u64;
+        let mut any = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        let tools = ["read", "list", "write_file"];
+        for round in 0..20_000 {
+            let (index, ids, open, again) = (any(3), any(4), any(4), any(4)); // good, 0, none; own, one, "", none; how a call begins; how it ends
+            let (id_always, name_always, side_by_side) = (any(2) == 0, any(2) == 0, any(3) == 0);
+            let told_apart = index == 0 || ids == 0;
+            // With neither, a call said again is one more.
+            let again = if index == 2 && ids > 1 { 0 } else { again };
+            let calls: Vec<(&str, String)> = (0..1 + any(4))
+                .map(|n| {
+                    let n = if told_apart && any(4) == 0 { 0 } else { n }; // the same call twice only where that can be told
+                    (tools[any(3)], if n == 0 && any(2) == 0 { "{}".into() } else { format!(r#"{{"path":"é{n}","in":{{"n":[{n}, {{}}]}}}}"#) })
+                })
+                .collect();
+            let mut sent: Vec<Vec<StreamToolCall>> = vec![];
+            for (n, (name, args)) in calls.iter().enumerate() {
+                let id = [Some(format!("c{n}")), Some("x".into()), Some(String::new()), None][ids].clone();
+                let piece = |first: bool, name: Option<&str>, args: &str| {
+                    let mut d = delta([n, 0, 0][index], id.as_deref().filter(|_| first || id_always), name, Some(args));
+                    d.index = d.index.filter(|_| index < 2);
+                    d
+                };
+                let cut: Vec<char> = args.chars().collect();
+                let mut rest: Vec<String> = cut.chunks(1 + any(cut.len())).map(|c| c.iter().collect()).collect();
+                let named = Some(*name).filter(|_| name_always);
+                let mut out = match open {
+                    0 => vec![piece(true, Some(name), "")],
+                    1 => vec![piece(true, None, &rest.remove(0)), piece(false, Some(name), "")],
+                    2 => vec![piece(true, Some(name), args)],
+                    _ => vec![piece(true, Some(name), &rest.remove(0))],
+                };
+                if open != 2 {
+                    out.extend(rest.iter().map(|a| piece(false, named, a)));
+                }
+                match again {
+                    1 => out.push(piece(true, Some(name), args)),
+                    2 => out.push(piece(true, Some(name), "")),
+                    _ => {}
+                }
+                sent.push(out);
+            }
+            let mut order: Vec<StreamToolCall> = vec![];
+            if side_by_side && told_apart && (index == 0 || id_always) {
+                while let Some(k) = Some(any(sent.len())).filter(|_| sent.iter().any(|s| !s.is_empty())) {
+                    if !sent[k].is_empty() { order.push(sent[k].remove(0)); }
+                }
+            } else {
+                order.extend(sent.into_iter().flatten());
+            }
+            let how = format!("round {round}: {calls:?}\n{}", order.iter().map(|d| format!("{:?} {:?} {:?}\n", d.index, d.id, d.function)).collect::<String>());
+            let mut acc = HashMap::new();
+            order.into_iter().for_each(|d| apply_tool_call_delta(&mut acc, d, &mut |_| {}));
+            let mut got: Vec<(String, String)> = calls_of(acc).into_iter().map(|c| (c.function.name, if c.function.arguments.is_empty() { "{}".into() } else { c.function.arguments })).collect(); // as it is run
+            let mut want: Vec<(String, String)> = calls.into_iter().map(|(n, a)| (n.to_string(), a)).collect();
+            if index != 0 { got.sort(); want.sort(); } // begun side by side, their order is that of their first pieces
+            assert_eq!(got, want, "{how}");
+        }
     }
 
     #[tokio::test]
