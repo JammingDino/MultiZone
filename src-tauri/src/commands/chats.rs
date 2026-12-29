@@ -1289,6 +1289,7 @@ pub async fn read_messages(db: &sqlx::SqlitePool, chat_id: &str, last: Option<i6
     .await?;
     rows.reverse();
     crate::chat_lock::say_unreadable(&mut rows);
+    crate::commands::messages::own_row_ids(&mut rows);
     Ok(rows)
 }
 

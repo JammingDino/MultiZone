@@ -155,19 +155,48 @@ pub async fn unanswered_calls(db: &SqlitePool, chat_id: &str) -> AppResult<Optio
     .bind(chat_id)
     .fetch_all(db)
     .await?;
-    let mut answered = std::collections::HashSet::new();
+    let mut answered = Vec::new();
     for (id, role, calls, answers) in rows {
         match role.as_str() {
             "tool" => answered.extend(answers),
             "assistant" => {
                 let mut calls: Vec<crate::llm::types::ToolCall> = calls.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default();
-                calls.retain(|c| !answered.contains(&c.id));
+                // An older version saved calls with one id for several: a result answers one of them, the first.
+                calls.retain(|c| answered.iter().position(|a| *a == c.id).map(|i| answered.swap_remove(i)).is_none());
                 return Ok((!calls.is_empty()).then_some((id, calls)));
             }
             _ => return Ok(None),
         }
     }
     Ok(None)
+}
+
+/// Before a close's unanswered calls are run again: a step an older version saved with empty ids, or one for several calls,
+/// is saved with one each, or their results would be told apart by nothing. No other step is changed.
+pub(super) async fn own_ids_in_last_step(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+    let mut rows = sqlx::query_as::<_, crate::db::models::Message>(&format!(
+        "SELECT {} FROM messages WHERE chat_id = ?1 AND zone_id IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 100",
+        super::MSG_COLS
+    ))
+    .bind(chat_id)
+    .fetch_all(db)
+    .await?;
+    rows.reverse();
+    let Some(step) = rows.iter().rposition(|m| m.role == "assistant") else { return Ok(()) };
+    let mut rows = rows.split_off(step);
+    let was: Vec<_> = rows.iter().map(|m| (m.tool_calls.clone(), m.tool_call_id.clone())).collect();
+    super::own_row_ids(&mut rows);
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    for (m, _) in rows.iter().zip(was).filter(|(m, was)| (&m.tool_calls, &m.tool_call_id) != (&was.0, &was.1)) {
+        sqlx::query("UPDATE messages SET tool_calls = ?1, tool_call_id = ?2 WHERE id = ?3")
+            .bind(&m.tool_calls)
+            .bind(&m.tool_call_id)
+            .bind(&m.id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// The number the turn's next source gets: 1, or after those its answer has from before a close or a Stop.

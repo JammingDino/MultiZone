@@ -40,6 +40,11 @@ const WINDOW: usize = 12;
 const REPEAT_WARN: usize = 4;
 /// Identical triples in the window, after a warning, before the turn is stopped.
 const REPEAT_LIMIT: usize = 8;
+/// Three calls or more going round (a circle) are told at their third round. Four or more are stopped sooner than after
+/// `REPEAT_LIMIT` rounds, which would be past the usual 25 steps: in the fourth, once this many calls in a row brought nothing new.
+const CIRCLE_WARN: usize = 3;
+const CIRCLE_ROUNDS: usize = 4;
+const CIRCLE_LIMIT: usize = 15;
 /// Consecutive identical failures before the model is warned.
 const ERROR_WARN: usize = 3;
 /// Consecutive identical failures, after a warning, before the turn is stopped.
@@ -222,6 +227,8 @@ pub struct LoopGuard {
     /// Every triple of the turn, and how often each came again since the last one that was new: a circle of any length.
     seen: HashSet<u64>,
     again: HashMap<u64, usize>,
+    /// One of those waits.
+    waited: bool,
     /// Delegation calls per target this turn.
     handoffs: HashMap<String, usize>,
     /// The patterns already warned about, by key (see each rule).
@@ -232,6 +239,17 @@ pub struct LoopGuard {
     fail_streak: HashMap<String, usize>,
     /// The turn offers `write`, so the ladder's stop for `edit` can name it as the way out.
     pub write_offered: bool,
+}
+
+/// A call that lets time pass: the same result again is what waiting looks like, so it isn't stopped (the step limit
+/// ends it), only told once.
+fn waits(tool: &str, arguments: &str) -> bool {
+    let says = |words: &[&str]| words.iter().any(|w| arguments.to_lowercase().contains(w));
+    match tool {
+        "bash" | "wsl_exec" | "execute_code" => says(&["sleep", "timeout /t"]),
+        t if t.starts_with("terminal") => says(&["\"wait", "\"until"]),
+        t => t.contains("wait"),
+    }
 }
 
 fn key_of(parts: &[&dyn std::fmt::Debug]) -> u64 {
@@ -284,7 +302,9 @@ impl LoopGuard {
 
         if self.seen.insert(step.triple) {
             self.again.clear();
+            self.waited = false;
         } else {
+            self.waited |= waits(tool, arguments);
             *self.again.entry(step.triple).or_insert(0) += 1;
         }
         self.recent.push_back(step);
@@ -395,9 +415,20 @@ impl LoopGuard {
             .is_some_and(|e| self.warned.contains(&key_of(&[&"error", &tool, e])));
         let lately = self.recent.iter().filter(|s| s.triple == triple).count();
         let times = lately.max(self.again.get(&triple).map_or(0, |n| n + 1));
+        if self.waited {
+            if times >= REPEAT_WARN && self.warned.insert(key_of(&[&"waits"])) {
+                self.warnings.push(format!(
+                    "# Nothing has changed yet\nYou have waited and looked {times} times, and it is still the same. If it is \
+                     still going, wait longer each time. If it can't be waited for here, say how it stands and what to look at later."
+                ));
+            }
+            return None;
+        }
         // Three or more going round (two are `oscillation`'s), told of once and not once for each.
         let round = self.again.len();
-        if round > 2 && times >= REPEAT_WARN && self.warned.insert(triple) {
+        // Each as often as the others, so nothing else is going on. One too long to come round three times in a turn is left be.
+        let circle = (3..=WINDOW).contains(&round) && self.again.values().all(|n| n + 2 >= times);
+        if round > 2 && times >= if circle { CIRCLE_WARN } else { REPEAT_WARN } && self.warned.insert(triple) {
             self.warned.extend(self.again.keys());
             self.warnings.push(format!(
                 "# Going round in circles\nYou keep making the same {round} calls (the last was `{tool}`), and each \
@@ -418,7 +449,8 @@ impl LoopGuard {
             self.warned.insert(triple);
         }
         let stop = Runaway::Repeat { tool: tool.clone(), times };
-        self.trip(triple, times, REPEAT_WARN, REPEAT_LIMIT, warning, stop)
+        let enough = circle && round > 3 && times >= CIRCLE_ROUNDS && self.again.values().sum::<usize>() >= CIRCLE_LIMIT;
+        self.trip(triple, times, REPEAT_WARN, if enough { times } else { REPEAT_LIMIT }, warning, stop)
     }
 
     /// A, B, A, B at the end of the window: warned at four, stopped at eight.
@@ -426,7 +458,7 @@ impl LoopGuard {
     /// the other rule already owns.
     fn oscillation(&mut self) -> Option<Runaway> {
         let s: Vec<&Step> = self.recent.iter().rev().collect();
-        if s.len() < 4 || s[0].triple == s[1].triple {
+        if self.waited || s.len() < 4 || s[0].triple == s[1].triple {
             return None;
         }
         let len = 2 + (2..s.len()).take_while(|&i| s[i].triple == s[i - 2].triple).count();
@@ -933,8 +965,48 @@ mod tests {
     /// Page, page, command, over and over: neither a repeat within the window nor two that alternate, it ran to the step limit.
     #[test]
     fn a_longer_circle_is_warned_once_then_caught() {
-        for period in [3, 4, 5, 9, 20] {
-            assert_eq!(circle(period, 50), (vec![3 * period + 1], Some(7 * period + 1)), "{period} calls");
+        // Told at, stopped at: before the usual 25 steps, whatever fits in them three times.
+        for (period, told, stopped) in [(3, 7, 22), (4, 9, 19), (5, 11, 20), (6, 13, 21), (7, 15, 22), (8, 17, 25), (12, 25, 37), (20, 61, 141)] {
+            assert_eq!(circle(period, 50), (vec![told], Some(stopped)), "{period} calls");
+        }
+    }
+
+    /// The same call twice in a round: read, grep, read, grep, run.
+    #[test]
+    fn a_circle_that_passes_one_thing_twice_is_caught_too() {
+        let (mut g, mut told) = (guard(), 0);
+        let at = (1..60).find(|n| {
+            let (tool, args) = [("read", "a"), ("grep", "x"), ("read", "a"), ("grep", "x"), ("bash", "test")][(n - 1) % 5];
+            let v = g.observe(tool, args, "the same", false);
+            told += g.take_warnings().len();
+            v.is_some()
+        });
+        assert!(at.is_some_and(|n| n < 25) && told > 0, "{at:?}, told {told} times");
+    }
+
+    /// A build, a page or a schedule looked at until it is done, however long nothing changes: told, never stopped.
+    #[test]
+    fn waiting_that_is_meant_is_not_stopped() {
+        let bash = |c: &str| ("bash", format!("{{\"command\":\"{c}\"}}"));
+        let rounds: Vec<Vec<(&str, String)>> = vec![
+            vec![bash("sleep 30 && gh run view 7")],
+            vec![bash("sleep 30"), bash("gh run view 7")],
+            vec![bash("Start-Sleep 30"), bash("gh run view 7"), bash("tail build.log")],
+            vec![("terminal_read", r#"{"id":"t","wait_for":"done"}"#.into()), bash("ls out"), bash("cat status"), bash("tail build.log")],
+            vec![("compete_wait", "{}".into())],
+        ];
+        for round in rounds {
+            let (mut g, mut told) = (guard(), vec![]);
+            for n in 0..30 {
+                for (tool, args) in &round {
+                    assert_eq!(g.observe(tool, args, "still running", false), Runaway::None, "round {n} of {round:?}");
+                    told.extend(g.take_warnings());
+                }
+            }
+            assert!(told.len() == 1 && told[0].contains("Nothing has changed yet"), "{told:?}");
+            // Done at last, and then the same thing over and over without waiting: that is judged as ever.
+            g.observe("bash", "x", "done", false);
+            assert!((0..REPEAT_LIMIT).any(|_| g.observe("bash", "x", "done", false).is_some()));
         }
     }
 
@@ -952,6 +1024,14 @@ mod tests {
         for n in 0..60 {
             for (tool, result) in [("status", format!("{}%", n / 6)), ("log", "quiet".into()), ("bash", String::new())] {
                 assert_eq!(g.observe(tool, "{}", &result, false), Runaway::None, "round {n}");
+            }
+        }
+        // Five checks after each fix, all as before for three rounds, until one of them changes.
+        let mut g = guard();
+        for n in 0..60 {
+            for t in 0..5 {
+                let result = if t == 4 { format!("{} failed", n / 3) } else { "ok".into() };
+                assert_eq!(g.observe("bash", &format!("test {t}"), &result, false), Runaway::None, "round {n}");
             }
         }
         // A list of files, read three times.
