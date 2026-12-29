@@ -41,7 +41,7 @@ const REPEAT_WARN: usize = 4;
 /// Identical triples in the window, after a warning, before the turn is stopped.
 const REPEAT_LIMIT: usize = 8;
 /// Three calls or more going round (a circle) are told at their third round. Four or more are stopped sooner than after
-/// `REPEAT_LIMIT` rounds, which would be past the usual 25 steps: in the fourth, once this many calls in a row brought nothing new.
+/// `REPEAT_LIMIT` rounds, which is dozens of calls: in the fourth, once this many calls in a row brought nothing new.
 const CIRCLE_WARN: usize = 3;
 const CIRCLE_ROUNDS: usize = 4;
 const CIRCLE_LIMIT: usize = 15;
@@ -426,9 +426,9 @@ impl LoopGuard {
         }
         // Three or more going round (two are `oscillation`'s), told of once and not once for each.
         let round = self.again.len();
-        // Each as often as the others, so nothing else is going on. One too long to come round three times in a turn is left be.
-        let circle = (3..=WINDOW).contains(&round) && self.again.values().all(|n| n + 2 >= times);
-        if round > 2 && times >= if circle { CIRCLE_WARN } else { REPEAT_WARN } && self.warned.insert(triple) {
+        // Each as often as the others, so nothing else is going on. A long one may be a list gone through again: one round more.
+        let (circle, long) = (round > 2 && self.again.values().all(|n| n + 2 >= times), usize::from(round > WINDOW));
+        if round > 2 && times >= if circle { CIRCLE_WARN + long } else { REPEAT_WARN } && self.warned.insert(triple) {
             self.warned.extend(self.again.keys());
             self.warnings.push(format!(
                 "# Going round in circles\nYou keep making the same {round} calls (the last was `{tool}`), and each \
@@ -449,7 +449,7 @@ impl LoopGuard {
             self.warned.insert(triple);
         }
         let stop = Runaway::Repeat { tool: tool.clone(), times };
-        let enough = circle && round > 3 && times >= CIRCLE_ROUNDS && self.again.values().sum::<usize>() >= CIRCLE_LIMIT;
+        let enough = circle && round > 3 && times >= CIRCLE_ROUNDS + long && self.again.values().sum::<usize>() >= CIRCLE_LIMIT;
         self.trip(triple, times, REPEAT_WARN, if enough { times } else { REPEAT_LIMIT }, warning, stop)
     }
 
@@ -965,8 +965,8 @@ mod tests {
     /// Page, page, command, over and over: neither a repeat within the window nor two that alternate, it ran to the step limit.
     #[test]
     fn a_longer_circle_is_warned_once_then_caught() {
-        // Told at, stopped at: before the usual 25 steps, whatever fits in them three times.
-        for (period, told, stopped) in [(3, 7, 22), (4, 9, 19), (5, 11, 20), (6, 13, 21), (7, 15, 22), (8, 17, 25), (12, 25, 37), (20, 61, 141)] {
+        // Told at, stopped at.
+        for (period, told, stopped) in [(3, 7, 22), (4, 9, 19), (5, 11, 20), (6, 13, 21), (7, 15, 22), (8, 17, 25), (12, 25, 37), (13, 40, 53), (20, 61, 81)] {
             assert_eq!(circle(period, 50), (vec![told], Some(stopped)), "{period} calls");
         }
     }
