@@ -138,6 +138,13 @@ test("a guest's join or message goes again by itself, and pressed again it is st
   await say("yes"); // the fourth try got through
   assert.equal(new Set(keys).size, 1);
   assert.equal(keys.length, 4);
+  // A hotel's sign-in page on the way is no answer of the host's (T470).
+  const host = globalThis.fetch;
+  globalThis.fetch = async (_, init) => { keys.push(init.headers["X-Once-Key"]); return new Response("<html>Sign in</html>", { headers: { "Content-Type": "text/html" } }); };
+  await assert.rejects(say("maybe"), /Failed to fetch/);
+  globalThis.fetch = host;
+  await say("maybe");
+  assert.equal(new Set(keys.splice(4)).size, 1, "said again once the page is gone, it is still the same one");
   await say("yes");
   assert.notEqual(keys[4], keys[0], "answered: the next is another");
 });

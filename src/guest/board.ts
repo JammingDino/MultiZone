@@ -11,7 +11,7 @@ import { onImageLoaded, paintItem, paintPaper } from "@/components/Board/paint";
 import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/livePaint";
 import type { BoardCursor, BoardItem, BoardPaper } from "@/lib/types";
 import { plainError } from "@/lib/errors";
-import { uuid } from "@/lib/plainHttp";
+import { noPage, uuid } from "@/lib/plainHttp";
 import { emptyAsk, onStream, reread, stripThink, type HostAsk } from "@/lib/hostAsk";
 import type { GuestCards } from "./cards";
 import { beOn, CHATS, codeIn, draftOf, forgetChat, fromBoard, joinedChats, keepChat, keepDraft, leaveBoard, linkCode } from "./chats";
@@ -64,7 +64,7 @@ const LOST = "Can't reach the host just now. This page keeps trying.";
 async function call(method: string, path: string, body?: unknown, chats?: string) {
   const headers = { ...(body instanceof Blob ? {} : { "Content-Type": "application/json" }), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(chats ? { "X-Guest-Chats": chats } : {}) };
   const once = method === "POST" && (path === "/api/guest/join" || path === "/api/guest/messages");
-  const r = await (once ? askOnce(API + path, { method, headers, body: JSON.stringify(body) }) : fetch(API + path, { method, headers, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body) })).catch(() => { throw new Error(AWAY); });
+  const r = await (once ? askOnce(API + path, { method, headers, body: JSON.stringify(body) }) : fetch(API + path, { method, headers, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body) }).then(noPage)).catch(() => { throw new Error(AWAY); });
   const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
   if (r.status === 401) { ended(); throw new Error("ended"); }
   if (r.status === 423 && live) { live.abort(); location.reload(); } // locked while this page was away: what it shows goes, and the invite is kept

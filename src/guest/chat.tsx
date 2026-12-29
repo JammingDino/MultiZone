@@ -14,6 +14,7 @@ import { paintTheme } from "@/lib/themeDom";
 import type { SharePerson } from "@/lib/types";
 import type { ThemePrefs } from "@/store/app";
 import { beOn, chatHere, chatWithCode, draftOf, forgetChat, fromBoard, keepChat, keepDraft, linkCode } from "./chats";
+import { noPage } from "@/lib/plainHttp";
 import { askOnce } from "./once";
 import { follow } from "./stream";
 import { guestTheme, MODE, readTheme, system, THEME } from "./theme";
@@ -41,7 +42,7 @@ async function call<T = any>(method: string, path: string, body?: unknown): Prom
   try {
     const url = API + "/api/guest" + path, headers = { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) };
     const once = method === "POST" && (path === "/join" || path === "/messages");
-    const r = once ? await askOnce(url, { method, headers, body: JSON.stringify(body) }) : await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    const r = once ? await askOnce(url, { method, headers, body: JSON.stringify(body) }) : noPage(await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }));
     const b = await r.json().catch(() => ({}));
     return { status: r.status, body: b.error ? { ...b, error: plainError(b.error) } : b };
   } catch {

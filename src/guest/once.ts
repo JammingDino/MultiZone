@@ -1,4 +1,4 @@
-import { uuid } from "@/lib/plainHttp";
+import { noPage, uuid } from "@/lib/plainHttp";
 
 /** What no answer came to, with the key it went out under. */
 const unheard = new Map<string, string>();
@@ -10,7 +10,7 @@ const unheard = new Map<string, string>();
 export async function askOnce(url: string, init: { method: string; headers: Record<string, string>; body: string }): Promise<Response> {
   const what = [init.headers.Authorization, url, init.body].join("\n"), key = unheard.get(what) ?? uuid();
   unheard.set(what, key);
-  const ask = () => fetch(url, { ...init, headers: { ...init.headers, "X-Once-Key": key } });
+  const ask = () => fetch(url, { ...init, headers: { ...init.headers, "X-Once-Key": key } }).then(noPage);
   const r = await ask().catch(async () => { await new Promise((ok) => setTimeout(ok, 700)); return ask(); });
   if (r.status !== 502 && r.status !== 504) unheard.delete(what); // those two: something in between, answering for the host
   return r;

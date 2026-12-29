@@ -105,7 +105,7 @@ pub async fn synthesize_via_provider(
     // handled by a chat model. Catch it here rather than handing the webview a
     // Blob it can't play.
     if content_type.contains("json") || content_type.starts_with("text/") {
-        let msg = res.text().await.unwrap_or_default();
+        let msg = res.text().await?;
         tracing::error!("TTS endpoint returned non-audio body ({content_type}): {msg}");
         return Err(AppError::Provider(format!(
             "speech endpoint returned {content_type}, not audio — the model likely isn't a TTS model. Body: {msg}"
