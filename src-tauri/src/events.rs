@@ -77,6 +77,14 @@ pub async fn record(
     }
 }
 
+/// For the detail of a `cancelled`: where Stop stands among the chat's messages when their times run ahead of this device's
+/// clock (`message_time`). None, as nearly always: the event's own time says it.
+pub async fn stopped_at(db: &SqlitePool, chat_id: &str) -> Option<Value> {
+    let now = now_ts();
+    let next = crate::commands::message_time(db, chat_id, now).await.ok()?;
+    (next > now).then(|| serde_json::json!({ "at": next - 1 }))
+}
+
 /// A chat's log, oldest first. `limit` caps it from the *end* — a replay of a
 /// long session wants the whole thing, but a preview wants the tail. `kind` keeps only that kind.
 pub async fn list(db: &SqlitePool, chat_id: &str, limit: Option<i64>, kind: Option<&str>) -> AppResult<Vec<SessionEvent>> {

@@ -53,6 +53,14 @@ pub fn now_ts() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+/// When a message written now goes in its chat: `now`, or just after the chat's last message where that is later. Messages
+/// are read by time, and the last one may come from a device whose clock is ahead of this one's. For every message this
+/// device writes, never for one that arrives by sync: two devices must agree on a message's time.
+pub async fn message_time(db: impl sqlx::SqliteExecutor<'_>, chat_id: &str, now: i64) -> sqlx::Result<i64> {
+    let last: Option<i64> = sqlx::query_scalar("SELECT MAX(created_at) FROM messages WHERE chat_id = ?1").bind(chat_id).fetch_one(db).await?;
+    Ok(last.map_or(now, |last| now.max(last + 1)))
+}
+
 pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }

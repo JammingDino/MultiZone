@@ -1,4 +1,4 @@
-use crate::commands::{new_id, now_ts};
+use crate::commands::{message_time, new_id, now_ts};
 use crate::db::models::{Chat, Message, Provider, Zone};
 use sqlx::SqlitePool;
 use crate::error::{AppError, AppResult};
@@ -2045,6 +2045,7 @@ async fn save_sent(
         Some(id) => Some(crate::commands::chats::remove_from(&mut tx, chat_id, id).await?),
         None => None,
     };
+    let at = message_time(&mut *tx, chat_id, now).await?;
     sqlx::query(
         "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at, agents_asked, author, author_id, author_icon)
          VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4, ?5, ?6, ?7, ?8)",
@@ -2052,7 +2053,7 @@ async fn save_sent(
     .bind(id)
     .bind(chat_id)
     .bind(content)
-    .bind(now)
+    .bind(at)
     .bind(agents_asked)
     .bind(ov.guest.as_ref().map(|g| g.name.as_str()))
     .bind(ov.guest.as_ref().map(|g| g.id.as_str()))
@@ -2738,7 +2739,7 @@ async fn run_turn_inner(
             if cancel.load(Ordering::Relaxed) {
                 match keep_unsaid(&ctx.db, chat_id, &zone_id).await {
                     Ok(Some(saved)) => {
-                        crate::events::record(&ctx.db, chat_id, None, Some(&zone_id), "cancelled", "You stopped the turn", None).await;
+                        crate::events::record(&ctx.db, chat_id, None, Some(&zone_id), "cancelled", "You stopped the turn", crate::events::stopped_at(&ctx.db, chat_id).await).await;
                         sink.emit_persp(chat_id, &zone_id, StreamPayload::AssistantSaved { message: &saved });
                     }
                     Ok(None) => {}
@@ -2773,7 +2774,7 @@ async fn keep_unsaid(db: &SqlitePool, chat_id: &str, zone_id: &str) -> AppResult
     .bind(&id)
     .bind(chat_id)
     .bind(zone_id)
-    .bind(now_ts())
+    .bind(message_time(db, chat_id, now_ts()).await?)
     .execute(db)
     .await?;
     Ok(sqlx::query_as::<_, Message>(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1")).bind(&id).fetch_optional(db).await?)
@@ -3157,7 +3158,6 @@ async fn save_result(
     consult_id: Option<&str>,
     call_id: &str,
     result: &str,
-    at: i64,
 ) -> AppResult<MessageContent> {
     let id = new_id();
     let (parts, api_content) = parse_tool_result_content(result);
@@ -3170,7 +3170,7 @@ async fn save_result(
     .bind(serde_json::to_string(&parts)?)
     .bind(call_id)
     .bind(store_zone)
-    .bind(at)
+    .bind(message_time(&ctx.db, chat_id, now_ts()).await?)
     .bind(consult_id)
     .execute(&ctx.db)
     .await?;
@@ -3198,7 +3198,7 @@ async fn save_injected_call(
     result: String,
     api_messages: &mut Vec<ChatMessage>,
 ) -> AppResult<()> {
-    let (asst_id, now) = (new_id(), now_ts());
+    let asst_id = new_id();
     let active_zone: Option<&str> = if persp.is_some() { None } else { Some(zone_id) };
     sqlx::query(
         "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at, consult_id)
@@ -3209,7 +3209,7 @@ async fn save_injected_call(
     .bind(serde_json::to_string(&vec![&call])?)
     .bind(store_zone)
     .bind(active_zone)
-    .bind(now)
+    .bind(message_time(&ctx.db, chat_id, now_ts()).await?)
     .bind(consult_id)
     .execute(&ctx.db)
     .await?;
@@ -3218,7 +3218,7 @@ async fn save_injected_call(
         .fetch_one(&ctx.db)
         .await?;
     sink.emit_for(chat_id, persp, StreamPayload::AssistantSaved { message: &saved });
-    let api_content = save_result(ctx, sink, chat_id, persp, store_zone, consult_id, &call.id, &result, now + 1).await?;
+    let api_content = save_result(ctx, sink, chat_id, persp, store_zone, consult_id, &call.id, &result).await?;
     api_messages.push(ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![call.clone()]), tool_call_id: None, name: None, reasoning_content: None });
     api_messages.push(ChatMessage { role: "tool".into(), content: Some(api_content), tool_call_id: Some(call.id), tool_calls: None, name: None, reasoning_content: None });
     Ok(())
@@ -3400,6 +3400,7 @@ async fn deliver_steers(
         // Out of the queue and into the chat in one step.
         let saved: AppResult<Message> = async {
             let mut tx = ctx.db.begin_with(crate::db::WRITE).await?;
+            let at = message_time(&mut *tx, chat_id, now).await?;
             sqlx::query(
                 "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at)
                  VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4)",
@@ -3407,7 +3408,7 @@ async fn deliver_steers(
             .bind(&msg_id)
             .bind(chat_id)
             .bind(&content_json)
-            .bind(now)
+            .bind(at)
             .execute(&mut *tx)
             .await?;
             sqlx::query("DELETE FROM pending_messages WHERE id = ?1").bind(&p.id).execute(&mut *tx).await?;
@@ -4795,6 +4796,7 @@ async fn run_participant_turn_inner(
             let given: HashMap<&str, &crate::llm::types::Replay> =
                 agg.tool_calls.iter().filter_map(|c| Some((c.id.as_str(), c.replay.as_ref()?))).collect();
             let mut tx = ctx.db.begin_with(crate::db::WRITE).await?;
+            let at = message_time(&mut *tx, chat_id, now).await?;
             sqlx::query(
                 "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at, consult_id, recalled_memories)
                  VALUES (?1, ?2, 'assistant', ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -4806,7 +4808,7 @@ async fn run_participant_turn_inner(
             .bind(&reasoning_save)
             .bind(store_zone)
             .bind(active_zone_col)
-            .bind(now)
+            .bind(at)
             .bind(consult_id)
             .bind(&recalled)
             .execute(&mut *tx)
@@ -5230,7 +5232,7 @@ async fn run_participant_turn_inner(
                     sink.emit_for(chat_id, persp, StreamPayload::ToolCallResult { index: 0, name, result: result.clone() });
                 }
                 let result = done.unwrap_or_else(|| stopped_result(None));
-                save_result(ctx, sink, chat_id, persp, store_zone, consult_id, &tc.id, &result, now_ts()).await?;
+                save_result(ctx, sink, chat_id, persp, store_zone, consult_id, &tc.id, &result).await?;
             }
             AppResult::Ok(())
         };
@@ -5342,7 +5344,7 @@ async fn run_participant_turn_inner(
                 .bind(serde_json::to_string(&parts)?)
                 .bind(&tc.id)
                 .bind(store_zone)
-                .bind(now_ts())
+                .bind(message_time(&ctx.db, chat_id, now_ts()).await?)
                 .bind(consult_id)
                 .execute(&ctx.db)
                 .await?;
@@ -5495,7 +5497,7 @@ async fn run_participant_turn_inner(
                 .bind(serde_json::to_string(&parts)?)
                 .bind(&tc.id)
                 .bind(store_zone)
-                .bind(now_ts())
+                .bind(message_time(&ctx.db, chat_id, now_ts()).await?)
                 .bind(consult_id)
                 .execute(&ctx.db)
                 .await?;
@@ -5935,7 +5937,6 @@ async fn run_participant_turn_inner(
                 parse_tool_result_content(&result);
 
             let tool_msg_id = new_id();
-            let tnow = now_ts();
             let tool_content_json = serde_json::to_string(&tool_content_parts)?;
             // Tag perspective tool messages with their zone so they group under
             // the right participant and stay out of the primary conversation.
@@ -5948,7 +5949,7 @@ async fn run_participant_turn_inner(
             .bind(&tool_content_json)
             .bind(&tc.id)
             .bind(store_zone)
-            .bind(tnow)
+            .bind(message_time(&ctx.db, chat_id, now_ts()).await?)
             .bind(consult_id)
             .execute(&ctx.db)
             .await?;
@@ -6047,7 +6048,7 @@ async fn run_participant_turn_inner(
             for tc in agg.tool_calls.iter().filter(|tc| !answered.contains(&tc.id)) {
                 let not = if ahead.has(&tc.id) { "used" } else { "run" };
                 let not = serde_json::json!({ "error": format!("Not {not}: this turn was stopped for repeating itself."), "error_kind": "interrupted" }).to_string();
-                let content = save_result(ctx, sink, chat_id, persp, store_zone, consult_id, &tc.id, &not, now_ts()).await?;
+                let content = save_result(ctx, sink, chat_id, persp, store_zone, consult_id, &tc.id, &not).await?;
                 api_messages.push(ChatMessage {
                     role: "tool".into(),
                     content: Some(content),
@@ -6320,7 +6321,7 @@ async fn run_participant_turn_inner(
         .bind(serde_json::to_string(&vec![ContentPart::Text { text: no_answer_text(last_failure.as_ref(), found) }])?)
         .bind(store_zone)
         .bind(if persp.is_some() { None } else { Some(zone.id.as_str()) })
-        .bind(now_ts())
+        .bind(message_time(&ctx.db, chat_id, now_ts()).await?)
         .bind(consult_id)
         .execute(&ctx.db)
         .await?;
@@ -6338,7 +6339,7 @@ async fn run_participant_turn_inner(
         persp,
         if cancelled_turn { "cancelled" } else { "turn_end" },
         if cancelled_turn { "You stopped the turn" } else { "Turn finished" },
-        None,
+        if cancelled_turn { crate::events::stopped_at(&ctx.db, chat_id).await } else { None },
     )
     .await;
 
@@ -7805,6 +7806,38 @@ mod tests {
 #[cfg(test)]
 mod save_sent_tests {
     use super::*;
+
+    /// A phone whose clock is behind, or ahead, wrote in the chat: what is written next still comes last, here and in a branch.
+    #[tokio::test]
+    async fn a_message_comes_last_whatever_the_clocks_say() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 'T', 1, 1)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('q', 'c', 'user', '[]', 1000), ('a', 'c', 'assistant', '[]', 2000)").execute(&db).await.unwrap();
+        let at = |id: &'static str| sqlx::query_scalar::<_, i64>("SELECT created_at FROM messages WHERE id = ?1").bind(id).fetch_one(&db);
+        let send = |id: &'static str, now: i64, replaces: Option<&str>| {
+            let (db, ov) = (db.clone(), TurnOverride { replaces: replaces.map(String::from), ..Default::default() });
+            async move { save_sent(&db, "c", &ov, id, now, "[]", false).await.unwrap().0.created_at }
+        };
+        assert_eq!(send("behind", 500, None).await, 2001);
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT updated_at FROM chats").fetch_one(&db).await.unwrap(), 500, "sync's newer wins goes by the real clock");
+        assert_eq!(send("right", 3000, None).await, 3000, "a clock that is right is left alone");
+        // Edited and sent again on the device that is behind: after what is left, not after what went.
+        assert_eq!(send("again", 500, Some("right")).await, 2002);
+        assert_eq!((at("q").await.unwrap(), at("a").await.unwrap()), (1000, 2000), "what is there keeps its time");
+        // Ten years ahead: what follows is just after it, until that message is edited and sent with the right clock.
+        let ahead = now_ts() + 315_360_000_000;
+        assert_eq!(send("ahead", ahead, None).await, ahead);
+        let unsaid = keep_unsaid(&db, "c", "side").await.unwrap().unwrap();
+        assert_eq!((unsaid.created_at, send("next", 4000, None).await), (ahead + 1, ahead + 2));
+        let copy = "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('b', 'B', 1, 1)";
+        sqlx::query(copy).execute(&db).await.unwrap();
+        let mut tx = db.begin().await.unwrap();
+        crate::commands::chats::copy_messages_and_attachments(&mut tx, "c", "b", ahead).await.unwrap();
+        assert_eq!(message_time(&mut *tx, "b", 4000).await.unwrap(), ahead + 1, "a branch goes on after its own last message");
+        tx.commit().await.unwrap();
+        assert_eq!(send("mended", 4000, Some("ahead")).await, 4000);
+    }
 
     /// Another chat writes between the look at the message being replaced and its deletion: SQLite refuses that at once
     /// ("database is locked"), unless the lock was taken first.

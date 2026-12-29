@@ -1838,6 +1838,27 @@ mod tests {
         sync_with(phone, &Peer::Db(computer.clone()), "phone1", st).await.unwrap();
     }
 
+    /// The phone's clock is ten minutes behind, then ten ahead; both write in turn. Sync carries the times as they are.
+    #[tokio::test]
+    async fn two_devices_that_write_in_turn_read_the_same_order() {
+        for skew in [-600_000, 600_000] {
+            let (p, c) = (pool().await, pool().await);
+            let mut st = SyncState::default();
+            chat(&c, "x", 1).await;
+            for (i, id) in ["m0", "m1", "m2", "m3", "m4", "m5"].into_iter().enumerate() {
+                let (db, clock) = if i % 2 == 0 { (&c, 0) } else { (&p, skew) };
+                let now = 1_000_000_000 + i as i64 * 1000 + clock;
+                msg(db, id, "x", crate::commands::message_time(db, "x", now).await.unwrap()).await;
+                run(&p, &c, &mut st).await;
+            }
+            run(&p, &c, &mut st).await;
+            let rows = |db: SqlitePool| async move { sqlx::query_as::<_, (String, i64)>("SELECT id, created_at FROM messages WHERE chat_id = 'x' ORDER BY created_at").fetch_all(&db).await.unwrap() };
+            let (on_phone, on_computer) = (rows(p).await, rows(c).await);
+            assert_eq!(on_phone, on_computer);
+            assert_eq!(on_phone.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["m0", "m1", "m2", "m3", "m4", "m5"], "{skew}");
+        }
+    }
+
     #[tokio::test]
     async fn a_pin_reaches_the_other_device_and_so_does_unpinning() {
         let (p, c) = (pool().await, pool().await);

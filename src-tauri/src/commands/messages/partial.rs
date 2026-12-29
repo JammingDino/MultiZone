@@ -5,7 +5,7 @@
 //! Only for a turn somebody watches: an unattended one (an automation, a goal, a sub-agent) is run again from its last
 //! finished step after a close, and its answer is read as a whole.
 
-use crate::commands::now_ts;
+use crate::commands::{message_time, now_ts};
 use crate::error::AppResult;
 use crate::llm::types::ContentPart;
 use sqlx::SqlitePool;
@@ -199,7 +199,7 @@ async fn save(db: &SqlitePool, a: &Answer, content: &str, reasoning: &str) -> Ap
     .bind(&a.active_zone_id)
     .bind(content)
     .bind(reasoning)
-    .bind(now_ts())
+    .bind(message_time(db, &a.chat_id, now_ts()).await?) // where its message goes, if it comes to that
     .execute(db)
     .await?;
     Ok(())
@@ -342,6 +342,16 @@ mod tests {
         recover(&db).await.unwrap();
         let kept: String = sqlx::query_scalar("SELECT content FROM messages WHERE id = 'a'").fetch_one(&db).await.unwrap();
         assert!(kept.contains("The very last words"));
+    }
+
+    #[tokio::test]
+    async fn a_cut_off_answer_goes_under_its_question_when_the_clock_is_behind() {
+        let db = db().await;
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('q', 'c', 'user', '[]', ?1)").bind(now_ts() + 600_000).execute(&db).await.unwrap();
+        save(&db, &half("a", "t1", None), "Half", "").await.unwrap();
+        recover(&db).await.unwrap();
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM messages ORDER BY created_at").fetch_all(&db).await.unwrap();
+        assert_eq!(ids, ["q", "a"]);
     }
 
     async fn db() -> SqlitePool {

@@ -26,7 +26,7 @@
 
 use crate::chat_lock::results;
 use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
-use crate::commands::{new_id, now_ts};
+use crate::commands::{message_time, new_id, now_ts};
 use crate::compete::{add_worktree, git, unfinished_worktree};
 use crate::error::{AppError, AppResult};
 use crate::goal_wait::{self, Trouble};
@@ -1473,6 +1473,8 @@ async fn lead_turn(app: &AppHandle, goal: &Goal, lead: &str, parts: Vec<InputPar
     }
     let (ctx, sink) = (EngineCtx::from_state(&state), StreamSink::tauri(app.clone()));
     let mut since = now_ts();
+    // The same moment as the chat's messages count it: they can run ahead of this clock.
+    let mut from = message_time(&db, lead, since).await?;
     let mut sent = run_send_entry(&ctx, &sink, lead, parts, goal_turn(goal)).await;
     loop {
         free(app, lead).await; // the user was quicker: ours waited behind their message
@@ -1484,6 +1486,7 @@ async fn lead_turn(app: &AppHandle, goal: &Goal, lead: &str, parts: Vec<InputPar
         match way_on(app, goal, lead, since, error).await? {
             Some(Way::Again) => {
                 since = now_ts() + 1;
+                from = message_time(&db, lead, since).await?;
                 sent = crate::commands::messages::resume::run_resume_owned_as(ctx.clone(), sink.clone(), lead.to_string(), goal_turn(goal)).await;
             }
             Some(Way::Held) => return Ok(Lead::None(said)),
@@ -1491,7 +1494,7 @@ async fn lead_turn(app: &AppHandle, goal: &Goal, lead: &str, parts: Vec<InputPar
             _ if crate::events::cancelled_since(&db, lead, since).await? => return Ok(Lead::None(None)),
             _ => {
                 went_on(&db, &goal.id).await;
-                return Ok(Lead::Said(crate::tools::subchat::response_since(&db, lead, since).await?.trim().to_string()));
+                return Ok(Lead::Said(crate::tools::subchat::response_since(&db, lead, from).await?.trim().to_string()));
             }
         }
     }
@@ -4440,6 +4443,9 @@ mod tests {
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'lead', 'assistant', '[{\"type\":\"text\",\"text\":\"Planned.\"}]', 10)").execute(&db).await.unwrap();
         assert_eq!(crate::tools::subchat::last_response(&db, "lead").await.unwrap(), "Planned.");
         assert_eq!(crate::tools::subchat::response_since(&db, "lead", 11).await.unwrap(), "");
+        // Nor where a device with a clock far ahead wrote the message before it.
+        let from = message_time(&db, "lead", 5).await.unwrap();
+        assert_eq!(crate::tools::subchat::response_since(&db, "lead", from).await.unwrap(), "");
         // Nor is what the lead answered to a message the user wrote while it worked, run in the same go.
         let text = |t: &str| json!([{ "type": "text", "text": t }]).to_string();
         for (id, role, content, calls, at) in [("p", "user", text("Goal check-in."), None, 20), ("a", "assistant", text("Looking."), Some("[{}]"), 21), ("b", "assistant", text("Two are done."), None, 22), ("u", "user", text("how is it?"), None, 23), ("c", "assistant", text("Fine."), None, 24)] {

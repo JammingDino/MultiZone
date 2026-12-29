@@ -12,7 +12,7 @@
 
 use super::{changed, chat_cost, flow, unpriced_tries, Row, RunRow};
 use crate::commands::messages::{resume, TurnOverride};
-use crate::commands::{new_id, now_ts};
+use crate::commands::{message_time, new_id, now_ts};
 use crate::error::AppResult;
 use crate::llm::types::{ContentPart, ToolCall};
 use crate::state::AppState;
@@ -235,7 +235,7 @@ pub async fn answered(db: &SqlitePool, run: &RunRow, chat_id: &str, again: bool,
             .bind(chat_id)
             .bind(serde_json::to_string(&vec![ContentPart::Text { text }])?)
             .bind(call["callId"].as_str())
-            .bind(now_ts())
+            .bind(message_time(db, chat_id, now_ts()).await?)
             .execute(db)
             .await?;
     }
