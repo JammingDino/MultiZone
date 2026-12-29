@@ -219,6 +219,9 @@ fn delegation_target(tool: &str, arguments: &str) -> Option<String> {
 #[derive(Debug, Default)]
 pub struct LoopGuard {
     recent: VecDeque<Step>,
+    /// Every triple of the turn, and how often each came again since the last one that was new: a circle of any length.
+    seen: HashSet<u64>,
+    again: HashMap<u64, usize>,
     /// Delegation calls per target this turn.
     handoffs: HashMap<String, usize>,
     /// The patterns already warned about, by key (see each rule).
@@ -279,6 +282,11 @@ impl LoopGuard {
         };
         let brief = clip_to(result, WARN_KEEP);
 
+        if self.seen.insert(step.triple) {
+            self.again.clear();
+        } else {
+            *self.again.entry(step.triple).or_insert(0) += 1;
+        }
         self.recent.push_back(step);
         while self.recent.len() > WINDOW {
             self.recent.pop_front();
@@ -385,7 +393,19 @@ impl LoopGuard {
             .error
             .as_ref()
             .is_some_and(|e| self.warned.contains(&key_of(&[&"error", &tool, e])));
-        let times = self.recent.iter().filter(|s| s.triple == triple).count();
+        let lately = self.recent.iter().filter(|s| s.triple == triple).count();
+        let times = lately.max(self.again.get(&triple).map_or(0, |n| n + 1));
+        // Three or more going round (two are `oscillation`'s), told of once and not once for each.
+        let round = self.again.len();
+        if round > 2 && times >= REPEAT_WARN && self.warned.insert(triple) {
+            self.warned.extend(self.again.keys());
+            self.warnings.push(format!(
+                "# Going round in circles\nYou keep making the same {round} calls (the last was `{tool}`), and each \
+                 gives the same result every time. Another round will not change them. Read what they returned, then \
+                 do something different, or say what is missing. Going on like this will stop this turn."
+            ));
+            return None;
+        }
         let shown = if brief.trim().is_empty() { "(nothing)".to_string() } else { brief.to_string() };
         let warning = || format!(
             "# Same call, same result\nYou have now made this exact `{tool}` call {times} times, \
@@ -895,6 +915,51 @@ mod tests {
             }
             other => panic!("expected an oscillation, got {other:?}"),
         }
+    }
+
+    /// The calls after which it warned and at which it stopped, of `rounds` rounds of `period` calls that never change.
+    fn circle(period: usize, rounds: usize) -> (Vec<usize>, Option<usize>) {
+        let (mut g, mut warned) = (guard(), vec![]);
+        for n in 0..period * rounds {
+            let v = g.observe(["smart_fetch", "bash"][n % period % 2], &format!("{}", n % period), "the same", false);
+            warned.extend(g.take_warnings().iter().map(|_| n + 1));
+            if v.is_some() {
+                return (warned, Some(n + 1));
+            }
+        }
+        (warned, None)
+    }
+
+    /// Page, page, command, over and over: neither a repeat within the window nor two that alternate, it ran to the step limit.
+    #[test]
+    fn a_longer_circle_is_warned_once_then_caught() {
+        for period in [3, 4, 5, 9, 20] {
+            assert_eq!(circle(period, 50), (vec![3 * period + 1], Some(7 * period + 1)), "{period} calls");
+        }
+    }
+
+    #[test]
+    fn a_circle_in_which_anything_is_new_goes_on() {
+        // Tests run after each fix; the same files read again meanwhile.
+        let mut g = guard();
+        for n in 0..60 {
+            for (tool, args, result) in [("read", "a.rs".into(), "fn a"), ("edit", format!("fix {n}"), "ok"), ("bash", "test".into(), "2 failed")] {
+                assert_eq!(g.observe(tool, &args, result, false), Runaway::None);
+            }
+        }
+        // Three things looked at until one changes, which takes a while each time.
+        let mut g = guard();
+        for n in 0..60 {
+            for (tool, result) in [("status", format!("{}%", n / 6)), ("log", "quiet".into()), ("bash", String::new())] {
+                assert_eq!(g.observe(tool, "{}", &result, false), Runaway::None, "round {n}");
+            }
+        }
+        // A list of files, read three times.
+        let mut g = guard();
+        for n in 0..90 {
+            assert_eq!(g.observe("read", &format!("{}", n % 30), "text", false), Runaway::None);
+        }
+        assert!(g.take_warnings().is_empty());
     }
 
     /// A→B→A→B where the second B differs is the ordinary edit/test cycle that
