@@ -929,10 +929,12 @@ pub async fn merge_cards(db: &SqlitePool, cards: Vec<Change>, skew_ms: i64) -> A
     for c in cards {
         let (Some(theirs), false) = (answered(&c), c.deleted) else { continue };
         let Some(mut row) = row_json(db, "goal_cards", &cols, &c.id).await? else { continue };
-        if row.get("answered_at").and_then(Value::as_i64).is_some_and(|mine| mine == theirs || mine >= theirs + skew_ms) {
+        let phone = c.row.as_ref().unwrap();
+        // The same answer, not only the same time: by a clock that is behind, a later one can carry the time of the one here.
+        let again = ["rating", "ticked", "comment", "answered_at"].iter().all(|k| row.get(*k) == phone.get(*k));
+        if again || row.get("answered_at").and_then(Value::as_i64).is_some_and(|mine| mine >= theirs + skew_ms) {
             continue;
         }
-        let phone = c.row.as_ref().unwrap();
         for k in ANSWER {
             row.insert(k.into(), phone.get(k).cloned().unwrap_or(Value::Null));
         }
@@ -1285,7 +1287,7 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
             // One clock. Measured, a slow page on a busy machine reads as a clock hundreds of ms ahead, and the
             // tests' edits are only that far apart.
             #[cfg(test)]
-            Peer::Db(_) => 0,
+            Peer::Db(_) => tests::SKEW.get(),
             _ => page.now - (sent + crate::commands::now_ts()) / 2,
         };
         (theirs, mark) = (page.schema, page.mark);
@@ -1555,6 +1557,14 @@ async fn gate(db: &SqlitePool) -> Result<(String, String, String), String> {
     }
 }
 
+/// Returns once this phone no longer syncs with `paired`: the computer was forgotten or another one chosen, or sync switched
+/// off. What runs then is dropped where it is, as when the app closes; what is half written is taken back by its transaction.
+async fn called_off(db: &SqlitePool, paired: &(String, String, String)) {
+    while gate(db).await.as_ref() == Ok(paired) {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+}
+
 /// What Settings → Phone & remote shows: the state, whether a sync is running,
 /// and `blocked` (why it does not sync) when it cannot.
 pub async fn status(db: &SqlitePool) -> Value {
@@ -1627,7 +1637,8 @@ async fn run_quietly(app: &tauri::AppHandle) {
     use tauri::{Emitter, Manager};
     let Some(state) = app.try_state::<crate::state::AppState>() else { return };
     let db = state.db.clone();
-    if let Ok((base, token, me)) = gate(&db).await {
+    if let Ok(paired) = gate(&db).await {
+        let (base, token, me) = paired.clone();
         if RUNNING.swap(true, Ordering::SeqCst) {
             AGAIN.store(true, Ordering::SeqCst);
         } else {
@@ -1636,12 +1647,17 @@ async fn run_quietly(app: &tauri::AppHandle) {
             st.last_attempt = Some(crate::commands::now_ts());
             let said = take_answer(&db, &mut st).await;
             let peer = Peer::Http { base, token, http: crate::state::awake_http(&state.http) };
-            match sync_with(&db, &peer, &me, &mut st).await {
+            let done = tokio::select! {
+                done = sync_with(&db, &peer, &me, &mut st) => done.map_err(Some),
+                _ = called_off(&db, &paired) => Err(None),
+            };
+            match done {
                 Ok(()) => {
                     st.last_ok = st.last_attempt;
                     st.last_error = None;
                 }
-                Err(e) => st.last_error = Some(error_text(&e.to_string())),
+                Err(Some(e)) => st.last_error = Some(error_text(&e.to_string())),
+                Err(None) => {}
             }
             save_state(&db, &st).await;
             if said.is_some() {
@@ -1690,6 +1706,11 @@ pub async fn sync_status(state: tauri::State<'_, crate::state::AppState>) -> App
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// How far the computer's clock is ahead of the phone's, in ms.
+        pub static SKEW: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    }
 
     async fn pool() -> SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
@@ -2847,6 +2868,67 @@ mod tests {
         }
     }
 
+    /// A phone whose clock is five minutes off, either way: a row has the same times on both devices, however often it goes over,
+    /// and a push whose answer got lost is still known for the same words. So times are compared with the skew, never moved by it.
+    #[tokio::test]
+    async fn a_phones_wrong_clock_moves_no_row_and_doubles_nothing() {
+        for skew in [300_000, -300_000] {
+            SKEW.set(skew);
+            let (p, c) = (pool().await, pool().await);
+            let mut st = SyncState::default();
+            let phone = |at: i64| at - skew; // what its clock says then
+            chat(&c, "k", 1_000_000).await;
+            msg(&c, "m0", "k", 1_000_000).await;
+            run(&p, &c, &mut st).await;
+            msg(&p, "mine", "k", phone(1_060_000)).await;
+            let sent = changes(&p, st.local_seq, Some(COMPUTER), i64::MAX).await.unwrap().changes;
+            apply_push(&c, sent, "phone1", Some(st.remote_seq), skew).await.unwrap();
+            msg(&c, "answer", "k", 1_120_000).await;
+            for round in 0..4 {
+                run(&p, &c, &mut st).await;
+                let rows = "SELECT id || ' ' || content || ' ' || created_at FROM messages";
+                assert_eq!(ids(&p, rows).await, ids(&c, rows).await);
+                assert!(ids(&c, rows).await.contains(&format!("mine {} {}", if round > 1 { "edited" } else { "mine" }, phone(1_060_000))));
+                assert_eq!(ids(&p, "SELECT id || ' ' || updated_at FROM chats").await, ids(&c, "SELECT id || ' ' || updated_at FROM chats").await);
+                assert_eq!(ids(&c, "SELECT id FROM chats").await, ["k"], "no copy");
+                if round == 1 {
+                    sqlx::query("UPDATE messages SET content = 'edited' WHERE id = 'mine'").execute(&c).await.unwrap();
+                }
+            }
+            run(&p, &c, &mut st).await;
+            assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+        }
+        SKEW.set(0);
+    }
+
+    /// What a user attaches is in the message itself, so it goes along whole, both ways. Its second copy on disk stays.
+    #[tokio::test]
+    async fn what_was_attached_to_a_message_goes_with_it() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        let page = "A".repeat(3 << 20);
+        let content = |who: &str| json!([
+            { "type": "text", "text": who },
+            { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBOR" } },
+            { "type": "hidden_text", "text": "[Attached PDF: plan.pdf — 1 pages follow as images]" },
+            { "type": "hidden_image", "image_url": { "url": format!("data:image/jpeg;base64,{page}") } },
+            { "type": "hidden_text", "text": "File: notes.txt\n```\nwalrus\n```" },
+        ]).to_string();
+        for (db, id) in [(&p, "phone"), (&c, "computer")] {
+            chat(db, id, 1).await;
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, ?1, 'user', ?2, 1)").bind(id).bind(content(id)).execute(db).await.unwrap();
+            sqlx::query("INSERT INTO attachments (id, chat_id, file_name, file_type, storage_path, created_at) VALUES (?1, ?1, 'plan.pdf', 'pdf', '/plan', 1)").bind(id).execute(db).await.unwrap();
+        }
+        run(&p, &c, &mut st).await;
+        for (db, own) in [(&p, "phone"), (&c, "computer")] {
+            for id in ["phone", "computer"] {
+                let got: String = sqlx::query_scalar("SELECT content FROM messages WHERE id = ?1").bind(id).fetch_one(db).await.unwrap();
+                assert!(got == content(id), "{id} on the {own}");
+            }
+            assert_eq!(ids(db, "SELECT id FROM attachments").await, [own]);
+        }
+    }
+
     /// The zone that wrote an answer is on one device only: the answer is still the same one.
     #[tokio::test]
     async fn an_answer_by_a_zone_the_other_device_lacks_is_the_same_answer() {
@@ -3259,6 +3341,53 @@ mod tests {
         assert!(gate(&db).await.is_err());
         crate::util::TEST_PHONE.set(true);
         assert!(gate(&db).await.is_ok());
+        crate::util::TEST_PHONE.set(false);
+    }
+
+    /// A phone's clock 40 ms behind: its later answer has the very time of the one given on the computer.
+    #[tokio::test]
+    async fn a_later_card_answer_with_the_same_time_is_not_taken_for_the_one_here() {
+        let c = pool().await;
+        goal_with_card(&c).await;
+        answer(&c, 3, 100).await;
+        let mut sent = changes(&c, 0, None, 99).await.unwrap().changes.into_iter().find(|r| r.tbl == "goal_cards").unwrap();
+        sent.row.as_mut().unwrap().insert("rating".into(), json!(8));
+        let rating = || async { ids(&c, "SELECT CAST(rating AS TEXT) FROM goal_cards").await };
+        apply_push(&c, vec![sent.clone()], "phone1", Some(99), 0).await.unwrap();
+        assert_eq!(rating().await, ["3"], "the same moment: the computer's");
+        apply_push(&c, vec![sent], "phone1", Some(99), 40).await.unwrap();
+        assert_eq!(rating().await, ["8"]);
+    }
+
+    /// Forgotten, or sync switched off, in the middle of one: it ends there, and the rest comes when it is on again, once.
+    #[tokio::test]
+    async fn a_sync_ends_when_its_computer_is_forgotten_and_goes_on_later() {
+        let (p, c) = (pool().await, pool().await);
+        crate::util::TEST_PHONE.set(true);
+        let pair = |v: &'static str| sqlx::query("INSERT INTO settings (key, value) VALUES ('sync_peer', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(v).execute(&p);
+        pair(r#"{"baseUrl":"http://127.0.0.1:1","token":"t","id":"phone1"}"#).await.unwrap();
+        let paired = gate(&p).await.unwrap();
+        let still = tokio::time::timeout(std::time::Duration::from_millis(1200), called_off(&p, &paired));
+        assert!(still.await.is_err(), "nothing changed: it goes on");
+        chat(&c, "k", 1).await;
+        sqlx::query("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2500) INSERT INTO messages (id, chat_id, role, content, created_at) SELECT 'm' || i, 'k', 'user', 'x', i FROM n").execute(&c).await.unwrap();
+        chat(&p, "own", 2).await;
+        msg(&p, "mine", "own", 2).await;
+        let mut st = SyncState::default();
+        let peer = Peer::Db(c.clone());
+        // Cut at every kind of moment: each time as far as it got, and never half a write.
+        for ms in [1, 5, 20, 40, 80, 120] {
+            tokio::select! { _ = sync_with(&p, &peer, "phone1", &mut st) => {}, _ = tokio::time::sleep(std::time::Duration::from_millis(ms)) => {} }
+            assert_eq!(ids(&p, "SELECT IFNULL(origin, '-') FROM sync_meta").await, ["-"], "what is written here next is this phone's own");
+        }
+        pair("").await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), called_off(&p, &paired)).await.expect("still syncing with a computer that was forgotten");
+        run(&p, &c, &mut st).await;
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert_eq!(ids(db, "SELECT CAST(COUNT(*) AS TEXT) FROM messages").await, ["2501"]);
+            assert_eq!(ids(db, "SELECT id FROM chats").await, ["k", "own"], "no copy");
+        }
         crate::util::TEST_PHONE.set(false);
     }
 
