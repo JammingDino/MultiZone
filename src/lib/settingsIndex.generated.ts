@@ -2146,6 +2146,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "New app password",
       "App password",
       "Type it again",
+      "Passwords don't match.",
       "Change app password",
       "Set app password",
       "Remove"

@@ -846,6 +846,7 @@ function ChatLocksSection() {
         )}
         <input type="password" value={next} onChange={(e) => setNext(e.target.value)} placeholder={appPasswordSet ? "New app password" : "App password"} aria-label="New app password" className={field} />
         <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Type it again" aria-label="Confirm app password" className={field} />
+        {confirm !== "" && next !== confirm && <div role="status" className="text-xs text-[var(--color-danger-ink)]">Passwords don't match.</div>}
         <div className="flex gap-2">
           <button disabled={!canSave} onClick={() => one(() => save(false))} className={`rounded px-3 py-1 text-xs ${PRIMARY_ACTION}`}>
             {appPasswordSet ? "Change app password" : "Set app password"}

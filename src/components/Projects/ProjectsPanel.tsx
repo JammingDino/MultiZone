@@ -7,7 +7,7 @@ import { keepInStep } from "@/lib/rebase";
 import { wholeNumber } from "@/lib/wholeNumber";
 import { useMaker, type Makes } from "@/lib/useMaker";
 import { create } from "zustand";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DeleteProjectDialog, useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { X, Plus, Trash2, Folder, FolderOpen, RefreshCw, FileText, Loader2, AlertTriangle, ChevronLeft, PenTool, PenLine, Flag, Archive } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -720,6 +720,8 @@ function KnowledgeSection({ project }: { project: Project }) {
   const [indexing, setIndexing] = useState(false);
   const [summary, setSummary] = useState<IndexSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const open = useRef(true); // the wait for a rebuild ends with the panel
+  useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
 
   // Saved config on the project; local state is "dirty" until applied.
   const savedProvider = project.kbProviderId;
@@ -782,7 +784,7 @@ function KnowledgeSection({ project }: { project: Project }) {
     if (providerId && model.trim() && hasDir) {
       setIndexing(true);
       try {
-        while (await reload()) await new Promise((r) => setTimeout(r, 700));
+        while (open.current && await reload()) await new Promise((r) => setTimeout(r, 700));
       } finally {
         setIndexing(false); await refreshProjects();
       }
@@ -1009,13 +1011,13 @@ function TagsTab({
   onSaved: () => void;
   onDeleted: () => void;
 }) {
-  const closeProjectsPanel = useApp((s) => s.closeProjectsPanel);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isNew, setIsNew] = useState(false);
   const selected = tags.find((t) => t.id === selectedId) ?? null;
   const showForm = isNew || selectedId !== null;
 
-  async function onSaveTag(_saved: Tag) { await onSaved(); closeProjectsPanel(); }
+  // The window stays, on the new tag (TagForm's `onLanded` has chosen it), as it does for a new project.
+  async function onSaveTag(_saved: Tag) { await onSaved(); }
   async function onDeleteTag() { await onDeleted(); setSelectedId(null); setIsNew(false); }
 
   return (
