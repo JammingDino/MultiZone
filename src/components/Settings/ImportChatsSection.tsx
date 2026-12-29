@@ -9,7 +9,7 @@ const SOURCES: Record<string, string> = { chatgpt: "ChatGPT", claude_ai: "Claude
 /**
  * Bring chats in from another app (0.24): ChatGPT's and Claude.ai's data export
  * (the zip, or its conversations.json) and Claude Code or Codex session files.
- * Choosing a file counts what is in it first; importing the same file again adds nothing.
+ * Importing the same file again adds nothing.
  */
 export function ImportChatsSection() {
   const zones = useApp((s) => s.zones);
@@ -36,17 +36,15 @@ export function ImportChatsSection() {
     setMsg(null);
     try {
       if (f.size > 180 * 1024 * 1024) return setMsg("That file is over 180 MB. Pick the conversations.json from inside the zip instead.");
-      const data = await toBase64(f);
-      const opts = { zoneId: zoneId || null, projectId: projectId || null };
-      const peek = await api.importChatsUpload(f.name, data, { ...opts, dryRun: true });
-      if (peek.found === 0) return setMsg("No conversations found in that file.");
+      // Sent once: it can be 180 MB. What it says of a file with nothing new comes from the same report.
+      const done = await api.importChatsUpload(f.name, await toBase64(f), { zoneId: zoneId || null, projectId: projectId || null });
+      if (done.found === 0) return setMsg("No conversations found in that file.");
       const shut = ({ locked: n, deleted: d = 0 }: api.ChatImportReport) =>
         (n === 0 ? "" : ` ${n === 1 ? "One is locked: unlock it" : `${n} are locked: unlock them`} and import again to add what is new.`)
         + (d === 0 ? "" : ` ${d === 1 ? "One was" : `${d} were`} deleted a moment ago: to have ${d === 1 ? "it" : "them"} back, press Undo, or import again in a minute.`);
       const left = (r: api.ChatImportReport) => r.locked + (r.deleted ?? 0);
-      if (left(peek) === peek.found) return setMsg(shut(peek).trim());
-      if (peek.imported + peek.updated === 0) return setMsg((peek.found === 1 ? "That conversation was already imported, and has nothing new." : left(peek) > 0 ? "The rest were already imported, and have nothing new." : `All ${peek.found} conversations were already imported, and have nothing new.`) + shut(peek));
-      const done = await api.importChatsUpload(f.name, data, opts);
+      if (left(done) === done.found) return setMsg(shut(done).trim());
+      if (done.imported + done.updated === 0) return setMsg((done.found === 1 ? "That conversation was already imported, and has nothing new." : left(done) > 0 ? "The rest were already imported, and have nothing new." : `All ${done.found} conversations were already imported, and have nothing new.`) + shut(done));
       await refreshChats();
       const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
       const did = [
