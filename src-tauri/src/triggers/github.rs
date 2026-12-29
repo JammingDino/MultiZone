@@ -364,7 +364,7 @@ mod tests {
             json!({ "repo": "o/r", "issue": 2, "kind": "labels", "labels": ["triaged"] }),
         ]);
 
-        // Away for an hour with catching up off: it ran for the oldest 20, and the rest were never heard of.
+        // Away for an hour with catching up off: the newest 20 run, and the rest are named.
         let id: String = sqlx::query_scalar("SELECT id FROM triggers WHERE kind = 'github'").fetch_one(&db).await.unwrap();
         let mut t = crate::triggers::get_row(&db, &id).await.unwrap().unwrap();
         for n in 0..25 {
@@ -375,9 +375,10 @@ mod tests {
         let newest = super::super::coming_back(&t, now);
         let found = super::super::poll_github(&http, &db, &t, newest).await.unwrap();
         assert_eq!(found.bookmark["ghLast"], last);
-        let (run, rest) = super::super::newest_first(found, newest.unwrap());
+        let (run, rest) = super::super::newest_first(found, newest.unwrap(), false);
         let ((what, _), why) = rest.unwrap();
-        assert!(run.is_empty() && what == "25 came while MultiZone was closed or offline", "{what}");
-        assert!(why.starts_with("Skipped: this automation doesn't catch up. Not run: a new issue") && why.ends_with("; and 5 more."), "{why}");
+        assert_eq!((run.len(), what.as_str()), (20, "5 more came while MultiZone was closed or offline"));
+        assert!(run[0].0.contains("missed 24") && run[19].0.contains("missed 5"), "{run:?}");
+        assert!(why.starts_with("Skipped: with Catch up off it runs for recent ones only, 20 at most. Not run: a new issue") && ["missed 0", "missed 4"].iter().all(|m| why.contains(m)), "{why}");
     }
 }

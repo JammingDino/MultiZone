@@ -3191,10 +3191,16 @@ fn long_gap(t: &Row, now: i64) -> bool {
     t.state()["lastPollAt"].as_i64().is_some_and(|last| now - last > (2 * every).max(600_000))
 }
 
-/// How many to run for when a trigger has not looked for a while: none with catching up off, and the history names them all.
-/// None: an ordinary poll.
+/// How many to run for when a trigger has not looked for a while; the history names the rest. None: an ordinary poll, which
+/// for IMAP and calendars gets to all of it over several checks, also with catching up off.
 fn coming_back(t: &Row, now: i64) -> Option<usize> {
-    long_gap(t, now).then_some(t.catch_up as usize)
+    let most = match (t.catch_up, t.kind.as_str()) {
+        (0, "gmail") => crate::google::MAX_PER_POLL,
+        (0, "github") => github::MAX_PER_POLL,
+        (0, _) => return None,
+        (n, _) => n as usize,
+    };
+    long_gap(t, now).then_some(most)
 }
 
 /// The triggers being checked now. One check at a time: two from the same bookmark would find the same things. And the chats
@@ -3219,23 +3225,34 @@ impl Drop for Checking {
     }
 }
 
-/// The newest `most` of what came meanwhile, newest first, and the line that says what was left out.
-fn newest_first(mut found: Found, most: usize) -> (Vec<Happened>, Option<(Happened, String)>) {
+/// The newest `most` of what came meanwhile, newest first, and the line that says what was left out. `catch_up`: is that on?
+fn newest_first(mut found: Found, most: usize, catch_up: bool) -> (Vec<Happened>, Option<(Happened, String)>) {
     let run = found.events.split_off(found.events.len().saturating_sub(most));
     let mut names: Vec<String> = found.events.into_iter().map(|(s, _)| s).rev().collect();
     names.append(&mut found.left_out);
-    let run = run.into_iter().rev().map(|(s, e)| (format!("{s} (it came while MultiZone was closed or offline)"), e)).collect();
-    (run, (!names.is_empty()).then(|| left_out(names, most, " while MultiZone was closed or offline")))
+    let run: Vec<Happened> = run.into_iter().rev().map(|(s, e)| (format!("{s} (it came while MultiZone was closed or offline)"), e)).collect();
+    let when = " while MultiZone was closed or offline";
+    let some_ran = !run.is_empty();
+    (run, (!names.is_empty()).then(|| match catch_up {
+        true => left_out(names, most, when),
+        false => not_run(names, &format!("with Catch up off it runs for recent ones only, {most} at most"), some_ran, when),
+    }))
 }
 
 /// The history's one line for what catching up left out. `when` it came: " while …".
 pub fn left_out(names: Vec<String>, most: usize, when: &str) -> (Happened, String) {
+    let does = if most > 0 { format!("this automation catches up on the newest {most}") } else { "this automation doesn't catch up".into() };
+    not_run(names, &does, most > 0, when)
+}
+
+/// `does`: why these were left out; `more`: others ran.
+fn not_run(names: Vec<String>, does: &str, more: bool, when: &str) -> (Happened, String) {
     let n = names.len();
     let shown: Vec<&str> = names.iter().take(20).map(String::as_str).collect();
     let rest = n - shown.len();
     let and = if rest > 0 { format!("; and {rest} more") } else { String::new() };
-    let (more, does) = if most > 0 { (" more", format!("catches up on the newest {most}")) } else { ("", "doesn't catch up".to_string()) };
-    let why = format!("Skipped: this automation {does}. Not run: {}{and}.", shown.join("; "));
+    let more = if more { " more" } else { "" };
+    let why = format!("Skipped: {does}. Not run: {}{and}.", shown.join("; "));
     ((format!("{n}{more} came{when}"), json!({ "leftOut": n, "names": names.iter().take(200).collect::<Vec<_>>() })), why)
 }
 
@@ -3281,7 +3298,7 @@ async fn poll(app: &AppHandle, mut t: Row) {
             }
             let mark = Mark::State(found.bookmark.take());
             let (events, skipped) = match newest {
-                Some(n) => newest_first(found, n),
+                Some(n) => newest_first(found, n, t.catch_up > 0),
                 None => (found.events, None),
             };
             fire_all(app, &t.id, events, skipped.into_iter().collect(), mark, false).await.map(|_| ())
@@ -3748,11 +3765,15 @@ mod tests {
         assert_eq!((row.catch_up, coming_back(&row, now_ts())), (5, None), "never looked, so nothing was missed");
         let found = poll_imap(&db, &row, coming_back(&row, now_ts())).await.unwrap();
         assert_eq!((found.events.len(), found.left_out.len(), found.bookmark["lastUid"].as_u64()), (0, 0, Some(40)));
-        // Away for an hour: with catching up off the new ones are named, and none is run for.
-        fakes::add_mail(&f, "New <n@example.com>", "missed", "x");
+        // Away for an hour with catching up off: all that came runs, over several checks.
+        for i in 0..25 {
+            fakes::add_mail(&f, "New <n@example.com>", &format!("missed {i}"), "x");
+        }
         let away = Row { catch_up: 0, state: json!({ "uidValidity": 7, "lastUid": 40, "lastPollAt": now_ts() - 3_600_000 }).to_string(), ..row };
         let found = poll_imap(&db, &away, coming_back(&away, now_ts())).await.unwrap();
-        assert_eq!((found.events.len(), found.left_out, found.bookmark["lastUid"].as_u64()), (0, vec!["new mail from New <n@example.com>: \"missed\"".to_string()], Some(41)));
+        assert_eq!((found.events.len(), found.left_out.len(), found.bookmark["lastUid"].as_u64()), (20, 0, Some(60)));
+        let away = Row { state: found.bookmark.to_string(), ..away };
+        assert_eq!(poll_imap(&db, &away, None).await.unwrap().events.len(), 5);
         let issues = [json!({ "number": 1 }), json!({ "number": 2 })];
         assert!(github::extract(&json!({ "repo": "o/r", "event": "issue" }), &issues, None, usize::MAX).0.is_empty());
     }
@@ -3766,7 +3787,7 @@ mod tests {
             let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), catch_up: Some(5), max_per_hour: Some(cap), ..Default::default() }).await.unwrap();
             let row = get_row(&db, &t.id).await.unwrap().unwrap();
             let found = Found { events: (0..500).map(|i| (format!("e{i}"), json!({ "n": i }))).collect(), ..Default::default() };
-            let (events, rest) = newest_first(found, row.catch_up as usize);
+            let (events, rest) = newest_first(found, row.catch_up as usize, true);
             let (ids, start) = record(&db, &row, events, rest.into_iter().collect(), Mark::None, false, false).await.unwrap();
             assert_eq!((start.len(), ids.len() - start.len()), (run, skipped), "cap {cap}");
         }
@@ -3795,13 +3816,13 @@ mod tests {
     #[test]
     fn after_a_long_gap_the_newest_run_and_the_rest_are_named() {
         let found = Found { events: (1..=5).map(|i| (format!("mail {i}"), json!(i))).collect(), left_out: vec!["7 older".into()], ..Default::default() };
-        let (run, rest) = newest_first(found, 2);
+        let (run, rest) = newest_first(found, 2, true);
         assert_eq!(run.iter().map(|r| r.1.as_i64().unwrap()).collect::<Vec<_>>(), [5, 4]);
         let ((what, event), why) = rest.unwrap();
         assert!(what.starts_with("4 more came"), "{what}");
         assert_eq!(event["leftOut"], 4);
         assert!(why.contains("Not run: mail 3; mail 2; mail 1; 7 older."), "{why}");
-        assert!(newest_first(Found { events: vec![("one".into(), json!(1))], ..Default::default() }, 2).1.is_none());
+        assert!(newest_first(Found { events: vec![("one".into(), json!(1))], ..Default::default() }, 2, true).1.is_none());
     }
 
     #[tokio::test]
@@ -3824,7 +3845,7 @@ mod tests {
         let row = |last: Value, n| { let db = db.clone(); let id = t.id.clone(); async move { Row { state: last.to_string(), catch_up: n, ..get_row(&db, &id).await.unwrap().unwrap() } } };
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 3_600_000 }), 5).await, now), Some(5));
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 300_000 }), 5).await, now), None, "an ordinary wait");
-        assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 3_600_000 }), 0).await, now), Some(0), "off: none, and it says so");
+        assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 3_600_000 }), 0).await, now), None, "off: the usual check");
         assert_eq!(coming_back(&row(json!({}), 5).await, now), None, "never looked yet");
     }
 
