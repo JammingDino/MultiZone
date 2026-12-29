@@ -111,3 +111,12 @@ test("the sums both calculators must answer alike (src-tauri/src/calc.rs reads t
     assert.deepEqual(run(...sheet.map((l) => l[0])), sheet.map((l) => l[1]));
   }
 });
+
+test("a line that would take hours is given up, and a graph of one after its first point", () => {
+  const slow = "int(int(int(int(sin(a b c x), x, 0, 9), a, 0, 9), b, 0, 9), c, 0, 9)";
+  const t = Date.now(), f = compile(`x ${slow}`);
+  assert.deepEqual(run(slow, "1 + 1"), ["that takes too long to work out here", "2"]);
+  for (let x = 0; x < 400; x++) assert.ok(Number.isNaN(f({ x })));
+  assert.ok(Date.now() - t < 20000);
+  assert.deepEqual(run("(".repeat(20000)), ["too deeply nested"]);
+});
