@@ -2360,10 +2360,14 @@ pub async fn search_file_text(
         }
         truncated |= full;
         let left = left_out_note(walk.left_out, &root_for_scan, |f, read| {
-            let searchable = wanted(f)
-                && openable(f)
-                && !shut(f)
-                && std::fs::metadata(f).is_ok_and(|m| m.is_file() && m.len() <= MAX_SEARCHABLE_BYTES);
+            if !wanted(f) || !openable(f) {
+                return false;
+            }
+            if shut(f) {
+                passed_over += 1;
+                return false;
+            }
+            let searchable = std::fs::metadata(f).is_ok_and(|m| m.is_file() && m.len() <= MAX_SEARCHABLE_BYTES);
             let Some(bytes) = searchable.then(|| read_whole(f).ok()).flatten() else { return false };
             *read += bytes.len() as u64;
             !binary(&bytes) && bytes_to_string(bytes).lines().any(|l| re.is_match(l))
@@ -4607,6 +4611,17 @@ mod tests {
         let out = look(json!({ crate::secret_places::ALLOW_KEY: ["~/.aws"] }), ".").await;
         assert!(out.contains(".aws/credentials") && !out.contains("\".netrc\""), "{out}");
         let _ = std::fs::remove_file(home.join("code/notes-link.txt"));
+        // One that an ignore file leaves out is still said.
+        #[cfg(unix)]
+        {
+            let sub = home.join("code/left-out");
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(sub.join(".gitignore"), "linked.txt\n").unwrap();
+            let _ = std::os::unix::fs::symlink(home.join(".aws/credentials"), sub.join("linked.txt"));
+            let out = look(json!({}), "code/left-out").await;
+            assert!(out.contains("1 files in places where keys") && !out.contains("leave out match too"), "{out}");
+            let _ = std::fs::remove_dir_all(&sub);
+        }
     }
 
     /// `new/../../x`: the folder `new` is made before the write, and then the `..`s would have led out.
