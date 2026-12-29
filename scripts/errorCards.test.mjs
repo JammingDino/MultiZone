@@ -45,6 +45,9 @@ test("the answer Stop cut short is marked, and only that one", () => {
   assert.deepEqual([...stoppedAnswers(msgs, [ev(6)])], ["a2"]);
   assert.deepEqual([...stoppedAnswers(msgs, [ev(10)])], [], "stopped before anything was said: the answer before it is not marked");
   assert.deepEqual([...stoppedAnswers(msgs, [ev(6, { zoneId: "side" }), ev(6, { kind: "turn_end" })])], []);
+  // A column beside the chat's own that Stop reached before it began: its empty answer, and only it.
+  const column = [...msgs, { ...msgs.at(-1), id: "side1", role: "assistant", zoneId: "side", createdAt: 5 }];
+  assert.deepEqual([...stoppedAnswers(column, [ev(6, { zoneId: "side" })])], ["side1"]);
   const on = [m("u1", "user", 1), m("a1", "assistant", 2), m("a2", "assistant", 5), m("u2", "user", 6), m("a3", "assistant", 7)];
   assert.deepEqual([...stoppedAnswers(on, [ev(3)])], [], "carried on with Continue, and finished");
   assert.deepEqual([...stoppedAnswers(on.slice(0, 3), [ev(3), ev(5)])], ["a2"], "carried on, and stopped again: said once");

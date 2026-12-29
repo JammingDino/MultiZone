@@ -2729,7 +2729,12 @@ async fn run_turn_inner(
         }
         for zone_id in persp_ids {
             if cancel.load(Ordering::Relaxed) {
-                break;
+                match keep_unstarted(&ctx.db, chat_id, &zone_id).await {
+                    Ok(saved) => sink.emit_persp(chat_id, &zone_id, StreamPayload::AssistantSaved { message: &saved }),
+                    Err(e) => tracing::warn!("the answer {zone_id} never started was not marked as stopped: {e}"),
+                }
+                sink.emit_persp(chat_id, &zone_id, StreamPayload::Cancelled);
+                continue;
             }
             if let Err(e) = run_perspective(ctx, sink, chat_id, &zone_id, None, cancel.clone()).await {
                 tracing::warn!("perspective zone {zone_id} error: {e}");
@@ -2741,6 +2746,21 @@ async fn run_turn_inner(
             }
         }
     }
+}
+
+/// Stop came while this zone waited its turn: an empty answer and the log's "stopped", so that its column says so and can
+/// be asked again. No history sends an empty answer to a model.
+async fn keep_unstarted(db: &SqlitePool, chat_id: &str, zone_id: &str) -> AppResult<Message> {
+    let id = new_id();
+    sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES (?1, ?2, 'assistant', '[]', ?3, ?4)")
+        .bind(&id)
+        .bind(chat_id)
+        .bind(zone_id)
+        .bind(now_ts())
+        .execute(db)
+        .await?;
+    crate::events::record(db, chat_id, None, Some(zone_id), "cancelled", "You stopped the turn", None).await;
+    Ok(sqlx::query_as::<_, Message>(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1")).bind(&id).fetch_one(db).await?)
 }
 
 /// The chats whose latest turn nobody watches: an automation's, a goal's, a scheduled one, and what those start. Not the
