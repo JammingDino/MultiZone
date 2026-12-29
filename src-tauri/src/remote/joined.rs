@@ -349,36 +349,47 @@ pub async fn join(db: &SqlitePool, link: &str, name: &str) -> AppResult<Value> {
     let r = http().get(format!("{}/api/guest/board", l.base)).bearer_auth(token).timeout(Duration::from_secs(10)).send().await.map_err(|_| unreachable(&l.base))?;
     let status = r.status();
     let v2 = answer(r).await.unwrap_or(Value::Null);
-    heard(&once); // not before: tried again after a board that never came, it is the same guest
     if !status.is_success() {
+        heard(&once);
         return Err(host_error(&v2, status));
     }
     let b = &v2["board"];
     let rev = b["updatedAt"].as_i64().ok_or_else(|| AppError::Invalid("The host sent no board".into()))?;
     let title = b["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("Shared board").to_string();
-    let board = crate::commands::boards::create(db, &json!({ "title": title })).await?;
-    if let Err(e) = crate::secret_store::set(db, &key(&board.id), token).await {
-        // Not joined after all: no empty board stays behind for each try.
-        let _ = crate::commands::boards::delete(db, &board.id).await;
+    let board = crate::commands::boards::create(db, &json!({ "title": title })).await?.id;
+    let mut chat = None;
+    let kept = async {
+        crate::secret_store::set(db, &key(&board), token).await?;
+        // The zone a new chat gets in the window (Settings' default zone), as a shared board's room chat does.
+        let zone: Option<String> = sqlx::query_scalar("SELECT z.id FROM settings s JOIN zones z ON z.id = s.value WHERE s.key = 'default_zone_id'").fetch_optional(db).await?;
+        let chat = chat.insert(crate::commands::chats::insert_titled_chat(db, zone, None, Some(&format!("{title} · joined board"))).await?.id);
+        sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, chat_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+            .bind(&board)
+            .bind(&l.base)
+            .bind(guest_id)
+            .bind(v["name"].as_str().unwrap_or(name))
+            .bind(&*chat)
+            .bind(crate::commands::now_ts())
+            .execute(db)
+            .await?;
+        mirror(db, &board, &b["items"], b.get("pages").filter(|p| p.is_array()), None, rev).await
+    }
+    .await;
+    if let Err(e) = kept {
+        // Not joined after all: no empty board, chat or token stays behind for each try.
+        forget(db, &board).await;
+        let _ = crate::commands::boards::delete(db, &board).await;
+        if let Some(chat) = &chat {
+            let _ = crate::commands::chats::delete_row(db, chat).await;
+            crate::commands::chats::after_delete(db, chat).await;
+        }
         return Err(e);
     }
-    // The zone a new chat gets in the window (Settings' default zone), as a shared board's room chat does.
-    let zone: Option<String> = sqlx::query_scalar("SELECT z.id FROM settings s JOIN zones z ON z.id = s.value WHERE s.key = 'default_zone_id'").fetch_optional(db).await?;
-    let chat = crate::commands::chats::insert_titled_chat(db, zone, None, Some(&format!("{title} · joined board"))).await?;
-    sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, chat_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
-        .bind(&board.id)
-        .bind(&l.base)
-        .bind(guest_id)
-        .bind(v["name"].as_str().unwrap_or(name))
-        .bind(&chat.id)
-        .bind(crate::commands::now_ts())
-        .execute(db)
-        .await?;
-    mirror(db, &board.id, &b["items"], b.get("pages").filter(|p| p.is_array()), None, rev).await?;
-    if let Some(j) = get(db, &board.id).await {
+    heard(&once); // not before: tried again after a board that never came or couldn't be kept, it is the same guest
+    if let Some(j) = get(db, &board).await {
         ensure_relay(db, &j);
     }
-    Ok(json!({ "boardId": board.id, "chatId": chat.id }))
+    Ok(json!({ "boardId": board, "chatId": chat }))
 }
 
 fn relays() -> &'static Mutex<HashSet<String>> {
@@ -431,7 +442,8 @@ pub fn sse_block(block: &str) -> (String, String) {
 /// What a host event becomes in this app: `Some((event, payload))` to emit, with the board's local id.
 /// Our own saves and cursor come back from the host too; they are dropped.
 pub fn relayed(j: &Joined, ev: &str, data: &str) -> Option<(&'static str, Value)> {
-    let mut v: Value = serde_json::from_str(data).unwrap_or(json!({}));
+    // Not an object: nothing to write the board's id into.
+    let mut v: Value = serde_json::from_str(data).ok().filter(Value::is_object).unwrap_or(json!({}));
     match ev {
         "boards-changed" if v["source"].as_str() != Some(&format!("guest:{}", j.guest_id)) => {
             Some(("boards-changed", json!({ "id": j.board_id, "deleted": false, "source": "host" })))
@@ -469,13 +481,14 @@ async fn relay(db: &SqlitePool, j: &Joined, token: &str, quiet: Duration, again:
     let mut s = r.bytes_stream();
     let mut buf: Vec<u8> = Vec::new();
     while let Ok(Some(Ok(chunk))) = tokio::time::timeout(quiet, s.next()).await {
-        buf.extend_from_slice(&chunk);
+        // Inside JSON a CR is escaped, so these are only a proxy's line ends.
+        buf.extend(chunk.iter().filter(|b| **b != b'\r'));
         // No event is near this long: a host that never ends one would fill the memory.
         if buf.len() > MAX_EVENT {
             return true;
         }
         while let Some(i) = buf.windows(2).position(|w| w == b"\n\n") {
-            let block = String::from_utf8_lossy(&buf[..i]).replace('\r', "");
+            let block = String::from_utf8_lossy(&buf[..i]).into_owned();
             buf.drain(..i + 2);
             let (ev, data) = sse_block(&block);
             if get(db, &j.board_id).await.is_none() {
@@ -587,6 +600,26 @@ mod tests {
         assert_eq!(*told.lock().unwrap(), [("boards-changed".to_string(), json!("local"))]);
     }
 
+    /// A proxy between ends lines its own way, an event comes over several data lines, and one is nonsense: the rest arrive.
+    #[tokio::test]
+    async fn a_stream_reads_a_proxys_line_ends_and_passes_over_a_bad_event() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO boards (id, title, created_at, updated_at) VALUES ('local', 'B', 0, 5)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, created_at) VALUES ('local', 'http://h', 'g1', 'Ben', 0)").execute(&db).await.unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let j = Joined { base: format!("http://{}", l.local_addr().unwrap()), ..j() };
+        let said = "event: ready\r\ndata: {}\r\n\r\nevent: board-cursor\r\ndata: 7\r\n\r\nevent: board-cursor\r\ndata: <html>\r\n\r\nevent: board-cursor\r\ndata: {\"id\":\"g2\",\r\ndata: \"x\":3}\r\n\r\n";
+        // A byte at a time: a line end can be cut in two.
+        let bytes = move || axum::body::Body::from_stream(futures_util::stream::iter(said.bytes().map(|b| Ok::<_, std::convert::Infallible>(vec![b]))));
+        tokio::spawn(async move { axum::serve(l, axum::Router::new().route("/api/guest/events", axum::routing::get(move || async move { bytes() }))).await.unwrap() });
+        let told = Mutex::new(Vec::new());
+        assert!(relay(&db, &j, "tok", QUIET, false, &|ev, v| told.lock().unwrap().push((ev.to_string(), v))).await);
+        let told = told.lock().unwrap();
+        assert_eq!(told.first().map(|t| &t.1["ready"]), Some(&json!(true)));
+        assert_eq!(told.last().map(|t| (t.0.as_str(), &t.1["x"], &t.1["boardId"])), Some(("board-cursor", &json!(3), &json!("local"))));
+    }
+
     /// The host did it, and the link dropped before it could say so: pressed again, it goes out under the same key.
     #[tokio::test]
     async fn a_question_or_a_join_sent_again_after_no_answer_is_the_same_one() {
@@ -644,6 +677,34 @@ mod tests {
         sqlx::query("DROP TABLE secrets").execute(&db).await.unwrap(); // what stands in for the keychain here
         assert!(join(&db, &link, "Ben").await.is_err());
         assert_eq!(boards().await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_join_that_fails_at_the_end_leaves_no_board_chat_or_token_and_tried_again_is_the_same_guest() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let link = format!("http://{}/guest/board#ABCD", l.local_addr().unwrap());
+        let keys = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let heard = keys.clone();
+        let app = axum::Router::new()
+            .route("/api/guest/join", axum::routing::post(move |h: axum::http::HeaderMap| async move {
+                heard.lock().unwrap().push(h[crate::api::ONCE_KEY].to_str().unwrap().to_string());
+                axum::Json(json!({ "token": "t", "guestId": "g", "boardId": "b" }))
+            }))
+            .route("/api/guest/board", axum::routing::get(|| async { axum::Json(json!({ "board": { "title": "Plan", "updatedAt": 5, "items": [], "pages": [] } })) }));
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let left = || async { sqlx::query_as::<_, (i64, i64, i64, i64)>("SELECT (SELECT COUNT(*) FROM boards), (SELECT COUNT(*) FROM chats), (SELECT COUNT(*) FROM joined_boards), (SELECT COUNT(*) FROM secrets)").fetch_one(&db).await.unwrap() };
+        sqlx::query("CREATE TRIGGER no BEFORE UPDATE OF items ON boards BEGIN SELECT RAISE(ABORT, 'no'); END").execute(&db).await.unwrap();
+        for _ in 0..2 {
+            assert!(join(&db, &link, "Ben").await.is_err());
+            assert_eq!(left().await, (0, 0, 0, 0));
+        }
+        sqlx::query("DROP TRIGGER no").execute(&db).await.unwrap();
+        for _ in 0..2 { join(&db, &link, "Ben").await.unwrap(); }
+        assert_eq!(left().await, (2, 2, 2, 2));
+        let keys = keys.lock().unwrap();
+        assert!(keys[0] == keys[1] && keys[1] == keys[2] && keys[2] != keys[3], "{keys:?}");
     }
 
     #[tokio::test]

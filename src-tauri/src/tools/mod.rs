@@ -980,6 +980,14 @@ mod tests {
                 assert!(needs_computer(&def.function.name), "{} reaches a phone", def.function.name);
             }
         }
+        // The editor on a phone hides just those groups.
+        let phone = include_str!("../../../src/lib/remote/phone.ts");
+        let hidden = phone.split_once("COMPUTER_TOOL_IDS = new Set([").and_then(|(_, r)| r.split_once(']')).unwrap().0;
+        for id in ALL_TOOL_IDS {
+            let defs = id.definitions(&ToolContext::default());
+            let gone = !defs.is_empty() && defs.iter().all(|d| needs_computer(&d.function.name));
+            assert_eq!(hidden.contains(&format!("\"{}\"", id.as_str())), gone, "{} in src/lib/remote/phone.ts", id.as_str());
+        }
         for name in [tool_search::NAME, "mcp__0a1b2c3d__echo", "smart_search", "smart_fetch", "save_memory", "search_local_files", "update_plan", "research_note"] {
             assert!(!needs_computer(name), "{name} should work on a phone");
         }
