@@ -9,7 +9,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { ModelCombobox } from "@/components/common/ModelCombobox";
-import type { GlobalKbView, IndexSummary, KbDocument, Provider } from "@/lib/types";
+import type { GlobalKbView, IndexSummary, KbDocument } from "@/lib/types";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
@@ -75,6 +75,10 @@ export function KnowledgeTab() {
     if (typeof selected === "string") setAppSettings({ defaultDirectory: selected });
   }
 
+  // Leaving the tab ends the loop that follows a rebuild.
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+
   async function saveConfig() {
     setSavingCfg(true);
     setError(null);
@@ -92,7 +96,7 @@ export function KnowledgeTab() {
     if (providerId && model.trim() && dir) {
       setIndexing(true);
       try {
-        while (await reload()) await new Promise((r) => setTimeout(r, 700));
+        while (here.current && await reload()) await new Promise((r) => setTimeout(r, 700));
       } finally {
         setIndexing(false);
       }

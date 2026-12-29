@@ -153,7 +153,8 @@ export function actionLines(all: Iterable<[string, number[]]>): string[] {
 export async function windowReport(check: boolean): Promise<string> {
   await use.look();
   const g = await gaps(60);
-  const hz = 1000 / quantile(g, 0.5);
+  // A window the system isn't drawing gives frames at no interval, or seconds apart: neither is a refresh rate.
+  const mid = quantile(g, 0.5), hz = mid > 0 && mid <= 1000 ? 1000 / mid : null;
   const root = document.documentElement;
   const looks = ["glass", "translucent", "see-through", "backdrop-motion", "shadows"].filter((c) => root.classList.contains(c));
   const count = (type: "keydown" | "click") => (performance as Performance & { eventCounts?: Map<string, number> }).eventCounts?.get(type);
@@ -166,11 +167,11 @@ export async function windowReport(check: boolean): Promise<string> {
     "Window",
     ...[
       `Page: ${innerWidth}x${innerHeight} at ${Math.round(devicePixelRatio * 100)}%, ${document.querySelectorAll("*").length} elements, open for ${Math.round(now() / 60000)} minutes`,
-      `Screen refresh, measured: ${Math.round(hz)} Hz (${ms(1000 / hz)} a frame, ${ms(quantile(g, 0.95))} at the 95th percentile)`,
+      hz ? `Screen refresh, measured: ${Math.round(hz)} Hz (${ms(1000 / hz)} a frame, ${ms(quantile(g, 0.95))} at the 95th percentile)` : "Screen refresh: could not be measured",
       `Drawn by: ${graphics()}`,
       `Engine: ${navigator.userAgent.match(/(Edg|Chrome|Version)\/[\d.]+/g)?.join(" ") ?? "unknown"}, ${navigator.hardwareConcurrency} threads`,
       `Effects on: ${looks.join(", ") || "none"}`,
-      ...(check ? [`Scrolling the open chat: ${await scrollCheck(hz)}`] : []),
+      ...(check ? [`Scrolling the open chat: ${hz ? await scrollCheck(hz) : "not checked"}`] : []),
       `Frames over 50 ms since the page opened: ${slow.frames.n}${slow.frames.n ? `, worst ${ms(slow.frames.worst)}` : ""}`,
       ...(places.length ? [`Code in them: ${places.join(", ")}`] : []),
       ...inputs("keydown", "Keys pressed"),
