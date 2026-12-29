@@ -18,7 +18,7 @@ A pack is one JSON file (`name.mzpack.json`) holding any mix of zones, skills, f
 - Board sound recordings and project links.
 - What on a board is its owner's: cards of chats, goals, windows, widgets, automations and notebooks, pictures made in a chat, the path of a PDF behind its page's picture, the rule a frame follows, and which arrows are connected. The drawing itself (strokes, shapes, text, notes, pictures, maths, graphs, frames) goes whole. After saving, the app says how many cards stayed here.
 - The folder an automation watches.
-- An automation's webhook address, mail server, app password, token, your email address, calendar, project and run history. An installed pack can't set the mail server either, so a password you type never goes to one its maker chose. What you wrote in its prompts and filters ("from", "subject") does travel.
+- An automation's webhook address, mail server, app password, token, your email address, calendar, project, the chat it goes on in or reports on, and run history. An installed pack brings none of these either, so a password you type never goes to one its maker chose. What you wrote in its prompts and filters ("from", "subject") does travel.
 
 Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home_paths`).
 

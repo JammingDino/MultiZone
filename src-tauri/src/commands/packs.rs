@@ -445,7 +445,7 @@ pub(super) fn texts(kind: &str, v: &Value) -> Vec<ItemText> {
                 more.extend(rest(&s["if"], None, |k, v| matches!(k, "text" | "question") && v.is_string()).into_iter().map(|l| format!("Only if: {l}")));
                 add(format!("{step}: other settings"), &more.join("\n"));
             }
-            let mut more = rest(v, Some(&["runName", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp", "chatId", "watchChatId"]),
+            let mut more = rest(v, Some(&["runName", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp"]),
                 |k, v| matches!(k, "id" | "name" | "kind" | "prompt" | "zoneId") && v.is_string() || k == "config" && v.is_object() || k == "steps" && v.is_array());
             more.extend(junk.into_iter().map(|j| format!("A step that isn't one: {} (left out)", in_words(j))));
             add("Other settings".into(), &more.join("\n"));
@@ -1414,8 +1414,8 @@ mod tests {
         assert_eq!(wakes("webhook", json!({ "public": true })), "Can be called from the internet: yes (it gets: no)");
         let odd = wakes("schedule", json!({ "intervalMinute": 5 }));
         assert!(odd.starts_with("Interval minute: 5\nIt can't be installed like this: config.intervalMinute"), "{odd}");
-        let a = json!({ "name": "A", "kind": "gmail", "enabled": true, "maxPerHour": 1000, "chatId": "c1", "newer": [1], "steps": ["junk", { "type": "run", "prompt": "p", "retries": 2, "after": [{ "step": 1 }], "huh": "x" }] });
-        assert_eq!(text_of("automations", a.clone(), "Other settings"), "Goes on in the chat: c1\nEnabled: yes (left out)\nMax per hour: 1000\nNewer: 1 (left out)\nA step that isn't one: junk (left out)");
+        let a = json!({ "name": "A", "kind": "gmail", "enabled": true, "maxPerHour": 1000, "chatId": "c1", "watchChatId": "c2", "newer": [1], "steps": ["junk", { "type": "run", "prompt": "p", "retries": 2, "after": [{ "step": 1 }], "huh": "x" }] });
+        assert_eq!(text_of("automations", a.clone(), "Other settings"), "Goes on in the chat: c1 (left out)\nEnabled: yes (left out)\nMax per hour: 1000\nNewer: 1 (left out)\nIs given the end of the chat: c2 (left out)\nA step that isn't one: junk (left out)");
         assert_eq!(text_of("automations", a.clone(), "Step 2: other settings"), "Comes after step: step 1\nHuh: x\nRetries: 2");
         let p = preview_against(&parse(json!({ "kind": PACK_KIND, "version": 1, "automations": [a] })).unwrap(), &Taken::default());
         assert!(p.items[0].detail.starts_with("arrives paused"), "first, so a narrow window doesn't cut it off");
