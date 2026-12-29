@@ -669,7 +669,8 @@ function StoppedMark({ ids }: { ids: string[] }) {
 
 function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?: boolean }) {
   const isStreaming = Boolean(turn.streaming);
-  const hasAnything = turn.blocks.length > 0 || isStreaming;
+  // A turn the main zone wrote nothing in still holds the other zones' answers.
+  const hasAnything = turn.blocks.length > 0 || isStreaming || turn.perspectives.length > 0;
 
   const chatId = usePaneChatId() ?? "";
   // While streaming, no assistant message is saved yet so `turn.zoneId` is null.

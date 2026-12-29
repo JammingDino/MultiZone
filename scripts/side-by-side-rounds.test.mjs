@@ -1,6 +1,7 @@
 // Side by Side when the main zone fails or hasn't begun (T480): another zone's answer stays with its own question.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { groupMessages, groupThread } from "../src/lib/grouping.ts";
 
 let n = 0;
@@ -87,4 +88,9 @@ test("a chat of one zone is as it was: no turn added, failed rounds stay empty, 
   // The same with a zone writing and the main one silent: the rounds before are not regrouped per token.
   const p = groupThread(msgs, undefined, { zb: live("y") }, order), r = groupThread(msgs, undefined, { zb: live("yz") }, order);
   assert.ok(p.slice(0, -2).every((u, i) => u === r[i]));
+});
+
+test("the view draws a turn that holds only other zones' answers", () => {
+  const view = readFileSync(new URL("../src/components/Message/Message.tsx", import.meta.url), "utf8");
+  assert.match(view, /const hasAnything = [^;]*turn\.perspectives\.length > 0;/);
 });
