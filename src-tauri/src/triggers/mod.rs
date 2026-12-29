@@ -563,15 +563,15 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     get(db, &id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))
 }
 
-/// Where an email trigger signs in. Never through a pack, in or out: a password typed into an automation from someone
-/// else must not go to a server they chose, or unencrypted (the editor doesn't show `tls`).
-const MAIL_SERVER: [&str; 5] = ["host", "port", "tls", "username", "icsUrl"];
+/// Where an email trigger signs in, and a folder one's folder. Never through a pack, in or out: a password typed into an
+/// automation from someone else must not go to a server they chose, or unencrypted (the editor doesn't show `tls`).
+const NOT_PACKED: [&str; 6] = ["host", "port", "tls", "username", "icsUrl", "path"];
 
-/// A trigger as a pack carries it (docs/PACKS.md): no webhook address, mail server, password, account or history.
+/// A trigger as a pack carries it (docs/PACKS.md): no webhook address, mail server, folder, password, account or history.
 pub fn for_pack(t: &Row) -> Value {
     let mut config = t.config();
     if let Some(c) = config.as_object_mut() {
-        MAIL_SERVER.iter().for_each(|k| drop(c.remove(*k)));
+        NOT_PACKED.iter().for_each(|k| drop(c.remove(*k)));
         if c.get("calendarId").is_some_and(|c| c != "primary") {
             c.remove("calendarId");
         }
@@ -704,7 +704,7 @@ pub async fn from_pack(db: &SqlitePool, v: &Value, name: &str, zones: &std::coll
         v["config"] = json!({ "public": false });
     }
     if let Some(c) = v["config"].as_object_mut() {
-        MAIL_SERVER.iter().for_each(|k| drop(c.remove(*k)));
+        NOT_PACKED.iter().for_each(|k| drop(c.remove(*k)));
     }
     let input: TriggerInput = serde_json::from_value(v).map_err(|e| bad(e.to_string()))?;
     let input = TriggerInput { id: None, name: name.into(), project_id: None, enabled: Some(false), password: None, unfinished: true, ..input };

@@ -62,12 +62,16 @@ fn link_of(items: &[Value], it: &Value) -> Option<String> {
 
 /// A save by anyone but the board's owner (an agent's `board_write`, a guest's save): an arrow stays connected only as the
 /// owner left it, the same arrow tying the same things as on the board now. Any other `cn` is dropped, so what they draw
-/// is a line until the owner connects it.
+/// is a line until the owner connects it. Nor may they name a PDF's file the board doesn't have: Everything reads it.
 pub fn gate(current: &Value, incoming: &mut [Value]) {
     let cur = current.as_array().map(Vec::as_slice).unwrap_or(&[]);
     let held: HashMap<String, String> = cur.iter().filter(|i| is_arrow(i) && i["cn"] == true).filter_map(|i| Some((name_of(i)?, link_of(cur, i)?))).collect();
+    let files: Vec<&str> = cur.iter().filter_map(|i| i["pdf"].as_str()).collect();
     let links: Vec<Option<String>> = incoming.iter().map(|i| if i.get("cn").is_some() { link_of(incoming, i) } else { None }).collect();
     for (it, link) in incoming.iter_mut().zip(links) {
+        if it.get("pdf").is_some_and(|p| !p.as_str().is_some_and(|p| files.contains(&p))) {
+            if let Some(o) = it.as_object_mut() { o.remove("pdf"); }
+        }
         if it.get("cn").is_none() { continue; }
         let kept = it["cn"] == true && is_arrow(it) && name_of(it).and_then(|n| held.get(&n)).is_some_and(|l| Some(l) == link.as_ref());
         if !kept {
@@ -542,5 +546,15 @@ mod tests {
         let l = list(&db, "c").await.unwrap();
         assert_eq!(states(&l), vec![("answer".into(), "blocked".into()), ("sketch".into(), "ready".into())]);
         assert!(!l.to_string().contains("answer is"), "{l}");
+    }
+
+    /// Everything reads the file a picture's `pdf` names, so an agent can't name one the owner didn't put there.
+    #[tokio::test]
+    async fn an_agent_cannot_point_a_picture_at_a_file() {
+        let pic = |id: &str, pdf: &str| json!({ "t": "image", "id": id, "x": 0, "y": 0, "w": 9, "h": 9, "src": "data:,", "pdf": pdf });
+        let mut items = vec![pic("a", "/x/mine.pdf"), pic("b", "/x/other.pdf"), json!({ "t": "note", "pdf": 3 })];
+        gate(&json!([pic("a", "/x/mine.pdf")]), &mut items);
+        assert_eq!(items[0]["pdf"], "/x/mine.pdf", "the owner's own stays");
+        assert!(items[1].get("pdf").is_none() && items[2].get("pdf").is_none());
     }
 }

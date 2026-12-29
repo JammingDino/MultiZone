@@ -70,7 +70,8 @@ export function PacksSection() {
     try {
       const pack = await api.exportPack(sel);
       if (await saveTextFile(packFileName(pack.name), JSON.stringify(pack, null, 2), [{ name: "MultiZone pack", extensions: ["json"] }])) {
-        setMsg(`Saved “${pack.name}”. No keys or tokens are in it.`);
+        const stayed = (pack.boards ?? []).reduce((n, b) => n + (b.leftOut ?? 0), 0);
+        setMsg(`Saved “${pack.name}”. No keys or tokens are in it.${stayed ? ` ${stayed} ${stayed === 1 ? "card" : "cards"} on its boards stayed here: chats, goals, windows and the like are yours alone.` : ""}`);
       }
     } catch (e) {
       reportError("Couldn't save the pack")(e);

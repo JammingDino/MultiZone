@@ -270,7 +270,7 @@ pub async fn get_attachment_images(
 
 async fn images_of(db: &sqlx::SqlitePool, attachment_id: &str) -> AppResult<Vec<String>> {
     let row = sqlx::query_as::<_, Attachment>(
-        "SELECT id, message_id, chat_id, file_name, file_type, storage_path, content, page_count, created_at
+        "SELECT id, message_id, COALESCE(chat_id, (SELECT chat_id FROM messages WHERE id = message_id)) AS chat_id, file_name, file_type, storage_path, content, page_count, created_at
          FROM attachments WHERE id = ?1",
     )
     .bind(attachment_id)
@@ -410,12 +410,15 @@ mod tests {
         let pic = dir.path().join("p.png");
         std::fs::write(&pic, "png").unwrap();
         sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES ('att-lock', 't', 'app', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('att-m', 'att-lock', 'user', '[]', 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO attachments (id, message_id, file_name, file_type, storage_path, created_at) VALUES ('by-message', 'att-m', 'p.png', 'image', ?1, 0)").bind(pic.to_str()).execute(&db).await.unwrap();
         for (id, chat) in [("in", Some("att-lock")), ("loose", None)] {
             sqlx::query("INSERT INTO attachments (id, chat_id, file_name, file_type, storage_path, created_at) VALUES (?1, ?2, 'p.png', 'image', ?3, 0)").bind(id).bind(chat).bind(pic.to_str()).execute(&db).await.unwrap();
         }
         let tab = Holder::Browser("att-tab".into());
         tests_support::open_session("att-lock"); // the window has it open: that is not this tab
         assert!(as_holder(tab.clone(), images_of(&db, "in")).await.unwrap_err().to_string().contains("locked"));
+        assert!(as_holder(tab.clone(), images_of(&db, "by-message")).await.unwrap_err().to_string().contains("locked"), "its message says whose it is");
         assert_eq!(as_holder(tab.clone(), images_of(&db, "loose")).await.unwrap().len(), 1);
         tests_support::open_for(&tab, "att-lock");
         assert_eq!(as_holder(tab, images_of(&db, "in")).await.unwrap().len(), 1);

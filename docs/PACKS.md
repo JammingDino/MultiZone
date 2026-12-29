@@ -16,6 +16,8 @@ A pack is one JSON file (`name.mzpack.json`) holding any mix of zones, skills, f
 - Paths in your home folder: `/Users/you/…`, `/home/you/…`, `C:\Users\you\…` become `~/…`.
 - A zone's provider and model (it follows the friend's chat model), its lead (a provider and model too), its fallback zone and library link.
 - Board sound recordings and project links.
+- What on a board is its owner's: cards of chats, goals, windows, widgets, automations and notebooks, pictures made in a chat, the path of a PDF behind its page's picture, the rule a frame follows, and which arrows are connected. The drawing itself (strokes, shapes, text, notes, pictures, maths, graphs, frames) goes whole. After saving, the app says how many cards stayed here.
+- The folder an automation watches.
 - An automation's webhook address, mail server, app password, token, your email address, calendar, project and run history. An installed pack can't set the mail server either, so a password you type never goes to one its maker chose. What you wrote in its prompts and filters ("from", "subject") does travel.
 
 Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home_paths`).
@@ -23,6 +25,7 @@ Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home
 ## Install one
 
 - **Settings → Data → Packs → Install a pack…**, or drop the file on the zone library (Add zones → file or link).
+- **A board is read the same way as it is written**: a pack made by an older MultiZone, or by hand, loses the same things, and the preview says how many cards were left out. A picture given as a web address waits for a press, so opening the board tells no one that you did.
 - A preview lists every item, what it is, the name it installs under, env names to fill in, and a warning box for anything that runs code here: an MCP server that starts a program, a folder skill's scripts, a zone with tools that run commands, change files, use a web browser or change MultiZone itself. MCP env and header values in a pack are left blank to fill in, whatever the file holds.
 - **A pack can't loosen your rules.** A zone's approval rules come along where they are stricter, its shell sandbox when it is Always, and its plan rule when only you start planning (a middle setting would be looser than one you choose later). What would let more run without asking, or outside the sandbox, is left out, and the warning box says so ("Zone "Coder" wanted to run commands without asking. That was left out: you can switch it on in the zone"). The same for your own packs, brought back in. An allowed folder is also a limit (outside it an edit asks), so without it every edit in that zone asks.
 - **A single zone file or link** (Add zones in the zone library) is held to the same: its page shows the same warning box before you install it. A zone you save to your own library keeps its rules. One saved before 0.23.11 can't be told from an imported one, so it is treated as imported: save it again to keep them.

@@ -1312,7 +1312,7 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
 
 /// A picture a guest gives as an address, not as a file, would tell that address where the host is the moment the board
 /// drew it: marked, so it waits for a press (`lib/webPictures`). One the board already held as a picture stays as it was.
-fn hold_web_pictures(current: &Value, incoming: &mut [Value]) {
+pub(crate) fn hold_web_pictures(current: &Value, incoming: &mut [Value]) {
     let held: HashSet<(&str, &str)> = current.as_array().into_iter().flatten().filter(|i| i["t"] == "image").filter_map(|i| Some((i["u"].as_str()?, i["src"].as_str()?))).collect();
     for it in incoming.iter_mut().filter(|i| i["t"] == "image") {
         let Some(src) = it["src"].as_str() else { continue };

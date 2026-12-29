@@ -20,7 +20,7 @@ export interface PackSelection {
   boardIds?: string[];
 }
 
-export type Pack = { kind: typeof PACK_KIND; version: number; name: string } & Record<string, unknown>;
+export type Pack = { kind: typeof PACK_KIND; version: number; name: string; /** `leftOut`: how many cards stayed with their owner. */ boards?: { leftOut?: number }[] } & Record<string, unknown>;
 
 export type PackItemKind = "zone" | "skill" | "skillFolder" | "mcpServer" | "savedRun" | "automation" | "board";
 
