@@ -396,9 +396,13 @@ struct HttpConn {
 }
 
 impl HttpConn {
+    fn host(&self) -> String {
+        reqwest::Url::parse(&self.url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| "the MCP server".into())
+    }
+
     /// What went wrong on the way, in words, and without the address: its path may hold a key.
     fn net_error(&self, e: reqwest::Error) -> AppError {
-        let host = reqwest::Url::parse(&self.url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| "the MCP server".into());
+        let host = self.host();
         AppError::Other(if e.is_builder() {
             format!("The MCP server's address or a header is not valid: {}", crate::error::http_cause(&e.without_url()))
         } else if e.is_connect() {
@@ -411,8 +415,9 @@ impl HttpConn {
     }
 
     fn post(&self, body: &Value, session: Option<&str>) -> reqwest::RequestBuilder {
-        let mut req = self
-            .http
+        // A phone's keeps no connection at all (`Manager::new`).
+        let http = if crate::util::on_phone() { self.http.clone() } else { crate::state::awake_http(&self.http) };
+        let mut req = http
             .post(&self.url)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
@@ -435,7 +440,8 @@ impl HttpConn {
         if let Some(wait) = patience(body.get("method").and_then(Value::as_str).unwrap_or_default(), self.gives_up) {
             req = req.timeout(wait);
         }
-        let mut resp = req.send().await.map_err(|e| self.net_error(e))?;
+        let resp = req.send().await.map_err(|e| self.net_error(e))?;
+        let mut resp = crate::error::no_web_page(resp, &self.host()).await?;
         if let Some(sid) = resp
             .headers()
             .get("mcp-session-id")
@@ -2240,6 +2246,13 @@ mod phone_tests {
         assert_eq!(filled(Some(r#"{"TOKEN":"","HOST":"a"}"#)), [("HOST".to_string(), "a".to_string())]);
         let me = include_str!("mod.rs");
         assert!(me.contains("in filled(server.env") && me.contains("headers: filled(server.headers"), "what starts and what is sent");
+    }
+
+    #[tokio::test]
+    async fn a_hotels_page_is_named_for_what_it_is() {
+        let m = fixture(&crate::error::bad_net::behind(crate::error::bad_net::Net::Hotel).await).await;
+        let err = m.call(&qualified_name(HOSTED, "echo"), json!({}), false, "mcp-t").await.unwrap_err().to_string();
+        assert!(err.contains("127.0.0.1 didn't answer: a web page"), "{err}");
     }
 
     #[tokio::test]

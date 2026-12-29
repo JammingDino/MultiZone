@@ -123,6 +123,13 @@ pub fn audio_mime_for(file_name: &str) -> &'static str {
     }
 }
 
+/// How long speech to text (of `bytes` of sound) or text to speech may take. A slow computer of one's own may need long for
+/// a long recording; a service that says nothing for minutes has not heard. The sound may go up over a slow line.
+pub fn longest(base_url: &str, bytes: usize) -> std::time::Duration {
+    let own = crate::llm::streaming::own_server(base_url);
+    std::time::Duration::from_secs(if own { 3600 } else { 120 + bytes as u64 / 10_000 })
+}
+
 /// POSTs audio to a provider's OpenAI-compatible transcription endpoint.
 ///
 /// `file_name` travels with the upload rather than being invented here: the
@@ -146,6 +153,7 @@ pub async fn transcribe_via_provider(
 ) -> AppResult<Transcription> {
     let url = format!("{}/audio/transcriptions", base_url.trim_end_matches('/'));
 
+    let wait = longest(base_url, audio_bytes.len());
     let mut form = reqwest::multipart::Form::new()
         .text("model", model.to_string())
         .part(
@@ -172,7 +180,7 @@ pub async fn transcribe_via_provider(
     );
 
     let _in_use = crate::local_stt::in_use(base_url);
-    let mut req = crate::state::awake_http(http).post(&url).multipart(form);
+    let mut req = crate::state::awake_http(http).post(&url).multipart(form).timeout(wait);
     if let Some(key) = api_key {
         if !key.is_empty() {
             req = req.bearer_auth(key);
@@ -180,7 +188,7 @@ pub async fn transcribe_via_provider(
     }
 
     let res = match req.send().await {
-        Ok(r) => r,
+        Ok(r) => crate::error::no_web_page(r, base_url).await?,
         Err(e) => {
             tracing::error!("STT request to {url} failed to send: {e}");
             return Err(AppError::Provider(format!(

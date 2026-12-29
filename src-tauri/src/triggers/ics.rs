@@ -318,7 +318,7 @@ fn too_big() -> AppError {
 
 /// The feed's text from a link or a file path. A link is asked over https first; one that says https is never asked in the open.
 pub async fn fetch(http: &reqwest::Client, src: &str) -> AppResult<String> {
-    let src = src.trim();
+    let (src, http) = (src.trim(), crate::state::awake_http(http));
     let ask = |scheme: &str, rest: &str, seconds: u64| http.get(format!("{scheme}{rest}")).timeout(std::time::Duration::from_secs(seconds)).send();
     let (scheme, rest) = src.split_at(src.find(':').unwrap_or(0));
     match scheme.to_ascii_lowercase().as_str() {
@@ -345,7 +345,8 @@ pub async fn fetch(http: &reqwest::Client, src: &str) -> AppResult<String> {
 
 /// What a link answered. No error says the address: a private calendar's is all it takes to read it.
 async fn answer(r: reqwest::Result<reqwest::Response>) -> AppResult<String> {
-    let mut r = r.map_err(|e| AppError::Other(format!("The calendar link didn't answer: {}", e.without_url())))?;
+    let r = r.map_err(|e| AppError::Other(format!("The calendar link didn't answer: {}", e.without_url())))?;
+    let mut r = crate::error::no_web_page(r, "The calendar link").await?;
     if !r.status().is_success() {
         return Err(AppError::Other(format!("The calendar link said {}.", r.status())));
     }
@@ -401,6 +402,13 @@ mod tests {
     fn ms(s: &str) -> i64 {
         let (n, u, _) = when(s).unwrap();
         to_ms(n, if u { Zone::Utc } else { Zone::Local })
+    }
+
+    #[tokio::test]
+    async fn a_hotels_page_is_not_called_a_bad_calendar() {
+        let url = crate::error::bad_net::behind(crate::error::bad_net::Net::Hotel).await;
+        let e = fetch(&reqwest::Client::new(), &url).await.unwrap_err().to_string();
+        assert!(e.contains("sign in to it first"), "{e}");
     }
 
     #[test]
