@@ -90,6 +90,16 @@ test("a failure reads as words and a fix, never a code", () => {
   assert.equal(problemOf("connection refused", true).text, problemOf("connection refused").text);
 });
 
+test("something that did answer is never called silence", () => {
+  const url = "http error: error sending request for url (http://127.0.0.1:22/v1/models): ";
+  for (const raw of [
+    "127.0.0.1 didn't answer: a web page came back instead. On a hotel, train or café network, open a browser.",
+    url + "invalid HTTP version parsed",
+    url + "connection closed before message completed",
+  ]) assert.match(problemOf(raw).text, /^Something /, raw);
+  assert.equal(problemOf("http error: couldn't connect to http://127.0.0.1:9/v1/models: Connection refused (os error 61)").text, "Nothing answered at that address");
+});
+
 test("localhost and 127.0.0.1 are one place", () => {
   assert.ok(samePlace("http://localhost:11434/v1/", "http://127.0.0.1:11434/v1"));
   assert.ok(!samePlace("http://localhost:11434/v1", "http://localhost:1234/v1"));

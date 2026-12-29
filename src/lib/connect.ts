@@ -270,6 +270,10 @@ export function problemOf(raw: string, noKey = false): Problem {
     return p(program ? `${program} isn't installed on this computer` : "The program it starts isn't on this computer", program ? `Install ${from[program]}, then try again.` : "Check the command, or install the program.");
   }
   if (/\b404\b|not found/.test(s)) return p("Nothing it knows is at that address", "Check the address. Model servers usually end in /v1, MCP servers in /mcp.");
+  // Something picked up, so "nothing answered" would be untrue: another program, or a page where the service should be.
+  if (/web page came back/.test(s)) return p("Something answered with a web page, not this service", "Check the address. On a hotel or café network, sign in to it in a browser first.");
+  if (/invalid http|invalid status|invalid header/.test(s)) return p("Something answered, but not the right kind of server", "Check the address.");
+  if (/connection closed before message completed/.test(s)) return p("Something there hung up without answering", "Check the address, and that the right program is running there.");
   if (/connection refused|error sending request|tcp connect|could not be reached|couldn't reach|didn't answer|unreachable|dns|failed to fetch|os error (61|111|10061)/.test(s)) return p("Nothing answered at that address", "Check the address, and that the server is running.");
   if (/timed out|timeout|took too long/.test(s)) return p("It took too long to answer", "Try again. The first start of a new program can be slow.");
   if (/closed|exited|broken pipe|unexpected eof/.test(s)) return p("It started, then stopped", "It may need a key or a folder. Check its setup guide.");
