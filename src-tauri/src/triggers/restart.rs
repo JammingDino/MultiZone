@@ -62,6 +62,81 @@ pub async fn waits(db: &SqlitePool, run_id: &str, chat_id: &str, waits: bool) ->
     if waits { note(db, run_id, chat_id, &json!({ "waits": true })).await } else { forget(db, run_id, chat_id).await }
 }
 
+/// A step's turn waits for the user's answer to its model's question (`ask_user`). Kept on its entry, so that a close
+/// meanwhile, however the automation is set, only has it asked again.
+pub struct Asks<'a> {
+    app: &'a AppHandle,
+    run: RunRow,
+    chat_id: &'a str,
+    _aside: Option<super::Aside>,
+}
+
+impl<'a> Asks<'a> {
+    pub async fn begin(app: &'a AppHandle, db: &SqlitePool, run_id: &str, chat_id: &'a str) -> AppResult<Self> {
+        waits(db, run_id, chat_id, true).await?;
+        let run = super::run_row(db, run_id).await?;
+        // The next run doesn't wait for the answer, as with an approval step. In a chat that was there it does: that takes one turn at a time.
+        let own_chat = run.log().iter().any(|e| flow::working(e) && e["chatId"] == *chat_id && e["costBefore"].is_null());
+        let it = Asks { app, _aside: own_chat.then(|| super::Aside::new(&run.trigger_id)), run, chat_id };
+        it.say(db, true).await?;
+        Ok(it)
+    }
+
+    pub async fn over(self, db: &SqlitePool) -> AppResult<()> {
+        waits(db, &self.run.id, self.chat_id, false).await?;
+        self.say(db, false).await
+    }
+
+    async fn say(&self, db: &SqlitePool, on: bool) -> AppResult<()> {
+        mark_asks(db, &self.run, self.chat_id, on).await?;
+        changed(self.app, json!({ "id": self.run.trigger_id, "runId": self.run.id }));
+        Ok(())
+    }
+}
+
+async fn mark_asks(db: &SqlitePool, run: &RunRow, chat_id: &str, on: bool) -> AppResult<()> {
+    // Its place doesn't change while it is at work (`refreshed`).
+    if let Some(at) = run.log().iter().position(|e| flow::working(e) && e["chatId"] == *chat_id) {
+        sqlx::query("UPDATE trigger_runs SET steps_log = CASE WHEN ?1 THEN json_set(steps_log, ?2, json('true')) ELSE json_remove(steps_log, ?2) END WHERE id = ?3 AND json_extract(steps_log, ?4) = 'running'")
+            .bind(on)
+            .bind(format!("$[{at}].asks"))
+            .bind(&run.id)
+            .bind(format!("$[{at}].status"))
+            .execute(db)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Is the last thing in this chat still the question a close cut off? Then nothing else went on in it since.
+async fn still_asks(db: &SqlitePool, chat_id: &str) -> AppResult<bool> {
+    Ok(resume::unanswered_calls(db, chat_id).await?.is_some_and(|(_, calls)| calls.iter().any(|c| c.function.name == "ask_user")))
+}
+
+/// Chats whose turn was dropped on purpose ([`closed_while_asking`]): it goes on when they are unlocked.
+static SET_ASIDE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
+pub fn was_set_aside(chat_id: &str) -> bool {
+    SET_ASIDE.lock().unwrap().remove(chat_id)
+}
+
+/// Ends once entry `at` of the run waits for an answer in a chat that is locked and open to nobody: the answer can take days,
+/// and a chat is encrypted only once no turn is at work in it. Whoever waits for this drops the turn, which then stands as a
+/// close would leave it.
+pub async fn closed_while_asking(db: &SqlitePool, run_id: &str, at: usize) -> String {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        if crate::questions::pending(None).is_empty() {
+            continue;
+        }
+        let Some(chat) = super::run_row(db, run_id).await.ok().and_then(|r| r.log().get(at).filter(|e| flow::asks(e)).and_then(|e| e["chatId"].as_str().map(String::from))) else { continue };
+        if crate::chat_lock::results::closed_to_all(db, &chat).await {
+            SET_ASIDE.lock().unwrap().insert(chat.clone());
+            return chat;
+        }
+    }
+}
+
 /// The noted call, if it has no result: it may have happened, or half of it.
 async fn half_done(db: &SqlitePool, run: &RunRow, chat_id: &str) -> AppResult<Option<Value>> {
     let Some(call) = noted(run, chat_id).filter(|c| c["chatId"] == *chat_id) else { return Ok(None) };
@@ -246,15 +321,19 @@ pub async fn pick_up(db: &SqlitePool, run: &RunRow) -> AppResult<Picked> {
     for at in open {
         let mut step = log[at].clone();
         charge(db, run, at, &mut step).await;
+        let chat = cut_off_chat(&step);
+        let asked = match &chat {
+            Some(c) if flow::asks(&step) => still_asks(db, c).await?,
+            _ => false,
+        };
         // In a chat that was there before the run: what else goes on in it can't be told from the run's own, so it is the user's to carry on.
-        if !step["costBefore"].is_null() {
+        if !step["costBefore"].is_null() && !asked {
             step["status"] = json!("failed");
             step["error"] = json!(super::CUT_OFF);
             log[at] = step;
             sqlx::query("UPDATE trigger_runs SET error = ?1 WHERE id = ?2").bind(super::CUT_OFF).bind(&run.id).execute(db).await?;
             continue;
         }
-        let chat = cut_off_chat(&step);
         let mut ask = match &chat {
             Some(c) if left_at(db, c).await? == Left::Mid => question(db, run, c).await?,
             _ => None,
@@ -380,7 +459,7 @@ async fn marked(db: &SqlitePool, chat_id: &str) -> sqlx::Result<(bool, Option<bo
 /// interrupted chats leaves it out.
 pub async fn owns(db: &SqlitePool, chat_id: &str) -> bool {
     sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM trigger_runs r JOIN triggers t ON t.id = r.trigger_id WHERE t.carry_on = 1 AND r.status IN ('running', 'waiting') AND instr(r.steps_log, ?1) > 0",
+        "SELECT COUNT(*) FROM trigger_runs r JOIN triggers t ON t.id = r.trigger_id WHERE (t.carry_on = 1 OR instr(r.steps_log, '\"asks\":true') > 0) AND r.status IN ('running', 'waiting') AND instr(r.steps_log, ?1) > 0",
     )
     .bind(chat_id)
     .fetch_one(db)
@@ -497,6 +576,59 @@ mod tests {
         crate::events::record(&db, "c", Some("t1"), None, "queued", "Waiting for P", None).await;
         assert!(!asks(&db).await);
         assert_eq!((run(&db).await.resumes, run(&db).await.in_call), (0, None), "nor is one that waits for its turn");
+    }
+
+    /// The run of [`cut_mid_call`], whose step asks the user something in a chat that was there before.
+    async fn asks_in_a_chat() -> SqlitePool {
+        let db = cut_mid_call().await;
+        let question = json!([{ "id": "k", "type": "function", "function": { "name": "ask_user", "arguments": "{}" } }]);
+        sqlx::query("UPDATE messages SET tool_calls = ?1 WHERE id = 'a'").bind(question.to_string()).execute(&db).await.unwrap();
+        sqlx::query("UPDATE trigger_runs SET steps_log = json_set(steps_log, '$[1].costBefore', 0)").execute(&db).await.unwrap();
+        mark_asks(&db, &run(&db).await, "c", true).await.unwrap();
+        waits(&db, "r", "c", true).await.unwrap();
+        db
+    }
+
+    #[tokio::test]
+    async fn a_question_a_close_cut_off_is_asked_again() {
+        let db = asks_in_a_chat().await;
+        assert!(owns(&db, "c").await);
+        for _ in 0..10 {
+            let picked = pick_up(&db, &run(&db).await).await.unwrap();
+            assert_eq!((picked.asks, step(&run(&db).await)["status"].clone()), (false, json!("running")), "however long it waits");
+        }
+        // The user went on in that chat themselves: nothing is left to ask there.
+        say(&db, "x", "tool", None, Some("k")).await;
+        say(&db, "u2", "user", None, None).await;
+        pick_up(&db, &run(&db).await).await.unwrap();
+        assert_eq!(step(&run(&db).await)["status"], "failed");
+    }
+
+    #[tokio::test]
+    async fn a_question_outlives_a_close_of_a_run_that_does_not_carry_on() {
+        let db = asks_in_a_chat().await;
+        sqlx::query("UPDATE triggers SET carry_on = 0").execute(&db).await.unwrap();
+        sqlx::query("UPDATE trigger_runs SET steps_log = json_set(steps_log, '$[0].status', 'running')").execute(&db).await.unwrap();
+        assert!(owns(&db, "c").await, "the start's own list of cut-off chats leaves it out");
+        crate::triggers::close_cut_off(&db, &run(&db).await, false).await.unwrap();
+        let r = run(&db).await;
+        assert_eq!((r.status.as_str(), &r.log()[0]["status"], &r.log()[1]["status"]), ("running", &json!("failed"), &json!("running")));
+        mark_asks(&db, &r, "c", false).await.unwrap();
+        crate::triggers::close_cut_off(&db, &run(&db).await, false).await.unwrap();
+        assert_eq!(run(&db).await.status, "failed", "answered: a step like any other");
+    }
+
+    #[test]
+    fn a_run_that_asks_holds_up_no_other() {
+        let going = super::super::Going::new("asks-t469");
+        let count = || super::super::in_flight().lock().unwrap().get("asks-t469").copied();
+        let aside = super::super::Aside::new("asks-t469");
+        assert_eq!(count(), None);
+        let next = super::super::Going::new("asks-t469");
+        drop(aside);
+        assert_eq!(count(), Some(2), "answered, it is at work again");
+        drop((going, next));
+        assert_eq!(count(), None);
     }
 
     #[tokio::test]

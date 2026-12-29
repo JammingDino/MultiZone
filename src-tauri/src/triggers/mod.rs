@@ -975,6 +975,14 @@ pub async fn runs(db: &SqlitePool, trigger_id: Option<&str>, status: Option<&str
     let parked = results::parked_runs();
     for r in out.iter_mut() {
         r.background = background(db, r).await;
+        for (i, s) in r.steps.iter_mut().enumerate().filter(|(_, s)| flow::working(s)) {
+            if flow::asks(s) {
+                r.queued_for = Some(ANSWER.into());
+            }
+            if flow::asks(s) || results::is_parked(&r.row.id, i) {
+                s["waits"] = json!(true);
+            }
+        }
         if parked.contains(&r.row.id) {
             let shut = results::closed(db, r, &crate::chat_lock::locked_chats(db).await?).await?;
             r.queued_for = Some(results::waits(&shut));
@@ -983,6 +991,9 @@ pub async fn runs(db: &SqlitePool, trigger_id: Option<&str>, status: Option<&str
     crate::chat_lock::results::hide_runs(db, &mut out).await?;
     Ok(out)
 }
+
+/// What a run says while its model's question waits.
+const ANSWER: &str = "Waits for your answer in its chat, then goes on.";
 
 pub(crate) fn as_run(row: RunRow, trigger_name: String) -> TriggerRun {
     let steps = row.log();
@@ -1034,23 +1045,47 @@ fn in_flight() -> &'static std::sync::Mutex<std::collections::HashMap<String, us
 /// Counts as a run of this trigger for as long as it lives.
 struct Going(String);
 
+fn one_more(id: &str) {
+    let _ = in_flight().lock().map(|mut f| *f.entry(id.to_string()).or_default() += 1);
+}
+
+fn one_less(id: &str) {
+    let _ = in_flight().lock().map(|mut f| {
+        if let Some(n) = f.get_mut(id) {
+            *n -= 1;
+            if *n == 0 {
+                f.remove(id);
+            }
+        }
+    });
+}
+
 impl Going {
     fn new(id: &str) -> Self {
-        let _ = in_flight().lock().map(|mut f| *f.entry(id.to_string()).or_default() += 1);
+        one_more(id);
         Going(id.to_string())
     }
 }
 
 impl Drop for Going {
     fn drop(&mut self) {
-        let _ = in_flight().lock().map(|mut f| {
-            if let Some(n) = f.get_mut(&self.0) {
-                *n -= 1;
-                if *n == 0 {
-                    f.remove(&self.0);
-                }
-            }
-        });
+        one_less(&self.0);
+    }
+}
+
+/// A step that is going holds up no other run for as long as this lives.
+struct Aside(String);
+
+impl Aside {
+    fn new(id: &str) -> Self {
+        one_less(id);
+        Aside(id.to_string())
+    }
+}
+
+impl Drop for Aside {
+    fn drop(&mut self) {
+        one_more(&self.0);
     }
 }
 
@@ -1702,6 +1737,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
     let spec = if at == 0 { json!({ "type": "run" }) } else { steps[at - 1].clone() };
     let mut entry = left;
     entry["type"] = spec["type"].clone();
+    entry.as_object_mut().map(|e| e.remove("asks")); // it asks again, if it still has to
     // A step that had begun, or was let go on, keeps its verdict.
     if !begun && entry["condition"].is_null() && !spec["if"].is_null() {
         let looked_at = match spec["if"]["step"].as_u64() {
@@ -1771,6 +1807,8 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         let nth = attempts.len() as u32 + 1;
         // What a chat that was there has cost before isn't this run's. Kept, for when a close cuts it off.
         let before = match &into {
+            // Taken up again: as when the step began.
+            Some(_) if carry.is_some() && !entry["costBefore"].is_null() => Cost { micros: entry["costBefore"].as_i64().unwrap_or(0), ..Default::default() },
             Some(c) => chat_cost(&db, c).await,
             None => Cost::default(),
         };
@@ -1782,8 +1820,8 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         }
         // While a chat of this run is closed to everyone, its words go into no other: it waits, as after a close.
         let who = match into {
-            Some(_) => Some(current_holder()),
-            None => results::run_holder(&db, &run.id).await?,
+            Some(_) if carry.is_none() => Some(current_holder()),
+            _ => results::run_holder(&db, &run.id).await?,
         };
         let Some(who) = who else {
             results::park(&run.id, Some(at));
@@ -1793,9 +1831,29 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         let (chat, answer, failed) = match cannot {
             Some(why) => (None, String::new(), Some(why.to_string())),
             None => {
-                let ran = match carry.take() {
-                    Some(chat) => as_holder(who, carry_on(app, t, &run, chat, zone.clone(), &prompt, &event, at, nth)).await,
-                    None => as_holder(who, run_step(app, t, &run, zone.clone(), &prompt, &event, at, nth)).await,
+                let left = carry.take();
+                let turn = async {
+                    match left {
+                        Some(chat) => carry_on(app, t, &run, chat, zone.clone(), &prompt, &event, at, nth).await,
+                        None => run_step(app, t, &run, zone.clone(), &prompt, &event, at, nth).await,
+                    }
+                };
+                let turn = as_holder(who, futures_util::FutureExt::boxed(turn));
+                let ran = tokio::select! {
+                    ran = turn => Ok(ran),
+                    chat = restart::closed_while_asking(&db, &run.id, at) => Err(chat),
+                };
+                let ran = match ran {
+                    Ok(ran) => ran,
+                    Err(chat) => {
+                        let streams = &app.state::<AppState>().active_streams;
+                        while streams.read().await.contains_key(&chat) {
+                            tokio::time::sleep(std::time::Duration::from_millis(20)).await; // it lets go of its chat first
+                        }
+                        results::park(&run.id, Some(at));
+                        changed(app, json!({ "id": t.id, "runId": run.id }));
+                        return Ok(false);
+                    }
                 };
                 match ran {
                     Ok((c, a, f)) => (Some(c).filter(|c| !c.is_empty()), a, f),
@@ -1995,6 +2053,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, over: bool,
 #[allow(clippy::too_many_arguments)]
 async fn carry_on(app: &AppHandle, t: &Row, run: &RunRow, chat: String, zone: Option<String>, prompt: &str, event: &Value, step: usize, attempt: u32) -> AppResult<(String, String, Option<String>)> {
     let state = app.state::<AppState>();
+    let into = t.chat_id.is_some() && step == 0;
     let there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats WHERE id = ?1").bind(&chat).fetch_one(&state.db).await?;
     if there == 0 {
         return Err(AppError::Other("The chat of this step was deleted, so it can't carry on.".into()));
@@ -2004,7 +2063,7 @@ async fn carry_on(app: &AppHandle, t: &Row, run: &RunRow, chat: String, zone: Op
     }
     let since = match restart::left_at(&state.db, &chat).await? {
         // Nothing was asked of a model yet: this try begins anew.
-        restart::Left::NotBegun => {
+        restart::Left::NotBegun if !into => {
             restart::drop_unused(&state.db, &run.id, &chat).await?;
             crate::commands::chats::after_delete(&state.db, &chat).await;
             return run_step(app, t, run, zone, prompt, event, step, attempt).await;
@@ -2019,7 +2078,7 @@ async fn carry_on(app: &AppHandle, t: &Row, run: &RunRow, chat: String, zone: Op
             at
         }
     };
-    outcome(&state.db, chat, since, 0).await
+    outcome(&state.db, chat, since, if into { since } else { 0 }).await
 }
 
 /// The end of the chat a run reports on, as its opening note gives it.
@@ -2332,7 +2391,7 @@ async fn stop_parked(db: &SqlitePool, run_id: &str) -> AppResult<bool> {
     let Some(steps) = results::unpark(run_id) else { return Ok(false) };
     let run = run_row(db, run_id).await?;
     let Some(steps) = steps else {
-        end_left(db, &run, "stopped", None).await?;
+        end_left(db, &run, "stopped", None, false).await?;
         return Ok(true);
     };
     for at in steps {
@@ -2471,31 +2530,32 @@ fn unfinished(r: &RunRow) -> bool {
 /// A cut-off run that doesn't carry on won't finish: say so, and count what the steps it was on had spent. A path that
 /// waits for the user can still be answered.
 async fn close_cut_off(db: &SqlitePool, run: &RunRow, as_schedule: bool) -> AppResult<()> {
-    end_left(db, run, "failed", Some(if as_schedule { CUT_OFF } else { "The app closed during this run." })).await
+    end_left(db, run, "failed", Some(if as_schedule { CUT_OFF } else { "The app closed during this run." }), true).await
 }
 
 /// The locked chat of a run that isn't at work was deleted, and with it what the run did there.
 pub(crate) async fn chat_gone(db: &SqlitePool, run_id: &str) -> AppResult<()> {
     let run = run_row(db, run_id).await?;
     match unfinished(&run) {
-        true => end_left(db, &run, "failed", Some("Its locked chat was deleted, so it can't go on.")).await,
+        true => end_left(db, &run, "failed", Some("Its locked chat was deleted, so it can't go on."), false).await,
         false => Ok(()),
     }
 }
 
-/// End a run no step of which is at work any more, with the steps it was on.
-async fn end_left(db: &SqlitePool, run: &RunRow, status: &str, why: Option<&str>) -> AppResult<()> {
+/// End a run no step of which is at work any more, with the steps it was on; `but_asks`: not with those that only wait for
+/// the user's answer.
+async fn end_left(db: &SqlitePool, run: &RunRow, status: &str, why: Option<&str>, but_asks: bool) -> AppResult<()> {
     let mut log = run.log();
     for at in 0..log.len() {
-        if flow::working(&log[at]) {
+        if flow::working(&log[at]) && !(but_asks && flow::asks(&log[at])) {
             restart::charge(db, run, at, &mut log[at]).await;
             log[at]["status"] = json!(status);
         }
     }
-    let waits = log.iter().any(flow::asking);
+    let still = Some(flow::status(&log)).filter(|s| matches!(*s, "running" | "waiting"));
     sqlx::query("UPDATE trigger_runs SET status = ?1, error = COALESCE(?5, error), finished_at = ?2, steps_log = ?3 WHERE id = ?4")
-        .bind(if waits { "waiting" } else { status })
-        .bind((!waits).then(now_ts))
+        .bind(still.unwrap_or(status))
+        .bind(still.is_none().then(now_ts))
         .bind(Value::Array(log).to_string())
         .bind(&run.id)
         .bind(why)
@@ -2511,11 +2571,14 @@ pub(crate) const CUT_OFF: &str = "The app closed during this run. Open its chat 
 async fn go_on(app: &AppHandle, run: RunRow) -> AppResult<()> {
     let db = &app.state::<AppState>().db;
     let t = get_row(db, &run.trigger_id).await.ok().flatten();
-    let Some(t) = t.as_ref().filter(|t| t.carry_on) else {
-        return close_cut_off(db, &run, t.is_some_and(|t| t.as_schedule)).await;
-    };
+    let asks = run.log().iter().any(flow::asks);
+    if !t.as_ref().is_some_and(|t| t.carry_on) && !(asks && run.log().iter().all(|e| !flow::working(e) || flow::asks(e))) {
+        close_cut_off(db, &run, t.as_ref().is_some_and(|t| t.as_schedule)).await?;
+    }
+    // A question only waited, so it is asked again whatever the automation says.
+    let Some(t) = t.as_ref().filter(|t| t.carry_on || asks) else { return Ok(()) };
     // One in a chat that was there before isn't carried on, so has nothing to wait for (`restart::pick_up`).
-    let in_a_chat = run.log().iter().any(|e| flow::working(e) && !e["costBefore"].is_null());
+    let in_a_chat = run.log().iter().any(|e| flow::working(e) && !e["costBefore"].is_null() && !flow::asks(e));
     let _held = match results::hold_run(db, &run.id).await? {
         Some(held) => held,
         None if in_a_chat => Held::new(&run.id),

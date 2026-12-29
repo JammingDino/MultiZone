@@ -530,6 +530,16 @@ pub fn parked_runs() -> Vec<String> {
     parked().keys().cloned().collect()
 }
 
+/// Whether entry `at` of run `id`'s log is what waits, or all of it does.
+pub fn is_parked(id: &str, at: usize) -> bool {
+    parked().get(id).is_some_and(|steps| steps.as_ref().map_or(true, |s| s.contains(&at)))
+}
+
+/// Is `chat` under a lock that nobody at all has open?
+pub async fn closed_to_all(db: &SqlitePool, chat: &str) -> bool {
+    own_root(db, chat).await.ok().flatten().is_some_and(|root| super::holder_of(&[root]).is_none())
+}
+
 /// The locks run `id`'s chats are under. A chat deleted a moment ago is asked by its own, as in [`shut`].
 async fn run_roots(db: &SqlitePool, id: &str) -> AppResult<Vec<String>> {
     let mut roots = vec![];
