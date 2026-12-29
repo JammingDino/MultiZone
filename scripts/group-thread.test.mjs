@@ -85,3 +85,11 @@ test("a re-read that finds nothing new is the old list, and one changed row keep
   assert.equal(reuseRows(prev, copy().slice(0, 2)).length, 2);
   assert.notEqual(reuseRows(prev, copy().map(({ title, ...r }) => r))[0], prev[0]); // a field that went away
 });
+
+test("a picture in an answer (brought over from ChatGPT) is a block before its words, and not in what is copied", () => {
+  const url = "data:image/png;base64,AA==";
+  const answer = { id: "a", chatId: "c", role: "assistant", content: JSON.stringify([{ type: "image_url", image_url: { url } }, { type: "text", text: "A fox." }]), toolCalls: null, toolCallId: null, reasoning: null, zoneId: null, activeZoneId: "z", consultId: null, createdAt: 1 };
+  const [turn] = groupMessages([answer], undefined, {}, []);
+  assert.deepEqual(turn.blocks, [{ kind: "pictures", urls: [url] }, { kind: "text", text: "A fox." }]);
+  assert.ok(sameBotTurn(turn, groupMessages([{ ...answer }], undefined, {}, [])[0]));
+});

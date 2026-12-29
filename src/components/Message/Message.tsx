@@ -162,6 +162,25 @@ type MessagePreview =
   | { kind: "file-text"; fileName: string; text: string }
   | { kind: "board"; board: BoardRef; image: string };
 
+/** A message's pictures, each opening large with a click. */
+function Pictures({ urls, alt, className = "" }: { urls: string[]; alt: string; className?: string }) {
+  const [open, setOpen] = useState<string | null>(null);
+  if (!urls.length) return null;
+  return (
+    <div className={`flex flex-wrap gap-2 ${className}`}>
+      {urls.map((url, i) => (
+        <button key={i} onClick={() => setOpen(url)} className="group relative rounded border border-[var(--color-border)] hover:border-[var(--color-accent)]" title="Click to preview">
+          <img src={url} alt={alt} className="max-h-48 rounded" />
+          <span className="absolute inset-0 flex items-center justify-center rounded bg-black/0 transition group-hover:bg-black/20">
+            <ZoomIn size={20} className="opacity-0 text-white drop-shadow group-hover:opacity-100 transition" />
+          </span>
+        </button>
+      ))}
+      {open && <MessagePreviewModal preview={{ kind: "image", url: open }} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
 function UserMessageImpl({ message }: { message: Message }) {
   const parts = parseParts(message.content);
   const text = parts
@@ -329,27 +348,7 @@ function UserMessageImpl({ message }: { message: Message }) {
               <span className="mz-who-name truncate text-[0.8125rem]">{guest}</span> guest <span className="tabular-nums">{time}</span>
             </span>
           )}
-          {images.length > 0 && (
-            <div className={`flex flex-wrap gap-2 ${editorial ? "" : "justify-end"}`}>
-              {images.map((img, i) => (
-                <button
-                  key={i}
-                  onClick={() => setPreview({ kind: "image", url: img.image_url.url })}
-                  className="group relative rounded border border-[var(--color-border)] hover:border-[var(--color-accent)]"
-                  title="Click to preview"
-                >
-                  <img
-                    src={img.image_url.url}
-                    alt="attachment"
-                    className="max-h-48 rounded"
-                  />
-                  <span className="absolute inset-0 flex items-center justify-center rounded bg-black/0 transition group-hover:bg-black/20">
-                    <ZoomIn size={20} className="opacity-0 text-white drop-shadow group-hover:opacity-100 transition" />
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
+          <Pictures urls={images.map((p) => p.image_url.url)} alt="attachment" className={editorial ? "" : "justify-end"} />
           {media.map((m, i) =>
             m.kind === "video" ? (
               <video key={`m${i}`} src={m.url} controls className="max-h-64 max-w-full rounded border border-[var(--color-border)]" />
@@ -578,6 +577,10 @@ function TurnBody({
       return;
     }
     flushRun();
+    if (block.kind === "pictures") {
+      blockElements.push(<Pictures key={`pictures-${i}`} urls={block.urls} alt="Picture in the answer" />);
+      return;
+    }
     blockElements.push(
       <TextBlockView
         key={`text-${i}`}

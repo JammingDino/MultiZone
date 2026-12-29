@@ -1470,10 +1470,19 @@ pub(crate) async fn history_for(
     // (e.g. fine-tunes whose names hide the base family).
     let takes = Takes::of(db, &zone.model).await;
     let mut replays = call_replays(db, chat_id).await;
+    // Pictures in an answer (one brought over from ChatGPT): only a user's message may carry any, so they go with the next.
+    let mut shown: Vec<ContentPart> = Vec::new();
 
     for m in rows.into_iter() {
         let mut content_parts: Vec<ContentPart> =
             serde_json::from_str(&m.content).unwrap_or_default();
+        if m.role == "assistant" {
+            for part in content_parts.iter_mut().filter(|p| matches!(p, ContentPart::ImageUrl { .. })) {
+                shown.push(std::mem::replace(part, ContentPart::Text { text: "[A picture I made: it is shown with your next message]".into() }));
+            }
+        } else if m.role == "user" {
+            content_parts.splice(0..0, shown.drain(..));
+        }
         // For historical assistant turns, strip inline thinking blocks before
         // resending unless this zone opts in. User and tool messages never have
         // think tags, so we only touch role == "assistant".
@@ -2851,6 +2860,23 @@ mod section_tests {
         let g_assistants: Vec<_> = g_msgs.iter().filter(|m| m.role == "assistant").collect();
         assert_eq!(g_assistants[0].reasoning_content, None, "host reasoning must not leak to guest");
         assert_eq!(g_assistants[1].reasoning_content.as_deref(), Some("guest turn 2 thought"));
+    }
+
+    /// An answer's picture (one brought over from ChatGPT) goes with the next user message: providers refuse it anywhere else.
+    #[tokio::test]
+    async fn a_picture_in_an_answer_goes_with_the_next_message() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z-pic', 'P', 'gpt-4o', 1, 1)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-pic', 'P', 1, 1)").execute(&db).await.unwrap();
+        let zone: Zone = sqlx::query_as(&format!("SELECT {} FROM zones WHERE id = 'z-pic'", crate::db::models::ZONE_COLS)).fetch_one(&db).await.unwrap();
+        let pic = r#"[{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]"#;
+        for (id, role, content, at) in [("p1", "user", r#"[{"type":"text","text":"draw"}]"#, 10), ("p2", "assistant", pic, 20), ("p3", "user", r#"[{"type":"text","text":"bluer"}]"#, 30)] {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'c-pic', ?2, ?3, ?4)").bind(id).bind(role).bind(content).bind(at).execute(&db).await.unwrap();
+        }
+        let sent = serde_json::to_value(history_for(&db, "c-pic", &zone, None, None, None).await.unwrap()).unwrap();
+        let [.., answer, next] = &sent.as_array().unwrap()[..] else { panic!("{sent}") };
+        assert!(answer["role"] == "assistant" && !answer.to_string().contains("base64,AA=="), "{sent}");
+        assert!(next["role"] == "user" && next.to_string().contains("base64,AA==") && next.to_string().contains("bluer"), "{sent}");
     }
 
     /// What came with a call is read back with the chat, also in a branch, and not for a guest.

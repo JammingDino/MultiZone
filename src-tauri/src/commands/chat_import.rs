@@ -24,6 +24,8 @@ const MAX_IMAGES_TOTAL: u64 = 256 * 1024 * 1024;
 pub struct ImpMsg {
     pub role: &'static str,
     pub parts: Vec<ContentPart>,
+    /// What it thought before it said this, where the export has it.
+    pub reasoning: Option<String>,
     /// The message's id in the export, where it has one.
     pub id: Option<String>,
     /// Milliseconds since the epoch; 0 when the export has none.
@@ -56,6 +58,18 @@ impl Images {
         let url = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
         Some(ContentPart::ImageUrl { image_url: ImageUrl { url, detail: None } })
     }
+
+    /// The picture a ChatGPT `file-service://…` or `sediment://…` address means, or a line that says it isn't here.
+    fn part(&self, address: &str) -> ContentPart {
+        self.find(address.rsplit("://").next().unwrap_or(address)).unwrap_or_else(|| text("[An image that was in this conversation is not in the export]"))
+    }
+}
+
+/// `body` in a code block that no line of its own can close.
+fn fenced(lang: &str, body: &str) -> String {
+    let ticks = body.split(|c| c != '`').map(str::len).max().unwrap_or(0).max(2) + 1;
+    let fence = "`".repeat(ticks);
+    format!("{fence}{lang}\n{}\n{fence}", body.trim_end())
 }
 
 fn str_of(v: &Value, key: &str) -> Option<String> {
@@ -64,6 +78,12 @@ fn str_of(v: &Value, key: &str) -> Option<String> {
 
 fn text(t: impl Into<String>) -> ContentPart {
     ContentPart::Text { text: t.into() }
+}
+
+/// Pieces of text as one, the empty ones left out; None when nothing is left.
+fn joined<'a>(pieces: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let kept: Vec<&str> = pieces.into_iter().map(str::trim).filter(|p| !p.is_empty()).collect();
+    (!kept.is_empty()).then(|| kept.join("\n\n"))
 }
 
 fn ms_from_secs(v: Option<&Value>) -> i64 {
@@ -104,6 +124,8 @@ fn title_or(first_user: &str, title: &str) -> String {
 /// `conversations.json` of a ChatGPT export: a list of `{title, create_time,
 /// update_time, mapping, current_node, conversation_id}`; `mapping` is a tree of
 /// message nodes, and the chat as shown is the path from `current_node` to the root.
+/// What it thought, the pictures it made and the code it ran (with what that printed)
+/// are nodes of their own before an answer: they go with that answer.
 pub fn parse_chatgpt(v: &Value, images: &Images) -> Vec<ImpChat> {
     let mut out = Vec::new();
     for c in v.as_array().into_iter().flatten() {
@@ -119,32 +141,59 @@ pub fn parse_chatgpt(v: &Value, images: &Images) -> Vec<ImpChat> {
             }
         }
         path.reverse();
-        let mut messages = Vec::new();
+        let mut messages: Vec<ImpMsg> = Vec::new();
+        let mut thought: Vec<String> = Vec::new();
+        // What was made before the answer it belongs to, as the first of those messages names and dates it.
+        let mut made: Option<ImpMsg> = None;
         for node in path {
             let Some(m) = node.get("message").filter(|m| m.is_object()) else { continue };
-            let role = match m.pointer("/author/role").and_then(Value::as_str) {
-                Some("user") => "user",
-                Some("assistant") => "assistant",
-                _ => continue,
-            };
-            // An assistant message addressed to a tool (python, browser, dalle) is a call, not something it said.
-            if m.get("recipient").and_then(Value::as_str).is_some_and(|r| r != "all") {
-                continue;
-            }
             if m.pointer("/metadata/is_visually_hidden_from_conversation").and_then(Value::as_bool) == Some(true) {
                 continue;
+            }
+            let kind = m.pointer("/content/content_type").and_then(Value::as_str).unwrap_or("");
+            let to = m.get("recipient").and_then(Value::as_str).unwrap_or("all");
+            let (id, ts) = (str_of(m, "id").or_else(|| str_of(node, "id")), ms_from_secs(m.get("create_time")));
+            let role = match m.pointer("/author/role").and_then(Value::as_str) {
+                Some("user") => "user",
+                Some("assistant") if kind == "thoughts" => {
+                    for t in m.pointer("/content/thoughts").and_then(Value::as_array).into_iter().flatten() {
+                        let head = str_of(t, "summary").map(|s| format!("**{s}**")).unwrap_or_default();
+                        thought.extend(joined([head.as_str(), t["content"].as_str().unwrap_or("")]));
+                    }
+                    continue;
+                }
+                Some("assistant") if to == "all" => "assistant",
+                // Addressed to a tool (python, browser, dalle): a call, not something it said. The code it ran is kept.
+                Some("assistant") if to == "python" => "code",
+                Some("tool") => "tool",
+                _ => continue,
+            };
+            if role == "code" || role == "tool" {
+                let mut parts = Vec::new();
+                match kind {
+                    "code" if role == "code" => parts.extend(str_of(&m["content"], "text").map(|c| text(fenced("python", &c)))),
+                    "execution_output" => parts.extend(str_of(&m["content"], "text").map(|c| text(fenced("", &c)))),
+                    _ => {}
+                }
+                let shown = m.pointer("/content/parts").and_then(Value::as_array).into_iter().flatten().filter(|p| p["content_type"] == "image_asset_pointer").filter_map(|p| p["asset_pointer"].as_str());
+                let plots = m.pointer("/metadata/aggregate_result/messages").and_then(Value::as_array).into_iter().flatten().filter_map(|p| p["image_url"].as_str());
+                parts.extend(shown.chain(plots).map(|ptr| images.part(ptr)));
+                if !parts.is_empty() {
+                    made.get_or_insert_with(|| ImpMsg { role: "assistant", parts: vec![], reasoning: None, id, ts }).parts.extend(parts);
+                }
+                continue;
+            }
+            if role == "user" {
+                // It answered with these alone.
+                messages.extend(made.take().map(|m| ImpMsg { reasoning: joined(thought.iter().map(String::as_str)), ..m }));
+                thought.clear();
             }
             let mut parts = Vec::new();
             for p in m.pointer("/content/parts").and_then(Value::as_array).into_iter().flatten() {
                 match p {
                     Value::String(s) if !s.trim().is_empty() => parts.push(text(s.clone())),
                     Value::Object(_) if p.get("content_type").and_then(Value::as_str) == Some("image_asset_pointer") => {
-                        let ptr = p.get("asset_pointer").and_then(Value::as_str).unwrap_or("");
-                        let id = ptr.rsplit("://").next().unwrap_or(ptr);
-                        match images.find(id) {
-                            Some(img) => parts.push(img),
-                            None => parts.push(text("[An image that was in this conversation is not in the export]")),
-                        }
+                        parts.push(images.part(p.get("asset_pointer").and_then(Value::as_str).unwrap_or("")));
                     }
                     _ => {}
                 }
@@ -157,8 +206,14 @@ pub fn parse_chatgpt(v: &Value, images: &Images) -> Vec<ImpChat> {
             if parts.is_empty() {
                 continue;
             }
-            messages.push(ImpMsg { role, parts, id: str_of(m, "id").or_else(|| str_of(node, "id")), ts: ms_from_secs(m.get("create_time")) });
+            let mut reasoning = None;
+            if role == "assistant" {
+                reasoning = joined(std::mem::take(&mut thought).iter().map(String::as_str));
+                parts.splice(0..0, made.take().into_iter().flat_map(|m| m.parts));
+            }
+            messages.push(ImpMsg { role, parts, reasoning, id, ts });
         }
+        messages.extend(made.map(|m| ImpMsg { reasoning: joined(thought.iter().map(String::as_str)), ..m }));
         if messages.is_empty() {
             continue;
         }
@@ -200,6 +255,7 @@ pub fn parse_claude_ai(v: &Value) -> Vec<ImpChat> {
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("text")).filter_map(|b| b.get("text").and_then(Value::as_str)).collect())
                 .unwrap_or_default();
+            let reasoning = joined(m["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "thinking").filter_map(|b| b["thinking"].as_str()));
             let body = if blocks.is_empty() { m.get("text").and_then(Value::as_str).unwrap_or("").to_string() } else { blocks.join("\n\n") };
             let mut parts = Vec::new();
             for a in m.get("attachments").and_then(Value::as_array).into_iter().flatten() {
@@ -220,7 +276,7 @@ pub fn parse_claude_ai(v: &Value) -> Vec<ImpChat> {
             if parts.is_empty() {
                 continue;
             }
-            messages.push(ImpMsg { role, parts, id: str_of(m, "uuid"), ts: ms_from_iso(m.get("created_at")) });
+            messages.push(ImpMsg { role, parts, reasoning, id: str_of(m, "uuid"), ts: ms_from_iso(m.get("created_at")) });
         }
         let Some(id) = c.get("uuid").and_then(Value::as_str) else { continue };
         if messages.is_empty() {
@@ -254,27 +310,39 @@ fn blocks_text(content: &Value, kinds: &[&str]) -> String {
     }
 }
 
-/// What the user wrote of a session's message: without the blocks the tool put before it (slash-command echoes, the file open in
-/// the editor, the environment): `<command-name>`, `<ide_opened_file>`, `<environment_context>`. A web page's own `<my-button>` is the user's.
+/// The tags Claude Code and Codex themselves write into a user's message, before the user's words. Only these: any other
+/// tag a message starts with is the user's.
+const TOOL_TAGS: &[&str] = &[
+    "command-name", "command-message", "command-args", "local-command-stdout", "local-command-stderr", "local-command-caveat", "bash-input", "bash-stdout",
+    "bash-stderr", "bash-exit-code", "system-reminder", "task-notification", "user-prompt-submit-hook", "user-memory-input", "ide_opened_file", "ide_selection",
+    "ide_diagnostics", "new-diagnostics", "teammate-message", "agent-message", "cross-session-message", "webhook-payload", "fork-boilerplate",
+    "persisted-output", "mcp-resource", "system-note",
+    "environment_context", "user_instructions", "user_shell_command", "turn_aborted", "subagent_notification", "skill", "INSTRUCTIONS",
+];
+
+/// What the user wrote of a session's message: without the blocks the tool put before it ([`TOOL_TAGS`]). One that is never
+/// closed is someone writing about the tag.
 fn own_words(body: &str) -> &str {
-    static OPEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^<([A-Za-z]+_[\w-]*|(?:command|local-command|bash|system|task|user-prompt|user-memory|ide|teammate|agent|fork|persisted)-[\w-]+|skill)(?:\s[^>]*)?>").unwrap());
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^<([A-Za-z][\w-]*)(?:\s[^>]*)?>").unwrap());
     let mut rest = body.trim();
-    while let Some(tag) = OPEN.captures(rest) {
-        let end = format!("</{}>", &tag[1]);
-        match rest.find(&end) {
-            // What follows a finished background task is the tool's too.
-            Some(at) if &tag[1] != "task-notification" => rest = rest[at + end.len()..].trim_start(),
-            _ => return "",
+    while let Some(tag) = OPEN.captures(rest).map(|c| c.get(1).unwrap().as_str()).filter(|t| TOOL_TAGS.contains(t)) {
+        let end = format!("</{tag}>");
+        let Some(at) = rest.find(&end) else { break };
+        // What follows a finished background task is the tool's too.
+        if tag == "task-notification" {
+            return "";
         }
+        rest = rest[at + end.len()..].trim_start();
     }
     rest
 }
 
 /// A Claude Code session file: one JSON object per line, `type` user/assistant,
 /// `message.content` a string or blocks (tool calls and results are left out),
-/// `timestamp` ISO, `sessionId`.
+/// `timestamp` ISO, `sessionId`. Thinking has a line of its own, before what it led to.
 pub fn parse_claude_code(lines: &str, fallback_id: &str) -> Vec<ImpChat> {
     let mut messages = Vec::new();
+    let mut thought: Vec<String> = Vec::new();
     let mut session = String::new();
     for l in lines.lines().filter(|l| !l.trim().is_empty()) {
         let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
@@ -291,20 +359,25 @@ pub fn parse_claude_code(lines: &str, fallback_id: &str) -> Vec<ImpChat> {
         if v.get("isMeta").and_then(Value::as_bool) == Some(true) || v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
             continue;
         }
+        let blocks = v.pointer("/message/content").and_then(Value::as_array).into_iter().flatten();
+        thought.extend(blocks.filter(|b| role == "assistant" && b["type"] == "thinking").filter_map(|b| str_of(b, "thinking")));
         let body = blocks_text(v.pointer("/message/content").unwrap_or(&Value::Null), &["text"]);
         let body = if role == "user" { own_words(&body).to_string() } else { body };
         if body.trim().is_empty() {
             continue;
         }
-        messages.push(ImpMsg { role, parts: vec![text(body)], id: None, ts: ms_from_iso(v.get("timestamp")) });
+        let reasoning = joined(std::mem::take(&mut thought).iter().map(String::as_str)).filter(|_| role == "assistant");
+        messages.push(ImpMsg { role, parts: vec![text(body)], reasoning, id: None, ts: ms_from_iso(v.get("timestamp")) });
     }
     session_chat("claude_code", if session.is_empty() { fallback_id.to_string() } else { session }, messages)
 }
 
 /// A Codex rollout file: `{timestamp, type: "session_meta"|"response_item", payload}`;
-/// messages are payloads of `type: "message"` with `input_text`/`output_text` blocks.
+/// messages are payloads of `type: "message"` with `input_text`/`output_text` blocks, and
+/// the summary of what it thought comes before in `type: "reasoning"`.
 pub fn parse_codex(lines: &str, fallback_id: &str) -> Vec<ImpChat> {
     let mut messages = Vec::new();
+    let mut thought: Vec<String> = Vec::new();
     let mut session = String::new();
     for l in lines.lines().filter(|l| !l.trim().is_empty()) {
         let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
@@ -315,6 +388,9 @@ pub fn parse_codex(lines: &str, fallback_id: &str) -> Vec<ImpChat> {
             continue;
         }
         let p = v.get("payload").unwrap_or(&v);
+        if p["type"] == "reasoning" {
+            thought.extend(p["summary"].as_array().into_iter().flatten().filter_map(|b| str_of(b, "text")));
+        }
         if p.get("type").and_then(Value::as_str) != Some("message") {
             continue;
         }
@@ -329,7 +405,8 @@ pub fn parse_codex(lines: &str, fallback_id: &str) -> Vec<ImpChat> {
         if body.trim().is_empty() {
             continue;
         }
-        messages.push(ImpMsg { role, parts: vec![text(body)], id: None, ts: ms_from_iso(v.get("timestamp")) });
+        let reasoning = joined(std::mem::take(&mut thought).iter().map(String::as_str)).filter(|_| role == "assistant");
+        messages.push(ImpMsg { role, parts: vec![text(body)], reasoning, id: None, ts: ms_from_iso(v.get("timestamp")) });
     }
     session_chat("codex", if session.is_empty() { fallback_id.to_string() } else { session }, messages)
 }
@@ -518,6 +595,7 @@ pub async fn import_parsed(db: &SqlitePool, chats: Vec<ImpChat>, zone_id: Option
             continue;
         }
         tx.commit().await?;
+        crate::commands::mirror::mirror_chat_best_effort(db, &chat_id).await;
         rep.chat_ids.push(chat_id);
     }
     Ok(rep)
@@ -538,7 +616,7 @@ async fn insert_message(tx: &mut SqliteConnection, chat_id: &str, m: &ImpMsg, zo
     let active_zone = if m.role == "assistant" { zone_id } else { None };
     sqlx::query(
         "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at)
-         VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL, NULL, ?5, ?6)",
+         VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?7, NULL, ?5, ?6)",
     )
     .bind(new_id())
     .bind(chat_id)
@@ -546,6 +624,7 @@ async fn insert_message(tx: &mut SqliteConnection, chat_id: &str, m: &ImpMsg, zo
     .bind(serde_json::to_string(&m.parts)?)
     .bind(active_zone)
     .bind(ts)
+    .bind(&m.reasoning)
     .execute(tx)
     .await?;
     Ok(())
@@ -574,7 +653,9 @@ async fn add_new(db: &SqlitePool, chat: &str, c: &ImpChat, dry_run: bool) -> App
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     let known: HashSet<String> = sqlx::query_scalar("SELECT external_id FROM imported_messages WHERE chat_id = ?1").bind(chat).fetch_all(&mut *tx).await?.into_iter().collect();
     let new: Vec<&ImpMsg> = if !known.is_empty() && c.messages.iter().all(|m| m.id.is_some()) {
-        c.messages.iter().filter(|m| m.id.as_ref().is_some_and(|id| !known.contains(id))).collect()
+        // One unknown among the known is what an older app left out (a picture ChatGPT made): the end of the chat is not its place.
+        let last = c.messages.iter().rposition(|m| m.id.as_ref().is_some_and(|id| known.contains(id)));
+        c.messages.iter().skip(last.map_or(0, |i| i + 1)).collect()
     } else {
         let here: Vec<Here> = sqlx::query_as("SELECT role, content, created_at FROM messages WHERE chat_id = ?1 ORDER BY created_at, id").bind(chat).fetch_all(&mut *tx).await?;
         if here.iter().any(|h| crate::chat_lock::seal::is_sealed(&h.1)) {
@@ -650,14 +731,19 @@ fn new_by_content<'a>(here: &[Here], c: &'a ImpChat, imported_at: i64, removed: 
 /// The largest export read in one go: it is held in memory twice over (the bytes, then the parsed JSON).
 const MAX_EXPORT: u64 = 1536 * 1024 * 1024;
 
+fn check_size(name: &str, len: u64) -> AppResult<()> {
+    if len > MAX_EXPORT {
+        return Err(AppError::Invalid(format!("{name} is {} MB: too large to import in one go (the limit is {} MB); split the export or import its conversations.json", len / 1_048_576, MAX_EXPORT / 1_048_576)));
+    }
+    Ok(())
+}
+
 pub async fn import_file(db: &SqlitePool, path: &str, zone_id: Option<String>, project_id: Option<String>, dry_run: bool) -> AppResult<ImportReport> {
     // Reading and parsing a large export takes seconds of CPU: off the async workers, so the window and the API stay answering.
     let p = path.to_string();
     let chats = tokio::task::spawn_blocking(move || -> AppResult<Vec<ImpChat>> {
         let len = std::fs::metadata(&p).map_err(|e| AppError::Invalid(format!("read {p}: {e}")))?.len();
-        if len > MAX_EXPORT {
-            return Err(AppError::Invalid(format!("{p} is {} MB: too large to import in one go (the limit is {} MB); split the export or import its conversations.json", len / 1_048_576, MAX_EXPORT / 1_048_576)));
-        }
+        check_size(&p, len)?;
         let bytes = std::fs::read(&p).map_err(|e| AppError::Invalid(format!("read {p}: {e}")))?;
         parse_file(&p, &bytes)
     })
@@ -672,6 +758,7 @@ pub async fn import_upload(db: &SqlitePool, name: &str, data: String, zone_id: O
     let name = name.to_string();
     let chats = tokio::task::spawn_blocking(move || -> AppResult<Vec<ImpChat>> {
         use base64::Engine;
+        check_size(&name, data.len() as u64 / 4 * 3)?; // before it is held a second time
         let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|e| AppError::Invalid(format!("the file's bytes are not base64: {e}")))?;
         parse_file(&name, &bytes)
     })
@@ -718,11 +805,16 @@ mod tests {
             "<my-button>x</my-button> is blank",
             "<ide_opened_file>The user opened a.ts</ide_opened_file>\n\nfix this",
             "<command-name>/clear</command-name>\n<command-args></command-args>",
-            "<system-reminder>cut off",
+            "<user_id> is missing in the log",
+            "<user_id>7</user_id> is what I get",
+            "<pasted_content>my notes</pasted_content>",
+            "<system-reminder> shows up in my chat, why?",
+            "<system-reminder>x</system-reminder><ide_selection>y</ide_selection>",
         ].map(|t| line(t)).join("\n");
         let chat = parse_claude_code(&said, "f").remove(0);
         let texts: Vec<&str> = chat.messages.iter().filter_map(|m| match &m.parts[0] { ContentPart::Text { text } => Some(text.as_str()), _ => None }).collect();
-        assert_eq!(texts, ["<Button> doesn't render", "<my-button>x</my-button> is blank", "fix this"]);
+        assert_eq!(texts, ["<Button> doesn't render", "<my-button>x</my-button> is blank", "fix this", "<user_id> is missing in the log", "<user_id>7</user_id> is what I get",
+            "<pasted_content>my notes</pasted_content>", "<system-reminder> shows up in my chat, why?"]);
     }
 
     #[test]
@@ -1039,5 +1131,94 @@ mod tests {
             z.finish().unwrap();
         }
         assert_eq!(parse_file("export.zip", buf.get_ref()).unwrap().len(), 2);
+    }
+
+    /// Role, content and thinking of each message, in order.
+    async fn rows(db: &SqlitePool) -> Vec<(String, String, Option<String>)> {
+        sqlx::query_as("SELECT role, content, reasoning FROM messages ORDER BY created_at").fetch_all(db).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn thinking_comes_along_from_every_export_that_has_it() {
+        let node = |id: &str, parent: &str, role: &str, content: Value| json!({ "id": id, "parent": parent, "message": { "id": id, "author": { "role": role }, "create_time": 1700000000.0, "content": content, "metadata": {} } });
+        let said = |t: &str| json!({ "content_type": "text", "parts": [t] });
+        let gpt = json!([{ "title": "T", "conversation_id": "g", "current_node": "d", "mapping": {
+            "a": node("a", "", "user", said("why?")),
+            "b": node("b", "a", "assistant", json!({ "content_type": "thoughts", "thoughts": [{ "summary": "Weighing", "content": "First this." }, { "summary": "", "content": "Then that." }] })),
+            "c": node("c", "b", "assistant", json!({ "content_type": "reasoning_recap", "content": "Thought for 4 seconds" })),
+            "d": node("d", "c", "assistant", said("Because.")) } }]);
+        let mut claude = claude();
+        claude[0]["chat_messages"][1]["content"] = json!([{ "type": "thinking", "thinking": "Reading it." }, { "type": "text", "text": "Here you go." }]);
+        let code = [json!({ "type": "user", "sessionId": "s", "message": { "content": "go" } }),
+            json!({ "type": "assistant", "message": { "content": [{ "type": "thinking", "thinking": "Look first." }] } }),
+            json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": "t", "name": "Read", "input": {} }] } }),
+            json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t", "content": "x" }] } }),
+            json!({ "type": "assistant", "message": { "content": [{ "type": "thinking", "thinking": "Now answer." }, { "type": "text", "text": "Done." }] } }),
+            json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "Bye." }] } })].map(|l| l.to_string()).join("\n");
+        let item = |p: Value| json!({ "type": "response_item", "payload": p }).to_string();
+        let codex = [json!({ "type": "session_meta", "payload": { "id": "r" } }).to_string(),
+            item(json!({ "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "go" }] })),
+            item(json!({ "type": "reasoning", "summary": [{ "type": "summary_text", "text": "**Plan**" }], "encrypted_content": "zzz" })),
+            item(json!({ "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "Done." }] }))].join("\n");
+        for (name, file, want) in [("conversations.json", gpt.to_string(), vec![None, Some("**Weighing**\n\nFirst this.\n\nThen that.")]), ("conversations.json", claude.to_string(), vec![None, Some("Reading it.")]),
+            ("s.jsonl", code, vec![None, Some("Look first.\n\nNow answer."), None]), ("r.jsonl", codex, vec![None, Some("**Plan**")])] {
+            let db = db().await;
+            import_parsed(&db, parse_file(name, file.as_bytes()).unwrap(), None, None, false).await.unwrap();
+            let got = rows(&db).await;
+            assert_eq!(got.iter().map(|r| r.2.as_deref()).collect::<Vec<_>>(), want, "{got:?}");
+        }
+    }
+
+    /// A picture ChatGPT made and what its code printed belong to the answer after them; a chat imported before they came over isn't added to.
+    #[tokio::test]
+    async fn chatgpts_own_pictures_and_code_come_with_the_answer() {
+        let node = |id: &str, parent: &str, author: Value, to: &str, content: Value| json!({ "id": id, "parent": parent, "message": { "id": id, "author": author, "recipient": to, "create_time": 1700000000.0, "content": content, "metadata": {} } });
+        let (user, me, tool) = (json!({ "role": "user" }), json!({ "role": "assistant" }), |n: &str| json!({ "role": "tool", "name": n }));
+        let said = |t: &str| json!({ "content_type": "text", "parts": [t] });
+        let pic = |id: &str| json!({ "content_type": "multimodal_text", "parts": [{ "content_type": "image_asset_pointer", "asset_pointer": format!("sediment://{id}") }] });
+        let export = |last: &str| json!([{ "title": "T", "conversation_id": "g", "current_node": last, "mapping": {
+            "a": node("a", "", user.clone(), "all", said("plot it")),
+            "b": node("b", "a", me.clone(), "python", json!({ "content_type": "code", "language": "unknown", "text": "print(6*7)" })),
+            "c": node("c", "b", tool("python"), "all", json!({ "content_type": "execution_output", "text": "42" })),
+            "s": node("s", "c", tool("web.run"), "all", said("a page it read")),
+            "d": node("d", "s", me.clone(), "all", said("It is 42.")),
+            "e": node("e", "d", user.clone(), "all", said("draw a fox")),
+            "f": node("f", "e", me.clone(), "dalle.text2im", json!({ "content_type": "text", "parts": ["{\"prompt\":\"fox\"}"] })),
+            "g": node("g", "f", tool("dalle.text2im"), "all", pic("file_0000abcd1234")),
+            "h": node("h", "g", user.clone(), "all", said("thanks")) } }]);
+        let mut imgs = Images::default();
+        imgs.0.insert("file_0000abcd1234-x.png".into(), vec![137, 80, 78, 71]);
+        let db = db().await;
+        import_parsed(&db, parse_chatgpt(&export("h"), &imgs), None, None, false).await.unwrap();
+        let got = rows(&db).await;
+        assert_eq!(got.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["user", "assistant", "user", "assistant", "user"], "{got:?}");
+        assert!(got[1].1.contains("print(6*7)") && got[1].1.contains("42") && got[1].1.contains("It is 42.") && !got[1].1.contains("a page it read"), "{}", got[1].1);
+        assert!(got[3].1.contains("data:image/png;base64,") && !got[3].1.contains("prompt"), "{}", got[3].1);
+        // Imported by an app that left them out: its messages' ids are the same, so nothing is put at the end of the chat.
+        sqlx::query("DELETE FROM imported_messages WHERE external_id = 'g'").execute(&db).await.unwrap();
+        let again = import_parsed(&db, parse_chatgpt(&export("h"), &imgs), None, None, false).await.unwrap();
+        assert_eq!((again.added, again.skipped), (0, 1));
+    }
+
+    #[tokio::test]
+    async fn an_imported_chat_is_in_the_markdown_mirror_at_once() {
+        let (db, dir) = (db().await, tempfile::tempdir().unwrap());
+        sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?1)").bind(json!({ "markdownMirrorEnabled": true, "markdownMirrorDir": dir.path() }).to_string()).execute(&db).await.unwrap();
+        import_parsed(&db, parse_claude_ai(&claude()), None, None, false).await.unwrap();
+        let files: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "md")).collect();
+        assert_eq!(files.len(), 1);
+        assert!(std::fs::read_to_string(files[0].path()).unwrap().contains("Here you go."));
+    }
+
+    #[test]
+    fn a_file_over_the_limit_is_refused_by_its_size_alone() {
+        assert!(check_size("a.zip", MAX_EXPORT).is_ok());
+        assert!(check_size("a.zip", MAX_EXPORT + 1).unwrap_err().to_string().contains("1536 MB"));
+    }
+
+    #[test]
+    fn a_code_block_holds_code_with_code_blocks_in_it() {
+        assert_eq!(fenced("python", "x = 1\n"), "```python\nx = 1\n```");
+        assert_eq!(fenced("", "```\nhi\n```"), "````\n```\nhi\n```\n````");
     }
 }
