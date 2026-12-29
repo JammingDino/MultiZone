@@ -59,7 +59,7 @@ export function LongText({ name, texts, line, shown, command, onCut }: {
   );
   return (
     <>
-      <div className="flex items-start gap-3 text-[var(--color-text-muted)]">
+      <div className={`flex gap-3 text-[var(--color-text-muted)] ${all ? "items-start" : "items-center"}`}>
         {line !== undefined && <div ref={box} className={`min-w-0 flex-1 ${all ? "[overflow-wrap:anywhere]" : "truncate"}`}>{plainly(line)}</div>}
         {button()}
       </div>
