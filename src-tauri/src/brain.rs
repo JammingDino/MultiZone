@@ -1557,7 +1557,16 @@ pub async fn extract_chat(db: &SqlitePool, http: &reqwest::Client, s: &Setting, 
         while !last.2.is_char_boundary(end) {
             end -= 1;
         }
-        last.2.truncate(end);
+        if end < last.2.len() {
+            // The mark is counted in: over the budget, the message would be left out altogether.
+            const CUT: &str = "… [cut]";
+            end -= CUT.len();
+            while !last.2.is_char_boundary(end) {
+                end -= 1;
+            }
+            last.2.truncate(end);
+            last.2.push_str(CUT);
+        }
     }
     let mut start = msgs.len();
     let mut used = 0;

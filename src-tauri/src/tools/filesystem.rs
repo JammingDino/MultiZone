@@ -2578,7 +2578,7 @@ fn closest_region(current: &str, old_text: &str) -> Option<String> {
     }
     let (from, to) = (best.1, best.1 + k);
     let shown: Vec<String> =
-        lines[from..to].iter().enumerate().map(|(i, l)| format!("{:>5}| {}", from + i + 1, l.chars().take(MAX_LINE_CHARS).collect::<String>())).collect();
+        lines[from..to].iter().enumerate().map(|(i, l)| format!("{:>5}| {}{}", from + i + 1, l.chars().take(MAX_LINE_CHARS).collect::<String>(), if l.chars().count() > MAX_LINE_CHARS { "… [line clipped]" } else { "" })).collect();
     Some(format!(
         "The closest is lines {}-{} ({}% alike):\n{}",
         from + 1,

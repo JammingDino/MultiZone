@@ -145,7 +145,8 @@ pub fn last_test_output(messages: &[ChatMessage]) -> Option<String> {
     })?;
     let t = text_of(out);
     let skip = t.chars().count().saturating_sub(PART);
-    Some(t.chars().skip(skip).collect())
+    // The end is what matters; "[cut] …" is counted in, so that `clip` doesn't take it off again.
+    Some(if skip == 0 { t } else { format!("[cut] …{}", t.chars().skip(skip + 7).collect::<String>()) })
 }
 
 fn clip(s: &str) -> String {

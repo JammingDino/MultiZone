@@ -245,19 +245,25 @@ async fn model(db: &SqlitePool) -> Option<(String, String)> {
     Some((provider.id.clone(), crate::llm::cli::side_model(&provider.base_url, &zone.model)))
 }
 
+/// The most characters a server's name or one argument may have to be judged at all.
+const LONGEST: usize = 2000;
+
 /// Judge one stdio server's command: Ok(reason) means ordinary.
 async fn judge(db: &SqlitePool, http: &reqwest::Client, s: &McpServer, t: &trust::Trust) -> Result<String, String> {
     if let Some(why) = rule_asks(t.program.as_deref().unwrap_or(""), &t.args, &t.env_keys) {
         return Err(why);
     }
+    // The model must see all of what it judges.
+    if std::iter::once(&s.name).chain(&t.args).any(|x| x.chars().count() > LONGEST) {
+        return Err("its name or an argument is too long to check.".into());
+    }
     let Some((provider, model)) = model(db).await else {
         return Err("no model is set up for it to check with.".into());
     };
-    let clip = |x: &str| x.chars().take(300).collect::<String>();
     let input = json!({
-        "serverName": clip(&s.name),
+        "serverName": s.name,
         "program": t.program,
-        "arguments": t.args.iter().map(|a| clip(a)).collect::<Vec<_>>(),
+        "arguments": t.args,
         // Names only: values may be keys.
         "environmentNames": t.env_keys,
         "source": super::catalog::source_of(s),
@@ -563,6 +569,16 @@ mod tests {
         assert!(!check(&db, &reqwest::Client::new(), &s).await);
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0, "the model never sees it");
         assert!(trust::describe(&db, &s).await.reason.unwrap().contains("bash"));
+    }
+
+    #[tokio::test]
+    async fn what_is_too_long_to_show_whole_is_asked_about() {
+        for (extra, asked) in [(LONGEST, 1), (LONGEST + 1, 0)] {
+            let (base, calls) = mock(OK).await;
+            let (db, s) = setup(&base, "claude", &format!("npx -y srv {}", "x".repeat(extra))).await;
+            assert_eq!(check(&db, &reqwest::Client::new(), &s).await, asked == 1);
+            assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), asked);
+        }
     }
 
     #[tokio::test]

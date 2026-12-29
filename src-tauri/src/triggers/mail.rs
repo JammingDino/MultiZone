@@ -283,7 +283,7 @@ fn walk_attachments(hs: &[(String, String)], body: &[u8], depth: u8, out: &mut V
         let t = decode_charset(&bytes, &param(ctype, "charset").unwrap_or_else(|| "utf-8".into()));
         if mime == "text/html" { strip_html(&t) } else { t }
     };
-    let text: String = text.trim().chars().take(ATTACHMENT_MAX_CHARS).collect();
+    let text = crate::util::names::marked(text.trim(), ATTACHMENT_MAX_CHARS);
     if !text.is_empty() {
         out.push((name.map(|n| decode_words(&n)).unwrap_or_else(|| "attachment".into()), text));
     }

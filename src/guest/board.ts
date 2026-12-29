@@ -11,6 +11,7 @@ import { onImageLoaded, paintItem, paintPaper } from "@/components/Board/paint";
 import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/livePaint";
 import type { BoardCursor, BoardItem, BoardPaper } from "@/lib/types";
 import { plainError } from "@/lib/errors";
+import { holdImeKeys } from "@/lib/keyboard";
 import { noPage, uuid } from "@/lib/plainHttp";
 import { emptyAsk, onStream, reread, stripThink, type HostAsk } from "@/lib/hostAsk";
 import type { GuestCards } from "./cards";
@@ -22,6 +23,7 @@ import { BOARD_KEY as KEY, keepWho, recall, recallHere, remember, rememberHere, 
 // For a dev page served by Vite: ?api=http://127.0.0.1:port. Served by the app, the API is this page's own origin.
 const API = (import.meta.env.DEV && new URLSearchParams(location.search).get("api")) || "";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+holdImeKeys(window);
 
 type Tool = "pen" | "select" | "note" | "text" | "eraser" | "pan" | "rect" | "ellipse" | "arrow";
 type Box = Extract<BoardItem, { t: "chat" }>;

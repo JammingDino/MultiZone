@@ -16,10 +16,11 @@ pub const CHAT_COLS: &str =
 
 /// Every chat for a list (the window's and `GET /api/chats`), each saying whether a plan of its waits for the user.
 /// One the user has since talked past doesn't: an old draft nobody answered would mark its chat for ever.
+/// `>=`: a plan's time is after every message there was when it was saved (`message_time`), and the next one can share it.
 pub fn list_sql() -> String {
     format!(
         "SELECT {CHAT_COLS}, chats.id IN (SELECT p.chat_id FROM plans p WHERE p.status = 'draft' AND NOT EXISTS (
-             SELECT 1 FROM messages m WHERE m.chat_id = p.chat_id AND m.role = 'user' AND m.created_at > p.created_at)) AS plan_waiting,
+             SELECT 1 FROM messages m WHERE m.chat_id = p.chat_id AND m.role = 'user' AND m.created_at >= p.created_at)) AS plan_waiting,
            CASE WHEN initiated_by_zone_id IS NOT NULL THEN
              CASE (SELECT e.kind FROM session_events e WHERE e.chat_id = chats.id AND e.zone_id IS NULL AND e.kind IN ('turn_start', 'turn_end', 'turn_error', 'cancelled', 'resumed')
                    ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1)
@@ -2872,6 +2873,17 @@ mod tests {
             ask(chat, id, crate::commands::message_time(&db, chat, now_ts()).await.unwrap()).await.unwrap();
         }
         assert!(waits().await.is_empty(), "talked past");
+
+        // A plan saved with nothing said after it (over the API, or a crash before the step was): the reply alone settles it.
+        for chat in ["right", "ahead"] {
+            crate::plans::save_draft(&db, chat, None, "P2", None, None, &[]).await.unwrap();
+        }
+        assert_eq!(waits().await, ["ahead", "right"]);
+        tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+        for (chat, id) in [("right", "r3"), ("ahead", "a3")] {
+            ask(chat, id, crate::commands::message_time(&db, chat, now_ts()).await.unwrap()).await.unwrap();
+        }
+        assert!(waits().await.is_empty(), "talked past with no step between");
     }
 
     #[tokio::test]

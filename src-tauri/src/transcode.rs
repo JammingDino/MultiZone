@@ -27,8 +27,13 @@
 //! one sentence that turns "dictation doesn't work" into something fixable.
 
 use std::process::Stdio;
+use std::time::Duration;
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// How long ffmpeg may give nothing new before it is given up on. Not a limit on the whole conversion: a long recording
+/// on a slow computer takes as long as it takes, and its output keeps coming.
+const STALL: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 300 });
 
 /// Audio, ready to send to a transcription endpoint.
 pub struct Prepared {
@@ -95,8 +100,8 @@ async fn prepare_with(program: &str, bytes: Vec<u8>, file_name: &str) -> Prepare
     }
 
     let mut tried = convert(program, &bytes, false).await;
-    // An m4a often has its table of contents at the end, so ffmpeg has to go back in it, which a pipe can't do.
-    if extension == "m4a" && tried.as_ref().is_ok_and(unread) {
+    // An m4a, mp4 or mov often has its table of contents at the end, so ffmpeg has to go back in it, which a pipe can't do.
+    if matches!(extension.as_str(), "m4a" | "mp4" | "mov") && tried.as_ref().is_ok_and(unread) {
         tried = convert(program, &bytes, true).await;
     }
     let output = match tried {
@@ -192,7 +197,30 @@ async fn convert(program: &str, bytes: &[u8], from_file: bool) -> Result<std::pr
             let _ = stdin.shutdown().await;
         });
     }
-    child.wait_with_output().await.map_err(Failed::Read)
+    finish(child).await.map_err(Failed::Read)
+}
+
+/// `wait_with_output` that gives up on a stuck ffmpeg (which `kill_on_drop` then ends).
+async fn finish(mut child: tokio::process::Child) -> std::io::Result<std::process::Output> {
+    let stuck = |_| std::io::Error::new(std::io::ErrorKind::TimedOut, format!("it made no progress for {} seconds", STALL.as_secs()));
+    let (Some(mut out), Some(mut err)) = (child.stdout.take(), child.stderr.take()) else {
+        return child.wait_with_output().await;
+    };
+    let errors = tokio::spawn(async move {
+        let mut all = Vec::new();
+        let _ = err.read_to_end(&mut all).await;
+        all
+    });
+    let (mut stdout, mut chunk) = (Vec::new(), vec![0; 64 * 1024]);
+    loop {
+        let n = tokio::time::timeout(STALL, out.read(&mut chunk)).await.map_err(stuck)??;
+        if n == 0 {
+            break;
+        }
+        stdout.extend_from_slice(&chunk[..n]);
+    }
+    let status = tokio::time::timeout(STALL, child.wait()).await.map_err(stuck)??;
+    Ok(std::process::Output { status, stdout, stderr: errors.await.unwrap_or_default() })
 }
 
 /// A temporary file only this account can open and the system deletes with its last handle: when ffmpeg is done, when it fails,
@@ -328,6 +356,30 @@ mod tests {
         // Every other kind stays off the disk.
         let p = prepare_with(program, b"words".to_vec(), "Notes.webm").await;
         assert!(p.bytes == b"words" && p.note.unwrap().contains("moov atom not found"));
+    }
+
+    /// Phone and camera video often keeps its table of contents at the end too.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_mp4_or_mov_gets_the_second_try_and_a_stuck_ffmpeg_is_given_up_on() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("ffmpeg");
+        std::fs::write(&program, "#!/usr/bin/python3\nimport sys, time\nsrc = sys.argv[sys.argv.index('-i') + 1]\nbody = open(src, 'rb').read() if src != 'pipe:0' else sys.stdin.buffer.read()\nif body == b'hang': time.sleep(30)\nif body == b'slow':\n    for c in 'abcde':\n        time.sleep(1); sys.stdout.write(c); sys.stdout.flush()\n    sys.exit()\nif src == 'pipe:0': sys.exit('moov atom not found')\nsys.stdout.buffer.write(body)\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let program = program.to_str().unwrap();
+        for name in ["clip.mp4", "clip.MOV"] {
+            let p = prepare_with(program, b"words".to_vec(), name).await;
+            assert_eq!((p.file_name.as_str(), p.bytes.as_slice(), p.note), ("clip.wav", &b"words"[..], None), "{name}");
+        }
+        // Longer in all than the limit, but never that long with nothing new: left to finish.
+        let p = prepare_with(program, b"slow".to_vec(), "clip.webm").await;
+        assert_eq!((p.bytes.as_slice(), p.note), (&b"abcde"[..], None));
+        let began = std::time::Instant::now();
+        let p = prepare_with(program, b"hang".to_vec(), "clip.webm").await;
+        assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+        assert_eq!((p.bytes.as_slice(), p.file_name.as_str()), (&b"hang"[..], "clip.webm"));
+        assert!(p.note.unwrap().contains("no progress"));
     }
 
     /// The no-ffmpeg path returns the originals and explains itself, rather

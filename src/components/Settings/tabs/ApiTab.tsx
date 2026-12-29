@@ -1,6 +1,6 @@
 import { wholeNumber } from "@/lib/wholeNumber";
 import { useEffect, useState } from "react";
-import { X, RefreshCw, AlertTriangle, Loader2, Copy, Check } from "lucide-react";
+import { RefreshCw, AlertTriangle, Loader2, Copy, Check } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { Toggle, ToggleRow } from "@/components/common/Toggle";

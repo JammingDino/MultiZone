@@ -2173,7 +2173,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
             return Ok(false);
         }
     };
-    let cut: String = answer.chars().take(4000).collect();
+    let cut = crate::util::names::marked(&answer, 4000); // the next step reads it
     let mut over = json!({
         "type": "run", "status": if failed.as_deref() == Some(STOPPED) { "stopped" } else if failed.is_some() { "failed" } else { "done" }, "chatId": chat_id, "output": cut,
         "attempts": attempts, "costMicros": cost, "condition": entry["condition"], "error": failed, "carried": entry["carried"], "at": now_ts(),
@@ -2438,7 +2438,7 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
     let _ = app.emit("chats-changed", json!({}));
     let fields: String = {
         let s = serde_json::to_string_pretty(event).unwrap_or_default();
-        s.chars().take(24_000).collect()
+        crate::util::names::marked(&s, 24_000)
     };
     let outside = from_outside(&t.kind);
     let mut note = format!(
@@ -3489,7 +3489,8 @@ pub async fn webhook(app: &AppHandle, id: &str, token: &str, from: &[std::net::I
     let cut: String = text.chars().take(100_000).collect();
     let parsed: Value = serde_json::from_str(&cut).unwrap_or(Value::Null);
     let event = json!({ "body": cut, "json": parsed, "contentType": content_type, "deliveryId": delivery });
-    let source = format!("a webhook was called ({} bytes)", body.len());
+    let short = if cut.len() < text.len() { ", of which only the first 100,000 characters are kept" } else { "" };
+    let source = format!("a webhook was called ({} bytes{short})", body.len());
     let mark = Mark::Call { delivery: delivery.to_string(), body: event["body"].as_str().unwrap_or("").to_string() };
     let ids = fire_all(app, id, vec![(source, event)], vec![], mark, false).await?;
     Ok(ids.into_iter().next().unwrap_or_default())

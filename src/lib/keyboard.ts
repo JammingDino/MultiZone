@@ -170,6 +170,10 @@ export const acceleratorText = (acc: string, mac: boolean): string =>
 export const imeKey = (e: { key: string; isComposing?: boolean; keyCode?: number }): boolean =>
   (e.isComposing === true || e.keyCode === 229) && /^(Enter|Escape|Tab|Arrow|Page)/.test(e.key);
 
+/** Keeps an input method's keys from every handler in a page. First on the window, and "immediate": menus that listen
+ * there too (the slash menu) must not see them either. Each entry page calls it before anything else listens. */
+export const holdImeKeys = (page: Window) => page.addEventListener("keydown", (e) => { if (imeKey(e)) e.stopImmediatePropagation(); }, true);
+
 /**
  * The Enter that confirms an IME composition (Japanese, Chinese, Korean input) belongs to the input method:
  * it is never a send, a pick or a submit. Safari reports it after the composition ends, as keyCode 229.

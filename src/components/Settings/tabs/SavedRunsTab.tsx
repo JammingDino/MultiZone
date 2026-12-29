@@ -148,19 +148,19 @@ export function SavedRunsTab() {
 
           <div className="mb-1 text-xs text-[var(--color-text-muted)]">Blanks to fill in</div>
           {draft.params.length > 0 && (
-            <div className="mb-2 flex flex-col gap-1.5" role="list" aria-label="Blanks to fill in">
+            <div className="mb-2 flex flex-col gap-1.5 narrow:gap-3" role="list" aria-label="Blanks to fill in">
               {draft.params.map((p, i) => (
-                <div key={i} role="listitem" className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)_auto_auto] items-center gap-1.5">
+                <div key={i} role="listitem" className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)_auto_auto] narrow:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1.5">
                   <input className={`${SMALL} font-mono`} aria-label="Name of the blank" placeholder="name" value={p.name} onChange={(e) => setParam(i, { name: e.target.value })} />
                   <input className={SMALL} aria-label="Label" placeholder="Label" value={p.label ?? ""} onChange={(e) => setParam(i, { label: e.target.value || undefined })} />
-                  <input className={SMALL} aria-label="Default" placeholder="Default" value={p.default ?? ""} onChange={(e) => setParam(i, { default: e.target.value || undefined })} />
+                  <input className={`${SMALL} narrow:col-start-1`} aria-label="Default" placeholder="Default" value={p.default ?? ""} onChange={(e) => setParam(i, { default: e.target.value || undefined })} />
                   <label className="flex items-center gap-1 text-2xs text-[var(--color-text-muted)]">
                     <input type="checkbox" checked={!!p.required} onChange={(e) => setParam(i, { required: e.target.checked || undefined })} /> required
                   </label>
                   <button
                     aria-label={`Remove ${p.name || "blank"}`}
                     onClick={() => set({ params: draft.params.filter((_, j) => j !== i) })}
-                    className="rounded p-1 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
+                    className="rounded p-1 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] narrow:col-start-3 narrow:row-start-1"
                   >
                     <X size={12} />
                   </button>
