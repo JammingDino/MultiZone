@@ -892,7 +892,10 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, mut ov: Tu
         Ok(guest) => {
             let ov = TurnOverride { note, guest, ..ov };
             let _guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
-            run_lanes(ctx, sink, chat_id, primary.then_some(&ov), lanes, held.cancel.clone()).await
+            match crate::remote::joined::RoomTurn::enter(&ctx.db, chat_id).await {
+                Err(e) => Err(e),
+                Ok(_room) => run_lanes(ctx, sink, chat_id, primary.then_some(&ov), lanes, held.cancel.clone()).await,
+            }
         }
     };
     // Before `end` lets go of the chat, so a second Retry can't come between.

@@ -97,7 +97,7 @@ function PhoneMode() {
 
 /**
  * Sync with the paired computer (phase B, docs/PHONE_STANDALONE.md): chats,
- * messages, tags, memories and plans, only while the phone reaches it. Also
+ * messages with what was added to them, boards and more (`TABLES` in sync.rs), only while the phone reaches it. Also
  * `POST /api/sync/now`, `GET /api/sync/status`, and `phoneSync` in app_settings.
  */
 function PhoneSync() {
@@ -116,10 +116,11 @@ function PhoneSync() {
       <h3 className="mb-1 text-base font-medium">Sync with my computer</h3>
       <ToggleRow
         label="Sync chats"
-        description="Chats, tags, memories and plans copy both ways when your computer is reachable. Deleting something on one deletes it on the other too. Nothing goes through anyone else's servers. Providers and keys stay on each device."
+        description="Chats with the pictures and files you added to them, tags, memories, plans, boards, pins, reminders and goals copy both ways when your computer is reachable. Files a chat made on your computer stay there. Deleting something on one deletes it on the other too. Nothing goes through anyone else's servers."
         checked={enabled}
         onChange={(v) => void setAppSettings({ phoneSync: v })}
       />
+      <More className="mt-1">Also not copied: locked chats, providers and keys, zones, projects, notebooks, study sets, settings, and a board's sound and earlier versions.</More>
       {enabled && (
         <div className="mt-2 flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
           <span className="min-w-0 flex-1" data-testid="sync-status">{line}</span>

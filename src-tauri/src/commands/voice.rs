@@ -796,6 +796,7 @@ pub async fn summarize_for_speech(
 
     let (zone, provider) =
         crate::commands::messages::effective_zone_and_provider(&state.db, &chat_id).await?;
+    crate::remote::share::refuse_cli(&state.db, &chat_id, &provider.base_url).await?;
 
     let prompt = format!(
         "Rewrite the following assistant response as a concise spoken summary suitable for text-to-speech. \

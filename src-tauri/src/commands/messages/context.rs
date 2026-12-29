@@ -317,7 +317,9 @@ pub async fn build_system_snippets(
         off.insert("memory".into());
     }
     // Nor, on a turn of their own, what else the host set up here: the guest could just ask for it. The zone's prompt stays.
-    if crate::remote::share::is_guest_turn(chat_id) {
+    // The same in a joined board's room, where the board is someone else's and the agent draws on it.
+    let as_a_guest = crate::remote::share::as_a_guest(db, chat_id).await;
+    if as_a_guest {
         off.insert("memory".into());
         off.extend(NOT_FOR_GUESTS.map(|k| k.id()));
     }
@@ -403,7 +405,7 @@ pub async fn build_system_snippets(
         // as the loop preamble, so it sits beside it.
         snippets.push((SnippetKind::Trust, trust_block(has("subchat") && !agents_held)));
         // Names only, and never in a guest's turn, where they would not be filled in.
-        if !crate::remote::share::is_guest_turn(chat_id) {
+        if !as_a_guest {
             if let Some(line) = crate::secrets::prompt_line(db, &zone.tool_config).await {
                 snippets.push((SnippetKind::Secrets, line));
             }
@@ -672,7 +674,7 @@ pub async fn turn_overhead(db: &SqlitePool, chat_id: &str) -> AppResult<TurnOver
     let extras = turn_extras(db, chat_id, &zone).await;
     let (tools, _) = turn_toolset(db, chat_id, &zone, &tool_ctx, &extras, false).await;
     let tool_parts = tool_groups(&zone, &tool_ctx, &tools);
-    let recall = if sections_off(db, &zone.tool_config).await.contains("memory") {
+    let recall = if sections_off(db, &zone.tool_config).await.contains("memory") || crate::remote::share::others_in(db, chat_id).await {
         None
     } else {
         let query = super::latest_user_text(db, chat_id).await;
@@ -2169,8 +2171,7 @@ async fn on_demand_search(db: &SqlitePool, chat_id: &str, zone: &Zone, mcp: &[To
     };
     tool_search::should_defer(mode, mcp, window)
         && !zone_is_cli(db, zone).await
-        && !crate::remote::share::is_guest_turn(chat_id)
-        && !crate::remote::share::is_shared(db, chat_id).await
+        && !crate::remote::share::others_in(db, chat_id).await
 }
 
 pub(super) async fn build_tools_for_zone(db: &SqlitePool, chat_id: &str, zone: &Zone, ctx: &ToolContext) -> Vec<Tool> {
@@ -2181,8 +2182,7 @@ pub(super) async fn build_tools_for_zone(db: &SqlitePool, chat_id: &str, zone: &
     let on_demand = load_tools::on_demand(&zone.tool_config, super::app_flag(db, "toolsOnDemand", true).await)
         && !zone_is_cli(db, zone).await
         // A shared chat and a guest's turn keep only the guest-safe tools, which would drop `load_tools` and with it every held-back one (charts).
-        && !crate::remote::share::is_guest_turn(chat_id)
-        && !crate::remote::share::is_shared(db, chat_id).await;
+        && !crate::remote::share::others_in(db, chat_id).await;
     let mut tools = Vec::new();
     let mut deferred: Vec<ToolId> = Vec::new();
     for id in &ids {
@@ -2506,6 +2506,63 @@ mod section_tests {
         assert!(hosts.contains("# Guests have written in this chat") && !hosts.contains("# This chat is shared with guests"), "sharing stopped, their words are still here");
         sqlx::query("DELETE FROM messages WHERE author IS NOT NULL").execute(&pool).await.unwrap();
         assert!(!given().await.contains("# Guests have written in this chat"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The room of a board joined from someone else: its agent reads their words and draws on their board.
+    #[tokio::test]
+    async fn a_joined_boards_room_has_a_guests_view_and_tools_to_the_end_of_its_turn() {
+        use crate::remote::joined::RoomTurn;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&pool).await.unwrap();
+        let dir = std::env::temp_dir().join(format!("mz-room-{}", crate::commands::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "SECRET-RULES").unwrap();
+        sqlx::query("INSERT INTO projects (id, name, context_snippet, directory, created_at, updated_at) VALUES ('p', 'P', 'SECRET-PROJECT', ?1, 0, 0)")
+            .bind(dir.to_string_lossy().as_ref()).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, project_id, project_context_enabled, created_at, updated_at) VALUES ('c-room', 't', 'p', 1, 0, 0)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'c-room', 'user', '[{\"type\":\"text\",\"text\":\"What do otters eat?\"}]', 1)").execute(&pool).await.unwrap();
+        for (id, pinned) in [("m1", 1), ("m2", 0)] {
+            sqlx::query("INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at, pinned) VALUES (?1, 'global', NULL, 'SECRET-MEMORY otters eat', 0, 0, ?2)").bind(id).bind(pinned).execute(&pool).await.unwrap();
+        }
+        crate::secrets::add(&pool, "SECRET_KEY", "made-up-words").await.unwrap();
+        let z = Zone { system_prompt: Some("ZONE-PROMPT".into()), tools_enabled: r#"["file_system","skills","render_graph"]"#.into(), tool_config: r#"{"secrets":["SECRET_KEY"]}"#.into(), ..zone() };
+        let given = || async { serde_json::to_string(&build_message_history(&pool, "c-room", &z, None).await.unwrap()).unwrap() };
+        let tools = || async {
+            let extras = turn_extras(&pool, "c-room", &z).await;
+            turn_toolset(&pool, "c-room", &z, &ToolContext::default(), &extras, false).await.0.iter().map(|t| t.function.name.clone()).collect::<Vec<_>>()
+        };
+        let place = dir.file_name().unwrap().to_string_lossy().to_string();
+
+        let own = given().await;
+        for s in ["SECRET-MEMORY", "SECRET-PROJECT", "SECRET-RULES", "SECRET_KEY", "ZONE-PROMPT", &place] {
+            assert!(own.contains(s), "a chat of one's own has {s}");
+        }
+        assert!(tools().await.contains(&"read".to_string()));
+
+        sqlx::query("INSERT INTO boards (id, title, created_at, updated_at) VALUES ('b', 'Plan', 0, 0)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, chat_id, created_at) VALUES ('b', 'http://127.0.0.1:9', 'g', 'Ben', 'c-room', 0)").execute(&pool).await.unwrap();
+        let kept = || async {
+            let room = given().await;
+            assert!(!room.to_lowercase().contains("secret") && !room.contains(&place), "{room}");
+            assert!(room.contains("ZONE-PROMPT"));
+            let tools = tools().await;
+            assert!(!tools.iter().any(|t| ["read", "load_tools", "load_skill"].contains(&t.as_str())), "{tools:?}");
+            assert!(tools.contains(&"board_write".to_string()) && tools.contains(&"render_chart".to_string()), "all of a guest's: {tools:?}");
+            assert!(turn_overhead(&pool, "c-room").await.unwrap().recall.is_none());
+        };
+        kept().await;
+        let turn = RoomTurn::enter(&pool, "c-room").await.unwrap();
+        // Left while the agent is answering.
+        sqlx::query("DELETE FROM boards").execute(&pool).await.unwrap();
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM joined_boards").fetch_one(&pool).await.unwrap(), 0);
+        kept().await;
+        assert_eq!(crate::remote::share::room_board(&pool, "c-room").await.as_deref(), Some("b"), "and draws on no other board");
+        drop(turn);
+        assert!(tools().await.contains(&"read".to_string()), "the next turn is an ordinary chat's");
+        assert!(RoomTurn::enter(&pool, "c-room").await.unwrap().is_none());
+        pool.close().await;
+        assert!(RoomTurn::enter(&pool, "c-room").await.is_err(), "not known: no turn");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

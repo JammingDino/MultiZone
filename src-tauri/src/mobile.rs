@@ -52,7 +52,7 @@ const CONCURRENCY: usize = 48;
 
 /// Find MultiZone desktops on this phone's network.
 ///
-/// A sweep of the phone's own /24, not mDNS. That deserves a defence, because
+/// A sweep of the phone's own /24 (at home, on Wi-Fi before the rest: [`home_networks`](crate::remote::discovery::home_networks)), not mDNS. That deserves a defence, because
 /// the desktop *does* advertise over mDNS and this ignores it:
 ///
 /// - **Receiving multicast on Android requires a `MulticastLock`**, and without
@@ -72,45 +72,51 @@ const CONCURRENCY: usize = 48;
 #[tauri::command(root = "crate")]
 pub async fn discover_desktops(port: Option<u16>) -> Result<Vec<FoundDesktop>, String> {
     let port = port.unwrap_or(8765);
-    let Some(local) = local_ipv4() else {
+    let mine = if_addrs::get_if_addrs().unwrap_or_default().into_iter().filter_map(|i| match i.addr.ip() {
+        IpAddr::V4(v4) => Some((i.name, v4)),
+        IpAddr::V6(_) => None,
+    });
+    let networks = crate::remote::discovery::home_networks(mine);
+    if networks.is_empty() {
         return Err("this phone isn't on a network. Join the same Wi-Fi as your computer".into());
-    };
-    let octets = local.octets();
+    }
 
-    let (tx, rx) = mpsc::channel::<FoundDesktop>();
     // Blocking sockets on a thread pool rather than an async runtime: the mobile
     // build has no tokio, and adding one to make 254 short-lived requests would
     // be a large dependency for a small job.
-    tauri::async_runtime::spawn_blocking(move || {
-        for chunk in (1u8..=254).collect::<Vec<_>>().chunks(CONCURRENCY) {
-            let mut handles = Vec::with_capacity(chunk.len());
-            for &last in chunk {
-                if last == octets[3] {
-                    continue; // the phone itself
-                }
-                let ip = Ipv4Addr::new(octets[0], octets[1], octets[2], last);
-                let tx = tx.clone();
-                handles.push(std::thread::spawn(move || {
-                    if let Some(found) = probe(ip, port) {
-                        let _ = tx.send(found);
-                    }
-                }));
-            }
-            for h in handles {
-                let _ = h.join();
-            }
-        }
-    })
-    .await
-    .map_err(|e| format!("discovery failed: {e}"))?;
-
-    // Every sender went into the closure, and the closure has finished — so the
-    // channel is closed and this drains rather than blocking.
-    let mut found: Vec<FoundDesktop> = rx.into_iter().collect();
+    let mut found = tauri::async_runtime::spawn_blocking(move || networks.into_iter().map(|own| sweep(own, port)).find(|f| !f.is_empty()).unwrap_or_default())
+        .await
+        .map_err(|e| format!("discovery failed: {e}"))?;
     // A desktop that is waiting for a device is almost certainly the one the
     // user is standing in front of, so it goes first.
     found.sort_by(|a, b| b.waiting.cmp(&a.waiting).then(a.address.cmp(&b.address)));
     Ok(found)
+}
+
+/// Every desktop on the /24 this phone has the address `own` on.
+fn sweep(own: Ipv4Addr, port: u16) -> Vec<FoundDesktop> {
+    let octets = own.octets();
+    let (tx, rx) = mpsc::channel::<FoundDesktop>();
+    for chunk in (1u8..=254).collect::<Vec<_>>().chunks(CONCURRENCY) {
+        let mut handles = Vec::with_capacity(chunk.len());
+        for &last in chunk {
+            if last == octets[3] {
+                continue; // the phone itself
+            }
+            let ip = Ipv4Addr::new(octets[0], octets[1], octets[2], last);
+            let tx = tx.clone();
+            handles.push(std::thread::spawn(move || {
+                if let Some(found) = probe(ip, port) {
+                    let _ = tx.send(found);
+                }
+            }));
+        }
+        for h in handles {
+            let _ = h.join();
+        }
+    }
+    drop(tx); // so the channel closes and this drains rather than blocking
+    rx.into_iter().collect()
 }
 
 /// Ask one address whether it is a MultiZone desktop.
@@ -152,18 +158,6 @@ fn probe(ip: Ipv4Addr, port: u16) -> Option<FoundDesktop> {
         version: value.get("version").and_then(|v| v.as_str()).map(str::to_string),
         waiting: value.get("pairingOpen").and_then(|v| v.as_bool()).unwrap_or(false),
     })
-}
-
-/// This phone's own LAN address, which is what says which /24 to sweep.
-fn local_ipv4() -> Option<Ipv4Addr> {
-    if_addrs::get_if_addrs()
-        .ok()?
-        .into_iter()
-        .filter_map(|iface| match iface.addr.ip() {
-            IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local() => Some(v4),
-            _ => None,
-        })
-        .next()
 }
 
 /// The plugins a shell needs.

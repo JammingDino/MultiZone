@@ -187,9 +187,11 @@ address. Pairing a phone may search your local network for your computer.
 
 **The phone used on its own** keeps its own chats and keys and talks to the
 providers you give it. If you also pair it with your computer, the two copy to
-each other: chats, tags, memories, plans, boards, reminders and goals. Keys,
-providers, zones, projects and locked chats stay where they are. **Turn it off:**
-*Sync* in Settings → Phone & remote.
+each other: chats with the pictures and files you added to them, tags, memories,
+plans, boards, pins, reminders and goals. What stays where it is: files a chat
+made on the computer, locked chats, keys, providers, zones, projects, notebooks,
+study sets, settings, and a board's sound recordings and earlier versions.
+**Turn it off:** *Sync* in Settings → Phone & remote.
 
 ---
 

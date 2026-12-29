@@ -79,3 +79,12 @@ test("a think tag the answer talks about is part of it", () => {
   const s = fromChat({ messages: [{ id: "a", role: "assistant", content: "<think>hm</think>Use the `<think>` tag, then close it." }] });
   assert.equal(s.msgs[0].text, "Use the `<think>` tag, then close it.");
 });
+
+test("an answer too long to be sent on is whole again after its end and a read of the chat", () => {
+  // src-tauri/src/remote/joined.rs (`too_long`): the end comes without its words, the rest as "read it again".
+  const s = onStream(run(sent(emptyAsk), answer), { type: "error" });
+  assert.equal(s.busy, false);
+  assert.match(s.notice, /couldn't answer\. .+[.!?]$/);
+  const whole = reread(s, { busy: false }, [{ id: "u1", role: "user", author: "Ben", content: "What is the plan?" }, { id: "a1", role: "assistant", content: "Draw boxes. And arrows." }]);
+  assert.deepEqual(whole.msgs.map((m) => m.text), ["What is the plan?", "Draw boxes. And arrows."]);
+});

@@ -3,6 +3,7 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { CHROME_OUTLINED, PRIMARY_ACTION } from "@/lib/chrome";
 import { iconFor } from "@/components/Workspace/FilesPanel";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { isShowing } from "@/lib/tabLayout";
 import { reportError } from "@/lib/reportError";
 
@@ -40,7 +41,8 @@ export function SavedFileChip({ output }: { output: SavedOutput }) {
           </span>
         )}
       </div>
-      <div className="flex flex-shrink-0 items-center gap-1">
+      {/* A phone on its own makes no files: this one came with a synced chat. */}
+      {phoneStandalone() ? <span className="flex-shrink-0 text-[var(--color-text-muted)]">On your computer</span> : <div className="flex flex-shrink-0 items-center gap-1">
         <button
           onClick={() => openInPanel(output.path)}
           className={`flex items-center gap-1 rounded px-2 py-0.5 ${showing ? CHROME_OUTLINED : PRIMARY_ACTION}`}
@@ -64,7 +66,7 @@ export function SavedFileChip({ output }: { output: SavedOutput }) {
           <FolderOpen size={11} /> Show
         </button>
         </>}
-      </div>
+      </div>}
     </div>
   );
 }

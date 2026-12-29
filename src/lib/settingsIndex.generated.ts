@@ -1874,7 +1874,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "Too big to sync, so what you change stays on:.",
     "keywords": [
       "Sync chats",
-      "Chats, tags, memories and plans copy both ways when your computer is reachable. Deleting something on one deletes it on the other too. Nothing goes through anyone else's servers. Providers and keys stay on each device.",
+      "Chats with the pictures and files you added to them, tags, memories, plans, boards, pins, reminders and goals copy both ways when your computer is reachable. Files a chat made on your computer stay there. Deleting something on one deletes it on the other too. Nothing goes through anyone else's servers.",
+      "Also not copied: locked chats, providers and keys, zones, projects, notebooks, study sets, settings, and a board's sound and earlier versions.",
       "Sync now",
       "this phone",
       "your computer"

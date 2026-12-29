@@ -16,7 +16,7 @@
 export type PhoneMode = "standalone" | "computer";
 
 const MODE_KEY = "multizone.phoneMode";
-import { activeConnection, listConnections } from "./connections";
+import { activeConnection, listConnections, onConnections } from "./connections";
 
 /** The setting the phone's backend keeps, for the HTTP API. */
 export const PHONE_MODE_SETTING = "phone_mode";
@@ -87,19 +87,28 @@ export async function setPhoneMode(mode: PhoneMode) {
   location.reload();
 }
 
+let peerSaved: string | undefined;
+let saving: Promise<unknown> = Promise.resolve();
+/** The phone's backend syncs with the saved computer (phase B): it needs its address and this phone's token, which live in
+ *  the window's storage. Forgotten there, it is gone here too, and a sync that is running ends. */
+function savePeer() {
+  const peer = activeConnection() ?? listConnections()[0] ?? null;
+  const value = peer ? JSON.stringify({ baseUrl: peer.baseUrl, token: peer.token, id: peer.id }) : "";
+  if (value !== peerSaved) {
+    peerSaved = value;
+    saving = saving.then(() => localSetting("set_setting", { key: "sync_peer", value })).catch(() => { peerSaved = undefined; });
+  }
+  return saving;
+}
+
 /**
  * At start, adopt a mode set over the phone's HTTP API since the last run, or
  * record the current one so the API reads the truth. A change reloads once.
  */
 export async function syncPhoneMode() {
   if (!tauriShell || !isPhoneApp()) return;
-  // The phone's backend syncs with the saved computer (phase B): it needs its
-  // address and this phone's token, which live in the window's storage.
-  const peer = activeConnection() ?? listConnections()[0] ?? null;
-  await localSetting("set_setting", {
-    key: "sync_peer",
-    value: peer ? JSON.stringify({ baseUrl: peer.baseUrl, token: peer.token, id: peer.id }) : "",
-  }).catch(() => {});
+  onConnections(savePeer);
+  await savePeer();
   if (phoneMode() === "standalone") {
     // Back on the network, or back in the app: catch up, never blocking the window.
     const kick = () => void localSetting("sync_now", {}).catch(() => {});
@@ -118,10 +127,10 @@ export async function syncPhoneMode() {
 }
 
 /** Tool groups (ids in `ALL_TOOLS`) whose functions need a computer, mirroring
- *  `tools::needs_computer`. A phone on its own does not offer them in an editor. */
+ *  `tools::needs_computer` (a test there reads this list). A phone on its own does not offer them in an editor. */
 const COMPUTER_TOOL_IDS = new Set([
   "file_system", "file_search", "file_manage", "present_file", "code_exec", "shell_exec", "terminal",
-  "wsl_exec", "teamwork", "schedule", "app_control", "compete",
+  "wsl_exec", "teamwork", "schedule", "app_control", "compete", "browser",
 ]);
 
 /** False for a tool group a phone on its own cannot run (hidden, not errored). */

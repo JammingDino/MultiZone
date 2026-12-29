@@ -164,12 +164,24 @@ function People({ people, me }: { people: SharePerson[]; me: Me }) {
   );
 }
 
+/** Safari before 17 and Firefox before 125 have no popover, and would show it in the page for good: there it opens and closes by hand. */
+const POPS = "popover" in HTMLElement.prototype;
+
 /** Behind my own name: change it, and who pays for what I ask. */
 function You({ room, reload }: { room: Room; reload: () => void }) {
   const [me, setMe] = useState<Who>({ name: room.me.name, icon: room.me.icon ?? "person" });
   const [key, setKey] = useState("");
   const [note, setNote] = useState("");
-  const panel = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false); // without popover only
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => { if (![panel, button].some((r) => r.current?.contains(e.target as Node))) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); button.current?.focus(); } };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
   const changed = me.name.trim() !== room.me.name || me.icon !== (room.me.icon ?? "person");
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -178,7 +190,7 @@ function You({ room, reload }: { room: Room; reload: () => void }) {
     keepWho(me);
     setNote("");
     reload();
-    panel.current?.hidePopover();
+    if (POPS) panel.current?.hidePopover(); else setOpen(false);
   };
   const pay = async (body?: { key: string }) => {
     setKey("");
@@ -188,12 +200,12 @@ function You({ room, reload }: { room: Room; reload: () => void }) {
   };
   return (
     <>
-      <button type="button" popoverTarget="guest-you" id="youBtn" title="You" className={`flex h-9 items-center gap-1.5 rounded-lg px-1.5 text-sm ${CHROME_QUIET}`}>
+      <button ref={button} type="button" popoverTarget="guest-you" {...(!POPS && { onClick: () => setOpen((o) => !o), "aria-expanded": open })} id="youBtn" title="You" className={`flex h-9 items-center gap-1.5 rounded-lg px-1.5 text-sm ${CHROME_QUIET}`}>
         <PersonAvatar kind="me" icon={room.me.icon} className="h-6 w-6 rounded-md" />
         <span className="max-w-28 truncate max-sm:sr-only">{room.me.name}</span>
         <ChevronDown size={13} />
       </button>
-      <div ref={panel} popover="auto" id="guest-you" className="w-[min(21rem,calc(100vw-1.5rem))] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-panel)] p-4 text-[var(--color-text)] shadow-xl">
+      <div ref={panel} popover="auto" hidden={!POPS && !open} id="guest-you" className="fixed z-50 max-h-[calc(100dvh-4.5rem)] overflow-y-auto w-[min(21rem,calc(100vw-1.5rem))] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-panel)] p-4 text-[var(--color-text)] shadow-xl">
         <form onSubmit={save}>
           <WhoFields value={me} onChange={setMe} />
           <button type="submit" id="whoSave" disabled={!changed || !me.name.trim()} className={`mt-4 w-full ${BUTTON}`}>Save</button>
