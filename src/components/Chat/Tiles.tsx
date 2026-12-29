@@ -1,7 +1,6 @@
 import { openConnections } from "@/lib/connections";
 import { isolated, titled } from "@/lib/scripts";
 import { openFind } from "@/lib/chatFind";
-import "@danfessler/trellis/style.css";
 import { memo, startTransition, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { afterPaint } from "@/lib/afterPaint";
 import { ChevronsRight, ClipboardList, Flag, GraduationCap, Library, Maximize2, MessageSquare, Minimize2, PanelLeft, PenLine, Plus, Repeat, Settings } from "lucide-react";
@@ -19,7 +18,7 @@ import { reportError } from "@/lib/reportError";
 import { IS_MAC } from "@/lib/shortcuts";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { phoneNow } from "@/lib/mobileLayout";
-import { useSettledChatId } from "@/lib/paneChat";
+import { PaneView, useSettledChatId } from "@/lib/paneChat";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { inStudyProject, studyInFront, useApp } from "@/store/app";
 import { useStagedEdits } from "@/components/Chat/ReviewQueue";
@@ -38,8 +37,8 @@ import * as api from "@/lib/tauri";
 import { getUi, setUi, useUiRowRead } from "@/lib/uiState";
 import { isRemote } from "@/lib/remote/transport";
 import { iconFor } from "@/components/Workspace/FilesPanel";
-import { windowOf } from "@/lib/gridCards";
-import { followDrag, type DragPhase } from "@/lib/followDrag";
+import { windowOf } from "@/lib/windowOf";
+import { SECTION_NAMES, nameOf, tiles } from "@/lib/tilesBridge";
 import {
   DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf, revealSection,
   isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, goalOf, type DropZone, type Section, type TabLayout,
@@ -61,56 +60,6 @@ const SettingsView = part(() => import("@/components/Settings/SettingsModal").th
 const COARSE = typeof window === "undefined" ? null : window.matchMedia("(pointer: coarse)");
 const coarseNow = () => !!COARSE?.matches;
 const onCoarse = (cb: () => void) => { COARSE?.addEventListener("change", cb); return () => COARSE?.removeEventListener("change", cb); };
-
-/** The tiles on screen, for drags that start outside them. */
-let tilesDrag: ((tab: string, x: number, y: number, phase: DragPhase) => void) | null = null;
-
-/** Maximize the pane a tab is in, or put it back (POST /api/layout/show). */
-export let maximizeTab: (tab: string, on: boolean) => void = () => {};
-
-/**
- * Drag a tab in from outside the tiles — a chat from the sidebar — onto a
- * pane: into it, or onto an edge to open it beside what is there.
- */
-export function dragIntoTiles(e: React.PointerEvent<HTMLElement>, tab: string, dragged: { current: boolean }, onStart?: () => void) {
-  const chat = chatOf(tab);
-  followDrag(e, (x, y, phase) => {
-    // A chat let go of over a board's paper goes on it as a card (the board puts it there), not into the pane.
-    const board = chat ? document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-board-tab]") : null;
-    if (board && !document.elementFromPoint(x, y)?.closest("[data-board-controls] button, [data-board-controls] [role=toolbar]")) {
-      tilesDrag?.(tab, x, y, "cancel");
-      board.dataset.chatOver = phase === "move" ? "1" : "";
-      if (phase === "drop") board.dispatchEvent(new CustomEvent("mz-chat-drop", { detail: { chat, x, y } }));
-      return;
-    }
-    document.querySelectorAll<HTMLElement>("[data-chat-over='1']").forEach((b) => (b.dataset.chatOver = ""));
-    tilesDrag?.(tab, x, y, phase);
-  }, dragged, onStart);
-}
-
-export function nameOf(tab: string, s: ReturnType<typeof useApp.getState>): string {
-  const id = chatOf(tab);
-  if (id) return s.chats.find((c) => c.id === id)?.title || "Untitled chat";
-  if (tab === HOME_TAB) return "New chat";
-  if (tab === SIDEBAR_TAB) return "Chats";
-  if (tab === SETTINGS_TAB) return "Settings";
-  if (tab === EVERYTHING_TAB) return "Everything";
-  const section = sectionOf(tab);
-  if (section) return SECTION_NAMES[section];
-  const study = studyOf(tab);
-  if (study) return s.studyTabTitles[tab] || (study.kind === "review" ? "Review" : "Study");
-  const planChat = planOf(tab);
-  if (planChat) return `Plan: ${s.chats.find((c) => c.id === planChat)?.title || "Untitled chat"}`;
-  const board = boardOf(tab);
-  if (board) return s.boards.find((b) => b.id === board)?.title || "Board";
-  const goal = goalOf(tab);
-  if (goal) return goal === "all" ? "Goals" : s.studyTabTitles[tab] || "Goal";
-  return isolated(tab.slice(Math.max(tab.lastIndexOf("/"), tab.lastIndexOf("\\")) + 1), true);
-}
-
-const SECTION_NAMES: Record<Section, string> = {
-  files: "Files", plan: "Plan", chat: "This chat", terminals: "Terminals", context: "Context", study: "Study", research: "Research", review: "Review", browser: "Browser",
-};
 
 /** What a section's pane says while no chat is in front (only a board, say). */
 const NO_CHAT: Record<Section, string> = {
@@ -357,11 +306,11 @@ export function Tiles({ renderTab, renderBar }: {
 
   useEffect(() => {
     if (!ws) return;
-    maximizeTab = (tab, on) => {
+    tiles.maximize = (tab, on) => {
       const id = groupOf(useApp.getState().tabLayout, tab)?.id;
       if (id && (ws.navigation.framed === id) !== on) ws.navigation.toggle(id);
     };
-    return () => { maximizeTab = () => {}; };
+    return () => { tiles.maximize = () => {}; };
   }, [ws]);
 
   // Drags from the sidebar: the pane under the pointer, and which part of it.
@@ -371,13 +320,13 @@ export function Tiles({ renderTab, renderBar }: {
   // What the chat menu's "Include in Everything" tick reads.
   useEffect(() => { void loadOptouts(); }, []);
   useEffect(() => {
-    tilesDrag = (tab, x, y, phase) => {
+    tiles.drag = (tab, x, y, phase) => {
       if (phase === "move") return setDrop({ tab, x, y, target: hit(x, y, host.current) });
       const t = dropRef.current?.target;
       setDrop(null);
       if (phase === "drop" && t) change((l) => moveTab(l, tab, t.panelId ?? l.root.id, t.zone));
     };
-    return () => { tilesDrag = null; };
+    return () => { tiles.drag = null; };
   }, [change]);
 
   // The same elements every time: new ones here redrew the whole of every open tab on each change to the layout.
@@ -843,7 +792,7 @@ function Tile({ render }: { render: (tab: string) => ReactNode }) {
     drawLater(() => { if (live) setDrawn(true); }, view.visible);
     return () => { live = false; };
   }, [drawn, now, view.visible]);
-  return <TileBody tab={view.id} render={render} drawn={now} />;
+  return <PaneView.Provider value={view}><TileBody tab={view.id} render={render} drawn={now} /></PaneView.Provider>;
 }
 
 /** On its own so that picking a tab (which changes the view) does not draw its content again. */

@@ -12,14 +12,16 @@ import { openGoals } from "@/components/Goals/openGoals";
 import { tryNotebook } from "@/components/Sidebar/BoardList";
 import { JOIN } from "@/components/Chat/ShareChat";
 import { openEverything } from "@/lib/everything";
-import { openSettingAt } from "@/components/Settings/SettingsSearch";
-import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
+import { openSettingAt } from "@/lib/openSetting";
+import { later } from "@/lib/part";
 import { reportError } from "@/lib/reportError";
 import { smoothScroll } from "@/lib/smoothScroll";
 
+const settingsIndex = later(() => import("@/lib/settingsIndex.generated"));
+
 /** Opens Settings at one section, scrolled to it. */
-function openSection(tab: string, heading: string) {
-  const e = SETTINGS_INDEX.find((x) => x.tab === tab && x.heading === heading);
+async function openSection(tab: string, heading: string) {
+  const e = (await settingsIndex().catch(() => null))?.SETTINGS_INDEX.find((x) => x.tab === tab && x.heading === heading);
   if (e) openSettingAt(e); else useApp.getState().openSettings();
 }
 
@@ -33,11 +35,11 @@ function openTry(id: TryId) {
     case "notebook": return void tryNotebook().catch(reportError("Couldn't start the notebook"));
     case "share": return s.activeChatId ? s.openShare(s.activeChatId) : s.openHelp("live-sharing");
     case "join": return s.openShare(JOIN);
-    case "packs": return openSection("data", "Packs");
+    case "packs": return void openSection("data", "Packs");
     case "secrets": s.setSettingsTab("secrets"); return s.openSettings();
     case "mcp": s.setSettingsTab("mcp"); return s.openSettings();
-    case "browser": return openSection("agents", "Agent browser");
-    case "speed": return openSection("data", "Speed report");
+    case "browser": return void openSection("agents", "Agent browser");
+    case "speed": return void openSection("data", "Speed report");
   }
 }
 

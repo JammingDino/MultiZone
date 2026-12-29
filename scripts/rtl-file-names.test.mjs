@@ -10,8 +10,8 @@ test("a file name in Arabic is isolated, one in English is left as it is", () =>
 });
 
 test("chips, trees and tabs use it", () => {
-  for (const f of ["Chat/Attachments", "Message/Message", "Workspace/FilesPanel", "Chat/Tiles"])
-    assert.match(readFileSync(new URL(`../src/components/${f}.tsx`, import.meta.url), "utf8"), /isolated\([^)]*(fileName|entry\.name|lastIndexOf)/, f);
+  for (const f of ["components/Chat/Attachments", "components/Message/Message", "components/Workspace/FilesPanel", "lib/tilesBridge"])
+    assert.match(readFileSync(new URL(`../src/${f}.ts${f.startsWith("lib/") ? "" : "x"}`, import.meta.url), "utf8"), /isolated\([^)]*(fileName|entry\.name|lastIndexOf)/, f);
 });
 
 test("a tab's title is read the way the name starts, though a file's name is isolated left to right", async () => {

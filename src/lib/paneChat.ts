@@ -1,5 +1,5 @@
 import { createContext, startTransition, useCallback, useRef, useContext, useEffect, useState, useSyncExternalStore } from "react";
-import { useOptionalView } from "@danfessler/trellis-react";
+import type { useView } from "@danfessler/trellis-react";
 import { afterPaint } from "@/lib/afterPaint";
 import { useApp } from "@/store/app";
 import type { Message } from "@/lib/types";
@@ -10,6 +10,9 @@ import type { Message } from "@/lib/types";
  * pane must still colour itself by its own chat.
  */
 export const PaneChat = createContext<string | null>(null);
+
+/** The tiles' view a component is drawn in (Tiles.tsx fills it). Ours, so that the start-up script needs none of their library. */
+export const PaneView = createContext<ReturnType<typeof useView> | null>(null);
 
 export function usePaneChatId(): string | null {
   const pane = useContext(PaneChat);
@@ -38,14 +41,14 @@ export function useRows<T>(chatId: string, read: (rows: Message[] | undefined) =
 const still = () => () => {};
 /** Whether the tab this is drawn in is in front of its pane (always, outside the tiles; always true while `needed` is false). It follows the tab itself: picking another does not draw a tab's content again. */
 export function useInFront(needed = true): boolean {
-  const view = useOptionalView();
+  const view = useContext(PaneView);
   // `needed` false: the caller only cares while something is live, so a tab coming and going draws nothing (R17).
   return useSyncExternalStore(view?.subscribe ?? still, () => !needed || view?.getState().visible !== false);
 }
 
 /** Whether this tab is in front right now, asked when needed (a key press) rather than followed: reading it draws nothing. */
 export function useFrontNow(): () => boolean {
-  const view = useOptionalView();
+  const view = useContext(PaneView);
   const ref = useRef(view);
   ref.current = view;
   return useCallback(() => ref.current?.getState().visible !== false, []);

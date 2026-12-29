@@ -1,4 +1,5 @@
 import { usePoll } from "@/lib/usePoll";
+import { openMemory } from "@/lib/openSetting";
 import { isolated } from "@/lib/scripts";
 import { fold } from "@/lib/foldText";
 import { useInFront } from "@/lib/paneChat";
@@ -52,7 +53,7 @@ export function openSource(kind: BrainKind, id: string, ref: string | null, path
   const s = useApp.getState();
   if (kind === "chat") void (ref ? s.jumpToMessage(id, ref) : s.setActiveChat(id, "tab"));
   else if (kind === "board") openBoard(id, ref, words);
-  else if (kind === "memory") void import("@/components/Settings/SettingsSearch").then((m) => m.openMemory(id));
+  else if (kind === "memory") openMemory(id);
   else if (kind === "email") openMail(id);
   else if (path) openFile(path);
 }

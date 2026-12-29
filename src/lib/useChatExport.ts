@@ -3,13 +3,15 @@ import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { goneZoneName } from "@/lib/zoneById";
-import {
-  exportChatMarkdown,
-  exportChatPdf,
-  type ExportChatData,
-  type ExportSubchat,
-  type ExportZoneInfo,
+import { later } from "@/lib/part";
+import type {
+  ExportChatData,
+  ExportSubchat,
+  ExportZoneInfo,
 } from "@/lib/export";
+
+// With react-dom/server behind it, a tenth of the start-up script.
+const exporter = later(() => import("@/lib/export"));
 
 export type ExportKind = "md" | "pdf";
 
@@ -101,6 +103,7 @@ export function useChatExport(chatId: string) {
       try {
         const data = await gather();
         if (!data) return;
+        const { exportChatMarkdown, exportChatPdf } = await exporter();
         if (kind === "md") await exportChatMarkdown(data);
         // Awaited: the PDF renders every diagram and plot before the print
         // dialog opens, so the caller stays busy for as long as that takes.

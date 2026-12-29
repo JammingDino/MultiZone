@@ -1,4 +1,5 @@
 import type { BoardChat, BoardItem, BoardWidget, Message, UsageDay, WidgetFilter } from "./types";
+import { WINDOW_SECTIONS, windowOf, type WindowKind } from "./windowOf.ts";
 import { bounds, type Clear, type View } from "./board.ts";
 
 // Chats as live cards on a board (The Grid, step 1: docs/designs/grid-on-boards.md, docs/designs/r29-grid.md): what a
@@ -643,26 +644,7 @@ export function sameWidgets(was: BoardWidget[], items: BoardItem[]): [number, Bo
 
 /** A window's size when none is given (src-tauri commands/boards.rs WINDOW). */
 export const WINDOW_SIZE: [number, number] = [560, 420];
-/** The workspace sections a window can show, each about one chat (src-tauri commands/boards.rs WINDOW_SECTIONS). */
-export const WINDOW_SECTIONS = ["browser", "terminals", "files", "plan", "context", "research", "review", "study", "chat"] as const;
-export type WindowKind = "section" | "goal" | "goals" | "automations" | "everything" | "plan" | "study" | "file";
-/** What tab `tab` is as a window and its name; null for a tab that can't sit on a board (a board, the new-chat screen, the sidebar, Settings, a chat: that is a chat card). */
-export function windowOf(tab: string): { kind: WindowKind; name: string; section?: string } | null {
-  if (tab.startsWith("@ws:")) {
-    const s = tab.slice(4);
-    if (!(WINDOW_SECTIONS as readonly string[]).includes(s)) return null;
-    const name = { browser: "Browser", terminals: "Terminal", files: "Files", plan: "Plan", context: "Context", research: "Research", review: "Review", study: "Study", chat: "Chat details" }[s] ?? s;
-    return { kind: "section", name, section: s };
-  }
-  if (tab === "goal:all") return { kind: "goals", name: "Goals" };
-  if (tab.startsWith("goal:") && tab.length > 5) return { kind: "goal", name: "Goal" };
-  if (tab === "@settings:automations") return { kind: "automations", name: "Automations" };
-  if (tab === "@everything") return { kind: "everything", name: "Everything" };
-  if (tab.startsWith("plan:") && tab.length > 5) return { kind: "plan", name: "Plan" };
-  if (tab.startsWith("study:")) return { kind: "study", name: "Study" };
-  if (/^(\/|\\\\|[A-Za-z]:[\\/])/.test(tab)) return { kind: "file", name: tab.slice(Math.max(tab.lastIndexOf("/"), tab.lastIndexOf("\\")) + 1) || tab };
-  return null;
-}
+export { WINDOW_SECTIONS, windowOf, type WindowKind };
 /** The chat a window's tab belongs to, if any: a workspace section's (stored beside it) or a plan's. Locked with it. */
 export const windowChat = (w: { tab: string; chat?: string }): string | null => (w.tab.startsWith("@ws:") ? w.chat || null : w.tab.startsWith("plan:") ? w.tab.slice(5) : null);
 

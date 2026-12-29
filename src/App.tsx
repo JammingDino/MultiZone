@@ -13,7 +13,6 @@ import { SyncGiveBack } from "./components/SyncGiveBack";
 import { UpdatePrompt } from "./components/UpdatePrompt";
 import { WhatsNew } from "./components/WhatsNew";
 import { AppContextMenu } from "@/components/common/AppContextMenu";
-import { CommandPalette } from "@/components/CommandPalette";
 import { ErrorToasts } from "@/components/common/ErrorToasts";
 import { Announcer } from "@/components/common/Announcer";
 import { ReminderToasts } from "@/components/common/ReminderToasts";
@@ -44,6 +43,7 @@ const Onboarding = part(() => import("./components/Onboarding/Onboarding").then(
 const ImportSettingsDialog = part(() => import("./components/Settings/ImportSettingsDialog").then((m) => m.ImportSettingsDialog));
 const ShortcutsHelpModal = part(() => import("./components/common/ShortcutsHelpModal").then((m) => m.ShortcutsHelpModal), () => useApp.getState().closeShortcutsHelp());
 const HelpModal = part(() => import("./components/common/HelpModal").then((m) => m.HelpModal), () => useApp.getState().closeHelp());
+const CommandPalette = part(() => import("@/components/CommandPalette").then((m) => m.CommandPalette), () => useApp.getState().closeCommandPalette());
 const PairingScreen = part(() => import("@/components/Remote/PairingScreen").then((m) => m.PairingScreen));
 
 /**
@@ -141,6 +141,10 @@ export default function App() {
   const refreshSkills = useApp((s) => s.refreshSkills);
   const shortcutsHelpOpen = useApp((s) => s.shortcutsHelpOpen);
   const narrow = useIsNarrow();
+  // Mounted at the first opening and kept, so its script stays out of the start-up one.
+  const paletteOpen = useApp((s) => s.commandPaletteOpen);
+  const paletteSeen = useRef(false);
+  paletteSeen.current ||= paletteOpen;
   const closeShortcutsHelp = useApp((s) => s.closeShortcutsHelp);
   const helpOpen = useApp((s) => s.helpOpen);
   const helpTopic = useApp((s) => s.helpTopic);
@@ -355,7 +359,7 @@ export default function App() {
           {helpOpen && <HelpModal topic={helpTopic} onClose={closeHelp} />}
           {/* Above the panels but inside the content area, so the title bar
               stays draggable while it is up (same reasoning as onboarding). */}
-          <CommandPalette />
+          {paletteSeen.current && <CommandPalette />}
         </div>
         </div>
       </div>

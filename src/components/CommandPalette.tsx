@@ -52,7 +52,7 @@ import { useZoneModel } from "@/lib/useZoneModel";
 import { runParams, type SavedRun } from "@/lib/types";
 import { TABS } from "@/components/Workspace/WorkspacePanel";
 import { EmptyState } from "@/components/common/EmptyState";
-import { openSettingAt } from "@/components/Settings/SettingsSearch";
+import { openSettingAt } from "@/lib/openSetting";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { headingMatch, namedScore, scoreSetting } from "@/lib/settingsSearch";
 import { importWorkings, newBoard, newNotebook, openBoard, openTheGrid } from "@/components/Sidebar/BoardList";
