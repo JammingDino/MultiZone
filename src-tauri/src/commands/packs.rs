@@ -521,7 +521,7 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
     for b in list("boards") {
         let name = str_of(&b, "title").to_string();
         let n = b.get("items").and_then(Value::as_array).map_or(0, Vec::len);
-        let mut detail = format!("{n} items");
+        let mut detail = format!("{n} item{}", if n == 1 { "" } else { "s" });
         if let Some(cards) = b["leftOut"].as_u64().filter(|c| *c > 0) {
             detail.push_str(&format!(" · {cards} card{} left out (chats, goals, windows and the like stay with their owner)", if cards == 1 { "" } else { "s" }));
         }
