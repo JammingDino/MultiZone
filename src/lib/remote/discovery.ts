@@ -20,6 +20,8 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 export interface FoundDesktop {
   /** `http://192.168.1.5:8765` — handed to the transport verbatim. */
   baseUrl: string;
+  /** What the computer calls itself. */
+  machine: string | null;
   address: string;
   port: number;
   version: string | null;

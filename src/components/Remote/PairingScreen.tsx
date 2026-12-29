@@ -497,9 +497,9 @@ function FindComputer({
           >
             <Monitor size={16} className="shrink-0 text-[var(--color-text-muted)]" />
             <div className="min-w-0 flex-1">
-              <div className="truncate text-sm">{d.address}</div>
+              <div className="truncate text-sm">{d.machine || d.address}</div>
               <div className="truncate text-xs text-[var(--color-text-muted)]">
-                {d.waiting ? "waiting for a device" : `MultiZone ${d.version ?? ""}`}
+                {d.machine && `${d.address} · `}{d.waiting ? "waiting for a device" : `MultiZone ${d.version ?? ""}`}
               </div>
             </div>
             {baseUrl === d.baseUrl && <Check size={16} className="text-[var(--color-accent)]" />}
@@ -578,6 +578,8 @@ function EnterCode({
   const [asking, setAsking] = useState(true);
   const [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The computer itself said it expects no device: only then are the steps to make it do so the answer.
+  const [idle, setIdle] = useState(false);
 
   const ask = useCallback(async () => {
     setAsking(true);
@@ -586,10 +588,13 @@ function EnterCode({
       await requestPairingCode({ baseUrl, name, platform: platform() });
       setAsked(true);
     } catch (e: any) {
-      setAsked(false);
-      // "Not waiting for a device" (remote/pairing.rs) is what the paragraph below already says, with the steps.
       const why = e?.message || String(e);
-      onError(/not waiting for a device/i.test(why) ? null : why);
+      // A code is on its screen already: the box to type it in stays open. Whether it is right, the computer decides.
+      setAsked(/already showing a code/i.test(why));
+      // "Not waiting for a device" (remote/pairing.rs) is what the paragraph below already says, with the steps.
+      const notWaiting = /not waiting for a device/i.test(why);
+      setIdle(notWaiting);
+      onError(notWaiting ? null : why);
     } finally {
       setAsking(false);
     }
@@ -617,7 +622,7 @@ function EnterCode({
       onError(why);
       setCode("");
       // Run out, or shut after too many tries: no code will do until a new one is asked for.
-      if (/run out|no longer works|isn't showing/.test(why)) setAsked(false);
+      if (/run out|no longer works|isn't showing/.test(why)) { setAsked(false); setIdle(true); }
     } finally {
       setBusy(false);
     }
@@ -629,10 +634,9 @@ function EnterCode({
         {asking ? (
           <>Asking {baseUrl.replace(/^https?:\/\//, "")} for a code…</>
         ) : asked ? (
-          <>
-            Your computer is now showing a six-digit code for{" "}
-            <span className="text-[var(--color-text)]">{name}</span>. Type it here.
-          </>
+          <>Your computer is showing a six-digit code. Type it here.</>
+        ) : !idle ? (
+          <>There is no code yet. Try again in a moment.</>
         ) : (
           <>
             Your computer is not waiting for a device yet. Open{" "}

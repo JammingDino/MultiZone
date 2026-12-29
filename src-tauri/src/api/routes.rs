@@ -52,7 +52,7 @@ const fn open(method: &'static str, path: &'static str, description: &'static st
 
 /// Bumped whenever a route is added, removed or changes shape, so a caller can
 /// tell "the app is older than my script" from "my script is wrong".
-pub const ROUTE_SET_VERSION: u32 = 27;
+pub const ROUTE_SET_VERSION: u32 = 28;
 
 pub const ROUTES: &[RouteDef] = &[
     // Discovery — deliberately unauthenticated. A caller debugging a broken
@@ -80,6 +80,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/zones/:id/return", "Stop answering with a zone's fallback without asking its provider first; its next turn tries it again → {zoneId, wasDown}"),
     r("GET", "/api/zone-library", "Zone library entries, curated and saved. One that came from a file or a link (no savedHere) is given as it would install: without the approval rules and shell_sandbox that are looser than the user's, and runsCode says what was left out and that it has tools that run commands or change files, as POST /api/packs/preview does"),
     r("POST", "/api/zone-library", "Create or update a library entry. savedHere: true marks one saved from a zone on this computer, which keeps its rules; not through app_control → the entry as GET gives it"),
+    r("POST", "/api/zone-library/link", "The text at a zone's web link, as \"Add zones\" reads it: {url} → {text}; add it with POST /api/zone-library. 8 MB at most; a redirect may not lead to this computer or its network. Not for app_control: an agent reads the web with its own tools"),
     r("DELETE", "/api/zone-library/:id", "Delete a library entry"),
 
     // Projects & tags
@@ -637,6 +638,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("zones::thinking_profile", Route("GET /api/thinking-profile")),
     ("library::list_library_entries", Route("GET /api/zone-library")),
     ("library::upsert_library_entry", Route("POST /api/zone-library")),
+    ("library::fetch_zone_link", Route("POST /api/zone-library/link -> text")),
     ("library::delete_library_entry", Route("DELETE /api/zone-library/:id")),
 
     ("projects::list_projects", Route("GET /api/projects")),
@@ -1425,6 +1427,14 @@ pub async fn thinking_profile(
 
 pub async fn list_library(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::library::list_library_entries(app_state(&st)).await?).into_response())
+}
+
+pub async fn fetch_zone_link(agent: Option<axum::Extension<crate::api::FromAgent>>, Json(body): Json<Value>) -> ApiResult<Response> {
+    // It answers with what it read, from the user's own network too: that asks no one, so it is only theirs.
+    if agent.is_some() {
+        return Err(ApiError(crate::error::AppError::Invalid("only the user adds a zone from a link here: read it with smart_fetch, then POST /api/zone-library".into())));
+    }
+    Ok(Json(json!({ "text": commands::library::fetch_zone_link(required(&body, "url")?).await? })).into_response())
 }
 
 pub async fn upsert_library(
@@ -5586,7 +5596,7 @@ pub async fn pair_request(
 ) -> ApiResult<Response> {
     let address = crate::remote::tailnet::caller(connect.map(|ci| ci.0.ip()), &headers).unwrap_or_else(|| "unknown".into());
     let requester = crate::remote::pairing::Requester {
-        name: crate::remote::pairing::clean_display_name(&s(&body, "name").unwrap_or_default()),
+        name: crate::remote::devices::clean_name(&s(&body, "name").unwrap_or_default()),
         platform: s(&body, "platform").unwrap_or_else(|| "other".into()),
         address: address.clone(),
     };

@@ -130,7 +130,8 @@ impl Advertisement {
     /// must not be the reason a phone that already knows the address cannot
     /// connect.
     pub fn start(
-        instance: &str,
+        machine: &str,
+        host: &str,
         address: Ipv4Addr,
         port: u16,
         version: &str,
@@ -143,8 +144,8 @@ impl Advertisement {
         // The instance name is what a browsing client lists, so it is the
         // machine's name and not the app's — with two of these on a network,
         // "MultiZone" twice is not a choice anyone can make.
-        let instance = sanitize_instance(instance);
-        let host = format!("{instance}.local.");
+        let instance = instance_name(machine);
+        let host = format!("{host}.local.");
 
         let mut props = std::collections::HashMap::new();
         props.insert("version".to_string(), version.to_string());
@@ -178,8 +179,13 @@ impl Drop for Advertisement {
     }
 }
 
+/// What a browsing device lists: `Levis-Mac.local` is "Levis-Mac" to a person.
+fn instance_name(machine: &str) -> String {
+    sanitize_instance(machine.trim().trim_end_matches(".local"))
+}
+
 /// mDNS instance names may not contain a dot — it is the label separator, and a
-/// hostname like `levi-pc.local` would otherwise produce a record nothing can
+/// hostname like `levi-pc.home` would otherwise produce a record nothing can
 /// resolve.
 pub(crate) fn sanitize_instance(name: &str) -> String {
     let cleaned: String = name
@@ -249,5 +255,7 @@ mod tests {
     fn an_instance_name_never_contains_a_dot() {
         assert_eq!(sanitize_instance("levi-pc.local"), "levi-pc-local");
         assert_eq!(sanitize_instance("   "), "MultiZone");
+        assert_eq!(instance_name("Levis-Mac.local"), "Levis-Mac");
+        assert_eq!(instance_name("levi-pc.home"), "levi-pc-home");
     }
 }

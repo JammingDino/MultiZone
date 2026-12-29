@@ -51,6 +51,57 @@ pub async fn open(app: &AppHandle, link: &str) -> AppResult<Value> {
     Ok(json!({ "url": url, "preview": preview, "pack": pack }))
 }
 
+/// Finds addresses as the system does, but keeps to the internet for every name except the one the person typed.
+struct Outside(String);
+
+impl reqwest::dns::Resolve for Outside {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let typed = name.as_str().eq_ignore_ascii_case(&self.0);
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            let found: Vec<_> = found.filter(|a| typed || !crate::llm::context_window::is_private_ip(a.ip())).collect();
+            if found.is_empty() {
+                return Err(format!("{} is not on the internet", name.as_str()).into());
+            }
+            Ok(Box::new(found.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// The text at a web address someone pasted (a zone's, in the library). It may be one on their own network, as they
+/// typed it; a redirect may not lead to this computer or its network otherwise, nor from https to http.
+pub async fn text_at(link: &str) -> AppResult<String> {
+    let bad = || AppError::Invalid("a zone's link is a web address: https://…/zone.json".into());
+    let typed = url::Url::parse(link.trim()).map_err(|_| bad())?;
+    let host = typed.host_str().ok_or_else(bad)?.to_string();
+    if link.len() > MAX_URL || !matches!(typed.scheme(), "http" | "https") || !typed.username().is_empty() || typed.password().is_some() {
+        return Err(bad());
+    }
+    let from = typed.clone();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .dns_resolver(std::sync::Arc::new(Outside(host)))
+        .redirect(reqwest::redirect::Policy::custom(move |a| {
+            let to = a.url();
+            let same = to.host_str() == from.host_str() && to.port_or_known_default() == from.port_or_known_default();
+            let outside = to.host_str().is_some_and(|h| !crate::tools::web_util::is_local_or_private_host(h));
+            let safe = to.scheme() == "https" || from.scheme() == "http";
+            if safe && (same || outside) && a.previous().len() <= 5 { a.follow() } else { a.stop() }
+        }))
+        .user_agent("MultiZone-install-link")
+        .build()
+        .map_err(|e| AppError::Other(e.to_string()))?;
+    let mut res = client.get(typed).send().await.map_err(|e| AppError::Other(format!("that link can't be reached: {e}")))?;
+    if !res.status().is_success() {
+        return Err(AppError::Other(format!("that link answered {}", res.status())));
+    }
+    let (bytes, more) = crate::tools::web_util::read_up_to(&mut res, MAX_PACK).await.map_err(|e| AppError::Other(format!("that link stopped halfway: {e}")))?;
+    if more {
+        return Err(AppError::Invalid(format!("that file is over {} MB, the most a link can bring in", MAX_PACK >> 20)));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// A link from the OS: open the preview, tell the user if it can't.
 pub fn handle(app: &AppHandle, link: String) {
     let app = app.clone();
@@ -84,5 +135,46 @@ mod tests {
             assert_eq!(parse(bad), None, "{bad}");
         }
         assert_eq!(from_args(&["multizone".into(), "--x".into(), ok.into()]).as_deref(), Some(ok));
+    }
+
+    /// Answers one canned response per connection, and says how many asked.
+    async fn serve(answer: String) -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (port, asked) = (l.local_addr().unwrap().port(), std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        let n = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = s.read(&mut [0u8; 2048]).await;
+                let _ = s.write_all(answer.as_bytes()).await;
+            }
+        });
+        (port, asked)
+    }
+
+    #[tokio::test]
+    async fn a_pasted_link_is_read_where_it_was_typed_and_leads_nowhere_else_on_this_network() {
+        let ok = |body: &str| format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        let (zone, asked) = serve(ok(r#"{"name":"Z"}"#)).await;
+        assert_eq!(text_at(&format!("http://127.0.0.1:{zone}/zone.json")).await.unwrap(), r#"{"name":"Z"}"#);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // The same computer under another port or name is not what was typed.
+        for to in [format!("http://127.0.0.1:{zone}/"), format!("http://localhost:{zone}/"), format!("http://[::1]:{zone}/")] {
+            let (away, _) = serve(format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")).await;
+            assert!(text_at(&format!("http://127.0.0.1:{away}/zone.json")).await.unwrap_err().to_string().contains("302"), "{to}");
+        }
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "nothing followed it");
+        for bad in ["file:///etc/hosts", "zone.json", "http://u:p@127.0.0.1/z.json", "ftp://example.com/z.json"] {
+            assert!(text_at(bad).await.unwrap_err().to_string().contains("web address"), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_name_typed_may_be_on_this_network() {
+        use reqwest::dns::Resolve;
+        let ask = |typed: &str| Outside(typed.into()).resolve("localhost".parse().unwrap());
+        assert!(ask("localhost").await.is_ok());
+        assert!(ask("example.com").await.is_err());
     }
 }

@@ -178,6 +178,13 @@ pub async fn upsert_library_entry(
     Ok(held(entry, &packs::app_settings(&state.db).await?))
 }
 
+/// The text at a link pasted into "Add zones". The app asks for it, not the page: a page may not read most sites, nor
+/// an `http://` one on the user's own network.
+#[tauri::command(root = "crate")]
+pub async fn fetch_zone_link(url: String) -> AppResult<String> {
+    crate::install_link::text_at(&url).await
+}
+
 #[tauri::command(root = "crate")]
 pub async fn delete_library_entry(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let path = entry_path(&library_dir(&state), &id)?;

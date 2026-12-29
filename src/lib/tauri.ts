@@ -893,6 +893,8 @@ export const upsertLibraryEntry = (entry: LibraryEntry) =>
   invoke<LibraryEntry>("upsert_library_entry", { entry });
 export const deleteLibraryEntry = (id: string) =>
   gone("delete_library_entry", { id });
+/** The text at a zone's web link; the app fetches it, which a page may not do for most sites. */
+export const fetchZoneLink = (url: string) => invoke<string>("fetch_zone_link", { url });
 
 // File presentation (0.5.2)
 /** Read a saved output file as text for the inline HTML report preview. */

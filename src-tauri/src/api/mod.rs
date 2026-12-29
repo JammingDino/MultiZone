@@ -531,6 +531,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/zones/:id/probe", post(h::probe_zone))
         .route("/api/zones/:id/return", post(h::return_zone))
         .route("/api/zone-library", get(h::list_library).post(h::upsert_library))
+        .route("/api/zone-library/link", post(h::fetch_zone_link))
         .route("/api/zone-library/:id", axum::routing::delete(h::delete_library))
         // Projects, tags
         .route("/api/projects", get(list_projects).post(h::upsert_project))

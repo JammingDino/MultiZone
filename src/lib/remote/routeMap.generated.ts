@@ -146,6 +146,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   export_pack: { method: "POST", path: "/api/packs/export" },
   export_settings: { method: "POST", path: "/api/settings/export" },
   fetch_models: { method: "GET", path: "/api/providers/:id/models" },
+  fetch_zone_link: { method: "POST", path: "/api/zone-library/link", unwrap: "text" },
   fill_board_frame: { method: "POST", path: "/api/boards/:id/grid" },
   find_local_services: { method: "POST", path: "/api/connections/find" },
   fire_trigger: { method: "POST", path: "/api/triggers/:id/fire" },

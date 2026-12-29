@@ -17,12 +17,24 @@ test("the name given last is the one the saved computer shows", () => {
 });
 
 test("a code that has run out leads back to asking for a new one, in the words the computer uses", () => {
-  const [, words] = screen.match(/if \(\/(.+)\/\.test\(why\)\) setAsked\(false\)/);
+  const [, words] = screen.match(/if \(\/(.+)\/\.test\(why\)\) \{ setAsked\(false\)/);
   const dead = new RegExp(words), rust = readFileSync(new URL("../src-tauri/src/remote/pairing.rs", import.meta.url), "utf8");
   const said = (r) => rust.match(new RegExp(`Refusal::${r} => "((?:[^"\\\\]|\\\\.)+)"`))[1];
   for (const r of ["NoWindow", "Expired", "Burned"]) assert.match(said(r), dead);
   assert.doesNotMatch(said("WrongCode"), dead);
 });
+
+test("a code already on the computer's screen can be typed; only a computer that expects no device is said to", () => {
+  const rust = readFileSync(new URL("../src-tauri/src/remote/pairing.rs", import.meta.url), "utf8");
+  const words = (re) => new RegExp(screen.match(re)[1], "i");
+  const showing = words(/setAsked\(\/(.+)\/i\.test\(why\)\)/), waiting = words(/notWaiting = \/(.+)\/i\.test\(why\)/);
+  const said = [...rust.split("pub fn request_code")[1].split("\n}\n")[0].matchAll(/"(your computer [^\n]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(said.map((w) => [showing.test(w), waiting.test(w)]), [[true, false], [false, true]]);
+  assert.match(screen, /disabled=\{!asked\}/);
+  assert.match(screen, /: !idle \? \(\s*<>There is no code yet/);
+});
+
+test("a nearby computer is listed by its name", () => assert.match(screen, /\{d\.machine \|\| d\.address\}/));
 
 test("a link's code is tried once, and a search never replaces a typed address", () => {
   assert.match(screen, /function leaveCode\(\) \{\s*setLinkCode\(null\)/);
