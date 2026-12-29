@@ -3539,7 +3539,7 @@ async fn run_participant_turn(
                 format!("The turn failed: {}", crate::llm::repair::clip(first_line(&e.to_string()), 160)),
                 Some(serde_json::json!({ "error": e.to_string(), "transient": resume::is_transient(e) })),
             ),
-            None if stopped => ("cancelled", "You stopped the turn".to_string(), None),
+            None if stopped => ("cancelled", "You stopped the turn".to_string(), crate::events::stopped_at(&ctx.db, chat_id).await),
             None => ("turn_end", "Turn finished".to_string(), None),
         };
         crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp.as_deref(), kind, label, detail).await;
