@@ -32,6 +32,7 @@
 import type { AppSettings, Memory, Provider, Skill, Zone } from "./types";
 import type { ThemePrefs } from "@/store/app";
 import * as api from "./tauri";
+import type { ItemText } from "./itemTexts";
 import type { BUNDLE_KIND } from "./settingsBundleFile";
 
 export { BUNDLE_KIND, BUNDLE_VERSION, parseSettingsBundle } from "./settingsBundleFile";
@@ -195,6 +196,8 @@ export interface ImportPlan {
   appSettings: Partial<AppSettings>;
   /** Machine-local settings the file carried, kept from this machine (the API's, openIn, restoreWindow, paths). */
   keptLocal: string[];
+  /** What the file says in its own words, to be read before it goes in. */
+  words: { kind: string; name: string; texts: ItemText[] }[];
 }
 
 /**

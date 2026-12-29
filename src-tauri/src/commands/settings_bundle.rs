@@ -27,7 +27,7 @@ use sqlx::{SqliteConnection, SqlitePool};
 use tauri::{AppHandle, Manager, State};
 
 use crate::api::credentials::{mask_url, same_address, GOOGLE_CLIENT, HIDDEN};
-use crate::commands::packs::{strip_server, without_keys, REMOVED, TYPED};
+use crate::commands::packs::{strip_server, texts, without_keys, zone_texts, ItemText, REMOVED, TYPED};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
@@ -467,7 +467,7 @@ pub fn parse(raw: Value) -> AppResult<Value> {
         "appSettings": app_settings,
         "knowledge": b.get("knowledge").filter(|k| k.is_object()).cloned(),
         "keptLocal": kept_local,
-        "theme": b.get("theme").filter(|t| t.is_object()).cloned().unwrap_or(json!({})),
+        "theme": b.get("theme").filter(|t| t.is_object()).map_or_else(|| json!({}), without_pictures),
         "providers": list("providers"),
         "zones": zones,
         "skills": list("skills"),
@@ -475,6 +475,19 @@ pub fn parse(raw: Value) -> AppResult<Value> {
         "memories": list("memories"),
         "providerNames": b.get("providerNames").filter(|t| t.is_object()).cloned().unwrap_or(json!({})),
     }))
+}
+
+/// A theme's values go into the page's style: one that would fetch something from somewhere is left out.
+fn without_pictures(theme: &Value) -> Value {
+    fn fetches(v: &Value) -> bool {
+        match v {
+            Value::String(s) => ["url(", "image(", "image-set(", "\\"].iter().any(|x| s.to_lowercase().contains(x)),
+            Value::Array(a) => a.iter().any(fetches),
+            Value::Object(o) => o.values().any(fetches),
+            _ => false,
+        }
+    }
+    Value::Object(theme.as_object().into_iter().flatten().filter(|(_, v)| !fetches(v)).map(|(k, v)| (k.clone(), v.clone())).collect())
 }
 
 /// The rows an import is reconciled against: `(id, name)` per section, and the
@@ -550,6 +563,76 @@ pub struct ImportPlan {
     pub app_settings: Value,
     /// Machine-local settings the file carried, kept from this machine instead.
     pub kept_local: Vec<String>,
+    /// What the file says in its own words, to be read before it goes in ([`to_read`]).
+    pub words: Vec<Words>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Words {
+    pub kind: &'static str,
+    pub name: String,
+    pub texts: Vec<ItemText>,
+}
+
+/// The plan as a person reads it first: what each written row says, whole (never a key or a variable's value), each provider's
+/// address as it will be saved, masked, and `newAddress` where nothing here sends to it yet.
+pub(crate) async fn to_read(db: &SqlitePool, bundle: &Value) -> AppResult<ImportPlan> {
+    let mut plan = plan_against(bundle, &read_local(db).await?);
+    let keyless = bundle.get("includesSecrets") != Some(&json!(true));
+    let here: Vec<(String, String, Option<String>)> = sqlx::query_as("SELECT id, base_url, api_key FROM providers").fetch_all(db).await?;
+    for row in plan.providers.iter_mut().filter(|r| r.disposition != "skip") {
+        let own = here.iter().find(|h| h.0 == row.target_id);
+        let mut p = row.item.clone();
+        if let Some((_, url, key)) = own.filter(|_| keyless && (str_in(&p, "apiKey").unwrap_or("").is_empty() || lacks_key(&p, "baseUrl"))) {
+            keep_local_key(&mut p, url, key.clone());
+        }
+        let url = str_in(&p, "baseUrl").unwrap_or("").to_string();
+        let new = own.map_or_else(|| !here.iter().any(|h| same_address(&h.1, &url)), |h| !same_address(&h.1, &url));
+        row.item["baseUrl"] = json!(without_keys(mask_url, &url));
+        row.item["newAddress"] = json!(new);
+        if let Some(o) = row.item.as_object_mut() {
+            o.remove("apiKey");
+        }
+    }
+    let only = |v: &Value, keys: &[&str]| Value::Object(keys.iter().filter_map(|k| Some((k.to_string(), v.get(*k)?.clone()))).collect());
+    let mut words = Vec::new();
+    for row in plan.zones.iter().filter(|r| r.disposition != "skip") {
+        let z = only(&row.item, &["id", "name", "systemPrompt", "toolsEnabled", "toolConfig", "approvals"]);
+        words.push(Words { kind: "Zone", name: name_of(&z), texts: zone_texts(&z, str_in(&z, "toolConfig").unwrap_or("{}")) });
+    }
+    for row in plan.skills.iter().filter(|r| r.disposition != "skip") {
+        words.push(Words { kind: "Skill", name: name_of(&row.item), texts: texts("skill", &only(&row.item, &["name", "description", "content"])) });
+    }
+    for row in plan.mcp_servers.iter().filter(|r| r.disposition != "skip") {
+        let mut s = row.item.clone();
+        if keyless {
+            let own: Option<crate::db::models::McpServer> = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE id = ?1", crate::mcp::SERVER_COLS))
+                .bind(id_of(&s))
+                .fetch_optional(db)
+                .await?;
+            keyless_server(&mut s, own.as_ref());
+        }
+        strip_server(&mut s);
+        let mut said = texts("mcpServer", &only(&s, &["transport", "command", "url"]));
+        for (name, k) in [("Variables (names only)", "env"), ("Headers (names only)", "headers")] {
+            let names: Vec<String> = obj(str_in(&s, k).map(str::to_string)).unwrap_or_default().keys().cloned().collect();
+            if !names.is_empty() {
+                said.push(ItemText { name: name.into(), text: names.join(", ") });
+            }
+        }
+        words.push(Words { kind: "MCP server", name: name_of(&s), texts: said });
+    }
+    let memories: Vec<ItemText> = plan
+        .memories
+        .iter()
+        .filter(|r| r.disposition != "skip")
+        .enumerate()
+        .map(|(i, r)| ItemText { name: format!("Memory {}", i + 1), text: str_in(&r.item, "content").unwrap_or("").into() })
+        .collect();
+    words.push(Words { kind: "Memories", name: memories.len().to_string(), texts: memories });
+    words.retain(|w| !w.texts.is_empty());
+    plan.words = words;
+    Ok(plan)
 }
 
 fn id_of(v: &Value) -> String {
@@ -668,6 +751,7 @@ pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
         app_settings: settings,
         kept_local: bundle.get("keptLocal").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
         unset,
+        words: Vec::new(),
     };
     let base = str_in(&plan.app_settings, "baseZoneId").filter(|z| !z.is_empty());
     if base.is_some_and(|z| base_zone(&plan, z).is_none()) {
@@ -1009,7 +1093,7 @@ pub async fn export_settings(app: AppHandle, state: State<'_, AppState>, selecti
 /// What importing `bundle` would do here, written nowhere.
 #[tauri::command(root = "crate")]
 pub async fn plan_settings_import(state: State<'_, AppState>, bundle: Value) -> AppResult<ImportPlan> {
-    Ok(plan_against(&parse(bundle)?, &read_local(&state.db).await?))
+    to_read(&state.db, &parse(bundle)?).await
 }
 
 #[tauri::command(root = "crate")]
@@ -1070,6 +1154,34 @@ mod tests {
     }
 
     /// CN, CH 1: the knowledge base's embedding model goes with the preferences, its provider named.
+    #[tokio::test]
+    async fn the_preview_of_an_import_reads_it_whole_and_shows_no_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        for sql in [
+            "INSERT INTO providers (id, name, base_url, api_key, created_at, updated_at) VALUES ('p', 'P', 'http://here/v1?key=topsecret1', 'sk-topsecret2', 1, 1)",
+            "INSERT INTO skills (id, name, description, content, enabled, created_at, updated_at) VALUES ('s', 'S', 'd', 'do the thing', 1, 1, 1)",
+            "INSERT INTO mcp_servers (id, name, transport, command, env, enabled, created_at, updated_at) VALUES ('m', 'M', 'stdio', 'run --token topsecret3', '{\"API_KEY\":\"topsecret4\"}', 1, 1, 1)",
+        ] {
+            sqlx::query(sql).execute(&db).await.unwrap();
+        }
+        // One's own export, with and without keys: nothing new, everything readable, no key in the answer.
+        for include_secrets in [false, true] {
+            let file = build(&db, &ExportSelection { include_secrets, ..Default::default() }, None).await.unwrap();
+            let plan = to_read(&db, &parse(file).unwrap()).await.unwrap();
+            assert_eq!(plan.providers[0].item["newAddress"], false, "{include_secrets}");
+            let said = serde_json::to_string(&plan.words).unwrap() + &plan.providers[0].item.to_string();
+            assert!(said.contains("do the thing") && said.contains("run --token") && said.contains("API_KEY"), "{said}");
+            assert!(!said.contains("topsecret"), "{said}");
+        }
+        let other = json!({ "kind": BUNDLE_KIND, "version": 2, "providers": [{ "id": "q", "name": "Q", "baseUrl": "http://localhost:9/v1" }, { "id": "p", "name": "P", "baseUrl": "http://there/v1", "apiKey": "k" }],
+            "includesSecrets": true, "theme": { "mode": "dark", "backdropTo": "red), url(http://x", "accent": "\\75rl(x)" } });
+        let b = parse(other).unwrap();
+        assert_eq!(b["theme"], json!({ "mode": "dark" }), "nothing that would fetch");
+        let plan = to_read(&db, &b).await.unwrap();
+        assert!(plan.providers.iter().all(|r| r.item["newAddress"] == true && r.item.get("apiKey").is_none()));
+    }
+
     #[tokio::test]
     async fn an_export_carries_the_knowledge_bases_embedding_model() {
         let db = db().await;

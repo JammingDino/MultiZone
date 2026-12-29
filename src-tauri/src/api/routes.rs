@@ -5048,8 +5048,7 @@ pub(crate) fn bundle_of(body: Value) -> Result<Value, ApiError> {
 
 pub async fn plan_settings_import(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
     let bundle = bundle_of(body)?;
-    let local = commands::settings_bundle::read_local(&st.db).await?;
-    Ok(Json(commands::settings_bundle::plan_against(&bundle, &local)).into_response())
+    Ok(Json(commands::settings_bundle::to_read(&st.db, &bundle).await?).into_response())
 }
 
 pub async fn import_settings(
