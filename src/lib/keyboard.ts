@@ -243,22 +243,25 @@ export const isModEnter = (e: { key: string; ctrlKey: boolean; metaKey: boolean;
 /**
  * While what was asked for by a key is still on its way (a screen's chunk, a board being made), what is typed or Enter
  * pressed is held back: it was not meant for the box behind, whose draft it would fill or send. Escape calls `cancel`,
- * where there is one, and goes no further: behind, it may stop an answer. Returns the release.
+ * where there is one, and goes no further: behind, it may stop an answer. Then keys are held for as long as it takes, as
+ * a sign says what is awaited and how to leave it (lib/part.tsx). Returns the release.
  */
 export function holdKeys(page: EventTarget = window, cancel?: () => void) {
   let over = false;
-  const limit = setTimeout(() => { over = true; }, 3000); // what never arrives must not leave the keyboard dead
+  const limit = cancel ? undefined : setTimeout(() => { over = true; }, 3000); // what never arrives must not leave the keyboard dead
   const hold = (e: Event) => {
     const k = e as KeyboardEvent;
     const esc = k.key === "Escape" && !!cancel;
-    if (!esc && (over || k.ctrlKey || k.metaKey || k.altKey || !(k.key.length === 1 || k.key === "Enter" || k.key === "Backspace" || k.key === "Delete"))) return;
+    if (!esc && (over || !(k.key === "Enter" || (!(k.ctrlKey || k.metaKey || k.altKey) && (k.key.length === 1 || k.key === "Backspace" || k.key === "Delete"))))) return;
     k.preventDefault(); k.stopImmediatePropagation();
     if (esc) cancel!();
   };
+  const change = (e: Event) => { if (!over) { e.preventDefault(); e.stopImmediatePropagation(); } }; // pasted, undone, dictated
   const press = () => { over = true; }; // on to something else meanwhile: what is typed next is for that
   page.addEventListener("keydown", hold, true);
+  page.addEventListener("beforeinput", change, true);
   page.addEventListener("pointerdown", press, true);
-  return () => { clearTimeout(limit); page.removeEventListener("keydown", hold, true); page.removeEventListener("pointerdown", press, true); };
+  return () => { clearTimeout(limit); page.removeEventListener("keydown", hold, true); page.removeEventListener("beforeinput", change, true); page.removeEventListener("pointerdown", press, true); };
 }
 
 /**

@@ -1,5 +1,5 @@
-import { far } from "@/lib/part";
-import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
+import { part } from "@/lib/part";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, Flag, GraduationCap, Library, Menu, MessageSquare, PenLine, Plus, Repeat, X } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useBoardBack, setBoardBack } from "@/lib/boardBack";
@@ -11,7 +11,7 @@ import { iconFor } from "@/components/Workspace/FilesPanel";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { nameOf } from "@/lib/tilesBridge";
 
-const EverythingView = lazy(() => far(() => import("@/components/Everything/EverythingView")));
+const EverythingView = part("Everything", () => import("@/components/Everything/EverythingView").then((m) => m.default));
 
 /**
  * The main column on a phone (0.21): one tab at a time, every open tab in a
@@ -104,7 +104,7 @@ export function MobileTiles({ renderTab, renderBar }: {
       {/* Keyed so a different tab is a different component, not the last
           one's state carried over. */}
       <div key={active} className="flex min-h-0 flex-1 flex-col">
-        {active === EVERYTHING_TAB ? <Suspense fallback={null}><EverythingView /></Suspense> : renderTab(active)}
+        {active === EVERYTHING_TAB ? <EverythingView /> : renderTab(active)}
       </div>
     </div>
   );

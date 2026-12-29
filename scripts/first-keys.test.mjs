@@ -47,10 +47,15 @@ test("Escape while a dialog is on its way closes it and goes no further, however
   const page = new EventTarget();
   let closed = 0;
   holdKeys(page, () => closed++);
-  t.mock.timers.tick(5000);
+  t.mock.timers.tick(60_000);
+  // Its sign is on screen: what is typed, sent or pasted meanwhile was not meant for the box behind.
+  assert.equal(press(page, "z"), true);
+  assert.equal(press(page, "Enter", { ctrlKey: true }), true);
+  const paste = new Event("beforeinput", { cancelable: true });
+  page.dispatchEvent(paste);
+  assert.equal(paste.defaultPrevented, true);
   assert.equal(press(page, "Escape"), true);
   assert.equal(closed, 1);
-  assert.equal(press(page, "z"), false);
 });
 
 test("a second or held Enter does not reach the message box; a real one half a second later does", () => {

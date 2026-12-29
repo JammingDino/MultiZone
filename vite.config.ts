@@ -6,6 +6,7 @@ import path from "path";
 import { patchTrellis } from "./scripts/trellis-patch";
 import { cssBuckets } from "./scripts/css-buckets";
 import { startBudget } from "./scripts/start-size";
+import { legacyServerOnly } from "./scripts/react-dom-server";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -33,7 +34,7 @@ export default defineConfig(async () => ({
       // react-dom/server is two renderers; export only writes static markup, and the streaming one was as big again.
       name: "react-dom-server-legacy-only",
       enforce: "pre" as const,
-      transform: (code: string, id: string) => (id.split("?")[0].endsWith("/react-dom/server.browser.js") ? { code: code.replace(/s = require\([^)]*\)/g, "s = {}"), map: null } : undefined),
+      ...legacyServerOnly(),
     },
     react(),
     tailwindcss(),

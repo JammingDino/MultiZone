@@ -73,17 +73,17 @@ import { SectionBody } from "@/components/Workspace/WorkspacePanel";
 import { windowOf } from "@/lib/windowOf";
 
 /** Not loaded by a phone before it has drawn: main.tsx waits for it in a wide window. */
-export const Tiles = part(() => import("./Tiles").then((m) => m.Tiles));
-const SettingsModal = part(() => import("@/components/Settings/SettingsModal").then((m) => m.SettingsModal), () => useApp.getState().closeSettings());
-const BoardTab = part(() => import("@/components/Board/BoardTab").then((m) => m.BoardTab));
-const FileViewer = part(() => import("@/components/Workspace/FileViewer").then((m) => m.FileViewer));
-const GoalTab = part(() => import("@/components/Goals/GoalTab").then((m) => m.GoalTab));
-const StudyTab = part(() => import("@/components/Study/StudyTab").then((m) => m.StudyTab));
-const AutomationsTab = part(() => import("@/components/Settings/tabs/AutomationsTab").then((m) => m.AutomationsTab));
-const EverythingView = part(() => import("@/components/Everything/EverythingView").then((m) => m.default));
-const PlanTab = part(() => import("./PlanTab").then((m) => m.PlanTab));
-const ProjectsPanel = part(() => import("@/components/Projects/ProjectsPanel").then((m) => m.ProjectsPanel), () => useApp.getState().closeProjectsPanel());
-const ReplayView = part(() => import("@/components/Chat/ReplayView").then((m) => m.ReplayView));
+export const Tiles = part("The main view", () => import("./Tiles").then((m) => m.Tiles));
+const SettingsModal = part("Settings", () => import("@/components/Settings/SettingsModal").then((m) => m.SettingsModal), () => useApp.getState().closeSettings());
+const BoardTab = part("The board", () => import("@/components/Board/BoardTab").then((m) => m.BoardTab));
+const FileViewer = part("The file", () => import("@/components/Workspace/FileViewer").then((m) => m.FileViewer));
+const GoalTab = part("The goal", () => import("@/components/Goals/GoalTab").then((m) => m.GoalTab));
+const StudyTab = part("The study set", () => import("@/components/Study/StudyTab").then((m) => m.StudyTab));
+const AutomationsTab = part("Automations", () => import("@/components/Settings/tabs/AutomationsTab").then((m) => m.AutomationsTab));
+const EverythingView = part("Everything", () => import("@/components/Everything/EverythingView").then((m) => m.default));
+const PlanTab = part("The plan", () => import("./PlanTab").then((m) => m.PlanTab));
+const ProjectsPanel = part("Projects", () => import("@/components/Projects/ProjectsPanel").then((m) => m.ProjectsPanel), () => useApp.getState().closeProjectsPanel());
+const ReplayView = part("Replay", () => import("@/components/Chat/ReplayView").then((m) => m.ReplayView), () => useApp.getState().closeReplay());
 
 
 // One empty list each, so a pane with nothing of the kind isn't handed a new one on every store change.

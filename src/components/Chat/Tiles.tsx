@@ -54,8 +54,8 @@ import { formatCombo, type Command, type LayoutDocument, type LayoutNode, type P
 type Patched = LayoutDocument & { mzSides?: TabLayout["sides"] };
 type Trellis = WorkspaceHandle & { mzResize: (change: (root: LayoutNode | null) => LayoutNode | null) => void };
 
-const EverythingView = part(() => import("@/components/Everything/EverythingView").then((m) => m.default));
-const SettingsView = part(() => import("@/components/Settings/SettingsModal").then((m) => m.SettingsView));
+const EverythingView = part("Everything", () => import("@/components/Everything/EverythingView").then((m) => m.default));
+const SettingsView = part("Settings", () => import("@/components/Settings/SettingsModal").then((m) => m.SettingsView));
 
 const COARSE = typeof window === "undefined" ? null : window.matchMedia("(pointer: coarse)");
 const coarseNow = () => !!COARSE?.matches;
