@@ -30,6 +30,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 
 /// The most one command's answer may weigh.
 const MAX_ANSWER: usize = 50 << 20;
+/// As much of a message as is asked for. The headers and the text come first: of a larger one only attachments are missing,
+/// and one check gets through several on a slow line.
+const MOST: usize = 10 << 20;
 /// Seconds to wait for a line, or for a message on top of what its size takes.
 const PATIENCE: u64 = if cfg!(test) { 1 } else { 60 };
 
@@ -221,7 +224,7 @@ async fn search(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)>, max:
                 for _ in 0..100 {
                     let Some(u) = left.pop() else { break };
                     let full = out.messages.len() >= max;
-                    let got = c.cmd(&format!("UID FETCH {u} (BODY.PEEK[{}])", if full { "HEADER" } else { "" })).await?;
+                    let got = c.cmd(&format!("UID FETCH {u} ({})", if full { "BODY.PEEK[HEADER]".into() } else { format!("BODY.PEEK[]<0.{MOST}>") })).await?;
                     let Some((_, raw)) = got.into_iter().find(|(_, lit)| !lit.is_empty()).filter(|(_, raw)| wanted(raw)) else { continue };
                     match full {
                         true => out.left_out.push(raw),
@@ -234,7 +237,7 @@ async fn search(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)>, max:
                 return Ok(out);
             }
             for u in uids.into_iter().take(max) {
-                let got = c.cmd(&format!("UID FETCH {u} (BODY.PEEK[])")).await?;
+                let got = c.cmd(&format!("UID FETCH {u} (BODY.PEEK[]<0.{MOST}>)")).await?;
                 if let Some((_, raw)) = got.into_iter().find(|(_, lit)| !lit.is_empty()) {
                     out.messages.push((u, raw));
                 }
@@ -332,6 +335,21 @@ mod tests {
         let cfg = ImapConfig { tls: true, ..cfg(port) };
         let e = crate::error::bad_net::ends(poll(&cfg, "secret", None, 10)).await.err().unwrap();
         assert!(e.to_string().contains("stopped answering"), "{e}");
+    }
+
+    /// It could not be read, so the place stayed before it, and no later mail was ever seen.
+    #[tokio::test]
+    async fn a_message_too_large_to_read_does_not_stand_in_the_way() {
+        let f: fakes::Fake = Default::default();
+        fakes::add_mail(&f, "Bank <b@bank.example>", "Film", &format!("See the film.{}", " ".repeat(MAX_ANSWER)));
+        fakes::add_mail(&f, "Bank <b@bank.example>", "Next", "x");
+        let port = fakes::serve_imap(f.clone(), 0).await;
+        let got = poll(&cfg(port), "secret", Some((7, 0)), 20).await.unwrap();
+        assert_eq!((got.messages.len(), got.last_uid), (2, 2));
+        let film = crate::triggers::mail::parse(&got.messages[0].1);
+        assert!(film["subject"] == "Film" && film["body"] == "See the film.", "{film}");
+        let got = poll_newest(&cfg(port), "secret", Some((7, 0)), 5, &|_| true).await.unwrap();
+        assert_eq!((got.messages.len(), got.last_uid), (2, 2));
     }
 
     #[tokio::test]

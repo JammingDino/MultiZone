@@ -2612,6 +2612,8 @@ export interface ClaudeCodeSetup {
     env: string | null;
     headers: string | null;
     scope: string;
+    /** The MultiZone project whose `.mcp.json` it is in; null for what `~/.claude.json` sets up. */
+    project: string | null;
   }[];
 }
 

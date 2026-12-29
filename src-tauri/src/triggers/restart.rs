@@ -255,7 +255,9 @@ pub async fn spent_of(db: &SqlitePool, step: &Value) -> (i64, bool) {
     let mut spent = (tries.iter().filter_map(|a| a["costMicros"].as_i64()).sum(), unpriced_tries(&tries));
     if let Some(chat) = cut_off_chat(step) {
         let cost = chat_cost(db, &chat).await;
-        spent.0 += (cost.micros - step["costBefore"].as_i64().unwrap_or(0)).max(0);
+        // `yoursFrom`: what the chat had cost when you wrote there. The rest is yours.
+        let by_it = cost.micros.min(step["yoursFrom"].as_i64().unwrap_or(i64::MAX));
+        spent.0 += (by_it - step["costBefore"].as_i64().unwrap_or(0)).max(0);
         spent.1 |= cost.unpriced;
     }
     spent
@@ -446,12 +448,21 @@ pub async fn turn_asks(db: &SqlitePool, chat_id: &str, ov: &TurnOverride, shown:
             _ => asks_first(db, chat_id).await,
         };
     }
-    (ov.continues || !shown || ov.guest.is_some() || ov.autonomous || ov.not_yours) && asks_first(db, chat_id).await
+    !by_you(ov, shown) && asks_first(db, chat_id).await
+}
+
+/// Is this message your own? Not one that goes on with work, nor a guest's, an agent's, a schedule's, an automation's or a goal's.
+pub fn by_you(ov: &TurnOverride, shown: bool) -> bool {
+    shown && !(ov.agent_driven || ov.asks_first || ov.continues || ov.guest.is_some() || ov.autonomous || ov.not_yours)
 }
 
 /// A new message begins a turn: the chat asks first while it works on Run once's answer, and no longer once you write
-/// to it yourself. A turn that is resumed or made again keeps what it had. An error here stops the turn.
+/// to it yourself, nor does what it spends count as an automation's then. A turn that is resumed or made again keeps what it
+/// had. An error here stops the turn.
 pub async fn begin_turn(db: &SqlitePool, chat_id: &str, ov: &TurnOverride, shown: bool) -> AppResult<()> {
+    if by_you(ov, shown) {
+        super::yours_from_here(db, chat_id, crate::tools::subchat::running_children(chat_id)).await?;
+    }
     if turn_asks(db, chat_id, ov, shown).await {
         return ask_for_now(db, chat_id).await;
     }

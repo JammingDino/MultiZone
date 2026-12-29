@@ -45,6 +45,8 @@ pub struct ImportMcp {
     /// "user", the project directory `~/.claude.json` configures it for, or
     /// the name of the MultiZone project whose `.mcp.json` it is in.
     pub scope: String,
+    /// The MultiZone project whose folder it was found in; `None` for what the home folder's file sets up.
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -91,6 +93,15 @@ pub fn without_secrets(mut s: ClaudeCodeSetup) -> ClaudeCodeSetup {
         m.headers = m.headers.as_deref().map(blank);
     }
     s
+}
+
+/// Is it to be brought over, by the names asked for of its kind? With none asked for at all (`all`) only the user's own is: what is in a project's
+/// folder came with that, so whoever made it wrote it, and is named one by one, as it is ticked in the window.
+pub fn wanted(name: &str, project: Option<&str>, names: Option<&[Value]>, all: bool) -> bool {
+    match names {
+        Some(list) => list.iter().any(|v| v.as_str().is_some_and(|n| n.eq_ignore_ascii_case(name))),
+        None => all && project.is_none(),
+    }
 }
 
 /// `dir`'s `*.md` agent files, labelled with `project`.
@@ -146,7 +157,9 @@ pub fn scan(home: &Path, projects: &[(String, std::path::PathBuf)]) -> ClaudeCod
     }
     for (name, dir) in projects {
         if let Some(cfg) = std::fs::read_to_string(dir.join(".mcp.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+            let own = mcp_servers.len();
             collect_mcp(cfg.get("mcpServers"), name, Some(dir), &mut mcp_servers);
+            mcp_servers[own..].iter_mut().for_each(|s| s.project = Some(name.clone()));
         }
     }
     // Different servers of one name (the same one twice was offered once
@@ -273,7 +286,7 @@ fn collect_mcp(servers: Option<&Value>, scope: &str, base: Option<&Path>, out: &
                 .join(" ")
         });
         let obj = |k: &str| s.get(k).filter(|v| v.as_object().is_some_and(|o| !o.is_empty())).map(Value::to_string);
-        let entry = ImportMcp { name: name.clone(), transport, command, url, env: obj("env"), headers: obj("headers"), scope: scope.to_string() };
+        let entry = ImportMcp { name: name.clone(), transport, command, url, env: obj("env"), headers: obj("headers"), scope: scope.to_string(), project: None };
         // The same server configured in several projects is offered once.
         if !out.iter().any(|o| o.name == entry.name && o.command == entry.command && o.url == entry.url) {
             out.push(entry);
@@ -311,6 +324,7 @@ mod tests {
                 env: Some(r#"{"GITHUB_TOKEN":"ghp_secret"}"#.into()),
                 headers: Some(r#"{"Authorization":"Bearer sk-secret"}"#.into()),
                 scope: "user".into(),
+                project: None,
             }],
         });
         let m = &s.mcp_servers[0];
@@ -379,6 +393,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(found.agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["explorer"]);
         assert_eq!(found.mcp_servers.iter().map(|s| (s.name.as_str(), s.scope.as_str())).collect::<Vec<_>>(), [("thing", "user"), ("other", "D:/p")]);
+        assert!(found.mcp_servers.iter().all(|s| s.project.is_none()), "set up by the user, also for one folder");
     }
 
     #[test]
@@ -400,6 +415,13 @@ mod tests {
         assert_eq!(agents, [("explorer", None), ("Explorer (Calc)", Some("Calc")), ("tester", Some("Calc"))]);
         let servers: Vec<_> = found.mcp_servers.iter().map(|s| (s.name.as_str(), s.scope.as_str(), s.transport.as_str())).collect();
         assert_eq!(servers, [("db", "Calc", "stdio"), ("docs", "Calc", "http")]);
+        // "Everything" is the user's own; what came with the folder is named to be brought.
+        let brought = |names: Option<&[Value]>| {
+            let agents = found.agents.iter().map(|a| (&a.name, &a.project));
+            agents.chain(found.mcp_servers.iter().map(|s| (&s.name, &s.project))).filter(|(n, p)| wanted(n, p.as_deref(), names, names.is_none())).map(|(n, _)| n.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!(brought(None), ["explorer"]);
+        assert_eq!(brought(Some(&["Tester".into(), "docs".into()])), ["tester", "docs"]);
     }
 
     #[test]

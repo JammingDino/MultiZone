@@ -756,6 +756,7 @@ pub async fn list(db: &SqlitePool, all: bool) -> AppResult<Vec<Trigger>> {
 
 /// Delete an automation with its runs. Gives the chats of the runs it cut short, for the caller to stop; None: there is no such one.
 pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<Option<Vec<String>>> {
+    book_all(db, id).await?;
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     // They go with it by themselves, once what they spent today is written down where it still counts (migration 600).
     let runs: Vec<(String, String)> = sqlx::query_as("SELECT status, steps_log FROM trigger_runs WHERE trigger_id = ?1").bind(id).fetch_all(&mut *tx).await?;
@@ -1500,7 +1501,7 @@ async fn spends_for(db: &SqlitePool, chat_id: &str) -> Option<(RunRow, Option<bo
     let step: Option<RunRow> = sqlx::query_as(&format!(
         "{UP} SELECT {RUN_COLS} FROM trigger_runs WHERE status IN ('running', 'waiting') AND EXISTS (
             SELECT 1 FROM json_each(CASE WHEN json_valid(steps_log) THEN steps_log ELSE '[]' END) s
-             WHERE json_extract(s.value, '$.status') = 'running' AND json_extract(s.value, '$.chatId') IN (SELECT id FROM up)) LIMIT 1"
+             WHERE json_extract(s.value, '$.status') = 'running' AND json_extract(s.value, '$.chatId') IN (SELECT id FROM up) AND json_extract(s.value, '$.yoursFrom') IS NULL) LIMIT 1"
     ))
     .bind(chat_id)
     .fetch_optional(db)
@@ -1540,27 +1541,72 @@ async fn put_aside(db: &SqlitePool, chat: &str, run_id: &str, before: i64, held:
         .bind(chat).bind(run_id).bind(before).bind(held).execute(db).await.is_ok_and(|r| r.rows_affected() > 0)
 }
 
-/// Book on the run what such a chat spent since it was last booked; `over`: and forget it.
-async fn book_aside(db: &SqlitePool, chat: &str, over: bool) -> AppResult<()> {
+/// Book on the run what such a chat spent for it since it was last booked; `over`: and forget it.
+async fn book_aside(db: &SqlitePool, chat: &str, run_id: &str, over: bool) -> AppResult<()> {
     let now = chat_cost(db, chat).await.micros;
     let mut tx = db.begin_with(crate::db::WRITE).await?;
-    let rows: Vec<(String, i64)> = sqlx::query_as("SELECT run_id, before FROM trigger_aside WHERE chat_id = ?1").bind(chat).fetch_all(&mut *tx).await?;
-    for (run_id, before) in rows {
-        let run: RunRow = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE id = ?1")).bind(&run_id).fetch_one(&mut *tx).await?;
-        if now > before && !in_step(&run, chat) {
-            sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + ?1 WHERE id = ?2").bind(now - before).bind(&run_id).execute(&mut *tx).await?;
+    let before: Option<i64> = sqlx::query_scalar("SELECT before FROM trigger_aside WHERE chat_id = ?1 AND run_id = ?2").bind(chat).bind(run_id).fetch_optional(&mut *tx).await?;
+    if let Some(before) = before.filter(|b| now > *b) {
+        let run: RunRow = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE id = ?1")).bind(run_id).fetch_one(&mut *tx).await?;
+        if !in_step(&run, chat) {
+            sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + ?1 WHERE id = ?2").bind(now - before).bind(run_id).execute(&mut *tx).await?;
         }
     }
-    let sql = if over { "DELETE FROM trigger_aside WHERE chat_id = ?1 AND ?2 = ?2" } else { "UPDATE trigger_aside SET before = MAX(before, ?2) WHERE chat_id = ?1" };
-    sqlx::query(sql).bind(chat).bind(now).execute(&mut *tx).await?;
+    let sql = if over { "DELETE FROM trigger_aside WHERE chat_id = ?1 AND run_id = ?3 AND ?2 = ?2" } else { "UPDATE trigger_aside SET before = MAX(before, ?2) WHERE chat_id = ?1 AND run_id = ?3" };
+    sqlx::query(sql).bind(chat).bind(now).bind(run_id).execute(&mut *tx).await?;
     tx.commit().await?;
+    Ok(())
+}
+
+/// The same for the chat and what is under it: sub-agents spend by themselves once you write there ([`yours_from_here`]).
+async fn book_under(db: &SqlitePool, chat: &str, run_id: &str, over: bool) -> AppResult<()> {
+    for c in with_sub_agents(db, chat).await {
+        book_aside(db, &c, run_id, over).await?;
+    }
+    Ok(())
+}
+
+/// Book all that an automation's runs have spent by now: it is about to be deleted, and what is on its runs still counts then.
+pub(crate) async fn book_all(db: &SqlitePool, trigger_id: &str) -> AppResult<()> {
+    let runs: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE trigger_id = ?1 AND status IN ('running', 'waiting')")).bind(trigger_id).fetch_all(db).await?;
+    for run in runs {
+        for at in 0..run.log().len() {
+            restart::book(db, &run.id, at).await?;
+        }
+    }
+    let aside: Vec<(String, String)> = sqlx::query_as("SELECT chat_id, run_id FROM trigger_aside WHERE run_id IN (SELECT id FROM trigger_runs WHERE trigger_id = ?1)").bind(trigger_id).fetch_all(db).await?;
+    for (chat, run) in aside {
+        book_aside(db, &chat, &run, false).await?;
+    }
+    Ok(())
+}
+
+/// You write in `chat`: if it spends for a run, what it spends from here on is yours. The run keeps what it had spent, and what
+/// the sub-agents `at_work` in it go on to spend.
+async fn yours_from_here(db: &SqlitePool, chat: &str, at_work: Vec<String>) -> AppResult<()> {
+    let Some((run, aside)) = spends_for(db, chat).await else { return Ok(()) };
+    let step = run.log().iter().position(|e| flow::working(e) && restart::cut_off_chat(e).as_deref() == Some(chat)).filter(|_| aside.is_none());
+    let here: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM trigger_aside WHERE chat_id = ?1)").bind(chat).fetch_one(db).await?;
+    if step.is_none() && !here {
+        return Ok(()); // a sub-agent of one that does
+    }
+    match step {
+        Some(at) => {
+            let now = chat_cost(db, chat).await.micros;
+            sqlx::query("UPDATE trigger_runs SET steps_log = json_set(steps_log, ?1, ?2) WHERE id = ?3").bind(format!("$[{at}].yoursFrom")).bind(now).bind(&run.id).execute(db).await?;
+        }
+        None => book_aside(db, chat, &run.id, true).await?,
+    }
+    for c in at_work {
+        put_aside(db, &c, &run.id, chat_cost(db, &c).await.micros, aside.unwrap_or(!run.by_hand())).await;
+    }
     Ok(())
 }
 
 /// Book what the app closed on. Before any run goes on: the chat is free for the next.
 async fn book_left_aside(db: &SqlitePool) -> AppResult<()> {
-    for chat in sqlx::query_scalar::<_, String>("SELECT DISTINCT chat_id FROM trigger_aside").fetch_all(db).await? {
-        book_aside(db, &chat, true).await?;
+    for (chat, run) in sqlx::query_as::<_, (String, String)>("SELECT chat_id, run_id FROM trigger_aside").fetch_all(db).await? {
+        book_aside(db, &chat, &run, true).await?;
     }
     Ok(())
 }
@@ -1570,13 +1616,13 @@ async fn book_left_aside(db: &SqlitePool) -> AppResult<()> {
 const BOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Keep booking what `chat` spends outside the run's steps, while `turn` goes on in it and then until it and its sub-agents
-/// rest. Then pause the automation, where that used up its limit and holds it.
+/// rest. Then pause the automation, where that used up its limit and holds the run.
 async fn while_aside<T>(app: &AppHandle, chat: &str, run_id: &str, turn: impl std::future::Future<Output = T>) -> T {
     let db = app.state::<AppState>().db.clone();
     let along = async {
         loop {
             tokio::time::sleep(BOOK_EVERY).await;
-            if let Err(e) = book_aside(&db, chat, false).await {
+            if let Err(e) = book_under(&db, chat, run_id, false).await {
                 tracing::warn!("automation run {run_id}: what chat {chat} spends is not booked yet: {e}");
             }
         }
@@ -1589,11 +1635,10 @@ async fn while_aside<T>(app: &AppHandle, chat: &str, run_id: &str, turn: impl st
         done
     };
     let done = tokio::select! { done = rest => done, () = along => unreachable!() };
-    let held: Option<bool> = sqlx::query_scalar("SELECT held FROM trigger_aside WHERE chat_id = ?1").bind(chat).fetch_optional(&db).await.ok().flatten();
-    if let Err(e) = written(|| book_aside(&db, chat, true)).await {
+    if let Err(e) = written(|| book_under(&db, chat, run_id, true)).await {
         tracing::warn!("automation run {run_id}: what chat {chat} spent is not booked: {e}");
     }
-    if let (Some(true), Ok(run)) = (held, run_row(&db, run_id).await) {
+    if let Ok(run) = run_row(&db, run_id).await {
         if let Some(t) = get_row(&db, &run.trigger_id).await.ok().flatten().filter(|_| !run.by_hand()) {
             pause_at_cap(app, &t, run_id, run.chat_id.as_deref()).await;
         }
@@ -2092,18 +2137,12 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
             Some(c) => lead.is_none() && !rests(app, c).await, // a goal's have the goal's own limit
             None => false,
         };
-        let mut spent = match &chat {
-            Some(c) => cost_since(&db, c, before).await,
-            None => Cost::default(),
-        };
-        if let Some(c) = chat.as_ref().filter(|_| lingers) {
-            if put_aside(&db, c, &run.id, before.micros + spent.micros, !manual).await {
-                let (app, c, run) = (app.clone(), c.clone(), run.id.clone());
-                tauri::async_runtime::spawn(async move { while_aside(&app, &c, &run, async {}).await });
-            }
+        let (spent, goes_on) = end_try(&db, &run.id, at, chat.as_deref(), before, cost, lingers.then_some(!manual)).await?;
+        if let Some(c) = chat.clone().filter(|_| goes_on) {
+            let (app, run) = (app.clone(), run.id.clone());
+            tauri::async_runtime::spawn(async move { while_aside(&app, &c, &run, async {}).await });
         }
-        // Never less than is booked of it already: its chat may be gone, or it broke off.
-        spent.micros = spent.micros.max(written(|| restart::book(&db, &run.id, at)).await? - cost);
+        entry.as_object_mut().map(|e| e.remove("yoursFrom")); // the next try is the run's again
         cost += spent.micros;
         attempts.push(json!({ "chatId": chat, "error": failed, "costMicros": spent.micros, "at": now_ts() }));
         if spent.unpriced {
@@ -2171,9 +2210,30 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
     if failed.is_none() {
         // One that runs once has turned itself off as it began.
         let over = !manual && t.config()["repeat"] == "once";
-        hand_on(app, t, &run.id, run.source == ONCE, over, n, &cut).await;
+        hand_on(app, t, &run, over, n, &cut).await;
     }
     Ok(capped)
+}
+
+/// Book the try that ended in `chat`, which had cost `before`; `earlier`: what the step's tries before it cost. Gives what it
+/// cost, and whether sub-agents go on for the run in that chat ([`while_aside`]): those it leaves at work (`lingers`: does the
+/// limit hold them?), from exactly what is booked here, or those from before you wrote there.
+async fn end_try(db: &SqlitePool, run_id: &str, at: usize, chat: Option<&str>, before: Cost, earlier: i64, lingers: Option<bool>) -> AppResult<(Cost, bool)> {
+    let Some(chat) = chat else { return Ok((Cost::default(), false)) };
+    let mut spent = cost_since(db, chat, before).await;
+    // Never less than is booked of it already: its chat may be gone, or it broke off.
+    let booked = written(|| restart::book(db, run_id, at)).await? - earlier;
+    let yours = run_row(db, run_id).await?.log().get(at).and_then(|e| e["yoursFrom"].as_i64());
+    if let Some(from) = yours {
+        spent.micros = spent.micros.min(from - before.micros);
+    }
+    spent.micros = spent.micros.max(booked);
+    let goes_on = match lingers {
+        _ if yours.is_some() => true,
+        Some(held) => put_aside(db, chat, run_id, before.micros + spent.micros, held).await,
+        None => false,
+    };
+    Ok((spent, goes_on))
 }
 
 /// The real-model check found drafts pasted into prose, where nothing can pick them out (docs/REAL_MODEL_CHECK.md).
@@ -2205,10 +2265,11 @@ fn step_turn(run: &RunRow) -> TurnOverride {
 
 /// Arrows on a board from step `n` into chats (The Grid, step 8): while the automation is on and inside its daily cap, the
 /// step's answer goes into each such chat as a turn of its own, marked as material, not instructions. What those turns
-/// cost counts as the run's, so towards the cap. A Run now of an automation that is off hands nothing on; a Run once does
-/// all of it, and that chat asks before what has an effect.
-async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, over: bool, n: usize, answer: &str) {
+/// cost counts as the run's, so towards the cap, which doesn't hold a run by hand. A Run now of an automation that is off
+/// hands nothing on; a Run once does all of it, and that chat asks before what has an effect.
+async fn hand_on(app: &AppHandle, t: &Row, run: &RunRow, over: bool, n: usize, answer: &str) {
     let db = app.state::<AppState>().db.clone();
+    let (run_id, once, held) = (&run.id, run.source == ONCE, !run.by_hand());
     // A locked chat's words go into no other chat.
     if answer.trim().is_empty() || crate::chat_lock::results::ensure_run_unlocked(&db, run_id).await.is_err() {
         return;
@@ -2220,7 +2281,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, over: bool,
         _ => return,
     };
     let on = get_row(&db, &t.id).await.ok().flatten().is_some_and(|r| r.enabled);
-    if !(on || once || over) || cap_reached(&db, t).await {
+    if !(on || once || over) || at_cap(&db, run_id).await {
         return;
     }
     for (chat, key) in targets {
@@ -2230,7 +2291,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, over: bool,
             let (_taken, before) = loop {
                 if let Some(taken) = take_chat(&app, &chat).await {
                     let now = chat_cost(&db, &chat).await;
-                    if put_aside(&db, &chat, &run_id, now.micros, true).await {
+                    if put_aside(&db, &chat, &run_id, now.micros, held).await {
                         break (taken, now);
                     }
                     if run_row(&db, &run_id).await.is_err() {
@@ -2239,7 +2300,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, over: bool,
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             };
-            if cap_reached(&db, &t).await {
+            if at_cap(&db, &run_id).await {
                 // Used up while the chat was busy: the answer goes with the chat's next message.
                 while_aside(&app, &chat, &run_id, async {}).await;
                 return;
@@ -3131,14 +3192,21 @@ pub struct Found {
 }
 
 /// It has not looked for a while: the app closed, the computer asleep, no network.
-pub fn long_gap(t: &Row, now: i64) -> bool {
+fn long_gap(t: &Row, now: i64) -> bool {
     let every = t.config()["pollMinutes"].as_i64().unwrap_or(5).max(1) * 60_000;
     t.state()["lastPollAt"].as_i64().is_some_and(|last| now - last > (2 * every).max(600_000))
 }
 
-/// How many to run for when a trigger that catches up has not looked for a while. None: an ordinary poll.
+/// How many to run for when a trigger has not looked for a while; the history names the rest. None: an ordinary poll, which
+/// for IMAP and calendars gets to all of it over several checks, also with catching up off.
 fn coming_back(t: &Row, now: i64) -> Option<usize> {
-    (t.catch_up > 0 && long_gap(t, now)).then_some(t.catch_up as usize)
+    let most = match (t.catch_up, t.kind.as_str()) {
+        (0, "gmail") => crate::google::MAX_PER_POLL,
+        (0, "github") => github::MAX_PER_POLL,
+        (0, _) => return None,
+        (n, _) => n as usize,
+    };
+    long_gap(t, now).then_some(most)
 }
 
 /// The triggers being checked now. One check at a time: two from the same bookmark would find the same things. And the chats
@@ -3163,23 +3231,34 @@ impl Drop for Checking {
     }
 }
 
-/// The newest `most` of what came meanwhile, newest first, and the line that says what was left out.
-fn newest_first(mut found: Found, most: usize) -> (Vec<Happened>, Option<(Happened, String)>) {
+/// The newest `most` of what came meanwhile, newest first, and the line that says what was left out. `catch_up`: is that on?
+fn newest_first(mut found: Found, most: usize, catch_up: bool) -> (Vec<Happened>, Option<(Happened, String)>) {
     let run = found.events.split_off(found.events.len().saturating_sub(most));
     let mut names: Vec<String> = found.events.into_iter().map(|(s, _)| s).rev().collect();
     names.append(&mut found.left_out);
-    let run = run.into_iter().rev().map(|(s, e)| (format!("{s} (it came while MultiZone was closed or offline)"), e)).collect();
-    (run, (!names.is_empty()).then(|| left_out(names, most, " while MultiZone was closed or offline")))
+    let run: Vec<Happened> = run.into_iter().rev().map(|(s, e)| (format!("{s} (it came while MultiZone was closed or offline)"), e)).collect();
+    let when = " while MultiZone was closed or offline";
+    let some_ran = !run.is_empty();
+    (run, (!names.is_empty()).then(|| match catch_up {
+        true => left_out(names, most, when),
+        false => not_run(names, &format!("with Catch up off it runs for recent ones only, {most} at most"), some_ran, when),
+    }))
 }
 
 /// The history's one line for what catching up left out. `when` it came: " while …".
 pub fn left_out(names: Vec<String>, most: usize, when: &str) -> (Happened, String) {
+    let does = if most > 0 { format!("this automation catches up on the newest {most}") } else { "this automation doesn't catch up".into() };
+    not_run(names, &does, most > 0, when)
+}
+
+/// `does`: why these were left out; `more`: others ran.
+fn not_run(names: Vec<String>, does: &str, more: bool, when: &str) -> (Happened, String) {
     let n = names.len();
     let shown: Vec<&str> = names.iter().take(20).map(String::as_str).collect();
     let rest = n - shown.len();
     let and = if rest > 0 { format!("; and {rest} more") } else { String::new() };
-    let (more, does) = if most > 0 { (" more", format!("catches up on the newest {most}")) } else { ("", "doesn't catch up".to_string()) };
-    let why = format!("Skipped: this automation {does}. Not run: {}{and}.", shown.join("; "));
+    let more = if more { " more" } else { "" };
+    let why = format!("Skipped: {does}. Not run: {}{and}.", shown.join("; "));
     ((format!("{n}{more} came{when}"), json!({ "leftOut": n, "names": names.iter().take(200).collect::<Vec<_>>() })), why)
 }
 
@@ -3207,7 +3286,7 @@ async fn poll(app: &AppHandle, mut t: Row) {
         "gmail" => crate::google::poll_gmail(&db, &app.state::<AppState>().http, &t, newest, now).await,
         "calendar" if t.config()["icsUrl"].as_str().is_some_and(|u| !u.is_empty()) => ics::poll(&app.state::<AppState>().http, &t.config(), &t.state(), now).await,
         "calendar" => crate::google::poll_calendar(&db, &app.state::<AppState>().http, &t).await,
-        "github" => poll_github(app, &db, &t, newest, now).await,
+        "github" => poll_github(&app.state::<AppState>().http, &db, &t, newest).await,
         _ => Ok(Found::default()),
     } };
     // A connection that the computer slept through may never answer.
@@ -3225,7 +3304,7 @@ async fn poll(app: &AppHandle, mut t: Row) {
             }
             let mark = Mark::State(found.bookmark.take());
             let (events, skipped) = match newest {
-                Some(n) => newest_first(found, n),
+                Some(n) => newest_first(found, n, t.catch_up > 0),
                 None => (found.events, None),
             };
             fire_all(app, &t.id, events, skipped.into_iter().collect(), mark, false).await.map(|_| ())
@@ -3334,14 +3413,11 @@ async fn poll_imap(db: &SqlitePool, t: &Row, newest: Option<usize>) -> AppResult
     Ok(Found { events, bookmark: json!({ "uidValidity": got.uid_validity, "lastUid": got.last_uid }), left_out })
 }
 
-async fn poll_github(app: &AppHandle, db: &SqlitePool, t: &Row, newest: Option<usize>, now: i64) -> AppResult<Found> {
+async fn poll_github(http: &reqwest::Client, db: &SqlitePool, t: &Row, newest: Option<usize>) -> AppResult<Found> {
     let token = crate::secret_store::get(db, &password_key(&t.id)).await?.ok_or_else(|| bad("No GitHub token stored for this trigger."))?;
     // Many at once are taken over several checks; after a long gap the rest are passed over.
-    let most = if long_gap(t, now) { usize::MAX } else { github::MAX_PER_POLL };
-    let (mut events, bookmark) = github::poll(&app.state::<AppState>().http, &t.config(), &token, &t.state(), most).await?;
-    if newest.is_none() {
-        events.truncate(github::MAX_PER_POLL);
-    }
+    let most = if newest.is_some() { usize::MAX } else { github::MAX_PER_POLL };
+    let (events, bookmark) = github::poll(http, &t.config(), &token, &t.state(), most).await?;
     Ok(Found { events, bookmark, ..Default::default() })
 }
 
@@ -3695,6 +3771,15 @@ mod tests {
         assert_eq!((row.catch_up, coming_back(&row, now_ts())), (5, None), "never looked, so nothing was missed");
         let found = poll_imap(&db, &row, coming_back(&row, now_ts())).await.unwrap();
         assert_eq!((found.events.len(), found.left_out.len(), found.bookmark["lastUid"].as_u64()), (0, 0, Some(40)));
+        // Away for an hour with catching up off: all that came runs, over several checks.
+        for i in 0..25 {
+            fakes::add_mail(&f, "New <n@example.com>", &format!("missed {i}"), "x");
+        }
+        let away = Row { catch_up: 0, state: json!({ "uidValidity": 7, "lastUid": 40, "lastPollAt": now_ts() - 3_600_000 }).to_string(), ..row };
+        let found = poll_imap(&db, &away, coming_back(&away, now_ts())).await.unwrap();
+        assert_eq!((found.events.len(), found.left_out.len(), found.bookmark["lastUid"].as_u64()), (20, 0, Some(60)));
+        let away = Row { state: found.bookmark.to_string(), ..away };
+        assert_eq!(poll_imap(&db, &away, None).await.unwrap().events.len(), 5);
         let issues = [json!({ "number": 1 }), json!({ "number": 2 })];
         assert!(github::extract(&json!({ "repo": "o/r", "event": "issue" }), &issues, None, usize::MAX).0.is_empty());
     }
@@ -3708,7 +3793,7 @@ mod tests {
             let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), catch_up: Some(5), max_per_hour: Some(cap), ..Default::default() }).await.unwrap();
             let row = get_row(&db, &t.id).await.unwrap().unwrap();
             let found = Found { events: (0..500).map(|i| (format!("e{i}"), json!({ "n": i }))).collect(), ..Default::default() };
-            let (events, rest) = newest_first(found, row.catch_up as usize);
+            let (events, rest) = newest_first(found, row.catch_up as usize, true);
             let (ids, start) = record(&db, &row, events, rest.into_iter().collect(), Mark::None, false, false).await.unwrap();
             assert_eq!((start.len(), ids.len() - start.len()), (run, skipped), "cap {cap}");
         }
@@ -3737,13 +3822,13 @@ mod tests {
     #[test]
     fn after_a_long_gap_the_newest_run_and_the_rest_are_named() {
         let found = Found { events: (1..=5).map(|i| (format!("mail {i}"), json!(i))).collect(), left_out: vec!["7 older".into()], ..Default::default() };
-        let (run, rest) = newest_first(found, 2);
+        let (run, rest) = newest_first(found, 2, true);
         assert_eq!(run.iter().map(|r| r.1.as_i64().unwrap()).collect::<Vec<_>>(), [5, 4]);
         let ((what, event), why) = rest.unwrap();
         assert!(what.starts_with("4 more came"), "{what}");
         assert_eq!(event["leftOut"], 4);
         assert!(why.contains("Not run: mail 3; mail 2; mail 1; 7 older."), "{why}");
-        assert!(newest_first(Found { events: vec![("one".into(), json!(1))], ..Default::default() }, 2).1.is_none());
+        assert!(newest_first(Found { events: vec![("one".into(), json!(1))], ..Default::default() }, 2, true).1.is_none());
     }
 
     #[tokio::test]
@@ -3766,7 +3851,7 @@ mod tests {
         let row = |last: Value, n| { let db = db.clone(); let id = t.id.clone(); async move { Row { state: last.to_string(), catch_up: n, ..get_row(&db, &id).await.unwrap().unwrap() } } };
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 3_600_000 }), 5).await, now), Some(5));
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 300_000 }), 5).await, now), None, "an ordinary wait");
-        assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 3_600_000 }), 0).await, now), None);
+        assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 3_600_000 }), 0).await, now), None, "off: the usual check");
         assert_eq!(coming_back(&row(json!({}), 5).await, now), None, "never looked yet");
     }
 

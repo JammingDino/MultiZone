@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Bot, Loader2, Plug } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
-import type { ClaudeCodeSetup } from "@/lib/types";
+import { ALL_TOOLS, type ClaudeCodeSetup } from "@/lib/types";
 import { errorText } from "@/lib/errors";
+import { agentKey, agentTexts, bySource, serverKey, serverTexts, ticked, type Agent, type Server } from "@/lib/claudeImport";
+import type { ItemText } from "@/lib/itemTexts";
+import { LongText } from "@/components/common/LongText";
+import { plainly } from "@/components/Message/visuals/families";
 
-type Agent = ClaudeCodeSetup["agents"][number];
-type Server = ClaudeCodeSetup["mcpServers"][number];
+const toolLabel = (id: string) => ALL_TOOLS.find((t) => t.id === id)?.label ?? id;
 
 const keysOf = (json: string | null) => {
   try { return json ? Object.keys(JSON.parse(json)) : []; } catch { return []; }
@@ -15,7 +18,8 @@ const keysOf = (json: string | null) => {
 /**
  * Bring over what is already set up for Claude Code (0.20.0): its sub-agents as
  * zones and its MCP servers. Shows what was found first and imports only what
- * is ticked; anything whose name is already taken here is left alone.
+ * is ticked; anything whose name is already taken here is left alone. What lies
+ * in a project's folder is listed apart and not ticked: whoever made it wrote it.
  */
 export function ClaudeImportPanel({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const zones = useApp((s) => s.zones);
@@ -30,8 +34,6 @@ export function ClaudeImportPanel({ onDone, onCancel }: { onDone: () => void; on
 
   const zoneNames = useMemo(() => new Set(zones.map((z) => z.name.toLowerCase())), [zones]);
   const serverNames = useMemo(() => new Set(servers.map((s) => s.name.toLowerCase())), [servers]);
-  const agentKey = (a: Agent) => `a:${a.project ?? ""}:${a.name}`;
-  const serverKey = (s: Server) => `s:${s.name}:${s.scope}`;
   const agentTaken = (a: Agent) => zoneNames.has(a.name.toLowerCase());
   const serverTaken = (s: Server) => serverNames.has(s.name.toLowerCase());
 
@@ -39,10 +41,7 @@ export function ClaudeImportPanel({ onDone, onCancel }: { onDone: () => void; on
     api.scanClaudeCode()
       .then((f) => {
         setFound(f);
-        setPicked(new Set([
-          ...f.agents.filter((a) => !agentTaken(a)).map(agentKey),
-          ...f.mcpServers.filter((s) => !serverTaken(s)).map(serverKey),
-        ]));
+        setPicked(ticked(f));
       })
       .catch((e) => setError(errorText(e)));
   }, []);
@@ -122,8 +121,8 @@ export function ClaudeImportPanel({ onDone, onCancel }: { onDone: () => void; on
       <section>
         <h3 className="mb-1 text-sm font-medium">From Claude Code</h3>
         <p className="text-xs text-[var(--color-text-muted)]">
-          Sub-agents in <code>~/.claude/agents</code> become zones, and MCP servers in <code>~/.claude.json</code> are added here,
-          with each project folder's own <code>.claude/agents</code> and <code>.mcp.json</code>.
+          Sub-agents in <code>~/.claude/agents</code> become zones, and MCP servers in <code>~/.claude.json</code> are added here.
+          What is in a project's own folder (<code>.claude/agents</code>, <code>.mcp.json</code>) is listed below them.
           Skills installed for Claude Code are already offered — see Settings → Skills.
         </p>
       </section>
@@ -135,44 +134,58 @@ export function ClaudeImportPanel({ onDone, onCancel }: { onDone: () => void; on
       )}
       {nothing && <p className="text-xs text-[var(--color-text-muted)]">Nothing to bring over from Claude Code.</p>}
 
-      {found && found.agents.length > 0 && (
-        <Group title="Agents → zones" icon={<Bot size={13} />}>
-          {found.agents.map((a) => (
-            <Row
-              key={agentKey(a)}
-              checked={picked.has(agentKey(a))}
-              taken={agentTaken(a) ? "already a zone" : null}
-              onToggle={() => toggle(agentKey(a))}
-              title={a.name}
-              detail={a.description}
-              tags={[
-                ...(a.project ? [a.project] : []),
-                a.readOnly ? "read-only" : `${a.tools.length} tools`,
-                a.model && a.model !== "inherit" ? a.model : "follows the chat",
-              ]}
-            />
-          ))}
-        </Group>
-      )}
-
-      {found && found.mcpServers.length > 0 && (
-        <Group title="MCP servers" icon={<Plug size={13} />}>
-          {found.mcpServers.map((s) => {
-            const secrets = [...keysOf(s.env), ...keysOf(s.headers)];
-            return (
-              <Row
-                key={serverKey(s)}
-                checked={picked.has(serverKey(s))}
-                taken={serverTaken(s) ? "already added" : null}
-                onToggle={() => toggle(serverKey(s))}
-                title={s.name}
-                detail={s.command ?? s.url ?? ""}
-                tags={[s.scope === "user" ? "all projects" : s.scope, s.transport, ...(secrets.length ? [`sets ${secrets.join(", ")}`] : [])]}
-              />
-            );
-          })}
-        </Group>
-      )}
+      {found && bySource(found).map(({ project, agents, servers }) => (
+        <Fragment key={project ?? ""}>
+          {project !== null && (
+            <section className="mt-2 border-t border-[var(--color-border)] pt-4">
+              <h3 className="mb-1 text-sm font-medium [overflow-wrap:anywhere]">In the folder of {plainly(project)}</h3>
+              <p className="text-xs text-[var(--color-text-muted)]">
+                This came with the project's files, so someone else may have written it. Read it before you tick it.
+              </p>
+            </section>
+          )}
+          {agents.length > 0 && (
+            <Group title="Agents → zones" icon={<Bot size={13} />}>
+              {agents.map((a) => (
+                <Row
+                  key={agentKey(a)}
+                  checked={picked.has(agentKey(a))}
+                  taken={agentTaken(a) ? "already a zone" : null}
+                  onToggle={() => toggle(agentKey(a))}
+                  title={a.name}
+                  detail={a.description}
+                  texts={agentTexts(a, toolLabel)}
+                  tags={[
+                    a.readOnly ? "read-only" : `${a.tools.length} tool${a.tools.length === 1 ? "" : "s"}`,
+                    a.model && a.model !== "inherit" ? a.model : "follows the chat",
+                  ]}
+                />
+              ))}
+            </Group>
+          )}
+          {servers.length > 0 && (
+            <Group title="MCP servers" icon={<Plug size={13} />}>
+              {servers.map((s) => {
+                const secrets = [...keysOf(s.env), ...keysOf(s.headers)];
+                const texts = serverTexts(s);
+                return (
+                  <Row
+                    key={serverKey(s)}
+                    checked={picked.has(serverKey(s))}
+                    taken={serverTaken(s) ? "already added" : null}
+                    onToggle={() => toggle(serverKey(s))}
+                    title={s.name}
+                    detail={texts[0]?.text ?? ""}
+                    texts={texts}
+                    command
+                    tags={[...(s.project !== null ? [] : [s.scope === "user" ? "all projects" : s.scope]), s.transport, ...(secrets.length ? [`sets ${secrets.join(", ")}`] : [])]}
+                  />
+                );
+              })}
+            </Group>
+          )}
+        </Fragment>
+      ))}
 
       {error && <p className="text-xs text-[var(--color-danger-ink)]">{error}</p>}
 
@@ -201,19 +214,19 @@ function Group({ title, icon, children }: { title: string; icon: React.ReactNode
   );
 }
 
-function Row(props: { checked: boolean; taken: string | null; onToggle: () => void; title: string; detail: string; tags: string[] }) {
+function Row(props: { checked: boolean; taken: string | null; onToggle: () => void; title: string; detail: string; texts: ItemText[]; command?: boolean; tags: string[] }) {
   return (
-    <label className={`flex items-start gap-2 rounded border border-[var(--color-border)] px-2.5 py-1.5 ${props.taken ? "opacity-50" : "cursor-pointer hover:border-[var(--color-accent)]"}`}>
-      <input type="checkbox" className="mt-0.5" checked={props.checked && !props.taken} disabled={!!props.taken} onChange={props.onToggle} />
-      <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-baseline gap-1.5">
-          <span className="text-sm">{props.title}</span>
-          {[props.taken, ...props.tags].filter(Boolean).map((t) => (
-            <span key={t} className="rounded bg-[var(--color-panel-hover)] px-1.5 text-2xs text-[var(--color-text-muted)]">{t}</span>
+    <div className={`rounded border border-[var(--color-border)] px-2.5 py-1.5 ${props.taken ? "opacity-50" : "hover:border-[var(--color-accent)]"}`}>
+      <label className={`flex items-start gap-2 coarse:py-2 ${props.taken ? "" : "cursor-pointer"}`}>
+        <input type="checkbox" className="mt-0.5" checked={props.checked && !props.taken} disabled={!!props.taken} onChange={props.onToggle} />
+        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-1.5">
+          <span className="text-sm [overflow-wrap:anywhere]">{plainly(props.title)}</span>
+          {[props.taken, ...props.tags].filter((t) => t !== null).map((t) => (
+            <span key={t} className="rounded bg-[var(--color-panel-hover)] px-1.5 text-2xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">{plainly(t)}</span>
           ))}
         </span>
-        {props.detail && <span className="block truncate text-2xs text-[var(--color-text-muted)]">{props.detail}</span>}
-      </span>
-    </label>
+      </label>
+      <div className="pl-6 text-2xs"><LongText name={props.title} texts={props.texts} line={props.detail} command={props.command} /></div>
+    </div>
   );
 }

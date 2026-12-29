@@ -273,6 +273,7 @@ impl ScheduledRun {
 
 pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<bool> {
     // Its history goes with it. A run of it that is going ends as it would have: it may be the one that asked for this.
+    crate::triggers::book_all(db, id).await?;
     let r = sqlx::query("DELETE FROM triggers WHERE id = ?1 AND as_schedule = 1").bind(id).execute(db).await?;
     Ok(r.rows_affected() > 0)
 }

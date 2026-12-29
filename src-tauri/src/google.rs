@@ -535,6 +535,9 @@ fn rfc3339(ms: i64) -> String {
 
 use crate::triggers::Found;
 
+/// What one check runs for at most.
+pub const MAX_PER_POLL: usize = 10;
+
 /// New Gmail messages matching the trigger's query. The first poll only
 /// notes what is there; later ones fire for ids not seen before.
 ///
@@ -562,7 +565,7 @@ pub async fn poll_gmail(db: &SqlitePool, http: &reqwest::Client, t: &crate::trig
             continue;
         }
         // More at once than one check runs for: still new at the next one. After a long gap they are passed over.
-        if events.len() == newest.unwrap_or(10) && newest.is_none() && !crate::triggers::long_gap(t, now) {
+        if events.len() == MAX_PER_POLL && newest.is_none() {
             ids.retain(|i| *i != id);
             continue;
         }
@@ -572,7 +575,9 @@ pub async fn poll_gmail(db: &SqlitePool, http: &reqwest::Client, t: &crate::trig
             continue;
         }
         let name = |m: &Value| format!("new Gmail from {}: \"{}\"", m["from"].as_str().unwrap_or("?"), m["subject"].as_str().unwrap_or(""));
-        if events.len() == newest.unwrap_or(10) {
+        // With catching up off it runs for no older ones than the usual check finds; they are only named.
+        let old = t.catch_up == 0 && got < now - 2 * 86_400_000;
+        if events.len() == newest.unwrap_or(MAX_PER_POLL) || newest.is_some() && old {
             left_out.push(name(&head));
             continue;
         }
@@ -863,6 +868,23 @@ mod live_fake {
         // The same mailbox under a bookmark made before `from` was kept: nothing old is run for.
         let old = json!({ "seen": ["m33"], "lastPollAt": now + 3_600_000 });
         assert!(poll_gmail(&db, &http, &row("gmail", json!({}), old).await, None, now).await.unwrap().events.is_empty());
+        // Away for four days with catching up off: the newest 10 run, the others are named, and so is one from before the last two days.
+        let known: Vec<String> = serde_json::from_value(state["seen"].clone()).unwrap();
+        let before = f.lock().unwrap().mail.clone();
+        for i in 0..12 {
+            fakes::add_mail(&f, "a@example.com", &format!("away {i}"), "x");
+        }
+        f.lock().unwrap().mail.push((950, format!("X-Got: {}\nFrom: a@example.com\nSubject: three days old\n\nx", now - 3 * 86_400_000)));
+        let four = now - 4 * 86_400_000;
+        let mut away = row("gmail", json!({}), json!({ "seen": known, "from": four, "lastPollAt": four })).await;
+        away.catch_up = 0;
+        let got = poll_gmail(&db, &http, &away, Some(MAX_PER_POLL), now).await.unwrap();
+        assert_eq!((got.events.len(), got.left_out.len()), (10, 3), "{:?}", got.left_out);
+        assert!(got.left_out.iter().any(|n| n.contains("three days old")), "{:?}", got.left_out);
+        f.lock().unwrap().mail.retain(|m| m.0 == 950);
+        let got = poll_gmail(&db, &http, &away, Some(MAX_PER_POLL), now).await.unwrap();
+        assert_eq!((got.events.len(), got.left_out.len()), (0, 1), "too old to run, also when it is alone");
+        f.lock().unwrap().mail = before;
         told.sort();
         let mut want: Vec<String> = (0..32).map(|i| format!("n{i}")).collect();
         want.sort();

@@ -22,7 +22,7 @@ export function whileClosed(kind: string, config: Record<string, any>): { catchU
     case "folder": return look("files that landed or changed meanwhile, once they have stopped changing");
     case "imap": case "gmail": return look("mail that arrived meanwhile", recent);
     case "github": return look("what turned up on GitHub meanwhile", recent);
-    case "calendar": return config.mode === "new" ? look("events that were added meanwhile") : { note: "Events that started while MultiZone was closed are passed over." };
+    case "calendar": return config.mode === "new" ? look("events that were added meanwhile", recent) : { note: "Events that started while MultiZone was closed are passed over." };
     case "schedule": return { note: "A time that passes while MultiZone is closed still runs, once, when it starts again, however many were missed." };
     default: return { note: "Calls made while MultiZone is closed are lost: whoever sends them gets no answer and has to try again." };
   }
