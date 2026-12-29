@@ -29,6 +29,26 @@ impl std::ops::Add<Duration> for Moment {
     }
 }
 
+/// A clock that leaves sleep out, for showing what is left of an [`Awake`].
+pub fn awake() -> Duration {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn QueryUnbiasedInterruptTime(time: *mut u64) -> i32; // 100 ns each, "not in a sleep or hibernation"
+        }
+        let mut t = 0;
+        // SAFETY: it writes one u64, which `t` is.
+        unsafe { QueryUnbiasedInterruptTime(&mut t) };
+        Duration::from_nanos(t * 100)
+    }
+    #[cfg(not(windows))]
+    {
+        static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+        START.elapsed()
+    }
+}
+
 /// A wait or a limit is looked at this often: a sleep in between is then seen soon after it.
 const STEP: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 5_000 });
 
