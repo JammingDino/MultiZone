@@ -194,18 +194,24 @@ fn normalise(text: &str) -> String {
 }
 
 /// Phrases that ask for agents. Requests, not mentions: "the agent I spawned
-/// yesterday" must not count. A false positive costs one turn with the tools;
-/// a false negative costs nothing, since `/agents` is always there.
+/// yesterday" must not count. A false positive pays for a sub-agent nobody
+/// wanted; a false negative costs nothing, since `/agents` is always there.
 const REQUEST_PHRASES: &[&str] = &[
-    "use sub-agents", "use a sub-agent", "use sub-agent", "using sub-agents", "with sub-agents",
+    "use sub-agents", "use a sub-agent", "use sub-agent",
     "spawn sub-agents", "spawn a sub-agent", "spawn agents", "spawn an agent", "start sub-agents",
-    "use agents", "use multiple agents", "use several agents", "a team of agents", "a team of sub-agents",
-    "in parallel", "fan out",
-    "use your team", "with your team", "use the team", "convene the team", "not solo",
-    "delegate this", "delegate it", "delegate to", "delegate the",
-    "split this up", "split it up", "split the work",
-    "ask the other zones", "ask the other zone", "ask another zone", "second opinion from",
+    "use agents", "use multiple agents", "use several agents",
+    "use your team", "use the team", "convene the team", "not solo",
+    "ask the other zones", "ask the other zone", "ask another zone",
 ];
+/// These ask only in an order: "review it with sub-agents", not "the trouble with sub-agents".
+const IN_AN_ORDER: &[&str] =
+    &["with sub-agents", "using sub-agents", "a team of agents", "a team of sub-agents", "with your team", "second opinion from"];
+/// Said of code as often as of agents ("run two tasks in parallel", "split this up into functions"): these ask only in
+/// an order that names agents too, or in the plainest ones ([`plain_order`]).
+const OF_CODE_TOO: &[&str] = &[
+    "in parallel", "fan out", "fan this out", "fan it out", "split this up", "split it up", "split the work", "delegate this", "delegate it", "delegate to", "delegate the",
+];
+const AGENTS: &[&str] = &["agent", "agents", "sub-agent", "sub-agents", "zone", "zones", "team"];
 
 /// Words that, just before a phrase in the same clause, turn it down:
 /// "don't use your team", "no need to spawn agents", "never in parallel".
@@ -217,18 +223,85 @@ const NEGATIONS: &[&str] =
 const UNNEGATE: &[&str] = &["forget", "hesitate", "afraid", "shy", "fail"];
 
 /// Does this message read as asking for agents? Each clause is read on its own,
-/// so "No rush, use your team" asks and "don't use your team" doesn't.
+/// so "No rush, use your team" asks and "don't use your team" doesn't. Fenced
+/// code is not the user talking.
 pub fn reads_as_request(text: &str) -> bool {
-    text.split([',', ';', '.', '!', '?', ':', '(', ')', '\n']).any(|clause| {
-        let hay = normalise(clause);
-        REQUEST_PHRASES.iter().any(|p| {
-            hay.match_indices(&format!(" {p} "))
-                .any(|(i, _)| {
-                    let mut before = hay[..i].split_whitespace().rev().take(3).take_while(|w| !UNNEGATE.contains(w));
-                    !before.any(|w| NEGATIONS.contains(&w))
-                })
+    text.split("```").step_by(2).flat_map(|t| t.split([',', ';', '.', '!', '?', ':', '(', ')', '\n'])).any(clause_asks)
+}
+
+fn clause_asks(clause: &str) -> bool {
+    let hay = normalise(clause);
+    let mut words: Vec<&str> = hay.split_whitespace().collect();
+    // "Can you please …" is the order after it.
+    const POLITE: &[&str] = &["please", "ok", "okay", "now", "then", "and", "but", "so", "also", "just", "hey", "thanks"];
+    loop {
+        match words[..] {
+            [w, ..] if POLITE.contains(&w) => drop(words.remove(0)),
+            ["can" | "could" | "would" | "will", "you", ..] => drop(words.drain(..2)),
+            ["i", "want" | "need", "you", "to", ..] => drop(words.drain(..4)),
+            ["i'd", "like", "you", "to", ..] => drop(words.drain(..4)),
+            _ => break,
+        }
+    }
+    let words = &words[..];
+    let has = |list: &[&str], w: &str| list.contains(&w);
+    let who = |w: &str| has(&["i", "we", "you", "they", "he", "she", "it", "people", "agents", "sub-agents"], w);
+    let question = match words {
+        [w, ..] if has(&["how", "what", "what's", "why", "where", "which", "who", "whose", "is", "are", "am", "was", "were", "does", "did", "has", "had", "should", "may", "might"], w) => true,
+        ["do" | "have" | "can" | "could" | "would" | "will", w, ..] => who(w),
+        ["when", w, ..] => has(&["should", "do", "does", "is", "are", "can", "would", "to"], w),
+        _ => false,
+    };
+    // "Show me how to use sub-agents" is about them.
+    if question || words.windows(2).any(|w| w[0] == "how" && (who(w[1]) && w[1] != "it" || has(&["to", "do", "does", "can", "should", "would"], w[1]))) {
+        return false;
+    }
+    let told = words.first().is_some_and(|w| {
+        has(&["i", "i'm", "i've", "we", "we're", "we've", "they", "he", "she", "it", "it's", "my", "our", "the", "a", "an", "this", "that", "these", "those", "there", "some"], w)
+    });
+    // Not what the user says of themselves or others ("we use agents"), nor of something to be built ("a function to spawn an agent").
+    let said_of = |before: &[&str]| match before {
+        [.., what, "to" | "that" | "which"] => has(&["function", "class", "method", "script", "program", "app", "button", "endpoint", "code", "command", "tool"], what),
+        [.., "when" | "if", "you"] => true,
+        [.., w, "can" | "could" | "should" | "would" | "will" | "must" | "may"] => *w != "you",
+        [.., w] => has(&["i", "we", "they", "people", "zone", "zones", "app"], w),
+        _ => false,
+    };
+    let asks = |list: &[&str], fits: &dyn Fn(&str, &[&str], &[&str]) -> bool| {
+        list.iter().any(|p| {
+            let n = p.split(' ').count();
+            (0..words.len().saturating_sub(n - 1)).filter(|i| words[*i..i + n].iter().copied().eq(p.split(' '))).any(|i| {
+                let before = &words[..i];
+                let mut near = before.iter().rev().take(3).take_while(|w| !UNNEGATE.contains(w));
+                !near.any(|w| NEGATIONS.contains(w)) && !said_of(before) && fits(p, before, &words[i + n..])
+            })
         })
-    })
+    };
+    // "My agents" are the ones the user is building; "where agents run" tells of them.
+    let names_agents = words.iter().enumerate().any(|(i, w)| AGENTS.contains(w) && !(i > 0 && has(&["my", "our", "their", "its", "where", "when", "that", "which", "if"], words[i - 1])));
+    asks(REQUEST_PHRASES, &|_, _, _| true)
+        || !told && asks(IN_AN_ORDER, &|_, _, _| true)
+        || !told && !has(&["explain", "describe"], words.first().unwrap_or(&"")) && asks(OF_CODE_TOO, &|p, before, after| names_agents || plain_order(p, before, after))
+}
+
+/// "Delegate this", or thinking to be done in parallel ("review these in parallel"), with no word of code in it.
+fn plain_order(phrase: &str, before: &[&str], after: &[&str]) -> bool {
+    const THINKING: &[&str] = &["work", "research", "review", "look", "investigate", "explore", "tackle", "compare", "audit"];
+    const CODE: &[&str] = &[
+        "class", "method", "function", "functions", "thread", "threads", "goroutines", "worker", "workers", "process", "processes", "handler", "wrapper", "queue", "call", "calls",
+        "request", "requests", "fetch", "fetches", "query", "queries", "download", "downloads", "promises", "async", "loop", "loops", "jobs",
+    ];
+    let of_code = before.iter().chain(after).any(|w| CODE.contains(w));
+    !of_code
+        && match phrase {
+            "in parallel" => match before {
+                ["do", what, ..] => ["this", "these", "those", "them", "it", "all", "both"].contains(what),
+                [w, ..] => THINKING.contains(w),
+                [] => false,
+            },
+            "delegate this" | "delegate it" => before.is_empty(),
+            _ => false,
+        }
 }
 
 /// A `/skill` the composer loaded (its hidden part starts "The user ran the
@@ -552,6 +625,58 @@ mod tests {
             "",
         ] {
             assert!(!reads_as_request(miss), "should not ask: {miss}");
+        }
+    }
+
+    /// A question about code, or a word on agents, starts none: it would be paid for unasked. A plain request does.
+    #[test]
+    fn a_question_about_code_starts_no_sub_agent_and_a_plain_request_does() {
+        for miss in [
+            "How do I run two async tasks in parallel in Rust?",
+            "Explain the fan out pattern in Go",
+            "Split this up into smaller functions",
+            "Can you split it up into two files?",
+            "Make the three downloads run in parallel",
+            "Run the tests in parallel with cargo",
+            "Do these requests in parallel instead of one by one",
+            "Have the wrapper delegate to the base class",
+            "Delegate the call to the inner reader",
+            "Should I delegate this to a helper class?",
+            "Split the work between four threads",
+            "How would I use sub-agents in a program of my own?",
+            "What happens when agents run in parallel?",
+            "My agents ran in parallel and broke the build",
+            "Write a function to spawn an agent for each row",
+            "The trouble with sub-agents is what they cost",
+            "I got a second opinion from my doctor",
+            "Is it worth using sub-agents for this?",
+            "Fix the bug where agents run in parallel twice",
+            "Update the docs: zones can use sub-agents",
+            "We use agents at work and they are slow",
+            "Here is the script:\n```\n# use agents for this\nrun()\n```\nWhy does it stop?",
+        ] {
+            assert!(!reads_as_request(miss), "should not ask: {miss}");
+        }
+        for hit in [
+            "Run three agents in parallel on this",
+            "Fan out to sub-agents, one for each folder",
+            "Split this up between a few agents",
+            "Split the work between several sub-agents please",
+            "Research these three laptops in parallel",
+            "You should use sub-agents here",
+            "Can you review these modules in parallel?",
+            "Please delegate this",
+            "Delegate the tests to another agent",
+            "Refactor the parser with sub-agents",
+            "I want you to use sub-agents for this",
+            "The parser is slow, use sub-agents to find out why",
+            "Could you spawn an agent for the docs and one for the tests?",
+            "Get a team of agents to look at this",
+            "Look at how it works using sub-agents",
+            "Review the code of this function and use your team",
+            "Fix what is broken here:\n```\nx = 1\n```\nand use agents for it",
+        ] {
+            assert!(reads_as_request(hit), "should ask: {hit}");
         }
     }
 
