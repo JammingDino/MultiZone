@@ -226,7 +226,7 @@ function Row(props: { checked: boolean; taken: string | null; onToggle: () => vo
           ))}
         </span>
       </label>
-      <div className="pl-5 text-2xs"><LongText name={props.title} texts={props.texts} line={props.detail} command={props.command} /></div>
+      <div className="pl-6 text-2xs"><LongText name={props.title} texts={props.texts} line={props.detail} command={props.command} /></div>
     </div>
   );
 }
