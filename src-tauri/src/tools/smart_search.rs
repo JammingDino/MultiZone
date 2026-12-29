@@ -21,6 +21,7 @@
 use crate::error::AppResult;
 use crate::llm::types::{Tool, ToolFunction};
 use crate::tools::web_util::{client, percent_decode};
+use crate::util::clock::Moment;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use scraper::{Html, Selector};
 use serde_json::{json, Value};
@@ -204,7 +205,8 @@ impl Engine {
 #[derive(Default)]
 struct State {
     engines: HashMap<&'static str, Engine>,
-    answers: HashMap<String, (Instant, Duration, Lists)>,
+    /// When each came, sleep counted: a morning's search doesn't get last night's news.
+    answers: HashMap<String, (Moment, Duration, Lists)>,
     /// The SearXNG address the last search had.
     server: Option<String>,
 }
@@ -320,7 +322,7 @@ impl Engines {
         }
         // With the address, so a server added or changed answers from the next search.
         let key = format!("{}\n{}", server.unwrap_or_default(), query.to_lowercase());
-        let kept = self.state().answers.get(&key).filter(|(at, ttl, _)| at.elapsed() < *ttl).map(|(_, _, l)| l.clone());
+        let kept = self.state().answers.get(&key).filter(|(at, ttl, _)| Moment::now().duration_since(*at) < *ttl).map(|(_, _, l)| l.clone());
         let (lists, failures, empty) = match kept {
             Some(lists) => (lists, Vec::new(), false),
             None => {
@@ -332,13 +334,13 @@ impl Engines {
                     let degraded = found.0.iter().all(|(e, _)| OPEN.contains(e));
                     let ttl = if degraded { DEGRADED_KEEP.min(self.keep) } else { self.keep };
                     let mut st = self.state();
-                    st.answers.retain(|_, (at, t, _)| at.elapsed() < *t);
+                    st.answers.retain(|_, (at, t, _)| Moment::now().duration_since(*at) < *t);
                     if st.answers.len() >= 200 {
                         if let Some(oldest) = st.answers.iter().min_by_key(|(_, (at, _, _))| *at).map(|(k, _)| k.clone()) {
                             st.answers.remove(&oldest);
                         }
                     }
-                    st.answers.insert(key, (Instant::now(), ttl, found.0.clone()));
+                    st.answers.insert(key, (Moment::now(), ttl, found.0.clone()));
                 }
                 found
             }
@@ -1485,6 +1487,18 @@ mod tests {
         let second = e.search(BICYCLE, 5, None).await;
         assert_eq!(second["engines_used"], json!(["yandex"]), "{second}");
         assert!(second.get("web_search").is_none(), "{second}");
+    }
+
+    #[tokio::test]
+    async fn the_same_search_after_a_nights_sleep_is_asked_again() {
+        let (e, seen) = fake(|engine, _| if engine == "yandex" { (200, "", yandex_page()) } else { refused() }).await;
+        let asked = || seen.lock().unwrap().iter().filter(|s| s.contains("yandex")).count();
+        e.search(BICYCLE, 5, None).await;
+        e.search(BICYCLE, 5, None).await;
+        assert_eq!(asked(), 1);
+        crate::util::clock::test::sleep(Duration::from_secs(8 * 3600));
+        e.search(BICYCLE, 5, None).await;
+        assert_eq!(asked(), 2, "last night's results came back");
     }
 
     #[test]
