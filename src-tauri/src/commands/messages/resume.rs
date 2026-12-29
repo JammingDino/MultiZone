@@ -106,6 +106,8 @@ pub struct TurnState {
     /// The token-limit card, kept across a reload and shown in every window. Never sent to a guest.
     pub spend_stop: Option<SpendStop>,
     pub stop_note: Option<StopNote>,
+    /// Told in the latest turn: that the model has no more room for the chat's oldest messages.
+    pub left_out: Vec<StopNote>,
     /// Waiting for the plan's usage limit to reset (0.23.0).
     pub limit_resume: Option<crate::limit_resume::LimitResume>,
     /// The provider an unattended run is queued behind, for a window opened after the wait began (the `queued` stream event is gone by then).
@@ -536,6 +538,20 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
     .into_iter()
     .map(|(id, label, zone_id, at)| RunawayNotice { id, label, zone_id, at })
     .collect();
+    let left_out = sqlx::query_as::<_, (String, i64)>(
+        "SELECT json_extract(detail, '$.note'), created_at FROM session_events
+         WHERE chat_id = ?1 AND kind = 'compacted' AND json_extract(detail, '$.note') IS NOT NULL AND created_at >= COALESCE(
+             (SELECT MAX(created_at) FROM session_events
+              WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL), 0)
+         ORDER BY created_at",
+    )
+    .bind(chat_id)
+    .fetch_all(&ctx.db)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .map(|(text, at)| StopNote { text, at })
+    .collect();
     let queued_for = if running { queued_provider(&ctx.db, chat_id).await } else { None };
     let failed = if running || limit_resume.is_some() || interrupted.is_some() {
         None
@@ -557,7 +573,7 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
     let answering = running && !answered(&ctx.db, chat_id).await;
     let open = running && crate::chat_lock::ensure_open(&ctx.db, chat_id).await.is_ok();
     let (writing, timings, lanes) = if open { (super::partial::writing(chat_id), super::partial::timings(chat_id), super::partial::lanes(chat_id)) } else { Default::default() };
-    TurnState { running, answering, interrupted, failed, runaway, spend_stop, stop_note, limit_resume, queued_for, asks_first, writing, timings, lanes }
+    TurnState { running, answering, interrupted, failed, runaway, spend_stop, stop_note, left_out, limit_resume, queued_for, asks_first, writing, timings, lanes }
 }
 
 /// The chat's own latest answer ended and nothing was sent since.
@@ -1359,6 +1375,24 @@ mod tests {
         assert!(list_interrupted(&ctx).await.is_empty());
         let st = turn_state(&ctx, "w").await;
         assert!(st.interrupted.is_none() && st.failed.is_none() && st.stop_note.is_some());
+    }
+
+    #[tokio::test]
+    async fn that_a_chat_has_outgrown_its_model_is_told_until_the_next_turn() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        let ctx = EngineCtx { db: db.clone(), http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
+        let told = || async { turn_state(&ctx, "c").await.left_out.into_iter().map(|n| n.text).collect::<Vec<_>>() };
+        crate::events::record(&db, "c", Some("t1"), None, "turn_start", "x", None).await;
+        crate::events::record(&db, "c", Some("t1"), None, "compacted", "Summed up", Some(serde_json::json!({ "contextTokens": 1 }))).await;
+        crate::events::record(&db, "c", Some("t1"), None, "compacted", "Older messages left out: 4", Some(serde_json::json!({ "count": 4, "told": 4, "note": "too long" }))).await;
+        crate::events::record(&db, "c", Some("t1"), None, "compacted", "Older messages left out: 6", Some(serde_json::json!({ "count": 6, "told": 4 }))).await;
+        crate::events::record(&db, "c", Some("t1"), None, "turn_end", "x", None).await;
+        assert_eq!(told().await, ["too long"]);
+        tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+        crate::events::record(&db, "c", Some("t2"), None, "turn_start", "x", None).await;
+        assert!(told().await.is_empty());
     }
 
     #[tokio::test]

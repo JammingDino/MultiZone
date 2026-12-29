@@ -4141,11 +4141,14 @@ async fn run_participant_turn_inner(
             if more > 0 {
                 req.messages = api_messages.clone();
                 out.count += more;
-                if let Some(first) = out.news() {
-                    sink.emit_for(chat_id, persp, StreamPayload::Notice { text: left_out_notice(&zone.model, w.more_room(""), first) });
+                let note = out.news().map(|first| left_out_notice(&zone.model, w.more_room(""), first));
+                if let Some(text) = &note {
+                    sink.emit_for(chat_id, persp, StreamPayload::Notice { text: text.clone() });
                 }
+                let mut detail = serde_json::json!(out);
+                detail["note"] = serde_json::json!(note); // shown again after a reload (`resume::turn_state`)
                 let label = format!("Older messages left out: {}. {} is loaded with room for {window} tokens", out.count, zone.model);
-                crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "compacted", label, serde_json::to_value(&out).ok()).await;
+                crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "compacted", label, Some(detail)).await;
             }
         }
         let mut measure = crate::llm::tokens::measure_request(&req, cpt);
