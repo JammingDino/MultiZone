@@ -11,6 +11,8 @@ export interface Did {
   out?: string; error?: string; yes?: boolean;
   /** `error` as it came, where it is a provider's reply: what Details shows. */
   raw?: string; cost: { costMicros?: number; unpriced?: boolean }; tries: number; note?: string; chat?: string;
+  /** At work, but it waits for you: your answer, or the unlock of a chat. */
+  waits?: boolean;
   /** What it asks you. */
   asks?: string;
   /** What it asked you, once answered. */
@@ -22,6 +24,8 @@ const WORD: Record<string, [State, string]> = {
   running: ["working", "Working"], retrying: ["working", "Trying again"], waiting: ["waiting", "Asks you"], cut_off: ["waiting", "Cut off"], done: ["done", "Done"], approved: ["done", "Yes"],
   skipped: ["skipped", "Skipped"], off: ["off", "Skipped"], rejected: ["off", "Turned down"], stopped: ["failed", "Stopped"], failed: ["failed", "Failed"],
 };
+/** Every step run `r` is on waits, for your answer or the unlock of a chat: nothing in it is at work. */
+export const isResting = (r: TriggerRun) => r.steps.some((s) => s.waits) && r.steps.every((s) => s.waits || (s.status !== "running" && s.status !== "retrying"));
 const failure = (t?: string | null) => (t ? { error: replyWords(t), ...(isReply(t) ? { raw: t } : {}) } : {});
 /** How each step did in run `r`, by its id; a step that was not come to has none. */
 export function didOf(r: TriggerRun): Record<string, Did> {
@@ -31,7 +35,7 @@ export function didOf(r: TriggerRun): Record<string, Did> {
     const w = WORD[e.status]; if (!w) return;
     const tries = e.attempts?.length ?? 0, yes = e.type === "split" && e.status === "done" && !r.locked ? e.output === "yes" : undefined, ask = r.waiting?.find((x) => x.step === i + 1);
     out[e.id ?? `s${i + 1}`] = {
-      state: w[0], word: yes === undefined ? (e.waits ? "Waiting" : e.status === "retrying" ? `Trying again (${tries + 1})` : w[1]) : yes ? "Yes" : "No", n: i + 1, cost: e, tries, yes,
+      state: w[0], word: yes === undefined ? (e.waits ? "Waiting" : e.status === "retrying" ? `Trying again (${tries + 1})` : w[1]) : yes ? "Yes" : "No", n: i + 1, cost: e, tries, yes, waits: e.waits,
       ...(e.output && e.type !== "split" ? { out: e.output } : {}), ...failure(e.error || (w[0] === "failed" ? r.error : undefined)),
       ...((e.chatId ?? e.attempts?.at(-1)?.chatId) ? { chat: (e.chatId ?? e.attempts!.at(-1)!.chatId)! } : {}),
       ...(w[0] === "waiting" ? { asks: ask?.message || e.message || "Shall I go on?" } : e.type === "approval" && e.message ? { asked: e.message } : {}), ...(e.status === "cut_off" ? { cut: { canRepeat: !!e.canRepeat } } : {}),

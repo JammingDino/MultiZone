@@ -15,6 +15,7 @@ import { Toggle, ToggleRow } from "@/components/common/Toggle";
 import { useApp } from "@/store/app";
 import { whenSeen } from "@/lib/appActivity";
 import { useToday } from "@/lib/today";
+import { isResting } from "@/components/Board/flow/run";
 import { COST_UNKNOWN, NO_PRICE, runCost, spentToday } from "@/lib/goals";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
@@ -653,8 +654,6 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
 
 /** It waits, and a chat of it is locked: until that is opened, or behind other runs. */
 const isShut = (r: TriggerRun) => !!r.locked && !!r.queuedFor;
-/** Every step it is on waits. */
-const isResting = (r: TriggerRun) => r.steps.some((s) => s.waits) && r.steps.every((s) => s.waits || (s.status !== "running" && s.status !== "retrying"));
 
 /** What a run of it is doing, in a word beside its name; whether it is on, its switch says, and what went wrong has a line of its own. */
 function AutoState({ waiting, running }: { waiting: boolean; running: TriggerRun[] }) {

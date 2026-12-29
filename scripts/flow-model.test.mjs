@@ -2,7 +2,7 @@
 // is still missing, and where the steps lie. The engine's half is in src-tauri/src/triggers/path_tests.rs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { didOf } from "../src/components/Board/flow/run.ts";
+import { didOf, isResting } from "../src/components/Board/flow/run.ts";
 import { apart, connect, fromTrigger, full, givable, landing, missing, move, nameOf, needs, newId, NODE, order, outY, places, put, runId, take, toInput } from "../src/components/Board/flow/model.ts";
 
 const base = { id: "t", name: "Mail", kind: "imap", config: { host: "h", username: "u" }, prompt: "Sum up {{body}}", zoneId: "z1", projectId: null, retries: 1, steps: [], enabled: true, carryOn: false, catchUp: false, maxPerHour: null, backoffSeconds: null, dailyCapUsd: null };
@@ -105,6 +105,8 @@ test("an answered question keeps the words it was asked in, and a step that wait
   const did = didOf({ event: {}, steps: [{ id: "a", type: "approval", status: "approved", message: "Send it to Ana?" }, { id: "b", type: "approval", status: "waiting", message: "And Ben?" }, { id: "c", type: "run", status: "running", waits: true }, { id: "d", type: "run", status: "running" }] });
   assert.deepEqual([did.a.asked, did.a.asks, did.b.asked, did.b.asks], ["Send it to Ana?", undefined, undefined, "And Ben?"]);
   assert.deepEqual([did.c.word, did.d.word], ["Waiting", "Working"]);
+  const waits = { status: "running", waits: true }, done = { status: "done" };
+  assert.deepEqual([[done, waits], [waits, { status: "running" }], [done]].map((steps) => isResting({ steps })), [true, false, false]);
 });
 
 test("words typed beside an answer that stands alone go on their own line, and a prompt written on purpose is left", () => {

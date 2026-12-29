@@ -45,7 +45,7 @@ import { noteOf, noteWatch, seenNote } from "@/lib/notebooks";
 import { pageRecs } from "@/lib/notebookRec";
 import type { NoteHandle } from "./notebook/card";
 import { HEAD as FLOW_HEAD, NODE, anchor, fromTrigger, nameOf, places } from "./flow/model";
-import { didOf } from "./flow/run";
+import { didOf, isResting } from "./flow/run";
 import { APPROVAL_ATTR } from "@/lib/approvalHere";
 import { leftOf } from "@/lib/approvalClock";
 import { cardOpen, doneWord, goalStatus, goalTone, waitsForYou, noPlan, nothingDone, readyWord, weekLines, costText, goalSpent, limitMisses, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
@@ -337,11 +337,11 @@ export function autoFor(id: string): { t: Trigger | null; gone: boolean; runs: T
 }
 /** Automation `t` from far out: whether it is on, how its last run went, and each step with its own. */
 function autoFar(t: Trigger): FarWords {
-  const f = fromTrigger(t), run = autoFor(t.id).runs[0], did = run ? didOf(run) : {}, live = run && (run.status === "running" || run.status === "waiting");
+  const f = fromTrigger(t), run = autoFor(t.id).runs[0], did = run ? didOf(run) : {}, live = run && (run.status === "running" || run.status === "waiting"), status = run && isResting(run) ? "waiting" : run?.status;
   const STEP: Record<string, CardState> = { working: "working", done: "finished", failed: "failed", waiting: "needs" };
-  const tone: CardState = !run ? "idle" : ({ running: "working", waiting: "needs", failed: "failed", done: "finished" } as Record<string, CardState>)[run.status] ?? "idle";
-  return { icon: AUTO_ICON, title: t.name || "Untitled automation", tone: t.enabled || live ? tone : "idle", word: `${t.enabled ? "On" : "Off"}, ${run ? (RUN_WORD[run.status] ?? run.status).toLowerCase() : "not run yet"}`,
-    rows: f.steps.map((s) => { const d = did[s.id]; return { title: nameOf(f, s, Infinity), state: STEP[d?.state ?? ""] ?? "idle", word: d?.word ?? "Not run yet" }; }) };
+  const tone: CardState = !run ? "idle" : ({ running: "working", waiting: "needs", failed: "failed", done: "finished" } as Record<string, CardState>)[status!] ?? "idle";
+  return { icon: AUTO_ICON, title: t.name || "Untitled automation", tone: t.enabled || live ? tone : "idle", word: `${t.enabled ? "On" : "Off"}, ${run ? (RUN_WORD[status!] ?? status!).toLowerCase() : "not run yet"}`,
+    rows: f.steps.map((s) => { const d = did[s.id]; return { title: nameOf(f, s, Infinity), state: d?.waits ? "needs" : STEP[d?.state ?? ""] ?? "idle", word: d?.word ?? "Not run yet" }; }) };
 }
 const NOTE_ICON = '<path d="M4 2.5h8.5v11H4z"/><path d="M2.5 5h2M2.5 8h2M2.5 11h2M7 5.5h3M7 8h3"/>';
 const AUTO_ICON = '<path d="M9 1.8 3.5 9h4l-.8 5.2L12.5 7h-4z"/>';
