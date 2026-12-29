@@ -226,10 +226,16 @@ const UNNEGATE: &[&str] = &["forget", "hesitate", "afraid", "shy", "fail"];
 /// so "No rush, use your team" asks and "don't use your team" doesn't. Fenced
 /// code is not the user talking.
 pub fn reads_as_request(text: &str) -> bool {
-    text.split("```").step_by(2).flat_map(|t| t.split([',', ';', '.', '!', '?', ':', '(', ')', '\n'])).any(clause_asks)
+    let mut before = "";
+    text.split("```")
+        .step_by(2)
+        .flat_map(|t| t.split([',', ';', '.', '!', '?', ':', '(', ')', '\n']))
+        .filter(|c| !c.trim().is_empty())
+        .any(|c| clause_asks(c, std::mem::replace(&mut before, c)))
 }
 
-fn clause_asks(clause: &str) -> bool {
+/// `previous`: the clause before this one, empty for the first.
+fn clause_asks(clause: &str, previous: &str) -> bool {
     let hay = normalise(clause);
     let mut words: Vec<&str> = hay.split_whitespace().collect();
     // "Can you please …" is the order after it.
@@ -240,6 +246,8 @@ fn clause_asks(clause: &str) -> bool {
             ["can" | "could" | "would" | "will", "you", ..] => drop(words.drain(..2)),
             ["i", "want" | "need", "you", "to", ..] => drop(words.drain(..4)),
             ["i'd", "like", "you", "to", ..] => drop(words.drain(..4)),
+            // "I want to review this …" orders the review; "I want to understand …" doesn't.
+            ["i", "want" | "need", "to", verb, "this" | "these" | "those" | "them" | "it", ..] if THINKING.contains(&verb) => drop(words.drain(..3)),
             _ => break,
         }
     }
@@ -282,11 +290,16 @@ fn clause_asks(clause: &str) -> bool {
     asks(REQUEST_PHRASES, &|_, _, _| true)
         || !told && asks(IN_AN_ORDER, &|_, _, _| true)
         || !told && !has(&["explain", "describe"], words.first().unwrap_or(&"")) && asks(OF_CODE_TOO, &|p, before, after| names_agents || plain_order(p, before, after))
+        // "Fan out" and nothing else: said first, or of a big job. After anything else it is a step of something.
+        || matches!(words, ["fan", "out"] | ["fan", "this" | "it", "out"])
+            && (previous.is_empty() || normalise(previous).split_whitespace().any(|w| has(&["big", "huge", "large", "lot", "massive"], w)))
 }
+
+/// Work that is thought about, not run.
+const THINKING: &[&str] = &["work", "research", "review", "look", "investigate", "explore", "tackle", "compare", "audit"];
 
 /// "Delegate this", or thinking to be done in parallel ("review these in parallel"), with no word of code in it.
 fn plain_order(phrase: &str, before: &[&str], after: &[&str]) -> bool {
-    const THINKING: &[&str] = &["work", "research", "review", "look", "investigate", "explore", "tackle", "compare", "audit"];
     const CODE: &[&str] = &[
         "class", "method", "function", "functions", "thread", "threads", "goroutines", "worker", "workers", "process", "processes", "handler", "wrapper", "queue", "call", "calls",
         "request", "requests", "fetch", "fetches", "query", "queries", "download", "downloads", "promises", "async", "loop", "loops", "jobs",
@@ -296,6 +309,8 @@ fn plain_order(phrase: &str, before: &[&str], after: &[&str]) -> bool {
         && match phrase {
             "in parallel" => match before {
                 ["do", what, ..] => ["this", "these", "those", "them", "it", "all", "both"].contains(what),
+                // "Check these files in parallel", not "check these two run in parallel".
+                ["check", "these" | "those", rest @ ..] => !rest.iter().any(|w| ["run", "runs", "running", "are", "work", "works", "can", "happen", "pass"].contains(w)),
                 [w, ..] => THINKING.contains(w),
                 [] => false,
             },
@@ -653,6 +668,21 @@ mod tests {
             "Fix the bug where agents run in parallel twice",
             "Update the docs: zones can use sub-agents",
             "We use agents at work and they are slow",
+            "I want to build a chat with sub-agents in my app",
+            "I want to understand fan out",
+            "I need to know what this costs with sub-agents",
+            "I want to review this PR about sub-agents",
+            "check these 3 threads in parallel",
+            "check these two requests run in parallel",
+            "Check that the writes happen in parallel",
+            "Check whether these tests can run in parallel",
+            "check if it is safe to run these in parallel",
+            "Pipeline: parse, dedupe, fan out",
+            "The service reads the event, fan out, then writes",
+            "this is a big topic in Go, how does fan out work",
+            "Don't fan out, this is big",
+            "this is big, don't fan out",
+            "this is big, fan out the events to every subscriber",
             "Here is the script:\n```\n# use agents for this\nrun()\n```\nWhy does it stop?",
         ] {
             assert!(!reads_as_request(miss), "should not ask: {miss}");
@@ -675,6 +705,13 @@ mod tests {
             "Look at how it works using sub-agents",
             "Review the code of this function and use your team",
             "Fix what is broken here:\n```\nx = 1\n```\nand use agents for it",
+            "I want to review this with sub-agents",
+            "I need to compare these with sub-agents",
+            "check these 3 files in parallel",
+            "Can you check those two reports in parallel?",
+            "this is big, fan out",
+            "It's a lot of folders. Fan this out",
+            "Please fan out",
         ] {
             assert!(reads_as_request(hit), "should ask: {hit}");
         }
