@@ -308,6 +308,21 @@ pub async fn build_system_snippets(
 ) -> AppResult<Vec<(SnippetKind, String)>> {
     let mut snippets: Vec<(SnippetKind, String)> = Vec::new();
 
+    // Switched-off sections (0.21.0). The ones that read files or go through
+    // the database's bigger tables aren't built; the rest are dropped at the end.
+    let shared = crate::remote::share::is_shared(db, chat_id).await;
+    let mut off = sections_off(db, &zone.tool_config).await;
+    // A guest never hears the host's memories (docs/LIVE_SHARING.md).
+    if shared {
+        off.insert("memory".into());
+    }
+    // Nor, on a turn of their own, what else the host set up here: the guest could just ask for it. The zone's prompt stays.
+    if crate::remote::share::is_guest_turn(chat_id) {
+        off.insert("memory".into());
+        off.extend(NOT_FOR_GUESTS.map(|k| k.id()));
+    }
+    let on = |k: SnippetKind| !off.contains(&k.id());
+
     // ── Ordering: most stable first, most volatile last ──────────────────────
     //
     // These are joined into one system message at the front of the request, and
@@ -357,7 +372,7 @@ pub async fn build_system_snippets(
     // repository it will never open. Gated again on the app setting, since this
     // is a file the app reads on its own initiative and switching that off has
     // to be possible without moving the file.
-    if !zone_tool_ids.is_empty() && project_instructions_enabled(db).await {
+    if on(SnippetKind::ProjectInstructions) && !zone_tool_ids.is_empty() && project_instructions_enabled(db).await {
         if let Ok(Some(dir)) = resolve_working_dir(db, chat_id).await {
             let dir = std::path::PathBuf::from(dir.trim());
             if !dir.as_os_str().is_empty() {
@@ -395,7 +410,6 @@ pub async fn build_system_snippets(
         }
     }
 
-    let shared = crate::remote::share::is_shared(db, chat_id).await;
     if !crate::remote::share::is_guest_turn(chat_id) {
         if shared {
             snippets.push((SnippetKind::SharedChat, SHARED_CHAT.to_string()));
@@ -459,7 +473,7 @@ pub async fn build_system_snippets(
     // skills tool, list every enabled skill's name + description so the model
     // knows what it can load on demand via `load_skill`. The full content is not
     // injected — the agent requests it only when a request matches.
-    if zone_tool_ids.iter().any(|t| t == "skills") {
+    if on(SnippetKind::Skills) && zone_tool_ids.iter().any(|t| t == "skills") {
         // The chat's project folder is a skill root too, for this chat only.
         let dir = resolve_working_dir(db, chat_id).await.ok().flatten();
         if let Some(catalog) = crate::tools::skills::build_catalog(db, dir.as_deref().map(std::path::Path::new)).await? {
@@ -474,7 +488,7 @@ pub async fn build_system_snippets(
     if let Some(c) = chat {
         // A study project's sources are offered whether or not the chat
         // opted in — see `study::apply`, which offers the tool on the same terms.
-        if c.knowledge_enabled || study_project.is_some() {
+        if on(SnippetKind::Knowledge) && (c.knowledge_enabled || study_project.is_some()) {
             let scope = c
                 .project_id
                 .clone()
@@ -529,7 +543,7 @@ pub async fn build_system_snippets(
     // its prompt about delegating is the inverse of the "never describe a tool
     // that is not offered" rule, and it was how ~1.6k tokens of sub-agent
     // schema reached zones with zero words of guidance (0.18.1).
-    if (zone.is_leader || zone_tool_ids.iter().any(|t| t == "subchat")) && !agents_held {
+    if on(SnippetKind::Leader) && (zone.is_leader || zone_tool_ids.iter().any(|t| t == "subchat")) && !agents_held {
         let mut block = build_leader_preamble(db, chat_id, zone).await?;
         // Only on the turn the user asked, in a zone that waits to be asked (0.24).
         if crate::agent_gate::tell_asked(db, chat_id, zone).await {
@@ -555,8 +569,10 @@ pub async fn build_system_snippets(
     // relevance and sent as a note after the message (see `tools::memory`),
     // so this block changes only when a pin, a pinned entry or an older topic
     // does. Still late, for that occasional change.
-    if let Some(block) = crate::tools::memory::build_memory_block(db, chat_id).await? {
-        snippets.push((SnippetKind::Memory, block));
+    if on(SnippetKind::Memory) {
+        if let Some(block) = crate::tools::memory::build_memory_block(db, chat_id).await? {
+            snippets.push((SnippetKind::Memory, block));
+        }
     }
 
     // The environment and the repository map go last, and stay together: they
@@ -580,7 +596,7 @@ pub async fn build_system_snippets(
     // much of the rest of it depends on each thing. Offered to zones with tools
     // for the same reason as the project's instructions — a zone that cannot
     // open a file has no use for a map of one.
-    if !zone_tool_ids.is_empty() {
+    if on(SnippetKind::RepoMap) && !zone_tool_ids.is_empty() {
         let budget = repo_map_tokens(db).await;
         if budget > 0 {
             if let Ok(Some(dir)) = resolve_working_dir(db, chat_id).await {
@@ -589,26 +605,14 @@ pub async fn build_system_snippets(
                     if let Some(map) =
                         crate::repomap::cached(db, std::path::Path::new(&dir), budget).await
                     {
-                        snippets.push((SnippetKind::RepoMap, map.text));
+                        snippets.push((SnippetKind::RepoMap, map));
                     }
                 }
             }
         }
     }
 
-    // Switched-off sections (0.21.0) are dropped after the build rather than
-    // skipped inside it, so the default — nothing off — is the same code path
-    // it always was.
-    let mut off = sections_off(db, &zone.tool_config).await;
-    // A guest never hears the host's memories (docs/LIVE_SHARING.md).
-    if shared {
-        off.insert("memory".into());
-    }
-    // Nor, on a turn of their own, what else the host set up here: the guest could just ask for it. The zone's prompt stays.
-    if crate::remote::share::is_guest_turn(chat_id) {
-        off.insert("memory".into());
-        off.extend(NOT_FOR_GUESTS.map(|k| k.id()));
-    }
+    // The rest that is switched off.
     if !off.is_empty() {
         snippets.retain(|(k, _)| !off.contains(&k.id()));
     }
@@ -2578,6 +2582,24 @@ mod section_tests {
 
         let explicit_on = with_switches(zone(), r#"{"memory": true, "env": true}"#);
         assert_eq!(prompt(&pool, &explicit_on).await, prompt(&pool, &zone()).await);
+    }
+
+    /// Nor is it built: the project isn't read for a map nobody gets.
+    #[tokio::test]
+    async fn a_switched_off_section_is_not_built() {
+        let pool = pool().await;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "pub fn ignite() {}\n").unwrap();
+        std::fs::write(dir.path().join("AGENTS.md"), "Use pnpm.").unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('pd', 'p', ?1, 0, 0)").bind(dir.path().to_str().unwrap()).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE chats SET project_id = 'pd' WHERE id = 'c1'").execute(&pool).await.unwrap();
+        let maps = || async { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM repo_maps").fetch_one(&pool).await.unwrap() };
+        let k = kinds(&pool, &with_switches(zone(), r#"{"repo_map": false, "project_instructions": false}"#)).await;
+        assert!(!k.contains(&SnippetKind::RepoMap) && !k.contains(&SnippetKind::ProjectInstructions));
+        assert_eq!(maps().await, 0, "the map was made for nobody");
+        let k = kinds(&pool, &zone()).await;
+        assert!(k.contains(&SnippetKind::RepoMap) && k.contains(&SnippetKind::ProjectInstructions));
+        assert_eq!(maps().await, 1);
     }
 
     /// An open compete run tells the lead to hand the fix over, not to write
