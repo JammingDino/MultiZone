@@ -5,6 +5,7 @@ import { viteStaticCopy } from "vite-plugin-static-copy";
 import path from "path";
 import { patchTrellis } from "./scripts/trellis-patch";
 import { cssBuckets } from "./scripts/css-buckets";
+import { startBudget } from "./scripts/start-size";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -36,6 +37,7 @@ export default defineConfig(async () => ({
     },
     react(),
     tailwindcss(),
+    startBudget(),
     viteStaticCopy({
       targets: [
         {
