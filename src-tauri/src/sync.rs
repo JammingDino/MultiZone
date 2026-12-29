@@ -52,6 +52,8 @@ const PAGE: i64 = 500;
 /// The phone writes this many rows of what it pulled at a time, so a message sent there during a first sync isn't kept waiting for
 /// all of them. One that stops in between is pulled again, which changes nothing in the rows it has.
 const PART: usize = 1000;
+/// Between two parts whoever waits to write gets in.
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
 /// How long the computer has for one answer, a whole board on a slow network included.
 const WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 2 } else { 600 });
 /// A page ends once its rows weigh this much, so a few big boards don't make one answer of hundreds of MB.
@@ -426,19 +428,100 @@ fn bind_json<'a>(q: Q<'a>, v: &Value) -> Q<'a> {
     }
 }
 
+/// The messages and boards of a pull, on disk beside the database until all of it is here: in memory, a first sync took two and
+/// a half times the library. The file has no name (on a phone), so nothing of it is left however the sync ends.
+struct Aside {
+    file: std::fs::File,
+    /// The lines that were taken back into memory.
+    back: HashSet<usize>,
+    /// Its boards, and whether each was deleted.
+    boards: Vec<(String, bool)>,
+}
+
+impl Aside {
+    /// None: there is no place for one, and it all stays in memory.
+    async fn new(db: &SqlitePool) -> Option<Aside> {
+        let at: String = sqlx::query_scalar("SELECT file FROM pragma_database_list WHERE name = 'main'").fetch_one(db).await.ok()?;
+        let dir = std::path::Path::new(&at).parent().filter(|_| !at.is_empty()).map_or_else(std::env::temp_dir, |d| d.to_path_buf());
+        let path = dir.join(format!("sync-pull-{}.tmp", crate::commands::new_id()));
+        let mut open = std::fs::OpenOptions::new();
+        open.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+        let file = open.open(&path).ok()?;
+        std::fs::remove_file(&path).ok()?;
+        Some(Aside { file, back: HashSet::new(), boards: vec![] })
+    }
+
+    /// Takes the messages and boards out of `page`.
+    fn put(&mut self, page: &mut Vec<Change>) -> AppResult<()> {
+        use std::io::Write;
+        let mut to = std::io::BufWriter::new(&self.file);
+        for c in page.extract_if(.., |c| matches!(c.tbl.as_str(), "messages" | "boards")) {
+            if c.tbl == "boards" {
+                self.boards.push((c.id.clone(), c.deleted));
+            }
+            serde_json::to_writer(&mut to, &c)?;
+            to.write_all(b"\n")?;
+        }
+        Ok(to.flush()?)
+    }
+
+    fn rows(&self) -> AppResult<impl Iterator<Item = (usize, AppResult<Change>)> + '_> {
+        use std::io::{BufRead, Seek};
+        (&self.file).rewind()?;
+        Ok(std::io::BufReader::new(&self.file).lines().enumerate().map(|(i, l)| (i, l.map_err(AppError::from).and_then(|l| Ok(serde_json::from_str(&l)?)))))
+    }
+
+    /// Those that `bear` on something here come back into memory.
+    fn take_back(&mut self, bear: impl Fn(&Change) -> bool) -> AppResult<Vec<Change>> {
+        let mut out = vec![];
+        let mut back = HashSet::new();
+        for (i, c) in self.rows()? {
+            let c = c?;
+            if bear(&c) {
+                back.insert(i);
+                out.push(c);
+            }
+        }
+        self.boards.retain(|(id, _)| !out.iter().any(|c| c.tbl == "boards" && &c.id == id));
+        self.back = back;
+        Ok(out)
+    }
+
+    /// The rest of table `tbl` in the order it came, some rows at a time.
+    fn parts<'a>(&'a self, tbl: &'a str) -> AppResult<impl Iterator<Item = AppResult<Vec<Change>>> + 'a> {
+        let mut rows = self.rows()?.filter(|(i, _)| !self.back.contains(i)).map(|(_, c)| c).filter(move |c| c.as_ref().map_or(true, |c| c.tbl == tbl));
+        Ok(std::iter::from_fn(move || {
+            let (mut part, mut weight) = (vec![], 0);
+            while part.len() < PART && weight < PAGE_BYTES {
+                match rows.next() {
+                    None => break,
+                    Some(Err(e)) => return Some(Err(e)),
+                    Some(Ok(c)) => {
+                        weight += c.row.iter().flat_map(|r| r.values()).filter_map(Value::as_str).map(str::len).sum::<usize>();
+                        part.push(c);
+                    }
+                }
+            }
+            (!part.is_empty()).then_some(Ok(part))
+        }))
+    }
+}
+
 /// Write changes as they are, in one transaction, logged as made by `origin`
 /// (None: by this device, so they are pushed like its own). Returns how many
 /// rows changed. Unknown tables and columns (a peer on another version) are
 /// skipped.
 pub async fn apply(db: &SqlitePool, changes: &[Change], origin: Option<&str>) -> AppResult<usize> {
-    apply_since(db, changes, origin, None, &mut Default::default()).await
+    apply_since(db, changes, None, origin, None, &mut Default::default()).await
 }
 
 /// `apply`, refused whole when a board it would write was changed here after `seen` (the log's head
 /// when the write was decided on): drawing done while a sync was running is not written over. On the phone any other row changed
-/// here since is left as it is, and goes to the computer next. `missed`: each locked chat it
+/// here since is left as it is, and goes to the computer next. `aside`: more of what was pulled. `missed`: each locked chat it
 /// passed changes over for, and the first one's `seq`.
-async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, seen: Option<i64>, missed: &mut HashMap<String, i64>) -> AppResult<usize> {
+async fn apply_since(db: &SqlitePool, changes: &[Change], aside: Option<&Aside>, origin: Option<&str>, seen: Option<i64>, missed: &mut HashMap<String, i64>) -> AppResult<usize> {
     let mut sorted: Vec<&Change> = changes.iter().filter(|c| TABLES.contains(&c.tbl.as_str())).collect();
     in_order(&mut sorted);
     // Each with the chat here whose lock it is under.
@@ -448,11 +531,21 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
     let away: HashSet<&str> = changes.iter().filter(archived).map(|c| c.id.as_str()).collect();
     let mut n = 0;
     let size = if seen.is_some() && origin == Some(COMPUTER) { PART } else { sorted.len().max(1) };
-    for (i, part) in sorted.chunks(size).enumerate() {
-        if i > 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await; // whoever waits to write gets in
+    let place = |tbl: &str| TABLES.iter().position(|t| *t == tbl);
+    let mut rest = &sorted[..];
+    // What is aside goes in right after the others of its table, for what hangs on it.
+    for tbl in if aside.is_some() { &["messages", "boards", ""][..] } else { &[""] } {
+        let (now, later) = rest.split_at(rest.partition_point(|c| tbl.is_empty() || place(&c.tbl) <= place(tbl)));
+        rest = later;
+        for part in now.chunks(size) {
+            n += apply_part(db, part, &away, origin, seen, missed, &mut shut).await?;
+            tokio::time::sleep(PAUSE).await;
         }
-        n += apply_part(db, part, &away, origin, seen, missed, &mut shut).await?;
+        let Some(aside) = aside.filter(|_| !tbl.is_empty()) else { continue };
+        for part in aside.parts(tbl)? {
+            n += apply_part(db, &part?.iter().collect::<Vec<_>>(), &away, origin, seen, missed, &mut shut).await?;
+            tokio::time::sleep(PAUSE).await;
+        }
     }
     Ok(n)
 }
@@ -775,7 +868,7 @@ pub async fn apply_push(db: &SqlitePool, changes: Vec<Change>, origin: &str, sin
         None => changes,
     };
     changes.extend(merge_cards(db, cards, skew_ms).await?);
-    apply_since(db, &changes, Some(origin), Some(seen), &mut Default::default()).await
+    apply_since(db, &changes, None, Some(origin), Some(seen), &mut Default::default()).await
 }
 
 /// The origin of a copy that follows the phone's board until someone here changes it.
@@ -1274,9 +1367,10 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     let all = st.went_back.is_some() || st.give;
     let mut since = if all { 0 } else { open.values().map(|s| s - 1).fold(st.remote_seq, i64::min) };
     let (mut skew, mut theirs, mut mark);
+    let mut aside = if all || !open.is_empty() || !st.held.is_empty() { None } else { Aside::new(db).await };
     loop {
         let sent = crate::commands::now_ts();
-        let page = peer.pull(since, me, None, all).await?;
+        let mut page = peer.pull(since, me, None, all).await?;
         // Its data went back to an earlier copy: fewer changes than before, an older app (which opens only data from before
         // the update; 0: before 0.23.13), or, updated again since, not what this phone left there last.
         if page.next < since || page.schema < st.schemas.1 || matches!((&st.mark, &page.mark), (Some(ours), Some(there)) if ours != there && !follows(there, ours)) {
@@ -1292,6 +1386,9 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
         };
         (theirs, mark) = (page.schema, page.mark);
         st.too_big = page.too_big;
+        if let Some(aside) = &mut aside {
+            aside.put(&mut page.changes)?;
+        }
         remote.extend(page.changes);
         since = page.next;
         if !page.more {
@@ -1339,6 +1436,12 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     if !st.give {
         remote.retain(|c| !st.holds(c));
         mine.retain(|c| !st.holds(c));
+    }
+    if let Some(aside) = &mut aside {
+        // Whatever this phone has changed itself, or is asked for again, is decided on below. Nothing here bears on the rest.
+        let chats: HashSet<&str> = mine.iter().filter_map(chat_of).chain(opened.iter().map(String::as_str)).collect();
+        let boards: HashSet<String> = sqlx::query_scalar("SELECT row_id FROM sync_log WHERE tbl = 'boards' AND origin IS NOT ?1").bind(COMPUTER).fetch_all(db).await?.into_iter().collect();
+        remote.extend(aside.take_back(|c| if c.tbl == "boards" { boards.contains(&c.id) } else { chat_of(c).is_none_or(|k| chats.contains(k)) })?);
     }
     // Written in on both sides, or a lock taken off, which logs the whole chat again: only what the other side doesn't have
     // counts. The rest is a push it took in without this phone hearing so, or was there all along.
@@ -1390,7 +1493,7 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     }
     take.extend(forced);
     take.extend(side);
-    st.boards = take.iter().filter(|c| c.tbl == "boards").map(|c| (c.id.clone(), c.deleted)).collect();
+    st.boards = take.iter().filter(|c| c.tbl == "boards").map(|c| (c.id.clone(), c.deleted)).chain(aside.iter().flat_map(|a| a.boards.clone())).collect();
     st.goals = take.iter().filter_map(goal_of).collect();
     for chat in &both {
         let theirs = whole.remove(chat).unwrap_or_default();
@@ -1398,7 +1501,7 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     }
     // Logged as ours: the computer gets them too. First, as a message that comes in below can bring one of them back.
     st.pulled = apply(db, &halves, None).await?;
-    st.pulled += apply_since(db, &take, Some(COMPUTER), Some(seen), &mut missed).await?;
+    st.pulled += apply_since(db, &take, aside.as_ref(), Some(COMPUTER), Some(seen), &mut missed).await?;
     st.branched = both.len() + clashes.len();
     let news = st.remote_seq != since;
     st.remote_seq = since;
@@ -2598,9 +2701,9 @@ mod tests {
         sqlx::query("UPDATE boards SET items = '[\"drawn meanwhile\"]', updated_at = 5").execute(&p).await.unwrap();
         let row = json!({ "id": "b", "title": "b", "items": "[\"computer\"]", "pages": "[]", "created_at": 1, "updated_at": 9 });
         let take = vec![Change { seq: 1, tbl: "boards".into(), id: "b".into(), chat_id: None, deleted: false, row: row.as_object().cloned() }];
-        assert!(apply_since(&p, &take, Some(COMPUTER), Some(seen), &mut Default::default()).await.is_err());
+        assert!(apply_since(&p, &take, None, Some(COMPUTER), Some(seen), &mut Default::default()).await.is_err());
         assert_eq!(ids(&p, "SELECT items FROM boards").await, vec!["[\"drawn meanwhile\"]"]);
-        apply_since(&p, &take, Some(COMPUTER), Some(head(&p).await.unwrap()), &mut Default::default()).await.unwrap();
+        apply_since(&p, &take, None, Some(COMPUTER), Some(head(&p).await.unwrap()), &mut Default::default()).await.unwrap();
         assert_eq!(ids(&p, "SELECT items FROM boards").await, vec!["[\"computer\"]"]);
     }
 
@@ -3246,9 +3349,9 @@ mod tests {
         sqlx::query("UPDATE memories SET content = 'said meanwhile', updated_at = 5").execute(&p).await.unwrap();
         let mut theirs = row("memories", "m", 3);
         theirs.row.as_mut().unwrap().extend(json!({ "scope": "global", "content": "theirs", "created_at": 1 }).as_object().unwrap().clone());
-        apply_since(&p, &[theirs.clone()], Some(COMPUTER), Some(seen), &mut Default::default()).await.unwrap();
+        apply_since(&p, &[theirs.clone()], None, Some(COMPUTER), Some(seen), &mut Default::default()).await.unwrap();
         assert_eq!(ids(&p, "SELECT content FROM memories").await, ["said meanwhile"]);
-        apply_since(&p, &[theirs], Some(COMPUTER), Some(head(&p).await.unwrap()), &mut Default::default()).await.unwrap();
+        apply_since(&p, &[theirs], None, Some(COMPUTER), Some(head(&p).await.unwrap()), &mut Default::default()).await.unwrap();
         assert_eq!(ids(&p, "SELECT content FROM memories").await, ["theirs"]);
     }
 
@@ -3415,13 +3518,65 @@ mod tests {
         sqlx::query("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2500) INSERT INTO messages (id, chat_id, role, content, created_at) SELECT 'm' || i, 'k', 'user', 'x', i FROM n").execute(&c).await.unwrap();
         sqlx::raw_sql("CREATE TRIGGER stop BEFORE INSERT ON messages WHEN NEW.id = 'm2400' BEGIN SELECT RAISE(ABORT, 'closed'); END").execute(&p).await.unwrap();
         assert!(sync_with(&p, &Peer::Db(c.clone()), "phone1", &mut st).await.is_err());
-        assert_eq!(ids(&p, "SELECT id FROM messages").await.len(), 2 * PART - 1, "the chat and what came before");
+        assert_eq!(ids(&p, "SELECT id FROM messages").await.len(), 2 * PART, "what came before");
         sqlx::raw_sql("DROP TRIGGER stop").execute(&p).await.unwrap();
         run(&p, &c, &mut st).await;
         assert_eq!(ids(&p, "SELECT id FROM messages").await.len(), 2500);
         run(&p, &c, &mut st).await;
         run(&p, &c, &mut st).await;
         assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+    }
+
+    /// Set aside on disk while the rest came: what is deleted later in the same pull stays deleted, a card and a reminder find
+    /// their board, an archived chat stays archived, and what the phone wrote in the same chat is still told apart.
+    #[tokio::test]
+    async fn what_a_pull_sets_aside_goes_in_as_if_it_had_been_held_all_along() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        for id in ["both", "calm", "away"] { chat(&c, id, 1).await; }
+        msg(&c, "b0", "both", 1).await;
+        board(&c, "old", "[1]", 1).await;
+        run(&p, &c, &mut st).await;
+        msg(&p, "b-phone", "both", 5).await;
+        msg(&c, "b-computer", "both", 6).await;
+        for i in 0..1200 { msg(&c, &format!("m{i}"), "calm", 10 + i).await; }
+        msg(&c, "late", "away", 7).await;
+        board(&c, "new", "[2]", 8).await;
+        sqlx::raw_sql(
+            "INSERT INTO reminders (id, title, due_at, board_id, created_at, updated_at) VALUES ('r', 'Tea', 5, 'new', 1, 1);
+             DELETE FROM messages WHERE id = 'm7'; DELETE FROM boards WHERE id = 'old'; UPDATE chats SET archived_at = 9 WHERE id = 'away';",
+        ).execute(&c).await.unwrap();
+        run(&p, &c, &mut st).await;
+        assert_eq!((st.branched, st.boards.len()), (1, 2));
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert_eq!(ids(db, "SELECT CAST(COUNT(*) AS TEXT) FROM messages WHERE chat_id = 'calm'").await, ["1199"]);
+            assert_eq!(ids(db, "SELECT id FROM messages WHERE chat_id = 'both'").await, ["b-computer", "b0"]);
+            assert_eq!(ids(db, "SELECT m.content FROM messages m JOIN chats c ON c.id = m.chat_id WHERE c.title = 'both (this phone)'").await, ["b-phone", "b0"]);
+            assert_eq!(ids(db, "SELECT id || board_id FROM reminders").await, ["rnew"]);
+            assert_eq!(ids(db, "SELECT id FROM boards").await, ["new"]);
+            assert_eq!(ids(db, "SELECT id FROM chats WHERE archived_at IS NOT NULL").await, ["away"]);
+        }
+        run(&p, &c, &mut st).await;
+        assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+    }
+
+    /// The file a pull is set aside in has no name while it is used, so nothing of it can be left.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn what_is_set_aside_leaves_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, c) = (on_disk(&dir, None).await, pool().await);
+        chat(&c, "k", 1).await;
+        msg(&c, "m", "k", 1).await;
+        let names = || std::fs::read_dir(dir.path()).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).filter(|n| n.contains("sync-pull")).collect::<Vec<_>>();
+        let mut a = Aside::new(&p).await.unwrap();
+        a.put(&mut changes(&c, 0, None, 99).await.unwrap().changes).unwrap();
+        assert!(names().is_empty(), "{:?}", names());
+        assert_eq!(a.parts("messages").unwrap().map(|r| r.unwrap().len()).sum::<usize>(), 1);
+        let mut st = SyncState::default();
+        run(&p, &c, &mut st).await;
+        assert_eq!((ids(&p, "SELECT id FROM messages").await.len(), names().len()), (1, 0));
     }
 
     /// A chat deleted with Undo still on offer keeps only itself out of a sync: what else is written in that minute goes over.
