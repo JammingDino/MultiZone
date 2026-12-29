@@ -18,9 +18,9 @@ use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
 use serde_json::Value;
 use sqlx::SqlitePool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Mutex;
@@ -581,18 +581,49 @@ struct ParsedChat {
     zone: Option<String>,
     project: Option<String>,
     messages: Vec<(String, String)>, // (role, text)
+    /// When each of `messages` was, where its header can be read.
+    dates: Vec<Option<i64>>,
+    created: Option<i64>,
     asks_first: bool,
 }
 
-/// The speaker of a `## Who · <date and time>` line, the header the mirror and
+/// The speaker and the date of a `## Who · <date and time>` line, the header the mirror and
 /// the chat export write before each turn. Any other `## ` line is a heading
 /// inside a message. The export's date is the locale's, so the test is only that
 /// it reads as one: short, with an h:mm:ss time and at least six digits.
-fn turn_header(line: &str) -> Option<&str> {
+fn turn_header(line: &str) -> Option<(&str, &str)> {
     let (who, date) = line.strip_prefix("## ")?.rsplit_once(" · ")?;
     let date = date.trim();
     let digits = date.chars().filter(char::is_ascii_digit).count();
-    (date.len() <= 40 && date.matches(':').count() == 2 && digits >= 6).then_some(who.trim())
+    (date.len() <= 40 && date.matches(':').count() == 2 && digits >= 6).then_some((who.trim(), date))
+}
+
+/// A header's date in this computer's time: the mirror's own way of writing one, or a locale's (the window's export), with
+/// the day or (`month_first`) the month in front when the year isn't.
+fn read_date(date: &str, month_first: bool) -> Option<i64> {
+    let n: Vec<u32> = date.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
+    let [a, b, c, mut hour, min, sec] = n[..] else { return None };
+    let (year, month, day) = if a > 999 { (a, b, c) } else if month_first { (c, a, b) } else { (c, b, a) };
+    let low = date.to_lowercase().replace('.', "");
+    if hour < 12 && ["pm", "下午", "午後", "오후"].iter().any(|p| low.contains(p)) { hour += 12; }
+    if hour == 12 && ["am", "上午", "午前", "오전"].iter().any(|p| low.contains(p)) { hour = 0; }
+    let at = chrono::NaiveDate::from_ymd_opt(year as i32, month, day)?.and_hms_opt(hour, min, sec)?.and_local_timezone(chrono::Local).earliest()?.timestamp_millis();
+    (year > 999 && at < now_ts() + DAY_MS).then_some(at) // another calendar's year reads as one to come
+}
+
+const DAY_MS: i64 = 86_400_000;
+
+/// The dates of one file, all written the same way: 3/4 is the day or the month first, whichever more of them can be read
+/// in, between the times the front matter gives. One that stays open is left out.
+fn read_dates(raw: &[String], created: Option<i64>, updated: Option<i64>) -> Vec<Option<i64>> {
+    let [day, month] = [false, true].map(|m| raw.iter().map(|d| read_date(d, m)).collect::<Vec<_>>());
+    let span = created.unwrap_or(i64::MIN + DAY_MS) - DAY_MS..=updated.unwrap_or(i64::MAX - DAY_MS) + DAY_MS;
+    let fits = |v: &[Option<i64>]| v.iter().flatten().filter(|t| span.contains(t)).count();
+    match fits(&day).cmp(&fits(&month)) {
+        std::cmp::Ordering::Greater => day,
+        std::cmp::Ordering::Less => month,
+        std::cmp::Ordering::Equal => day.into_iter().zip(month).map(|(d, m)| d.filter(|_| d == m)).collect(),
+    }
 }
 
 /// The heading over the event log that the window's export appends (export.ts).
@@ -648,6 +679,8 @@ fn parse_markdown(src: &str) -> ParsedChat {
     let mut zone: Option<String> = None;
     let mut project: Option<String> = None;
     let mut asks_first = false;
+    let (mut created, mut updated) = (None, None);
+    let when = |v: &str| chrono::DateTime::parse_from_rfc3339(v).ok().map(|d| d.timestamp_millis());
 
     // Frontmatter: between the first two `---` fences.
     let mut idx = 0;
@@ -658,6 +691,8 @@ fn parse_markdown(src: &str) -> ParsedChat {
                 let val = unquote(v);
                 match k.trim() {
                     "title" => title = val,
+                    "created" => created = when(&val),
+                    "updated" => updated = when(&val),
                     "asks_first" => asks_first = val == "always",
                     "zone" => zone = Some(val).filter(|s| !s.is_empty()),
                     "project" => project = Some(val).filter(|s| !s.is_empty()),
@@ -671,7 +706,9 @@ fn parse_markdown(src: &str) -> ParsedChat {
 
     // Body: collect `## ` blocks; the leading `# title` heading is ignored.
     let mut messages: Vec<(String, String)> = Vec::new();
+    let mut dates: Vec<String> = Vec::new();
     let mut cur_role: Option<String> = None;
+    let mut cur_date = "";
     let mut buf: Vec<String> = Vec::new();
 
     let flush = |role: &Option<String>, buf: &mut Vec<String>, out: &mut Vec<(String, String)>| {
@@ -693,8 +730,10 @@ fn parse_markdown(src: &str) -> ParsedChat {
     let end = session_log_start(&lines).unwrap_or(lines.len());
     while idx < end {
         let line = lines[idx];
-        if let Some(who) = turn_header(line) {
+        if let Some((who, date)) = turn_header(line) {
             flush(&cur_role, &mut buf, &mut messages);
+            dates.resize(messages.len(), cur_date.to_string());
+            cur_date = date;
             cur_role = Some(if who.eq_ignore_ascii_case("User") {
                 "user".to_string()
             } else {
@@ -710,11 +749,12 @@ fn parse_markdown(src: &str) -> ParsedChat {
         idx += 1;
     }
     flush(&cur_role, &mut buf, &mut messages);
+    dates.resize(messages.len(), cur_date.to_string());
 
     if title.is_empty() {
         title = "Imported chat".to_string();
     }
-    ParsedChat { title, zone, project, messages, asks_first }
+    ParsedChat { title, zone, project, messages, dates: read_dates(&dates, created, updated), created, asks_first }
 }
 
 fn read_markdown(path: &str) -> AppResult<ParsedChat> {
@@ -743,7 +783,7 @@ pub(crate) async fn find(db: &SqlitePool, path: &str) -> AppResult<Found> {
 
 /// Read a mirrored `.md` file from disk and insert it as a new chat (new id, so
 /// it never clobbers an existing chat). The zone/project are matched by name
-/// when present; messages are recreated as user/assistant text turns.
+/// when present; messages are recreated as user/assistant text turns, each at its own date.
 #[tauri::command(root = "crate")]
 pub async fn import_chat_from_markdown(
     state: State<'_, AppState>,
@@ -756,16 +796,20 @@ pub(crate) async fn put(db: &SqlitePool, found: Found) -> AppResult<Chat> {
     let Found { parsed, zone: zone_id, project: project_id } = found;
     let chat_id = new_id();
     let now = now_ts();
+    // In order even where two are of one second, or one has no date that can be read.
+    let mut at = parsed.dates.first().copied().flatten().or(parsed.created).unwrap_or(now) - 1;
+    let begun = at + 1;
     // All of it or none: half a chat would look like the whole one.
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query(
         "INSERT INTO chats (id, title, zone_id, project_id, project_context_enabled, knowledge_enabled, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, ?5)",
+         VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, ?6)",
     )
     .bind(&chat_id)
     .bind(&parsed.title)
     .bind(&zone_id)
     .bind(&project_id)
+    .bind(begun)
     .bind(now)
     .execute(&mut *tx)
     .await?;
@@ -774,11 +818,9 @@ pub(crate) async fn put(db: &SqlitePool, found: Found) -> AppResult<Chat> {
         crate::triggers::restart::mark(&mut *tx, &chat_id, true).await?;
     }
 
-    // Recreate messages in order, with monotonically increasing timestamps so
-    // ordering is preserved even though the original per-message times aren't.
-    for (i, (role, text)) in parsed.messages.iter().filter(|(_, text)| !text.is_empty()).enumerate() {
+    for ((role, text), date) in parsed.messages.iter().zip(&parsed.dates).filter(|((_, text), _)| !text.is_empty()) {
         let content = serde_json::to_string(&vec![ContentPart::Text { text: text.clone() }])?;
-        let ts = now + i as i64;
+        at = date.unwrap_or(at + 1).max(at + 1);
         let active_zone = if role == "assistant" { zone_id.as_deref() } else { None };
         sqlx::query(
             "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at)
@@ -789,7 +831,7 @@ pub(crate) async fn put(db: &SqlitePool, found: Found) -> AppResult<Chat> {
         .bind(role)
         .bind(&content)
         .bind(active_zone)
-        .bind(ts)
+        .bind(at)
         .execute(&mut *tx)
         .await?;
     }
@@ -884,17 +926,22 @@ impl MirrorWatcher {
 
         let db = self.db.clone();
         let app = self.app.clone();
+        // Chats told of as not taken over: an editor that saves as you type says it once, not at every save.
+        let told = Arc::new(std::sync::Mutex::new(HashSet::new()));
         let debouncer = new_debouncer(DEBOUNCE, move |res: DebounceEventResult| {
             let paths: Vec<PathBuf> = match res {
                 Ok(events) => events.into_iter().map(|e| e.path).collect(),
                 Err(_) => return,
             };
             let db = db.clone();
-            let app = app.clone();
+            let (app, told) = (app.clone(), told.clone());
             tauri::async_runtime::spawn(async move {
                 for path in paths {
-                    if let Some(id) = sync_file(&db, &path).await {
-                        let _ = app.emit("chat-file-synced", serde_json::json!({ "chatId": id }));
+                    let Some(s) = sync_file(&db, &path).await else { continue };
+                    let news = s.left && told.lock().unwrap().insert(s.chat.clone());
+                    if !s.left { told.lock().unwrap().remove(&s.chat); }
+                    if s.changed || news {
+                        let _ = app.emit("chat-file-synced", serde_json::json!({ "chatId": s.chat, "notAllOfIt": news }));
                     }
                 }
             });
@@ -920,9 +967,17 @@ fn read_file(path: &Path) -> Option<String> {
     Some(s.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(s))
 }
 
+/// What came of a chat's file that changed.
+struct Synced {
+    chat: String,
+    changed: bool,
+    /// The user's edit says something the chat still doesn't (a turn added, taken out or moved).
+    left: bool,
+}
+
 /// Handle one changed path: if it's a managed chat `.md` that was edited
-/// externally, pull the change into the DB. Returns the chat if it changed.
-async fn sync_file(db: &SqlitePool, path: &Path) -> Option<String> {
+/// externally, pull the change into the DB.
+async fn sync_file(db: &SqlitePool, path: &Path) -> Option<Synced> {
     if path.extension().and_then(|e| e.to_str()) != Some("md") {
         return None;
     }
@@ -955,10 +1010,11 @@ async fn sync_file(db: &SqlitePool, path: &Path) -> Option<String> {
     // without a copy kept.
     let now = title_of(db, &chat_id).await?;
     let headings = [format!("# {was}"), format!("# {now}")];
-    if chat_markdown(db, &chat_id).await.ok().flatten().is_some_and(|md| said(&md, &headings) == said(&content, &headings)) {
+    let whole = chat_markdown(db, &chat_id).await.ok().flatten().is_some_and(|md| said(&md, &headings) == said(&content, &headings));
+    if whole {
         note_written(path, &content);
     }
-    changed.then_some(chat_id)
+    Some(Synced { chat: chat_id, changed, left: !whole && edited_since(&content) })
 }
 
 async fn title_of(db: &SqlitePool, chat_id: &str) -> Option<String> {
@@ -1096,6 +1152,11 @@ async fn sync_chat_from_parsed(
 
 #[cfg(test)]
 mod tests {
+    /// The chat a file's edit changed.
+    async fn synced(db: &sqlx::SqlitePool, p: &std::path::Path) -> Option<String> {
+        super::sync_file(db, p).await.filter(|s| s.changed).map(|s| s.chat)
+    }
+
     /// GET /api/chats/:id/markdown (5 Dec): the mirror's text, for one chat,
     /// whether or not the mirror is on.
     #[tokio::test]
@@ -1251,7 +1312,7 @@ mod tests {
         assert_eq!(copies.len(), 1, "{copies:?}");
         assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), edited);
         assert!(std::fs::read_to_string(&p).unwrap().contains("blakc"), "the chat's file is the app's again");
-        assert_eq!(sync_file(&db, &copies[0]).await, None, "a kept copy isn't read back");
+        assert_eq!(synced(&db, &copies[0]).await, None, "a kept copy isn't read back");
 
         std::fs::write(&p, &edited).unwrap(); // a sync tool puts the same version back
         save(&db, d.path()).await;
@@ -1281,7 +1342,7 @@ mod tests {
             }
         };
         edit(&p, "blakc", "black");
-        assert_eq!(sync_file(&db, &p).await.as_deref(), Some("c1"));
+        assert_eq!(synced(&db, &p).await.as_deref(), Some("c1"));
         last_written().lock().unwrap().remove(&p); // a new start remembers nothing
         say("m8", 8).await;
         save(&db, d.path()).await;
@@ -1309,14 +1370,16 @@ mod tests {
         let (db, d, p) = tea(&[("user", r#"[{"type":"text","text":"Green or blakc?"}]"#)]).await;
         edit(&p, "blakc", "black");
         edit(&p, "title: Tea", "title: Hot tea");
-        assert_eq!(sync_file(&db, &p).await.as_deref(), Some("c1"));
+        assert_eq!(synced(&db, &p).await.as_deref(), Some("c1"));
+        assert!(!sync_file(&db, &p).await.is_some_and(|s| s.left), "all of it");
         save(&db, d.path()).await;
         assert!(kept(d.path()).is_empty(), "the chat says it: {:?}", kept(d.path()));
 
         edit(&p, "title: Hot tea", "title: Tea");
         let more = std::fs::read_to_string(&p).unwrap() + "\n## User · 2026-12-23 10:00:00\n\nAnd with milk?\n";
         std::fs::write(&p, more).unwrap();
-        assert_eq!(sync_file(&db, &p).await.as_deref(), Some("c1"), "the title");
+        let s = sync_file(&db, &p).await.unwrap();
+        assert!(s.changed && s.left, "the title is taken over, the turn isn't");
         save(&db, d.path()).await;
         let copies = kept(d.path());
         assert_eq!(copies.len(), 1);
@@ -1335,7 +1398,7 @@ mod tests {
         assert!(kept(d.path()).is_empty());
 
         edit(&p, "thre", "three");
-        assert_eq!(sync_file(&db, &p).await.as_deref(), Some("c1"));
+        assert_eq!(synced(&db, &p).await.as_deref(), Some("c1"));
         assert_eq!(message(&db, "m0").await, r#"[{"type":"text","text":"one\r\ntwo"}]"#, "only the message that was edited");
         assert!(message(&db, "m1").await.contains("three"));
     }
@@ -1347,7 +1410,7 @@ mod tests {
         let noted = r#"[{"type":"text","text":"_2 images attached_"}]"#;
         let (db, _d, p) = tea(&[("user", image), ("assistant", r#"[{"type":"text","text":"A catt."}]"#), ("user", noted)]).await;
         edit(&p, "catt", "cat");
-        assert_eq!(sync_file(&db, &p).await.as_deref(), Some("c1"));
+        assert_eq!(synced(&db, &p).await.as_deref(), Some("c1"));
         assert_eq!(message(&db, "m0").await, image);
         assert!(message(&db, "m1").await.contains("A cat."));
         assert_eq!(message(&db, "m2").await, noted);
@@ -1362,10 +1425,10 @@ mod tests {
         for name in ["tea--c1 (conflicted copy).md", "my notes.md"] {
             let copy = d.path().join(name);
             std::fs::copy(&p, &copy).unwrap();
-            assert_eq!(sync_file(&db, &copy).await, None, "{name}");
+            assert_eq!(synced(&db, &copy).await, None, "{name}");
         }
         sqlx::query("UPDATE chats SET lock_kind = 'pin' WHERE id = 'c1'").execute(&db).await.unwrap();
-        assert_eq!(sync_file(&db, &p).await, None);
+        assert_eq!(synced(&db, &p).await, None);
         assert!(message(&db, "m0").await.contains("mine"));
         // Its file came back with a disk that was away when it was locked.
         std::fs::copy(&p, d.path().join("other--c9.md")).unwrap();
@@ -1374,7 +1437,7 @@ mod tests {
         assert!(!p.exists() && d.path().join("other--c9.md").exists() && d.path().join("my notes.md").exists());
         std::fs::write(&p, back).unwrap();
         sqlx::query("UPDATE chats SET lock_kind = NULL WHERE id = 'c1'").execute(&db).await.unwrap();
-        assert_eq!(sync_file(&db, &p).await.as_deref(), Some("c1"));
+        assert_eq!(synced(&db, &p).await.as_deref(), Some("c1"));
     }
 
     #[test]
@@ -1470,7 +1533,7 @@ mod tests {
         assert_eq!(roles, ["user", "assistant", "user"]);
         assert_eq!(p.messages[1].1, "Read it.\n\n## Steps\n\n1. one");
         // What the mirror itself writes is a header.
-        assert_eq!(turn_header(&format!("## User · {}", fmt_date(1_764_000_000_000))), Some("User"));
+        assert_eq!(turn_header(&format!("## User · {}", fmt_date(1_764_000_000_000))).map(|h| h.0), Some("User"));
         assert_eq!(turn_header("## Step 1 · then the rest"), None);
     }
 
@@ -1511,5 +1574,22 @@ mod tests {
         }
         mirror_chat_best_effort(&db, "c").await;
         assert!(written() > 0, "written again once it answers");
+    }
+
+    /// The mirror's dates and the window's export's (the reader's own way of writing them), each message at its own time.
+    #[tokio::test]
+    async fn a_chat_file_brings_its_messages_dates() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let at = |d: u32, h: u32, m: u32| chrono::TimeZone::with_ymd_and_hms(&chrono::Local, 2025, 3, d, h, m, 5).unwrap().timestamp_millis();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let iso = |ms: i64| super::fmt_iso(ms);
+        for [a, b, c] in [["2025-03-04 14:01:05", "2025-03-04 14:01:05", "2025-03-05 09:30:05"], ["04/03/2025, 2:01:05 pm", "04/03/2025, 2:01:05\u{202f}pm", "05/03/2025, 9:30:05 am"], ["3/4/2025, 2:01:05 PM", "3/4/2025, 2:01:05 PM", "3/5/2025, 9:30:05 AM"], ["04.03.2025, 14:01:05", "04.03.2025, 14:01:05", "05.03.2025, 09:30:05"]] {
+            std::fs::write(file.path(), format!("---\ntitle: T\ncreated: {}\nupdated: {}\n---\n\n## User · {a}\n\nOne\n\n## Assistant · {b}\n\nTwo\n\n## User · {c}\n\nThree\n\n## User · 99:99:99 1234\n\nFour\n", iso(at(4, 14, 0)), iso(at(5, 10, 0)))).unwrap();
+            let chat = super::put(&db, super::find(&db, file.path().to_str().unwrap()).await.unwrap()).await.unwrap();
+            let times: Vec<i64> = sqlx::query_scalar("SELECT created_at FROM messages WHERE chat_id = ?1 ORDER BY created_at").bind(&chat.id).fetch_all(&db).await.unwrap();
+            assert_eq!(times, [at(4, 14, 1), at(4, 14, 1) + 1, at(5, 9, 30), at(5, 9, 30) + 1], "{a}");
+            assert_eq!(chat.created_at, at(4, 14, 1));
+        }
     }
 }

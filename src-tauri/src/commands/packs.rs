@@ -188,13 +188,24 @@ fn mcp_shorts(tools_json: &str) -> HashSet<String> {
 /// The pack for `sel`, already stripped.
 pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<String>) -> AppResult<Value> {
     let mut pack = unstripped(db, sel, app_version).await?;
-    // A meeting notebook's card carries its write-up, and its recording stays here: nothing of it goes out with the board.
-    for b in pack["boards"].as_array_mut().into_iter().flatten() {
-        if let Some(items) = b["items"].as_array_mut() { items.retain(|i| i["t"] != "notebook"); }
-    }
+    pack["boards"].as_array_mut().into_iter().flatten().for_each(drawing_only);
     scrub(&mut pack);
     pack["mcpServers"].as_array_mut().into_iter().flatten().for_each(strip_server);
     Ok(pack)
+}
+
+/// A pack's board is its drawing, going out and coming in: what a board's guest may see (`share::for_others`), without the
+/// cards of its owner's chats, goals, windows and the like, and with no arrow connected. `leftOut` says how many cards that was.
+fn drawing_only(b: &mut Value) {
+    use crate::remote::share::{for_others, is_card};
+    let Some(items) = b["items"].as_array_mut() else { return };
+    let had = items.len();
+    *items = items.iter().filter(|i| !is_card(i)).filter_map(for_others).collect();
+    crate::handover::gate(&Value::Null, items);
+    let gone = (had - items.len()) as u64;
+    if gone > 0 {
+        b["leftOut"] = json!(b["leftOut"].as_u64().unwrap_or(0).saturating_add(gone));
+    }
 }
 
 /// A folder skill's files as a pack carries them. Text only: a picture turned into text would arrive broken.
@@ -349,6 +360,10 @@ pub fn parse(raw: Value) -> AppResult<Value> {
             )));
         }
     }
+    for b in p["boards"].as_array_mut().into_iter().flatten() {
+        drawing_only(b);
+        if let Some(items) = b["items"].as_array_mut() { crate::remote::share::hold_web_pictures(&Value::Null, items); }
+    }
     Ok(Value::Object(p))
 }
 
@@ -491,7 +506,7 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
     for a in list("automations") {
         let name = str_of(&a, "name").to_string();
         let when = match str_of(&a, "kind") {
-            "folder" => format!("when a file lands in {} (choose your folder)", a["config"]["path"].as_str().unwrap_or("a folder")),
+            "folder" => "when a file lands in a folder you choose".into(),
             "webhook" => "when its webhook is called (it gets an address of its own)".into(),
             "schedule" => "on a schedule".into(),
             "imap" => "on new email (add your mail server, address and app password)".into(),
@@ -506,7 +521,11 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
     for b in list("boards") {
         let name = str_of(&b, "title").to_string();
         let n = b.get("items").and_then(Value::as_array).map_or(0, Vec::len);
-        items.push(PreviewItem { kind: "board", install_as: unique_name(&name, &mut t.boards, false), name, detail: format!("{n} items"), needs: vec![], scripts: vec![] });
+        let mut detail = format!("{n} item{}", if n == 1 { "" } else { "s" });
+        if let Some(cards) = b["leftOut"].as_u64().filter(|c| *c > 0) {
+            detail.push_str(&format!(" · {cards} card{} left out (chats, goals, windows and the like stay with their owner)", if cards == 1 { "" } else { "s" }));
+        }
+        items.push(PreviewItem { kind: "board", install_as: unique_name(&name, &mut t.boards, false), name, detail, needs: vec![], scripts: vec![] });
     }
     let renamed = items.iter().filter(|i| i.install_as != i.name.trim()).count();
     Preview {
@@ -1104,5 +1123,59 @@ mod tests {
         let pack = build(&db, &PackSelection { board_ids: vec![b.id], ..Default::default() }, None).await.unwrap();
         let out = pack["boards"][0]["items"].as_array().unwrap();
         assert!(out.len() == 1 && out[0]["s"] == "mine" && !pack.to_string().contains("SECRETWORDS"), "{pack}");
+    }
+
+    /// Out or in, a pack's board holds no card of its owner's, no file's path and no connected arrow; the drawing stays whole.
+    #[tokio::test]
+    async fn a_packs_board_holds_no_cards_paths_or_connections_whichever_way_it_goes() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let drawing = json!([{ "t": "note", "id": "n", "u": "un", "x": 0, "y": 0, "w": 9, "h": 9, "s": "mine", "bg": "#ff0", "lk": true },
+            { "t": "image", "id": "p", "x": 0, "y": 0, "w": 5, "h": 5, "src": "data:image/png;base64,AA==", "pn": 2 },
+            { "t": "shape", "k": "arrow", "id": "a", "x1": 0, "y1": 0, "x2": 9, "y2": 9, "a": "n", "b": "c", "c": "ink", "w": 2 },
+            { "t": "frame", "id": "f", "x": 0, "y": 0, "w": 90, "h": 90, "n": "Plan" }]);
+        let mut full = drawing.clone();
+        full[1]["pdf"] = json!("/Volumes/x/Taxes/2025.pdf");
+        full[2]["cn"] = json!(true);
+        full[3]["fill"] = json!({ "by": "project", "id": "PRIVATEID" });
+        for mut card in [json!({ "t": "chat", "id": "c", "chat": "PRIVATEID" }), json!({ "t": "goal", "goal": "PRIVATEID" }), json!({ "t": "widget", "kind": "chats", "q": "PRIVATEID" }),
+            json!({ "t": "window", "tab": "file:/x/PRIVATEID" }), json!({ "t": "auto", "trigger": "PRIVATEID" }), json!({ "t": "image", "src": "data:,", "from": "PRIVATEID" }), json!({ "t": "later", "s": "PRIVATEID" })] {
+            for (k, v) in [("x", 0), ("y", 0), ("w", 300), ("h", 200)] { card[k] = json!(v); }
+            full.as_array_mut().unwrap().push(card);
+        }
+        let b = super::super::boards::create(&db, &json!({ "title": "B", "items": full, "knows": ["later"] })).await.unwrap();
+        let pack = build(&db, &PackSelection { board_ids: vec![b.id], ..Default::default() }, None).await.unwrap();
+        assert!(!pack.to_string().contains("PRIVATEID") && !pack.to_string().contains("Taxes"), "{pack}");
+        assert_eq!((&pack["boards"][0]["items"], &pack["boards"][0]["leftOut"]), (&drawing, &json!(7)));
+
+        // One made by an older MultiZone, or by hand: read as if it had been made here.
+        let old = json!({ "kind": PACK_KIND, "version": 1, "name": "P", "boards": [{ "id": "b", "title": "B", "items": full }, { "id": "e", "title": "E" }] });
+        let read = parse(old).unwrap();
+        assert_eq!((&read["boards"][0]["items"], &read["boards"][0]["leftOut"]), (&drawing, &json!(7)));
+        let said = preview_against(&read, &Taken::default()).items;
+        assert!(said[0].detail.starts_with("4 items") && said[0].detail.contains("7 cards"), "{}", said[0].detail);
+        assert_eq!(said[1].detail, "0 items");
+        assert_eq!(parse(pack.clone()).unwrap()["boards"], pack["boards"], "nothing more goes the second time");
+    }
+
+    /// Drawing it would tell that address where the reader is.
+    #[test]
+    fn a_packs_picture_from_the_web_waits_for_a_press() {
+        let pic = |src: &str| json!({ "t": "image", "u": src, "x": 0, "y": 0, "w": 9, "h": 9, "src": src });
+        let p = parse(json!({ "kind": PACK_KIND, "version": 1, "boards": [{ "title": "B", "items": [pic("https://a.example/1.png"), pic("data:image/png;base64,AA==")] }] })).unwrap();
+        let asks: Vec<bool> = p["boards"][0]["items"].as_array().unwrap().iter().map(|i| i["ask"] == true).collect();
+        assert_eq!(asks, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn an_automation_goes_out_without_the_folder_it_watches() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let config = json!({ "path": std::env::temp_dir(), "globs": ["*.pdf"] });
+        let t = crate::triggers::upsert(&db, crate::triggers::TriggerInput { name: "Scans".into(), kind: "folder".into(), prompt: "p".into(), config: Some(config), ..Default::default() }).await.unwrap();
+        let pack = parse(build(&db, &PackSelection { trigger_ids: vec![t.id], ..Default::default() }, None).await.unwrap()).unwrap();
+        let a = &pack["automations"][0];
+        assert!(a["config"].get("path").is_none() && a["config"]["globs"][0] == "*.pdf", "{a}");
+        crate::triggers::from_pack(&db, a, "Scans (2)", &Default::default()).await.unwrap();
     }
 }

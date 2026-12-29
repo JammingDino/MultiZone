@@ -345,10 +345,14 @@ export function ChatPanel() {
       if (cancelled) u();
       else unlistenLayout = u;
     });
-    api.onChatFileSynced(({ chatId }) => {
+    api.onChatFileSynced(({ chatId, notAllOfIt }) => {
       // An external edit to a mirrored `.md` was synced into the DB (0.7.2) —
       // refresh the sidebar (title) and reload this chat's messages.
       refreshChatsSoon();
+      if (notAllOfIt) {
+        const title = byId(useApp.getState().chats, chatId)?.title || "Untitled chat";
+        reportError(`Not all of your edit to the file of “${title}” is in the chat`)("Only a new title and changed words go in, not a message added, removed or moved. When the chat goes on, your version is kept beside the file.");
+      }
       if (useApp.getState().messagesByChat[chatId]) actionsRef.current.loadMessages(chatId); // one that isn't held is read when it is opened
     }).then((u) => {
       if (cancelled) u();

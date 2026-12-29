@@ -4,7 +4,8 @@
 //! make the most of the subscription. The Usage page's button and
 //! `POST /api/usage/review` both start it here, so both send the same prompt.
 
-use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
+use crate::commands::messages::{run_send_entry, EngineCtx, StreamSink};
+use crate::commands::pending::{as_parts, turn_of, Mode, Pending, Pick};
 use crate::error::AppResult;
 use crate::state::AppState;
 use chrono::{Local, TimeZone};
@@ -337,8 +338,11 @@ pub async fn start(app: &AppHandle, zone_id: Option<String>) -> AppResult<String
     let ctx = EngineCtx::from_state(&state);
     let sink = StreamSink::tauri(app.clone());
     let id = chat.id.clone();
+    // As a message that waited, so one that can't go out (no model picked yet) stays in the chat with Send now: an error alone
+    // would leave the chat empty, with nothing for Retry to send.
+    let queued = [Pending { id: crate::commands::new_id(), text, hidden: vec![], mode: Mode::Next, pick: Pick::default(), held: false, asks_first: false, from_agent: false, stops_before: None }];
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = run_send_entry(&ctx, &sink, &id, vec![InputPart::Text { text }], TurnOverride::default()).await {
+        if let Err(e) = run_send_entry(&ctx, &sink, &id, as_parts(&queued), turn_of(&queued)).await {
             tracing::warn!("usage review turn failed: {e}");
         }
     });

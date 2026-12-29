@@ -71,7 +71,6 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   cancel_goal: { method: "POST", path: "/api/goals/:id/cancel" },
   cancel_limit_resume: { method: "DELETE", path: "/api/chats/:id/resume" },
   cancel_local_stt_install: { method: "POST", path: "/api/voice/local-stt/cancel" },
-  cancel_pending_message: { method: "DELETE", path: "/api/chats/:id/queue/:messageId", unwrap: "removed" },
   cancel_stream: { method: "POST", path: "/api/chats/:id/cancel" },
   chat_lock_activity: { method: "POST", path: "/api/chat-locks/activity" },
   chat_lock_status: { method: "GET", path: "/api/chat-locks" },

@@ -250,7 +250,7 @@ function useNearViewport(ref: React.RefObject<HTMLElement | null>): boolean {
     );
     io.observe(el);
     return () => io.disconnect();
-  });
+  }, [near, ref]);
   return near;
 }
 

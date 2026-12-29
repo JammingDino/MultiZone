@@ -1602,11 +1602,11 @@ export function closeWindow(window: string): Promise<void> {
 export function moveTab(tab: string, window: string): Promise<string> {
   return invoke("move_tab", { tab, window });
 }
-/** Emitted after an external edit to a mirrored `.md` was synced into the DB (0.7.2). */
+/** Emitted after an external edit to a mirrored `.md` was synced into the DB (0.7.2). `notAllOfIt`: some of it couldn't be. */
 export function onChatFileSynced(
-  handler: (e: { chatId: string }) => void,
+  handler: (e: { chatId: string; notAllOfIt?: boolean }) => void,
 ): Promise<UnlistenFn> {
-  return listen<{ chatId: string }>("chat-file-synced", (e) => handler(e.payload));
+  return listen<{ chatId: string; notAllOfIt?: boolean }>("chat-file-synced", (e) => handler(e.payload));
 }
 /** Emitted after the watcher auto re-indexes a knowledge scope. */
 export function onKnowledgeUpdated(

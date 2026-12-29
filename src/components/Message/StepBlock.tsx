@@ -474,17 +474,6 @@ function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-function Section({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <div className="mb-1 text-2xs text-[var(--color-text-muted)]">
-        {label}
-      </div>
-      {children}
-    </div>
-  );
-}
-
 function renderToolOutput(
   name: string,
   args: any,
@@ -615,6 +604,11 @@ function optionLabel(o: unknown): string | null {
 
 /** What is typed and picked for a question that waits, by its id: its card goes and comes as you move about a board, change tab, or go into the chat. */
 const typedFor = new Map<string, { answers: string[]; picks: string[][]; idx: number }>();
+useApp.subscribe((s, was) => {
+  if (s.questionsByChat === was.questionsByChat || !typedFor.size) return;
+  const waits = new Set(Object.values(s.questionsByChat).flat().map((q) => q.id));
+  for (const id of typedFor.keys()) if (!waits.has(id)) typedFor.delete(id); // answered, stopped or timed out
+});
 
 export function AskUserCard({
   chatId,
@@ -681,7 +675,6 @@ export function AskUserCard({
     backToComposer(chatId);
     try {
       await api.answerQuestion(questionId!, final, skip);
-      typedFor.delete(questionId!);
       useApp.setState((st) => ({ questionsByChat: { ...st.questionsByChat, [chatId]: (st.questionsByChat[chatId] ?? []).filter((x) => x.id !== questionId) } }));
     } catch (e) {
       reportError("Your answer wasn't sent")(e); // what was typed stays on the card

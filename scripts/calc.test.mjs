@@ -1,6 +1,7 @@
 // The units calculator and the function evaluator behind graphs (`src/lib/calc.ts`).
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { calcLines, compile, walkLines } from "../src/lib/calc.ts";
 
 const run = (...lines) => calcLines(lines.join("\n")).map((l) => l.err ?? l.out);
@@ -103,4 +104,10 @@ test("powers inside powers are read once each", () => {
   assert.deepEqual(run(deep), ["1"]);
   assert.ok(Date.now() - t < 2000);
   assert.deepEqual(run("2^3^2", "2^-3^2", "2^(1+1)^3"), ["512", "0.00195313", "256"]);
+});
+
+test("the sums both calculators must answer alike (src-tauri/src/calc.rs reads the same file)", () => {
+  for (const sheet of JSON.parse(readFileSync(new URL("../src/lib/calc-cases.json", import.meta.url), "utf8"))) {
+    assert.deepEqual(run(...sheet.map((l) => l[0])), sheet.map((l) => l[1]));
+  }
 });

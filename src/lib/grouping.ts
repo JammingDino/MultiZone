@@ -28,6 +28,8 @@ export interface ToolStep {
 /** A single ordered item in a bot turn — either a text chunk or a step (thinking/tool). */
 export type TurnBlock =
   | { kind: "text"; text: string; streaming?: boolean }
+  /** Pictures in an answer itself: one brought over from ChatGPT, which made them. */
+  | { kind: "pictures"; urls: string[] }
   | { kind: "step"; step: Step };
 
 export interface PerspectiveTurn {
@@ -86,6 +88,7 @@ function perMessage<V>(read: (m: Message) => V): (m: Message) => V {
   };
 }
 export const textOf = perMessage((m) => extractText(m.content));
+const picturesOf = perMessage((m) => (m.content.includes('"image_url"') ? pictureUrls(m.content) : []));
 const draftOf = perMessage((m) => researchDraft(m.content));
 const callsOf = perMessage((m) => parseToolCalls(m.toolCalls));
 
@@ -99,6 +102,14 @@ function extractText(json: string): string {
       .join("\n\n");
   } catch {
     return json;
+  }
+}
+
+function pictureUrls(json: string): string[] {
+  try {
+    return (JSON.parse(json) as ContentPart[]).flatMap((p) => (p.type === "image_url" ? [p.image_url.url] : []));
+  } catch {
+    return [];
   }
 }
 
@@ -196,6 +207,8 @@ function buildBlocks(msgs: Message[]): { blocks: TurnBlock[]; messageIds: string
       // renders as nothing, but as a block it would split the turn's steps into
       // two activity rails around an empty gap — so only real prose counts.
       const text = textOf(m);
+      const urls = picturesOf(m);
+      if (urls.length) blocks.push({ kind: "pictures", urls });
       if (text.trim()) blocks.push({ kind: "text", text });
       // A draft the research run sent back is a step, folded with the others, not a second answer.
       const draft = draftOf(m);

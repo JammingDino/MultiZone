@@ -1114,7 +1114,6 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::messages::regenerate_participant,
         commands::messages::cancel_stream,
         commands::pending::queue_chat_message,
-        commands::pending::cancel_pending_message,
         commands::pending::list_pending_messages,
         commands::pending::send_pending_message,
         commands::pending::discard_pending_message,
