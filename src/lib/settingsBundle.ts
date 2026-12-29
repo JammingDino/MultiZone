@@ -187,6 +187,8 @@ export interface ImportPlan {
   zoneIdMap: Record<string, string>;
   /** Names of incoming zones whose provider can't be resolved here at all. */
   unresolvedProviderZones: string[];
+  /** Choices left unset afterwards: the provider or zone the file names is neither here nor in it. */
+  unset: string[];
   includePreferences: boolean;
   includeTheme: boolean;
   /** The preferences the import would write: no machine-local keys, and an older file's defaults dropped. */

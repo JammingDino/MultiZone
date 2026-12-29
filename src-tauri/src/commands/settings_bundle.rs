@@ -542,6 +542,8 @@ pub struct ImportPlan {
     pub provider_id_map: HashMap<String, String>,
     pub zone_id_map: HashMap<String, String>,
     pub unresolved_provider_zones: Vec<String>,
+    /// Choices the import leaves unset here, as the one the file names is neither here nor in it.
+    pub unset: Vec<String>,
     pub include_preferences: bool,
     pub include_theme: bool,
     /// The preferences the import would write (what a dialog checks for risk).
@@ -629,6 +631,10 @@ pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
     };
     let mut unresolved_provider_zones = Vec::new();
     for row in &zones {
+        // One left as it is here arrives nowhere, with or without a provider.
+        if row.disposition == "skip" {
+            continue;
+        }
         if let Some(p) = row.item.get("providerId").and_then(Value::as_str).filter(|p| !p.is_empty()) {
             if !resolve(p) {
                 unresolved_provider_zones.push(name_of(&row.item));
@@ -639,13 +645,16 @@ pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
         }
     }
     let settings = bundle.get("appSettings").cloned().unwrap_or(json!({}));
-    for (parent, key, ..) in PROVIDER_SETTINGS {
+    let mut unset = Vec::new();
+    for (parent, key, _, what, missing) in PROVIDER_SETTINGS {
         if let Some(id) = provider_setting(&settings, parent, key) {
-            resolve(id);
+            if !resolve(id) && missing != Missing::KeepOwn {
+                unset.push(what.to_string());
+            }
         }
     }
     let non_empty = |k: &str| bundle.get(k).and_then(Value::as_object).is_some_and(|m| !m.is_empty());
-    ImportPlan {
+    let mut plan = ImportPlan {
         providers,
         zones,
         skills,
@@ -658,7 +667,13 @@ pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
         include_theme: non_empty("theme"),
         app_settings: settings,
         kept_local: bundle.get("keptLocal").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
+        unset,
+    };
+    let base = str_in(&plan.app_settings, "baseZoneId").filter(|z| !z.is_empty());
+    if base.is_some_and(|z| base_zone(&plan, z).is_none()) {
+        plan.unset.push("default zone".into());
     }
+    plan
 }
 
 /// The zone here that a file's `baseZoneId` becomes; none when the file doesn't bring it.
@@ -1019,6 +1034,39 @@ mod tests {
             sqlx::query(q).execute(&db).await.unwrap();
         }
         db
+    }
+
+    /// What the preview shows and what the import then does, side by side (T490).
+    #[tokio::test]
+    async fn an_import_does_what_its_preview_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        for q in [
+            "INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z-here', 'Coder', 'm', 0, 0)",
+            "INSERT INTO settings (key, value) VALUES ('app_settings', '{\"fontSize\":15,\"defaultDirectory\":\"/Users/x\",\"apiToken\":\"tok-api\"}') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let zone = |id: &str, name: &str| json!({ "id": id, "name": name, "providerId": "gone", "model": "m" });
+        let b = parse(json!({ "kind": BUNDLE_KIND, "version": 2, "appVersion": env!("CARGO_PKG_VERSION"),
+            "zones": [zone("z-new", "Writer"), zone("z-other", "Coder")],
+            "appSettings": { "fontSize": 19, "sttProviderId": "gone", "notebookSttProviderId": "gone", "baseZoneId": "not-in-the-file", "apiToken": "theirs" },
+            "theme": { "mode": "light" } }))
+        .unwrap();
+        let plan = plan_against(&b, &read_local(&db).await.unwrap());
+        assert_eq!(plan.unresolved_provider_zones, ["Writer"], "not the zone that stays as it is");
+        assert_eq!(plan.unset, ["dictation provider", "default zone"]);
+        let mut tx = db.begin_with(crate::db::WRITE).await.unwrap();
+        let (r, _) = write_all(&db, &mut tx, dir.path(), &b).await.unwrap();
+        tx.commit().await.unwrap();
+        let of = |rows: &[PlanRow], d: &str| rows.iter().filter(|r| r.disposition == d).count();
+        assert_eq!((r.zones, r.skipped, r.failures.len()), (of(&plan.zones, "create"), of(&plan.zones, "skip"), 0), "{:?}", r.failures);
+        assert_eq!(r.unresolved_providers, ["Writer", "dictation provider", "notebook transcription"]);
+        let own = setting(&db, "app_settings").await.unwrap().unwrap();
+        assert_eq!((&own["fontSize"], &own["sttProviderId"], &own["baseZoneId"]), (&json!(19), &Value::Null, &Value::Null));
+        assert_eq!((&own["apiToken"], &own["defaultDirectory"]), (&json!("tok-api"), &json!("/Users/x")), "this computer's own");
+        assert!(own.get("notebookSttProviderId").is_none(), "kept: this computer's, which has none");
+        assert_eq!(setting(&db, "theme").await.unwrap().unwrap()["mode"], "light");
     }
 
     /// CN, CH 1: the knowledge base's embedding model goes with the preferences, its provider named.
