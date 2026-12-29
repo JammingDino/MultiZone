@@ -104,7 +104,7 @@ pub struct Controls {
     /// The model thinks for this request, being asked to or because it always does.
     pub thinks: bool,
     /// Set when the shape was a guess the client may swap for the next one in
-    /// [`FALLBACK_CHAIN`] if the provider refuses it.
+    /// [`FALLBACK_CHAIN`], or leave out, if the provider refuses it.
     pub ask: Option<Ask>,
     /// A thinking budget must sit below `max_tokens`; the request raises
     /// `max_tokens` to at least this when one is sent.
@@ -378,9 +378,10 @@ pub fn controls(model: &str, base_url: &str, enabled: bool, effort: &str) -> Con
 /// the user's choice and the catalogue taken into account.
 ///
 /// `effort` is the zone's level (`low`/`medium`/`high`); a level the model does
-/// not offer is snapped to the nearest one it does. Only a hosted guess
-/// carries an [`Ask`]: a shape the user picked is theirs, and a local server
-/// ignores what it does not read rather than refusing it.
+/// not offer is snapped to the nearest one it does. Only a guess carries an
+/// [`Ask`]: a shape the user picked is theirs. A local server's switch has no
+/// next shape: it mostly ignores what it does not read, and one that refuses it
+/// is not sent it again.
 pub fn controls_with(model: &str, base_url: &str, enabled: bool, effort: &str, hint: &Hint) -> Controls {
     let prof = profile_with(model, base_url, hint);
     let level = snap_level(&effort.trim().to_lowercase(), &prof.levels);
@@ -395,8 +396,12 @@ pub fn controls_with(model: &str, base_url: &str, enabled: bool, effort: &str, h
     c.thinks = prof.control != Control::None && (enabled || always);
     let sends_something =
         c.reasoning_effort.is_some() || c.chat_template_kwargs.is_some() || !c.extra.is_empty();
-    let chosen = hint.control.is_some() || hint.detected.is_some();
-    if !chosen && sends_something && FALLBACK_CHAIN.contains(&prof.control) {
+    let guessed = match prof.control {
+        // How to say it is a guess even where the server says that the model thinks.
+        Control::Toggle => hint.control.is_none(),
+        shape => hint.control.is_none() && hint.detected.is_none() && FALLBACK_CHAIN.contains(&shape),
+    };
+    if guessed && sends_something {
         c.ask = Some(Ask { enabled, level, style: prof.control, off });
     }
     c

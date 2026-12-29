@@ -696,7 +696,7 @@ fn close_up(app: &tauri::AppHandle) {
             tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
         }
         tauri::async_runtime::block_on(undelete::finish_quitting(app));
-        let db = tauri::async_runtime::block_on(db::only_ours(&st.db));
+        let db = tauri::async_runtime::block_on(db::only_ours(&st.db, std::time::Duration::from_secs(2)));
         tauri::async_runtime::block_on(chat_lock::seal_on_exit(&db));
         // In a very large library the rest is done after the next start.
         let end = std::time::Instant::now() + std::time::Duration::from_secs(2);

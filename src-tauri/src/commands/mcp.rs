@@ -681,6 +681,7 @@ mod tests {
             name: name.into(),
             description: Some(description.into()),
             input_schema: Some(serde_json::json!({ "type": "object" })),
+            read_only: false,
         }
     }
 

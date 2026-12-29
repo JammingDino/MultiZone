@@ -161,9 +161,12 @@ pub async fn forget(db: &SqlitePool, board_id: &str) {
 }
 
 /// What the host sent, as items fit to keep: checked like any save, no `pdf` path
-/// (this app's Everything reads the file a path names), and a chat card only as the empty box it is to a guest.
+/// (this app's Everything reads the file a path names), a chat card only as the empty box it is to a guest, and a
+/// picture from the web waits for a press.
 pub fn clean_items(items: &Value) -> Value {
-    Value::Array(items.as_array().into_iter().flatten().filter_map(for_the_copy).collect())
+    let mut items: Vec<Value> = items.as_array().into_iter().flatten().filter_map(for_the_copy).collect();
+    crate::remote::share::hold_web_pictures(&Value::Null, &mut items);
+    Value::Array(items)
 }
 
 /// `share::for_others`, keeping a notebook's id: a host on 0.23.10 doesn't put it back on a save, and its next redraw
@@ -660,6 +663,13 @@ mod tests {
         assert!(v[0].get("pdf").is_none());
         assert_eq!(v[0]["src"], "data:");
         assert_eq!(v[1]["u"], "b");
+    }
+
+    #[test]
+    fn a_web_picture_on_the_hosts_board_waits_for_a_press_and_the_mark_stays_here() {
+        let v = clean_items(&json!([{ "t": "image", "u": "a", "src": "https://a.example/1.png" }, { "t": "image", "u": "b", "src": "data:image/png;base64,AA" }]));
+        assert_eq!((&v[0]["ask"], &v[1]["ask"]), (&json!(true), &Value::Null));
+        assert!(without_own_cards(v)[0].get("ask").is_none(), "not sent to the host");
     }
 
     #[test]

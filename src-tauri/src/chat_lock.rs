@@ -2276,9 +2276,8 @@ mod tests {
             .collect();
         tokio::time::sleep(Duration::from_millis(100)).await;
         close_everywhere("quit-ans");
-        let start = std::time::Instant::now();
-        let last = crate::db::only_ours(&db).await;
-        let took = start.elapsed();
+        let last = crate::db::only_ours(&db, Duration::from_secs(60)).await;
+        assert_eq!(db.size(), 0, "it ended because nobody writes any more, however busy the computer, not because time was up");
         seal_closed(&last, &HashSet::new()).await;
         crate::db::empty_log(&last).await;
         let mut saved = 0;
@@ -2286,9 +2285,14 @@ mod tests {
             saved += w.await.unwrap();
         }
         let (all, readable): (i64, i64) = sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(content LIKE '%wordquitans%'), 0) FROM messages").fetch_one(&last).await.unwrap();
-        assert_eq!(readable, 0, "of {all}, {took:?}");
+        assert_eq!(readable, 0, "of {all}");
         assert_eq!(all, saved, "every step said to be saved is there");
-        assert!(saved > 0 && took < Duration::from_millis(200), "{took:?}");
+        assert!(saved > 0);
+        // A long read holds quitting up no longer than it may.
+        let db = crate::db::init(dir.path()).await.unwrap();
+        let _reads = db.acquire().await.unwrap();
+        let last = crate::db::only_ours(&db, Duration::from_millis(50)).await;
+        assert_eq!((db.size(), sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages").fetch_one(&last).await.unwrap()), (1, all));
     }
 
     /// What a goal or an undo is at work on stays readable for it, but not once the app quits.

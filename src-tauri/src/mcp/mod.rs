@@ -121,6 +121,9 @@ pub struct DiscoveredTool {
     pub name: String,
     pub description: Option<String>,
     pub input_schema: Option<Value>,
+    /// The server's word that it changes nothing (`readOnlyHint`).
+    #[serde(skip)]
+    pub read_only: bool,
 }
 
 /// A resource as reported by `resources/list` (0.15.3).
@@ -670,6 +673,8 @@ pub struct Manager {
     status: Mutex<HashMap<String, ServerStatus>>,
     /// One lazy connect per server at a time (see `ensure_connected`).
     connecting: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// The tools each server says only read, as last listed.
+    read_only: std::sync::Mutex<HashMap<String, Vec<String>>>,
     /// Where `npx` and the like keep the servers they download, on a system with a shell sandbox: their usual caches are writable from it.
     caches: Option<std::path::PathBuf>,
 }
@@ -694,7 +699,7 @@ impl Manager {
         // hangs until it times out. So none is kept, and nothing stays open between calls.
         let fresh = || reqwest::Client::builder().user_agent("MultiZone/0.1.0").connect_timeout(Duration::from_secs(10)).pool_max_idle_per_host(0).build();
         let http = if crate::util::on_phone() { fresh().unwrap_or(http) } else { http };
-        Manager { db, http, conns: Mutex::default(), status: Mutex::default(), connecting: Mutex::default(), caches: None }
+        Manager { db, http, conns: Mutex::default(), status: Mutex::default(), connecting: Mutex::default(), read_only: Default::default(), caches: None }
     }
 
     #[cfg(test)]
@@ -781,7 +786,19 @@ impl Manager {
 
         // In place before listing: a change notice can arrive right behind the list.
         self.conns.lock().await.insert(server.id.clone(), conn.clone());
-        list_tools(&conn).await
+        self.list_tools(&server.id, &conn).await
+    }
+
+    async fn list_tools(&self, server_id: &str, conn: &Connection) -> AppResult<Vec<DiscoveredTool>> {
+        let tools = list_tools(conn).await?;
+        let names = tools.iter().filter(|t| t.read_only).map(|t| qualified_name(server_id, &t.name)).collect();
+        self.read_only.lock().unwrap_or_else(|e| e.into_inner()).insert(server_id.to_string(), names);
+        Ok(tools)
+    }
+
+    /// Whether this tool's server says it only reads. Not known before the server's first connection.
+    pub fn only_reads(&self, qualified: &str) -> bool {
+        self.read_only.lock().unwrap_or_else(|e| e.into_inner()).values().flatten().any(|t| t == qualified)
     }
 
     /// Whether this server has finished a handshake before (see `mcp_started`).
@@ -801,7 +818,7 @@ impl Manager {
     pub async fn refresh_tools(&self, server_id: &str) -> AppResult<()> {
         let conn = self.conns.lock().await.get(server_id).cloned();
         let Some(conn) = conn else { return Ok(()) };
-        let tools = list_tools(&conn).await?;
+        let tools = self.list_tools(server_id, &conn).await?;
         crate::commands::mcp::sync_tools(&self.db, server_id, &tools).await
     }
 
@@ -1219,6 +1236,7 @@ async fn list_tools(conn: &Connection) -> AppResult<Vec<DiscoveredTool>> {
                     .and_then(Value::as_str)
                     .map(str::to_string),
                 input_schema: t.get("inputSchema").cloned(),
+                read_only: t["annotations"]["readOnlyHint"] == true,
             })
         })
         .collect())

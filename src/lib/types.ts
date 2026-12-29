@@ -1207,6 +1207,8 @@ export type StreamEvent =
   | { type: "question_asked"; id: string; questions: AskedQuestion[] }
   | { type: "tool_call_executing"; index: number; name: string }
   | { type: "tool_call_result"; index: number; name: string; result: string }
+  /** Done, while one before it still runs: its result follows in the model's order. */
+  | { type: "tool_call_ready"; id: string }
   | { type: "tool_message_saved"; message: Message }
   | { type: "assistant_saved"; message: Message }
   /** An answer is made again and its turn has begun: the old one is gone. */

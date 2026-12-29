@@ -24,7 +24,9 @@ pub(crate) static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 /// Quitting: the database as only the caller has it from now on. What others are writing is finished first; whatever they
 /// would write later is refused, or an answer's last step could come in readable after its locked chat was encrypted.
-pub async fn only_ours(db: &SqlitePool) -> SqlitePool {
+/// Usually a few milliseconds; `within` is for a computer so busy that a write takes long, and for a long read (a backup),
+/// which writes nothing.
+pub async fn only_ours(db: &SqlitePool, within: Duration) -> SqlitePool {
     // Opened before the other is closed: without it nothing could be encrypted at all.
     let ours = SqlitePoolOptions::new().connect_with(db.connect_options().as_ref().clone()).await;
     let Ok(ours) = ours else { return db.clone() };
@@ -35,8 +37,9 @@ pub async fn only_ours(db: &SqlitePool) -> SqlitePool {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     };
-    // Not for ever: a long read (a backup) writes nothing.
-    let _ = tokio::time::timeout(Duration::from_millis(200), closed).await;
+    if tokio::time::timeout(within, closed).await.is_err() {
+        tracing::warn!("quitting while the database is still in use");
+    }
     ours
 }
 

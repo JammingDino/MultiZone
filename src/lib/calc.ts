@@ -272,7 +272,9 @@ class Parser {
       if (x.m || isC(x)) throw new Error(`${name} must be a real number`);
       const f = this.fn(body, name, x), a = x.v, h = 1e-3 * Math.max(1, Math.abs(a));
       const v = (8 * (f(a + h) - f(a - h)) - (f(a + 2 * h) - f(a - 2 * h))) / (12 * h);
-      if (!isFinite(v)) throw new Error(`no slope at ${name} = ${trim(a)}`);
+      // How much steeper it is on the right than on the left goes to nothing close by, unless there is a pole, a jump or a corner.
+      const fa = f(a), turn = (h: number) => Math.abs(f(a + h) - 2 * fa + f(a - h)), near = turn(h / 100);
+      if (!isFinite(v) || !isFinite(fa) || (near * 200 > turn(h) && near > 1e-8 * Math.abs(fa))) throw new Error(`no slope at ${name} = ${trim(a)}`);
       return { v: +v.toPrecision(10), d: dims(this.unitsOf(body, name, x), x.d, -1) };
     }
     if (fn === "int") {
@@ -367,6 +369,7 @@ function gk15(f: Fx, a: number, b: number): [number, number] {
   for (let i = 0; i < 7; i++) { const dx = h * XGK[i]!, s = f(c - dx) + f(c + dx); k += WGK[i]! * s; if (i % 2 === 1) g += WG[(i - 1) / 2]! * s; }
   return [k * h, Math.abs((k - g) * h)];
 }
+const ENDLESS = "the integral did not settle: is it finite over that range?";
 export function integrate(f: Fx, a: number, b: number): number {
   if (a === b) return 0;
   if (a > b) return -integrate(f, b, a);
@@ -374,13 +377,14 @@ export function integrate(f: Fx, a: number, b: number): number {
   if (!isFinite(b)) return integrate((t) => f(a + t / (1 - t)) / ((1 - t) * (1 - t)), 0, 1);
   if (!isFinite(a)) return -integrate((t) => f(b - t / (1 - t)) / ((1 - t) * (1 - t)), 0, 1);
   let evals = 0;
-  const g: Fx = (x) => { if (++evals > 60000) throw new Error("the integral did not settle: is it finite over that range?"); const y = f(x); if (!isFinite(y)) throw new Error(`the integrand is not finite at ${trim(x)}`); return y; };
+  const g: Fx = (x) => { if (++evals > 60000) throw new Error(ENDLESS); const y = f(x); if (!isFinite(y)) throw new Error(`the integrand is not finite at ${trim(x)}`); return y; };
   const rec = (lo: number, hi: number, whole: number, err: number, tol: number, depth: number): number => {
-    if (err <= tol || depth > 40) return whole;
+    if (err <= tol) return whole;
+    if (depth > 40) { if (err > lost) throw new Error(ENDLESS); return whole; }
     const m = (lo + hi) / 2, [l, el] = gk15(g, lo, m), [r, er] = gk15(g, m, hi);
     return rec(lo, m, l, el, tol / 2, depth + 1) + rec(m, hi, r, er, tol / 2, depth + 1);
   };
-  const [whole, err] = gk15(g, a, b);
+  const [whole, err] = gk15(g, a, b), lost = 1e-3 * (Math.abs(whole) + err); // beside a pole a slice counts as much however thin it is
   return rec(a, b, whole, err, Math.max(1e-13, 1e-11 * Math.abs(whole)), 0);
 }
 /** Brent's method between a and b, where f changes sign. */

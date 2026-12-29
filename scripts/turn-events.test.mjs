@@ -99,6 +99,19 @@ test("back after a gap, a step saved in it isn't shown as being written too", as
   assert.equal(app().streamingByChat[c].content, "");
 });
 
+test("a read done beside a slower one says so in its lane, until its step is over", () => {
+  const c = chat([]);
+  for (const lane of [undefined, "z"]) {
+    const live = () => (lane ? app().perspectiveStreamsByChat[c][lane] : app().streamingByChat[c]);
+    app().applyStreamEvent(c, { type: "assistant_start", messageId: `a${lane}` }, lane);
+    app().applyStreamEvent(c, { type: "tool_call_ready", id: "call_1" }, lane);
+    app().applyStreamEvent(c, { type: "tool_call_ready", id: "call_2" }, lane);
+    assert.deepEqual(live().readyCalls, ["call_1", "call_2"]);
+    app().applyStreamEvent(c, { type: "assistant_start", messageId: `b${lane}` }, lane);
+    assert.equal(live().readyCalls, undefined, "the next step's calls may have the same names");
+  }
+});
+
 test("one lane's end leaves another lane's question", () => {
   const c = chat([]);
   app().applyStreamEvent(c, { type: "assistant_start", messageId: "a" });
@@ -193,4 +206,27 @@ test("a reconnect reads the list of interrupted runs, and a list that comes late
   useApp.setState((s) => ({ interruptedByChat: { ...s.interruptedByChat, c: run("c") } })); // heard of since asking
   arrive(); await late;
   assert.deepEqual(Object.keys(app().interruptedByChat).sort(), ["b", "c"]);
+});
+
+test("reads side by side are one stretch of tool time, and what still runs is named", () => {
+  const c = chat([]), now = Date.now;
+  let at = now();
+  Date.now = () => at;
+  const on = (type, name) => app().applyStreamEvent(c, type === "start" ? { type: "assistant_start", messageId: name } : { type: `tool_call_${type}`, index: 0, name, result: "{}" });
+  try {
+    app().applyStreamEvent(c, { type: "user_message_saved", message: msg("q", "user") });
+    on("start", "a");
+    app().applyStreamEvent(c, { type: "token", delta: "x", at: 0 });
+    on("executing", "smart_fetch"); on("executing", "smart_search");
+    at += 1000; on("result", "smart_fetch");
+    assert.equal(app().streamingByChat[c].runningTool, "smart_search");
+    at += 500; on("result", "smart_search");
+    assert.equal(app().streamingByChat[c].runningTool, null);
+    assert.equal(app().turnByChat[c].toolMs, 1500);
+    on("executing", "read"); at += 200; on("result", "read");
+    assert.equal(app().turnByChat[c].toolMs, 1700);
+    // The loop guard's stop leaves one without an answer of its own: the next step ends its time.
+    on("executing", "read"); at += 100; on("start", "b"); at += 5000;
+    assert.deepEqual([app().turnByChat[c].toolMs, app().turnByChat[c].toolStartedAt], [1800, null]);
+  } finally { Date.now = now; }
 });
