@@ -231,8 +231,9 @@ pub async fn store_chat(db: &SqlitePool, chat_id: &str, read: &str, people: &[Fo
 
 /// The mailbox addresses of the user's own IMAP accounts: they are on every mail, so they are no one's news.
 async fn own_addresses(db: &SqlitePool) -> HashSet<String> {
-    let rows: Vec<String> = sqlx::query_scalar("SELECT config FROM triggers WHERE kind = 'imap'").fetch_all(db).await.unwrap_or_default();
-    rows.iter().filter_map(|c| serde_json::from_str::<Value>(c).ok()).filter_map(|v| v["username"].as_str().map(|u| u.trim().to_lowercase())).collect()
+    // A mailbox that signs in, and the connected Google account (`google_connection` is what google::status reads).
+    let rows: Vec<String> = sqlx::query_scalar("SELECT config FROM triggers WHERE kind = 'imap' UNION ALL SELECT value FROM settings WHERE key = 'google_connection'").fetch_all(db).await.unwrap_or_default();
+    rows.iter().filter_map(|c| serde_json::from_str::<Value>(c).ok()).filter_map(|v| v["username"].as_str().or(v["email"].as_str()).map(|u| u.trim().to_lowercase())).collect()
 }
 
 /// Whether an address is a robot's: no-reply, notifications, mailer-daemon and the like. Simple on purpose:
@@ -603,7 +604,8 @@ mod tests {
     async fn mailings_and_robots_and_automation_chats_name_no_one_and_topics_are_offered_back() {
         let db = db().await;
         sqlx::query("INSERT INTO brain_mail_sources (id, enabled) VALUES ('s', 1)").execute(&db).await.unwrap();
-        for (i, (from, bulk)) in [("Deals Weekly <deals@shop.com>", 1), ("Bot <noreply@shop.com>", 0), ("Priya Nair <priya@sup.com>", 0)].iter().enumerate() {
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('google_connection', '{\"email\":\"Me.Myself@gmail.com\"}')").execute(&db).await.unwrap();
+        for (i, (from, bulk)) in [("Deals Weekly <deals@shop.com>", 1), ("Bot <noreply@shop.com>", 0), ("Me <me.myself@gmail.com>", 0), ("Priya Nair <priya@sup.com>", 0)].iter().enumerate() {
             sqlx::query("INSERT INTO brain_mail (id, source_id, ext_id, subject, sender, recipients, at, body, bulk) VALUES (?1, 's', ?1, 'x', ?2, '', 1, '', ?3)").bind(i.to_string()).bind(from).bind(bulk).execute(&db).await.unwrap();
         }
         scan_mail(&db, 10).await.unwrap();
