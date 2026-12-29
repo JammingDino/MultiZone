@@ -435,6 +435,54 @@ async fn a_step_is_booked_as_it_goes_and_never_twice() {
     assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (800_000, 800_000));
 }
 
+/// A step that adds to a chat failed there once and tries again in it: both tries count while the second is at work, after a close
+/// in it, and when it ends.
+#[tokio::test]
+async fn a_second_try_in_the_same_chat_counts_beside_the_first() {
+    for closed in [true, false] {
+        let db = db().await;
+        costs(&db, "c", 100_000).await; // before the run
+        let mut entry = json!({ "type": "run", "status": "running" });
+        going(&db, "night", "r", "s", entry.clone()).await;
+        begins_try(&mut entry, &[], 100_000, false);
+        assert!(put_entry(&db, "r", 0, &entry).await.unwrap() && take_up(&db, "r", 0, "c").await.unwrap());
+        costs(&db, "c", 600_000).await;
+        assert_eq!(restart::book(&db, "r", 0).await.unwrap(), 500_000);
+        // It failed, waits, and begins again.
+        let attempts = [json!({ "chatId": "c", "error": "e", "costMicros": 500000, "at": now_ts() })];
+        let mut waiting = entry.clone();
+        waiting["status"] = json!("retrying");
+        waiting["attempts"] = json!(attempts);
+        waiting["retryAt"] = json!(now_ts());
+        assert!(put_entry(&db, "r", 0, &waiting).await.unwrap());
+        assert_eq!(spent_today(&db, "night").await, 500_000);
+        begins_try(&mut entry, &attempts, 600_000, false);
+        assert!(put_entry(&db, "r", 0, &entry).await.unwrap());
+        assert_eq!(spent_today(&db, "night").await, 500_000);
+        assert!(take_up(&db, "r", 0, "c").await.unwrap());
+        costs(&db, "c", 900_000).await;
+        assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (500_000, 800_000));
+        let run = run_row(&db, "r").await.unwrap();
+        assert_eq!(restart::cut_off_chat(&run.log()[0]).as_deref(), Some("c"));
+        if closed {
+            // The next start ends it, as it does each run that adds to a chat.
+            restart::pick_up(&db, &run).await.unwrap();
+            let step = run_row(&db, "r").await.unwrap().log()[0].clone();
+            assert_eq!((&step["status"], &step["costMicros"], step["attempts"].as_array().unwrap().len()), (&json!("failed"), &json!(800_000), 1));
+        } else {
+            for _ in 0..2 {
+                assert_eq!(restart::book(&db, "r", 0).await.unwrap(), 800_000);
+            }
+            // Over: with this try among the finished ones, its chat isn't counted beside them.
+            let mut over = run_row(&db, "r").await.unwrap().log()[0].clone();
+            over["attempts"].as_array_mut().unwrap().push(json!({ "chatId": "c", "costMicros": 300000, "at": now_ts() }));
+            assert_eq!((restart::cut_off_chat(&over), restart::spent_of(&db, &over).await.0), (None, 800_000));
+            assert_eq!(end_tries(&db, "r").await.unwrap(), ["c"], "Stop ends the turn at work, not only the step");
+        }
+        assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (800_000, 800_000));
+    }
+}
+
 /// Its chat was deleted while it ran: what it had cost was taken off the day again.
 #[tokio::test]
 async fn deleting_a_chat_gives_no_money_back() {

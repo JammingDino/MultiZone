@@ -1384,6 +1384,17 @@ async fn put_entry(db: &SqlitePool, run_id: &str, at: usize, entry: &Value) -> A
     Ok(sqlx::query(sql).bind(format!("$[{at}]")).bind(entry.to_string()).bind(run_id).execute(db).await?.rows_affected() > 0)
 }
 
+/// Entry `e` begins its next try in a chat that was there, which had cost `before` by then; `carried`: it goes on with the one a
+/// close cut off. The tries it has had stay in it, and `try` tells this one from them: they are all in the same chat.
+fn begins_try(e: &mut Value, attempts: &[Value], before: i64, carried: bool) {
+    e["costBefore"] = json!(before);
+    e["attempts"] = json!(attempts);
+    e["try"] = json!(attempts.len());
+    if !carried {
+        e.as_object_mut().map(|o| o.remove("chatId")); // until it is taken up
+    }
+}
+
 /// Entry `at` is at work in `chat` from now on, which Stop then ends: until here it ends the step itself (`end_tries`).
 /// False: it did, or the run is gone.
 async fn take_up(db: &SqlitePool, run_id: &str, at: usize, chat: &str) -> AppResult<bool> {
@@ -1996,7 +2007,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
             },
         };
         if into.is_some() {
-            entry["costBefore"] = json!(before.micros);
+            begins_try(&mut entry, &attempts, before.micros, carry.is_some());
             if !put_entry(&db, &run.id, at, &entry).await? {
                 return Ok(false);
             }

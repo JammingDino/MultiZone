@@ -306,9 +306,10 @@ pub async fn charge(db: &SqlitePool, run: &RunRow, at: usize, step: &mut Value) 
     more
 }
 
-/// The chat of the try a step was on (a finished try is in `attempts`).
+/// The chat of the try a step was on (a finished try is in `attempts`). Tries that add to a chat that was there share it:
+/// there `try` says how many had finished when this one began (`super::begins_try`).
 pub fn cut_off_chat(step: &Value) -> Option<String> {
-    let tried = step["attempts"].as_array().is_some_and(|t| t.iter().any(|a| a["chatId"] == step["chatId"]));
+    let tried = step["attempts"].as_array().is_some_and(|t| step["try"] != t.len() && t.iter().any(|a| a["chatId"] == step["chatId"]));
     step["chatId"].as_str().filter(|_| !tried).map(String::from)
 }
 
