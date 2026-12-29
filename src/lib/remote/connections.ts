@@ -51,7 +51,14 @@ function read<T>(key: string, fallback: T): T {
   }
 }
 
+let changed = () => {};
+/** `told` hears of every change to the list or to which computer is active. */
+export function onConnections(told: () => void) {
+  changed = told;
+}
+
 function write(key: string, value: unknown) {
+  queueMicrotask(() => changed());
   try {
     if (value === null || value === undefined) localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify(value));
