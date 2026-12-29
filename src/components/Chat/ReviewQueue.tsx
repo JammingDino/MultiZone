@@ -109,9 +109,12 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
 
   async function discardOne(edit: StagedEdit) {
     setBusy(edit.id);
+    setNote(null);
     try {
       await api.discardStagedEdit(edit.id);
       await refresh();
+    } catch (e) {
+      setNote(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -132,9 +135,12 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
 
   async function discardAll() {
     setBusy("__all__");
+    setNote(null);
     try {
       await api.discardAllStagedEdits(chatId);
       await refresh();
+    } catch (e) {
+      setNote(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -170,7 +176,7 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
             <button
               onClick={applyAll}
               disabled={busy !== null}
-              className={`flex items-center gap-1 rounded px-2.5 py-1 text-xs ${PRIMARY_ACTION}`}
+              className={`flex items-center gap-1 rounded px-2.5 py-1 text-xs coarse:min-h-11 coarse:px-3.5 ${PRIMARY_ACTION}`}
             >
               {busy === "__all__" ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
               Apply all
@@ -178,7 +184,7 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
             <button
               onClick={discardAll}
               disabled={busy !== null}
-              className="rounded border border-[var(--color-border)] px-2.5 py-1 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50"
+              className="rounded border border-[var(--color-border)] px-2.5 py-1 text-xs coarse:min-h-11 coarse:px-3.5 hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50"
             >
               Discard all
             </button>
@@ -215,7 +221,7 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
                       onClick={() => applyOne(edit, edit.diverged)}
                       disabled={busy !== null || chosen?.size === 0}
                       title={chosen?.size === 0 ? "Pick at least one change to apply, or discard it" : undefined}
-                      className={`flex items-center gap-1 rounded border px-2 py-0.5 disabled:opacity-50 ${
+                      className={`flex items-center gap-1 rounded border px-2 py-0.5 coarse:min-h-11 coarse:px-3.5 disabled:opacity-50 ${
                         edit.diverged
                           ? "border-amber-500/50 text-amber-500"
                           : "border-[var(--color-border)] hover:border-[var(--color-accent)]"
@@ -231,7 +237,7 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
                     <button
                       onClick={() => discardOne(edit)}
                       disabled={busy !== null}
-                      className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50"
+                      className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-0.5 coarse:min-h-11 coarse:px-3.5 hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50"
                     >
                       <X size={11} />
                       Discard
