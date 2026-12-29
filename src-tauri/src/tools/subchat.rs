@@ -375,6 +375,9 @@ pub async fn spawn(
             Some(z) if zone_exists(&ctx.db, z).await? => {
                 (z.to_string(), spec["name"].as_str().unwrap_or("Helper").to_string())
             }
+            Some(z) if z != crate::commands::messages::SIMPLE_ZONE_ID => return Ok(err(
+                "the zone that asked for this has been deleted. Call list_zones and spawn again with zone_id instead of agent.",
+            )),
             _ => return Ok(err("a one-off agent needs a calling zone; name a zone with zone_id instead")),
         },
         None => match resolve_zone(&ctx.db, &zone_query).await? {
@@ -1524,6 +1527,10 @@ mod agent_tests {
                 .bind(id).bind(parent).bind(parent.map(|_| "z")).execute(&db).await.unwrap();
         }
         assert!(ours(&db, "lead", "mine").await.unwrap());
+        assert!(ours(&db, "lead", "nested").await.unwrap());
+        // The zone that started them is deleted: they stay this conversation's.
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('y', 'Y', 'm', 1, 1)").execute(&db).await.unwrap();
+        crate::commands::zones::delete_zone_in(&db, "z").await.unwrap();
         assert!(ours(&db, "lead", "nested").await.unwrap());
         assert!(ours(&db, "mine", "nested").await.unwrap());
         assert!(!ours(&db, "lead", "theirs").await.unwrap());

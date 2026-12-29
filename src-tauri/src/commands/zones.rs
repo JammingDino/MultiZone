@@ -203,6 +203,18 @@ pub async fn delete_zone_in(db: &sqlx::SqlitePool, id: &str) -> AppResult<()> {
         let title = crate::chat_lock::results::goal_title(db, title, lead.as_deref()).await;
         return Err(AppError::Invalid(format!("The goal \"{title}\" runs on this zone. Finish or cancel it first.")));
     }
+    // `initiated_by_zone_id` is what makes a chat a sub-agent's: emptied by the delete, its conversation could no longer
+    // list, message or collect it. Another zone takes it over: its own, else its parent's, else any.
+    sqlx::query(
+        "UPDATE chats SET initiated_by_zone_id = COALESCE(
+             NULLIF(zone_id, ?1),
+             (SELECT NULLIF(p.zone_id, ?1) FROM chats p WHERE p.id = chats.parent_chat_id),
+             (SELECT id FROM zones WHERE chat_id IS NULL AND id != ?1 ORDER BY created_at LIMIT 1))
+         WHERE initiated_by_zone_id = ?1",
+    )
+    .bind(id)
+    .execute(db)
+    .await?;
     let gone = sqlx::query("DELETE FROM zones WHERE id = ?1")
         .bind(id)
         .execute(db)
