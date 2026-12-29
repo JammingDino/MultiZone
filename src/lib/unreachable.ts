@@ -20,6 +20,8 @@ export interface Unreachable {
   name?: string;
   /** kind "model": it runs on this computer or a network of the user's own. */
   local?: boolean;
+  /** kind "model": the network answered in the service's place, with a web page or (over https) its own certificate. */
+  instead?: "page" | "certificate";
 }
 
 type Known = { name: string; baseUrl: string };
@@ -53,7 +55,7 @@ export function isTailscaleHost(host: string): boolean {
 }
 
 /** The backend's wording for a provider it could not reach (error.rs, client.rs). */
-const MODEL_DOWN = /couldn't connect to (\S+?):? |timed out waiting for (\S+)|error sending request for url \(([^)]+)\)|connection (refused|reset|closed)|the connection to .{1,80} dropped|error decoding response body/i;
+const MODEL_DOWN = /(https?:\S+) didn't answer: a web page came back|couldn't connect to (\S+?):? |timed out waiting for (\S+)|error sending request for url \(([^)]+)\)|connection (refused|reset|closed)|the connection to .{1,80} dropped|error decoding response body/i;
 /** What a browser's fetch throws when the network is gone. */
 const FETCH_DOWN = /failed to fetch|load failed|networkerror|network request failed|the internet connection appears to be offline/i;
 
@@ -65,13 +67,14 @@ export function classifyUnreachable(e: unknown): Unreachable | null {
   if (CUT_OFF.test(raw)) return { kind: "model", host: null, tailscale: false, cutOff: true };
   const m = MODEL_DOWN.exec(raw);
   if (m) {
-    const url = m[1] ?? m[2] ?? m[3] ?? "";
+    const url = m[1] ?? m[2] ?? m[3] ?? m[4] ?? "";
+    const instead = m[1] ? "page" : /certificate/i.test(raw) ? "certificate" : undefined;
     let at: URL | null = null;
     // A sentence may follow the address: "…/completions: why" or "…/completions.".
     try { at = new URL(url.replace(/[:.,;]+$/, "")); } catch { /* no URL in the text */ }
     const host = at?.hostname || null;
     const name = at ? providerAt(at) : undefined;
-    return { kind: "model", host, tailscale: !!host && isTailscaleHost(host), ...(host && { local: isLocalHost(host) }), ...(name && { name }) };
+    return { kind: "model", host, tailscale: !!host && isTailscaleHost(host), ...(host && { local: isLocalHost(host) }), ...(name && { name }), ...(instead && { instead }) };
   }
   if (FETCH_DOWN.test(raw)) return { kind: "computer", host: null, tailscale: false };
   return null;
@@ -131,6 +134,9 @@ export function onThisComputer(yes = true): void {
 }
 export const isOnThisComputer = (): boolean => own;
 
+/** What to do on a network that shows its own page until someone signs in. */
+export const SIGN_IN = "On a hotel, train or café network, open a browser and sign in to it first.";
+
 export function unreachableText(u: Unreachable): { headline: string; hint: string } {
   if (u.kind === "computer") {
     if (own) return { headline: OWN_AWAY.headline, hint: `${OWN_AWAY.hint} Your message sends when it's back.` };
@@ -143,6 +149,13 @@ export function unreachableText(u: Unreachable): { headline: string; hint: strin
     return { headline: "The answer was cut off.", hint: "What arrived is kept above. Press Continue to pick it up from there." };
   }
   const who = u.name ?? (u.host ? `your model at ${u.host}` : "your model");
+  if (u.instead && !u.local) {
+    return {
+      headline: u.instead === "page" ? `${who.charAt(0).toUpperCase()}${who.slice(1)} didn't answer: a web page came back instead.` : `Can't reach ${who}.`,
+      hint: `${SIGN_IN} Your message is saved: press Retry after that.`,
+    };
+  }
+  if (u.instead === "page") return { headline: `A web page came back instead of an answer from ${who}.`, hint: "Something else may be running at that address. Your message is saved: press Retry when it is right." };
   const ask = u.tailscale ? " Is Tailscale on?" : u.name && u.local ? " Is the server running?" : "";
   return {
     headline: `Can't reach ${who}.${ask}`,

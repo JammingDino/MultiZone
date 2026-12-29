@@ -613,6 +613,12 @@ const QUIET = /^(patch|set)_|cursor|presence|activity/;
 /** The last of each kind no answer came to, with its key: pressed again it is the same one, which the computer may have made. */
 const unheard = new Map<string, { what: string; key: string }>();
 
+/** A hotel's or a train's network answers in the computer's place with its sign-in page. The computer's own answers are never pages, so that is no answer: worded as a dead network. */
+function real(res: Response): Response {
+  if (res.ok && res.headers.get("Content-Type")?.startsWith("text/html")) throw new TypeError("Failed to fetch");
+  return res;
+}
+
 let leaving = false;
 globalThis.addEventListener?.("pagehide", () => { leaving = true; });
 globalThis.addEventListener?.("pageshow", () => { leaving = false; });
@@ -687,7 +693,7 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
     signal: controller.signal,
     // A page that is going drops what it asked, unless told to keep it; browsers keep up to 64 KB.
     keepalive: leaving && typeof body === "string" && body.length < 20_000,
-  });
+  }).then(real);
   // The computer does a change once for each key, so one whose answer was lost can be asked again. A page from the computer
   // itself knows it keeps them; the phone app may be newer than the computer. A turn is held and sent again by the outbox.
   const what = makes(command, args) ? `${url}\n${String(body)}` : null, before = unheard.get(command);
@@ -751,7 +757,7 @@ export async function invokeJson<T>(command: string, raw: string, path: Record<s
   const binding = ROUTE_MAP[command];
   if (!binding) throw new Error(`That can't be used from here. Use it on the computer (${command}).`);
   const { method, url } = buildRequest(binding, command, path, session.baseUrl);
-  const res = await fetch(url, { method, headers: { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json", "X-Once-Key": crypto.randomUUID() }, body: json });
+  const res = await fetch(url, { method, headers: { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json", "X-Once-Key": crypto.randomUUID() }, body: json }).then(real);
   const parsed = await readBody(res);
   if (!res.ok) throw new Error(errorMessage(parsed, res.status));
   return unwrapValue(binding, parsed) as T;
@@ -761,7 +767,7 @@ export async function invokeJson<T>(command: string, raw: string, path: Record<s
 async function heard(url: string, init: RequestInit = {}): Promise<{ res: Response; body: unknown }> {
   const controller = new AbortController(), deadline = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
   try {
-    const res = await fetch(url, { ...init, signal: controller.signal });
+    const res = real(await fetch(url, { ...init, signal: controller.signal }));
     return { res, body: await readBody(res) };
   } catch (e) {
     throw controller.signal.aborted ? new TypeError("Failed to fetch") : e;
@@ -949,7 +955,7 @@ async function runEventStream() {
         announceConnection();
         return;
       }
-      if (!res.ok || !res.body) throw new Error(`events: ${res.status}`);
+      if (!real(res).ok || !res.body) throw new Error(`events: ${res.status}`);
 
       void refreshMac();
       delay = 1000;
