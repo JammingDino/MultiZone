@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Ordered } from "@/components/Message/visuals/WholeText";
 import { plainly } from "@/components/Message/visuals/families";
-import { firstOf, isWhole, type ItemText } from "@/lib/itemTexts";
+import { eachShown, firstOf, type ItemText } from "@/lib/itemTexts";
 
 /** How much of a closed text is drawn: more than its box holds. */
 const FIRST = 4000;
@@ -12,11 +12,11 @@ const AT_ONCE = 100_000;
  * Someone else's words, to be read before they go in: closed until "Show all", then whole on the page. A text is only
  * drawn once opened, and what doesn't show, or turns the text round it, is spelled out.
  *
- * Closed it shows `line` (one line of it), or nothing where the words of `shown` are on the page already, else the first
- * lines of the first text. `onCut` hears whether there is more than what shows.
+ * Closed it shows `line` (one line of it, or with `about` a line that is not its own words), or nothing where the lines of
+ * `shown` are on the page already, else the first lines of the first text. `onCut` hears whether there is more than what shows.
  */
-export function LongText({ name, texts, line, shown, command, onCut }: {
-  name: string; texts: ItemText[]; line?: string; shown?: string; command?: boolean; onCut?: (cut: boolean) => void;
+export function LongText({ name, texts, line, about, shown, command, onCut }: {
+  name: string; texts: ItemText[]; line?: string; about?: boolean; shown?: string[]; command?: boolean; onCut?: (cut: boolean) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   /** Characters drawn; 0 is closed. */
@@ -24,8 +24,8 @@ export function LongText({ name, texts, line, shown, command, onCut }: {
   const all = most > 0;
   const [narrow, setNarrow] = useState(false);
   const lines = line === undefined && shown === undefined;
-  const said = lines ? texts[0]?.text.slice(0, FIRST) ?? "" : line ?? shown ?? "";
-  const more = useMemo(() => lines ? texts.length > 1 || (texts[0]?.text.length ?? 0) > FIRST : texts.some((t) => !isWhole(t.text, said)), [lines, texts, said]);
+  const said = lines ? texts[0]?.text.slice(0, FIRST) ?? "" : line ?? "";
+  const more = useMemo(() => lines ? texts.length > 1 || (texts[0]?.text.length ?? 0) > FIRST : (!!about && texts.length > 0) || !eachShown(texts, line !== undefined ? [line] : shown ?? []), [lines, texts, about, line, shown]);
   useLayoutEffect(() => {
     const e = box.current;
     if (!e) return;

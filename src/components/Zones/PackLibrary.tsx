@@ -153,7 +153,7 @@ export function PackLibrary() {
                   <Tag>{KIND_LABEL[it.kind]}</Tag> <span className="font-medium">{plainly(it.name)}</span>{" "}
                   <span className="text-[var(--color-text-muted)]">{it.status !== "removed" ? it.status : it.deletedHere ? "no longer in the pack" : "no longer in the pack (yours stays)"}</span>
                   {it.lines.length > 0 && <ul className="mt-0.5 flex list-disc flex-col gap-0.5 pl-4 text-[var(--color-text-muted)]">{it.lines.map((l, i) => <li key={i} className="break-words">{plainly(l)}</li>)}</ul>}
-                  {!it.deletedHere && <LongText name={it.name} texts={it.texts} shown={it.lines.join(" ")} command={it.kind === "mcpServer"} onCut={(v) => setCut(`${update.preview.seen} ${key}`, v)} />}
+                  {!it.deletedHere && <LongText name={it.name} texts={it.texts} shown={it.lines} command={it.kind === "mcpServer"} onCut={(v) => setCut(`${update.preview.seen} ${key}`, v)} />}
                   {it.deletedHere && it.status !== "removed" && <div className="text-[var(--color-text-muted)]">You deleted this one; it stays deleted.</div>}
                   {it.edited && (
                     <div className="mt-1">

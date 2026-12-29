@@ -6,6 +6,15 @@ export interface ItemText { name: string; text: string }
 /** Is all of `text` in the line `said`, which has its spaces and line ends run together? */
 export const isWhole = (text: string, said: string): boolean => text.trim().length <= said.length && said.includes(text.trim().replace(/\s+/g, " "));
 
+/** Does each text stand whole in a line of its own? Two in one line don't: which words are the instructions could not be told. */
+export function eachShown(texts: ItemText[], lines: string[]): boolean {
+  const free = [...lines];
+  return [...texts].sort((a, b) => b.text.length - a.text.length).every((t) => {
+    const i = free.findIndex((l) => isWhole(t.text, l));
+    return i >= 0 && free.splice(i, 1).length > 0;
+  });
+}
+
 /** The first `most` characters of `texts`, names counted: what is drawn at once. */
 export function firstOf(texts: ItemText[], most: number): ItemText[] {
   const out: ItemText[] = [];
