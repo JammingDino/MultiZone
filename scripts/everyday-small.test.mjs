@@ -11,7 +11,7 @@ test("locks, Archived, tags, the knowledge wait and the This chat toggles", () =
   assert.match(everything, /archived\.length > 200/);
   assert.match(everything, /useMemo\(\(\) => goneChats\(/);
   const projects = read("Projects/ProjectsPanel.tsx");
-  assert.doesNotMatch(projects, /onSaveTag\(_saved: Tag\) \{[^}]*closeProjectsPanel/);
+  assert.match(projects, /onSaveTag\(t: Tag\) \{ await onSaved\(\); setSelectedId\(t\.id\); setIsNew\(false\); \}/);
   assert.match(projects, /while \(open\.current && await reload\(\)\)/);
   for (const call of read("Workspace/ChatSection.tsx").match(/void (setChatProject|toggle\w+|removeChatTag|addChatTag)\([^;}]*/g)) assert.match(call, /\.catch\(/, call);
 });

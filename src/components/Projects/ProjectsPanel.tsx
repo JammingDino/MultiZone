@@ -1016,8 +1016,8 @@ function TagsTab({
   const selected = tags.find((t) => t.id === selectedId) ?? null;
   const showForm = isNew || selectedId !== null;
 
-  // The window stays, on the new tag (TagForm's `onLanded` has chosen it), as it does for a new project.
-  async function onSaveTag(_saved: Tag) { await onSaved(); }
+  // The window stays, on the new tag, as it does for a new project.
+  async function onSaveTag(t: Tag) { await onSaved(); setSelectedId(t.id); setIsNew(false); }
   async function onDeleteTag() { await onDeleted(); setSelectedId(null); setIsNew(false); }
 
   return (
