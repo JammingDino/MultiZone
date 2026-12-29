@@ -274,9 +274,10 @@ export function ChatPanel() {
     });
     // An automation stopped at an approval step (docs/TRIGGERS.md): tell the
     // user, as a tool approval does. A paired phone hears this over /api/events.
-    api.onTriggersChanged(({ approval }) => {
+    // Before a run has a chat, the notice is about the automation, and opens that.
+    api.onTriggersChanged(({ id, approval }) => {
       const st = useApp.getState().appSettings;
-      if (approval && st.notifyWhenWaiting) void notifyWaiting(approval.title, st.notifyPreview ? approval.message : "", st.notifyFlashTaskbar, approval.chatId);
+      if (approval && st.notifyWhenWaiting) void notifyWaiting(approval.title, st.notifyPreview ? approval.message : "", st.notifyFlashTaskbar, approval.chatId ?? id);
     }).then((u) => {
       if (cancelled) u();
       else unlistenTriggers = u;

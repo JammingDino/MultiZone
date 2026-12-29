@@ -120,12 +120,15 @@ pub fn was_set_aside(chat_id: &str) -> bool {
     SET_ASIDE.lock().unwrap().remove(chat_id)
 }
 
-/// Ends once entry `at` of the run waits for an answer in a chat that is locked and open to nobody: the answer can take days,
-/// and a chat is encrypted only once no turn is at work in it. Whoever waits for this drops the turn, which then stands as a
-/// close would leave it.
+/// Books what entry `at` of the run spends as it goes, and ends once it waits for an answer in a chat that is locked and open to
+/// nobody: the answer can take days, and a chat is encrypted only once no turn is at work in it. Whoever waits for this drops
+/// the turn, which then stands as a close would leave it.
 pub async fn closed_while_asking(db: &SqlitePool, run_id: &str, at: usize) -> String {
     loop {
-        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        tokio::time::sleep(super::BOOK_EVERY).await;
+        if let Err(e) = book(db, run_id, at).await {
+            tracing::warn!("automation run {run_id}: what it spends is not booked yet: {e}");
+        }
         if crate::questions::pending(None).is_empty() {
             continue;
         }
@@ -246,21 +249,49 @@ pub async fn answered(db: &SqlitePool, run: &RunRow, chat_id: &str, again: bool,
     forget(db, &run.id, chat_id).await
 }
 
+/// What a step has cost so far, its finished tries and the chat it is on, and whether some of that has no price.
+pub async fn spent_of(db: &SqlitePool, step: &Value) -> (i64, bool) {
+    let tries = step["attempts"].as_array().cloned().unwrap_or_default();
+    let mut spent = (tries.iter().filter_map(|a| a["costMicros"].as_i64()).sum(), unpriced_tries(&tries));
+    if let Some(chat) = cut_off_chat(step) {
+        let cost = chat_cost(db, &chat).await;
+        spent.0 += (cost.micros - step["costBefore"].as_i64().unwrap_or(0)).max(0);
+        spent.1 |= cost.unpriced;
+    }
+    spent
+}
+
+/// Book what step entry `at` of a run at work has spent since it was last booked. `charged`, what is booked of it, is written in
+/// the same statement: a close in between neither loses it nor counts it twice. Gives what is booked of the step now.
+pub async fn book(db: &SqlitePool, run_id: &str, at: usize) -> AppResult<i64> {
+    let run = super::run_row(db, run_id).await?;
+    let Some(step) = run.log().get(at).filter(|e| flow::working(e)).cloned() else { return Ok(0) };
+    let (spent, charged) = (spent_of(db, &step).await.0, step["charged"].as_i64().unwrap_or(0));
+    if spent > charged {
+        sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + ?1, steps_log = json_set(steps_log, ?2, ?3) WHERE id = ?4 AND COALESCE(json_extract(steps_log, ?2), 0) = ?5 AND json_extract(steps_log, ?6) IN ('running', 'retrying')")
+            .bind(spent - charged)
+            .bind(format!("$[{at}].charged"))
+            .bind(spent)
+            .bind(run_id)
+            .bind(charged)
+            .bind(format!("$[{at}].status"))
+            .execute(db)
+            .await?;
+    }
+    Ok(spent.max(charged))
+}
+
 /// Book what the cut-off step (entry `at` of the log) had spent so far on the run, so the day's cap knows of it now.
 /// `charged` keeps it from counting twice when the step ends.
 pub async fn charge(db: &SqlitePool, run: &RunRow, at: usize, step: &mut Value) -> i64 {
-    let tries = step["attempts"].as_array().cloned().unwrap_or_default();
-    let mut unpriced = unpriced_tries(&tries);
-    let mut spent: i64 = tries.iter().filter_map(|a| a["costMicros"].as_i64()).sum();
-    if let Some(chat) = cut_off_chat(step) {
-        let cost = chat_cost(db, &chat).await;
-        spent += (cost.micros - step["costBefore"].as_i64().unwrap_or(0)).max(0);
-        unpriced |= cost.unpriced;
-    }
+    let (spent, unpriced) = spent_of(db, step).await;
     if unpriced {
         step["unpriced"] = json!(true);
     }
-    let more = spent - step["charged"].as_i64().unwrap_or(0);
+    // Never less than was booked: its chat may be gone since.
+    let charged = step["charged"].as_i64().unwrap_or(0);
+    let spent = spent.max(charged);
+    let more = spent - charged;
     step["charged"] = json!(spent);
     step["costMicros"] = json!(spent);
     if more != 0 {
@@ -275,9 +306,10 @@ pub async fn charge(db: &SqlitePool, run: &RunRow, at: usize, step: &mut Value) 
     more
 }
 
-/// The chat of the try a step was on (a finished try is in `attempts`).
+/// The chat of the try a step was on (a finished try is in `attempts`). Tries that add to a chat that was there share it:
+/// there `try` says how many had finished when this one began (`super::begins_try`).
 pub fn cut_off_chat(step: &Value) -> Option<String> {
-    let tried = step["attempts"].as_array().is_some_and(|t| t.iter().any(|a| a["chatId"] == step["chatId"]));
+    let tried = step["attempts"].as_array().is_some_and(|t| step["try"] != t.len() && t.iter().any(|a| a["chatId"] == step["chatId"]));
     step["chatId"].as_str().filter(|_| !tried).map(String::from)
 }
 
@@ -379,10 +411,7 @@ pub async fn tell(app: &AppHandle, t: &Row, run_id: &str) {
     if crate::chat_lock::results::ensure_run_unlocked(db, run_id).await.is_err() {
         short = crate::chat_lock::results::RUN_LOCKED.into();
     }
-    changed(app, json!({ "id": t.id, "runId": run_id, "approval": { "title": title, "message": short, "chatId": run.chat_id } }));
-    if let Some(chat) = &run.chat_id {
-        crate::phone_notify::notify(app, db, chat, crate::phone_notify::Kind::Waiting, &title, &short).await;
-    }
+    super::tell_user(app, &t.id, run_id, run.chat_id.as_deref(), &title, &short).await;
 }
 
 /// A chat Run once makes (`super::ONCE`): from here on it asks first, for good. Its sub-agents and branches do too: the

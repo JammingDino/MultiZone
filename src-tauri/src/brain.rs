@@ -1402,6 +1402,11 @@ where ref is the message it comes from. Use empty lists when there are none. [br
 
 /// One completion from a provider and model, as plain text.
 pub(crate) async fn complete(db: &SqlitePool, http: &reqwest::Client, provider_id: &str, model: &str, system: &str, user: impl Into<crate::llm::types::MessageContent>) -> AppResult<String> {
+    Ok(complete_at_cost(db, http, provider_id, model, system, user).await?.0)
+}
+
+/// The same, with what it cost, for whom a limit holds.
+pub(crate) async fn complete_at_cost(db: &SqlitePool, http: &reqwest::Client, provider_id: &str, model: &str, system: &str, user: impl Into<crate::llm::types::MessageContent>) -> AppResult<(String, crate::usage_history::Cost)> {
     use crate::llm::types::{ChatMessage, ChatRequest, ContentPart, MessageContent};
     let provider = knowledge::load_provider(db, provider_id).await?;
     let msg = |role: &str, content: MessageContent| ChatMessage { role: role.into(), content: Some(content), tool_calls: None, tool_call_id: None, name: None, reasoning_content: None };
@@ -1422,6 +1427,7 @@ pub(crate) async fn complete(db: &SqlitePool, http: &reqwest::Client, provider_i
     };
     let client = LlmClient::new(http, &provider.base_url, provider.api_key.as_deref());
     let resp = client.chat_completion(&req).await?;
+    let cost = crate::usage_history::cost_of_one(db, &provider.base_url, model, resp.usage.as_ref()).await;
     let text = resp
         .choices
         .first()
@@ -1433,7 +1439,7 @@ pub(crate) async fn complete(db: &SqlitePool, http: &reqwest::Client, provider_i
             None => None,
         })
         .unwrap_or_default();
-    Ok(crate::llm::thinking::strip_thinking_of_reply(&text))
+    Ok((crate::llm::thinking::strip_thinking_of_reply(&text), cost))
 }
 
 /// The provider and model that read a chat for facts: the setting's, else the

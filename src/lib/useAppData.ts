@@ -11,6 +11,7 @@ import { stagedOf } from "@/lib/stagedFiles";
 import { browserRemoteOrigin, isLocalBrowser } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
 import { newBoard } from "@/components/Sidebar/BoardList";
+import { openAutomation } from "@/lib/openAutomation";
 import { phoneNow } from "@/lib/mobileLayout";
 import { chatNoteId, clearChatNotices, notifyWaiting, onNoticeTap } from "@/lib/notify";
 import { afterPaint } from "@/lib/afterPaint";
@@ -149,12 +150,16 @@ export function useAppData() {
   }, []);
 }
 
-/** The chat a tapped notice is about, in front of whatever was open. A notice about no chat, or one deleted since, only opens the app. */
+/** What a tapped notice is about, in front of whatever was open: a chat, or an automation. A notice about neither, or one deleted since, only opens the app. */
 async function openNoticed(note: number) {
   const find = () => useApp.getState().chats.find((c) => chatNoteId(c.id) === note);
   if (!find()) await useApp.getState().refreshChats(); // still starting, or a chat made while the page was asleep
   const chat = find(), s = useApp.getState();
-  if (!chat) return;
+  if (!chat) {
+    const automation = (await api.listTriggers(true).catch(() => [])).find((t) => chatNoteId(t.id) === note);
+    if (automation) openAutomation(automation.id);
+    return;
+  }
   if (s.settingsOpen) s.closeSettings();
   if (phoneNow()) useApp.setState({ sidebarOpen: false, workspaceOpen: false });
   await s.setActiveChat(chat.id);

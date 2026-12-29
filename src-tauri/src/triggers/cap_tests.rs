@@ -29,6 +29,24 @@ async fn ran(db: &SqlitePool, id: &str, status: &str, micros: i64) {
     sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, cost_micros, chat_id, steps_log) VALUES (?1, ?2, ?3, 's', ?4, ?5, ?2, json_array(json_object('type', 'run', 'status', 'done', 'chatId', ?2)))")
         .bind(crate::commands::new_id()).bind(id).bind(now_ts()).bind(status).bind(micros).execute(db).await.unwrap();
 }
+/// All that happened so far was `days` days ago.
+async fn days_go_by(db: &SqlitePool, days: i64) {
+    sqlx::query("UPDATE trigger_runs SET fired_at = fired_at - ?1 * 86400000").bind(days).execute(db).await.unwrap();
+    sqlx::query("UPDATE trigger_spend_daily SET day = date(day, -?1 || ' days')").bind(days).execute(db).await.unwrap();
+}
+/// What the chat of this name (made for it) has cost so far.
+async fn costs(db: &SqlitePool, chat: &str, micros: i64) {
+    sqlx::query("INSERT OR IGNORE INTO chats (id, title, created_at, updated_at) VALUES (?1, ?1, 0, 0)").bind(chat).execute(db).await.unwrap();
+    sqlx::query("INSERT INTO chat_usage (chat_id, reported_cost_micros, updated_at) VALUES (?1, ?2, 0) ON CONFLICT DO UPDATE SET reported_cost_micros = ?2").bind(chat).bind(micros).execute(db).await.unwrap();
+}
+/// A run `id` of it with this one step.
+async fn going(db: &SqlitePool, trigger: &str, id: &str, source: &str, step: Value) {
+    sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, steps_log) VALUES (?1, ?2, ?3, ?4, 'running', json_array(json(?5)))")
+        .bind(id).bind(trigger).bind(now_ts()).bind(source).bind(step.to_string()).execute(db).await.unwrap();
+}
+async fn booked(db: &SqlitePool, run: &str) -> i64 {
+    run_row(db, run).await.unwrap().cost_micros
+}
 async fn row(db: &SqlitePool, id: &str) -> Row {
     get_row(db, id).await.unwrap().unwrap()
 }
@@ -64,7 +82,7 @@ async fn a_schedule_an_agent_made_and_its_automation_spend_from_one_cap() {
     assert_eq!(schedule::get(&db, "a").await.unwrap().unwrap().counts_towards, Some(towards.clone()));
     assert_eq!(schedule::list(&db).await.unwrap().iter().filter(|r| r.counts_towards.as_ref() == Some(&towards)).count(), 3);
     // Yesterday's is not today's.
-    sqlx::query("UPDATE trigger_runs SET fired_at = fired_at - 2 * 86400000").execute(&db).await.unwrap();
+    days_go_by(&db, 2).await;
     assert!(!held(&db, "a").await && !held(&db, "night").await);
 }
 
@@ -93,10 +111,11 @@ async fn a_chat_that_was_there_before_is_the_automations_only_while_it_runs() {
     sqlx::query("UPDATE trigger_runs SET status = 'done' WHERE id = 'r'").execute(&db).await.unwrap();
     assert_eq!(works_for(&db, "other").await.unwrap(), None);
     // The same for a chat that works on an answer handed to it.
-    handed().lock().unwrap().insert("cap-tests-handed".into(), "night".into());
-    assert_eq!(works_for(&db, "cap-tests-handed").await.unwrap().as_deref(), Some("night"));
-    handed().lock().unwrap().remove("cap-tests-handed");
-    assert_eq!(works_for(&db, "cap-tests-handed").await.unwrap(), None);
+    assert!(put_aside(&db, "handed", "r", 0, true).await);
+    assert_eq!(works_for(&db, "handed").await.unwrap().as_deref(), Some("night"));
+    assert!(is_going(&db, "night").await.unwrap(), "its run is over, that isn't");
+    book_aside(&db, "handed", true).await.unwrap();
+    assert_eq!((works_for(&db, "handed").await.unwrap(), is_going(&db, "night").await.unwrap()), (None, false));
 }
 
 #[tokio::test]
@@ -312,7 +331,7 @@ async fn what_has_no_price_is_said_and_not_shown_as_nothing() {
     let c = used_up(&db, "night").await.unwrap();
     assert_eq!(spent_words(&db, &c).await, "$2.00+");
     // Yesterday's is not today's.
-    sqlx::query("UPDATE trigger_runs SET fired_at = ?1").bind(local_midnight_ms() - 1).execute(&db).await.unwrap();
+    days_go_by(&db, 1).await;
     assert_eq!(shows("night").await["unpriced"], false);
     // A try made today, of a run from before.
     assert!(put_entry(&db, "r", 0, &json!({ "type": "run", "status": "done", "attempts": [{ "chatId": "c", "costMicros": 0, "unpriced": true, "at": now_ts() }] })).await.unwrap());
@@ -324,23 +343,11 @@ async fn what_has_no_price_is_said_and_not_shown_as_nothing() {
 async fn a_step_stops_in_the_middle_at_the_daily_limit() {
     let db = db().await;
     made(&db, "a", Some("night")).await;
-    let going = |trigger: &'static str, chat: &'static str, source: &'static str| {
-        let db = db.clone();
-        async move {
-            sqlx::query("INSERT OR IGNORE INTO chats (id, title, created_at, updated_at) VALUES (?1, ?1, 0, 0)").bind(chat).execute(&db).await.unwrap();
-            sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, chat_id, steps_log) VALUES (?1, ?2, ?3, ?4, 'running', ?1, json_array(json_object('type', 'run', 'status', 'running', 'chatId', ?1, 'costBefore', 100000)))")
-                .bind(chat).bind(trigger).bind(now_ts()).bind(source).execute(&db).await.unwrap();
-        }
-    };
-    let costs = |chat: &'static str, micros: i64| {
-        let db = db.clone();
-        async move {
-            sqlx::query("INSERT INTO chat_usage (chat_id, reported_cost_micros, updated_at) VALUES (?1, ?2, 0) ON CONFLICT DO UPDATE SET reported_cost_micros = ?2").bind(chat).bind(micros).execute(&db).await.unwrap();
-        }
-    };
-    going("night", "one", "s").await;
-    going("night", "hand", BY_HAND).await;
-    going("a", "sched", "s").await;
+    let costs = |chat: &'static str, micros: i64| { let db = db.clone(); async move { costs(&db, chat, micros).await } };
+    for (trigger, chat, source) in [("night", "one", "s"), ("night", "hand", BY_HAND), ("a", "sched", "s")] {
+        costs(chat, 100_000).await;
+        going(&db, trigger, chat, source, json!({ "type": "run", "status": "running", "chatId": chat, "costBefore": 100000 })).await;
+    }
     sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
     sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('sub', 's', 'one', 'z', 0, 0)").execute(&db).await.unwrap();
     costs("one", 1_500_000).await;
@@ -379,10 +386,233 @@ async fn a_clock_put_back_does_not_leave_it_held() {
     let db = db().await;
     ran(&db, "night", "done", 2_000_000).await;
     assert!(held(&db, "night").await && last_hour(&db, "night").await.unwrap() == 2);
-    sqlx::query("UPDATE trigger_runs SET fired_at = fired_at + 30 * 86400000").execute(&db).await.unwrap();
+    days_go_by(&db, -30).await;
     assert!(!held(&db, "night").await);
     assert_eq!((spent_today(&db, "night").await, last_hour(&db, "night").await.unwrap()), (0, 0));
     // Put back by a little: still what was spent, and still this hour's.
     sqlx::query("UPDATE trigger_runs SET fired_at = ?1").bind(now_ts() + 60_000).execute(&db).await.unwrap();
     assert_eq!(last_hour(&db, "night").await.unwrap(), 2);
+}
+
+// ─── What is spent and not booked yet, and by whom (migration 810) ──────────
+
+/// A second event while a dear run was going started another: only what was booked counted, and a run books at its end.
+#[tokio::test]
+async fn what_a_run_at_work_has_spent_holds_the_next_one() {
+    let db = db().await;
+    going(&db, "night", "r", "s", json!({ "type": "run", "status": "running", "chatId": "c" })).await;
+    costs(&db, "c", 1_900_000).await;
+    assert!(!held(&db, "night").await);
+    costs(&db, "c", 2_100_000).await;
+    assert!(held(&db, "night").await && booked(&db, "r").await == 0);
+    assert_eq!(get(&db, "night").await.unwrap().unwrap().spent_today_usd, 2.1, "and it is what the user sees");
+    set_enabled(&db, "night", false).await.unwrap();
+    assert!(set_enabled(&db, "night", true).await.is_err());
+}
+
+/// Booked as it goes, each cent once: whoever writes the step meanwhile, and wherever a close comes.
+#[tokio::test]
+async fn a_step_is_booked_as_it_goes_and_never_twice() {
+    let db = db().await;
+    let step = json!({ "type": "run", "status": "running", "chatId": "c", "costBefore": 100000 });
+    going(&db, "night", "r", "s", step.clone()).await;
+    costs(&db, "c", 600_000).await;
+    for _ in 0..2 {
+        assert_eq!(restart::book(&db, "r", 0).await.unwrap(), 500_000);
+        assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (500_000, 500_000));
+    }
+    // The step writes itself, as it was when it began: what is booked of it stays known.
+    assert!(put_entry(&db, "r", 0, &step).await.unwrap());
+    costs(&db, "c", 900_000).await;
+    assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (500_000, 800_000));
+    // Its first try is over, and it waits for the next.
+    let tried = json!({ "type": "run", "status": "retrying", "attempts": [{ "chatId": "c", "costMicros": 800000, "at": now_ts() }] });
+    assert!(put_entry(&db, "r", 0, &tried).await.unwrap());
+    assert_eq!((restart::book(&db, "r", 0).await.unwrap(), booked(&db, "r").await), (800_000, 800_000));
+    // A close here, and the next start: nothing is left to book.
+    let run = run_row(&db, "r").await.unwrap();
+    end_left(&db, &run, "failed", None, false).await.unwrap();
+    assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (800_000, 800_000));
+}
+
+/// A step that adds to a chat failed there once and tries again in it: both tries count while the second is at work, after a close
+/// in it, and when it ends.
+#[tokio::test]
+async fn a_second_try_in_the_same_chat_counts_beside_the_first() {
+    for closed in [true, false] {
+        let db = db().await;
+        costs(&db, "c", 100_000).await; // before the run
+        let mut entry = json!({ "type": "run", "status": "running" });
+        going(&db, "night", "r", "s", entry.clone()).await;
+        begins_try(&mut entry, &[], 100_000, false);
+        assert!(put_entry(&db, "r", 0, &entry).await.unwrap() && take_up(&db, "r", 0, "c").await.unwrap());
+        costs(&db, "c", 600_000).await;
+        assert_eq!(restart::book(&db, "r", 0).await.unwrap(), 500_000);
+        // It failed, waits, and begins again.
+        let attempts = [json!({ "chatId": "c", "error": "e", "costMicros": 500000, "at": now_ts() })];
+        let mut waiting = entry.clone();
+        waiting["status"] = json!("retrying");
+        waiting["attempts"] = json!(attempts);
+        waiting["retryAt"] = json!(now_ts());
+        assert!(put_entry(&db, "r", 0, &waiting).await.unwrap());
+        assert_eq!(spent_today(&db, "night").await, 500_000);
+        begins_try(&mut entry, &attempts, 600_000, false);
+        assert!(put_entry(&db, "r", 0, &entry).await.unwrap());
+        assert_eq!(spent_today(&db, "night").await, 500_000);
+        assert!(take_up(&db, "r", 0, "c").await.unwrap());
+        costs(&db, "c", 900_000).await;
+        assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (500_000, 800_000));
+        let run = run_row(&db, "r").await.unwrap();
+        assert_eq!(restart::cut_off_chat(&run.log()[0]).as_deref(), Some("c"));
+        if closed {
+            // The next start ends it, as it does each run that adds to a chat.
+            restart::pick_up(&db, &run).await.unwrap();
+            let step = run_row(&db, "r").await.unwrap().log()[0].clone();
+            assert_eq!((&step["status"], &step["costMicros"], step["attempts"].as_array().unwrap().len()), (&json!("failed"), &json!(800_000), 1));
+        } else {
+            for _ in 0..2 {
+                assert_eq!(restart::book(&db, "r", 0).await.unwrap(), 800_000);
+            }
+            // Over: with this try among the finished ones, its chat isn't counted beside them.
+            let mut over = run_row(&db, "r").await.unwrap().log()[0].clone();
+            over["attempts"].as_array_mut().unwrap().push(json!({ "chatId": "c", "costMicros": 300000, "at": now_ts() }));
+            assert_eq!((restart::cut_off_chat(&over), restart::spent_of(&db, &over).await.0), (None, 800_000));
+            assert_eq!(end_tries(&db, "r").await.unwrap(), ["c"], "Stop ends the turn at work, not only the step");
+        }
+        assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (800_000, 800_000));
+    }
+}
+
+/// Its chat was deleted while it ran: what it had cost was taken off the day again.
+#[tokio::test]
+async fn deleting_a_chat_gives_no_money_back() {
+    let db = db().await;
+    going(&db, "night", "r", "s", json!({ "type": "run", "status": "running", "chatId": "c" })).await;
+    costs(&db, "c", 700_000).await;
+    restart::book(&db, "r", 0).await.unwrap();
+    sqlx::raw_sql("DELETE FROM chat_usage; DELETE FROM usage_daily_chat; DELETE FROM chats WHERE id = 'c'").execute(&db).await.unwrap();
+    assert_eq!(restart::book(&db, "r", 0).await.unwrap(), 700_000);
+    let run = run_row(&db, "r").await.unwrap();
+    close_cut_off(&db, &run, false).await.unwrap();
+    assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (700_000, 700_000));
+}
+
+/// A run that waits for days (for an answer, or for its chat to be unlocked) holds the money of the day it spent it, and no other's.
+#[tokio::test]
+async fn a_run_that_waits_holds_no_money_the_day_after() {
+    let db = db().await;
+    going(&db, "night", "r", "s", json!({ "type": "run", "status": "running", "chatId": "c", "asks": true })).await;
+    costs(&db, "c", 2_000_000).await;
+    assert!(held(&db, "night").await);
+    restart::book(&db, "r", 0).await.unwrap();
+    assert!(held(&db, "night").await);
+    days_go_by(&db, 1).await;
+    assert_eq!(spent_today(&db, "night").await, 0);
+    // What it spends once it goes on is that day's.
+    costs(&db, "c", 2_300_000).await;
+    restart::book(&db, "r", 0).await.unwrap();
+    assert_eq!((spent_today(&db, "night").await, booked(&db, "r").await), (300_000, 2_300_000));
+}
+
+/// Retry on a run of another day: what each round of it spent today was forgotten with its tries.
+#[tokio::test]
+async fn trying_an_old_run_again_and_again_adds_up() {
+    let db = db().await;
+    ran(&db, "night", "failed", 500_000).await;
+    days_go_by(&db, 1).await;
+    let run: String = sqlx::query_scalar("SELECT id FROM trigger_runs WHERE trigger_id = 'night' AND status = 'failed'").fetch_one(&db).await.unwrap();
+    for round in 1..=2 {
+        begin_again(&db, &run).await.unwrap();
+        let chat = format!("round{round}");
+        costs(&db, &chat, 900_000).await;
+        sqlx::query("UPDATE trigger_runs SET steps_log = json_array(json_object('type', 'run', 'status', 'running', 'chatId', ?1))").bind(&chat).execute(&db).await.unwrap();
+        let r = run_row(&db, &run).await.unwrap();
+        end_left(&db, &r, "failed", None, false).await.unwrap();
+        assert_eq!(spent_today(&db, "night").await, round * 900_000);
+    }
+}
+
+/// An answer handed to several chats: each could spend all that was left.
+#[tokio::test]
+async fn the_chats_an_answer_goes_to_share_what_is_left() {
+    let db = db().await;
+    going(&db, "night", "r", "s", json!({ "type": "run", "status": "done", "chatId": "c", "costMicros": 1000000 })).await;
+    sqlx::query("UPDATE trigger_runs SET status = 'done', cost_micros = 1000000 WHERE id = 'r'").execute(&db).await.unwrap();
+    for chat in ["x", "y"] {
+        costs(&db, chat, 5_000_000).await; // the user's own, before
+        assert!(put_aside(&db, chat, "r", 5_000_000, true).await && !put_aside(&db, chat, "r", 0, true).await, "one at a time");
+        costs(&db, chat, 5_400_000).await;
+        assert_eq!(step_over_cap(&db, chat).await, None);
+    }
+    sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('sub', 's', 'y', 'z', 0, 0)").execute(&db).await.unwrap();
+    costs(&db, "sub", 200_000).await;
+    for chat in ["x", "y", "sub"] {
+        assert_eq!(step_over_cap(&db, chat).await.as_deref(), Some("Stopped: the automation \"night\" reached its daily limit of $2.00. You can change it in Settings → Automations"), "{chat}");
+    }
+    assert!(held(&db, "night").await);
+    // Booked as it goes and at the end, once.
+    for over in [false, false, true] {
+        book_aside(&db, "y", over).await.unwrap();
+        assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (1_600_000, 2_000_000));
+    }
+    // The app closed on the other: the next start books it, and the chat is the user's again.
+    book_left_aside(&db).await.unwrap();
+    book_left_aside(&db).await.unwrap();
+    assert_eq!((booked(&db, "r").await, step_over_cap(&db, "x").await), (2_000_000, None));
+}
+
+/// Sub-agents that go on after the step that started them are booked and held too, and never beside the step itself.
+#[tokio::test]
+async fn sub_agents_left_at_work_are_the_runs_still() {
+    let db = db().await;
+    going(&db, "night", "r", "s", json!({ "type": "run", "status": "running", "chatId": "c" })).await;
+    costs(&db, "c", 1_500_000).await;
+    assert!(put_aside(&db, "c", "r", 1_500_000, true).await);
+    costs(&db, "c", 1_700_000).await;
+    book_aside(&db, "c", false).await.unwrap();
+    assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (0, 1_700_000), "while the step is at it, it is the step's");
+    // The step ends with what it had counted; what comes after is added.
+    sqlx::query("UPDATE trigger_runs SET status = 'done', cost_micros = 1700000, steps_log = json_set(steps_log, '$[0].status', 'done')").execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM trigger_spend_daily").execute(&db).await.unwrap();
+    costs(&db, "c", 2_000_000).await;
+    assert_eq!(spent_today(&db, "night").await, 300_000);
+    assert_eq!(run_spending_in(&db, "c").await.as_deref(), Some("r"));
+    book_aside(&db, "c", true).await.unwrap();
+    assert_eq!((spent_today(&db, "night").await, booked(&db, "r").await), (300_000, 2_000_000));
+}
+
+/// A usage limit stopped a chat that worked for a run: the wait knows for which, so that what goes on after it counts.
+#[tokio::test]
+async fn a_wait_for_the_usage_limit_knows_whose_money_it_goes_on_with() {
+    let db = db().await;
+    let wait = |chat: &'static str| { let db = db.clone(); async move { crate::limit_resume::record(&db, chat, None, 1, 0, false).await.unwrap().unwrap().run_id } };
+    assert_eq!(wait("other").await, None);
+    going(&db, "night", "r", "s", json!({ "type": "run", "status": "running", "chatId": "other" })).await;
+    assert_eq!(wait("other").await.as_deref(), Some("r"));
+    sqlx::query("UPDATE trigger_runs SET status = 'done', steps_log = '[]' WHERE id = 'r'").execute(&db).await.unwrap();
+    assert_eq!(wait("other").await, None, "a message of the user's, later");
+}
+
+/// "Only if" by a model: what that costs is booked whatever it says, also when that is no yes or no.
+#[tokio::test]
+async fn what_judging_a_condition_costs_counts() {
+    use axum::{routing::post, Json, Router};
+    let db = db().await;
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", l.local_addr().unwrap());
+    let said = |Json(b): Json<Value>| async move {
+        let word = if b.to_string().contains("mumble") { "perhaps" } else { "no" };
+        Json(json!({ "id": "x", "choices": [{ "index": 0, "message": { "role": "assistant", "content": word }, "finish_reason": "stop" }], "usage": { "prompt_tokens": 1000, "completion_tokens": 10, "cost": 0.25 } }))
+    };
+    tokio::spawn(async move { axum::serve(l, Router::new().route("/v1/chat/completions", post(said))).await });
+    sqlx::query("INSERT INTO providers (id, name, base_url, default_model, created_at, updated_at) VALUES ('p', 'P', ?1, 'm', 0, 0)").bind(&url).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES ('z', 'Z', 'p', 'm', 0, 0)").execute(&db).await.unwrap();
+    going(&db, "night", "r", "s", json!({ "type": "run", "status": "running" })).await;
+    let ask = |q: &'static str| { let db = db.clone(); async move { condition_holds(&db, &reqwest::Client::new(), "r", &json!({ "type": "model", "question": q }), "calm").await } };
+    let (yes, shown) = ask("is it urgent?").await.unwrap();
+    assert!(!yes && shown["result"] == false && shown["unpriced"].is_null(), "{shown}");
+    assert_eq!((booked(&db, "r").await, spent_today(&db, "night").await), (250_000, 250_000));
+    assert!(ask("mumble").await.is_err());
+    assert_eq!(booked(&db, "r").await, 500_000);
 }

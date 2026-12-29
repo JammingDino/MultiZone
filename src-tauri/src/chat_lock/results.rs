@@ -487,12 +487,16 @@ pub async fn hold_goal(db: &SqlitePool, id: &str) -> AppResult<Option<Held>> {
 /// Nobody has: as the caller, who finds it shut and waits.
 pub async fn as_goal_holder<F: std::future::Future>(db: &SqlitePool, id: &str, work: F) -> F::Output {
     let lead: Option<String> = sqlx::query_scalar("SELECT lead_chat_id FROM goals WHERE id = ?1").bind(id).fetch_optional(db).await.ok().flatten().flatten();
-    let root = match lead {
-        Some(c) => own_root(db, &c).await.ok().flatten(),
+    let who = match lead {
+        Some(c) => chat_holder(db, &c).await,
         None => None,
     };
-    let who = super::holder_of(root.as_slice()).unwrap_or_else(super::current_holder);
-    super::as_holder(who, work).await
+    super::as_holder(who.unwrap_or_else(super::current_holder), work).await
+}
+
+/// Who has `chat` open: whoever is running now, else anyone. Always someone where it is under no lock.
+pub async fn chat_holder(db: &SqlitePool, chat: &str) -> Option<Holder> {
+    super::holder_of(own_root(db, chat).await.ok().flatten().as_slice())
 }
 
 // ─── An automation run that waits for its chat ────────────────────────────────

@@ -54,9 +54,12 @@ pub struct LimitResume {
     /// The refused turn was asked for by an agent, so Stop of a chat above ends the wait.
     #[serde(skip)]
     pub for_lead: bool,
+    /// The automation run it worked for.
+    #[serde(skip)]
+    pub run_id: Option<String>,
 }
 
-const COLS: &str = "chat_id, zone_id, resets_at, attempts, created_at, for_lead";
+const COLS: &str = "chat_id, zone_id, resets_at, attempts, created_at, for_lead, run_id";
 
 /// When the limit that refused a turn resets (ms), or `None` when the failure
 /// was not a usage limit. `info` is the CLI's latest `rate_limit_info` (with
@@ -353,8 +356,8 @@ pub async fn record(
         return Ok(None);
     }
     sqlx::query(
-        "INSERT INTO limit_resumes (chat_id, zone_id, resets_at, attempts, created_at, for_lead) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(chat_id) DO UPDATE SET zone_id = ?2, resets_at = ?3, attempts = ?4, for_lead = ?6",
+        "INSERT INTO limit_resumes (chat_id, zone_id, resets_at, attempts, created_at, for_lead, run_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(chat_id) DO UPDATE SET zone_id = ?2, resets_at = ?3, attempts = ?4, for_lead = ?6, run_id = ?7",
     )
     .bind(chat_id)
     .bind(zone_id)
@@ -362,6 +365,7 @@ pub async fn record(
     .bind(attempt)
     .bind(now_ts())
     .bind(for_lead)
+    .bind(crate::triggers::run_spending_in(db, chat_id).await)
     .execute(db)
     .await?;
     get(db, chat_id).await
@@ -432,6 +436,7 @@ pub async fn on_turn_error(
         }
         let (app, chat_id) = (sink.app().clone(), chat_id.to_string());
         let streams = ctx.active_streams.clone();
+        let run = crate::triggers::run_spending_in(&ctx.db, &chat_id).await;
         // Carried: as whoever ran this turn, so a locked chat a phone has open is still open to it.
         tauri::async_runtime::spawn(crate::chat_lock::carry(async move {
             // Sent once this turn has ended, so it is a turn of its own rather
@@ -442,7 +447,7 @@ pub async fn on_turn_error(
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
-            if let Err(e) = send_continue(&app, &chat_id, attempt + 1, stops, for_lead).await {
+            if let Err(e) = send_continue(&app, &chat_id, attempt + 1, stops, for_lead, run).await {
                 tracing::warn!("continue on the fallback zone failed for {chat_id}: {e}");
                 gave_up(&app, &chat_id, format!("The other zone could not carry on after the usage limit, so MultiZone stopped: {e}. {CARRY_ON}")).await;
             }
@@ -503,7 +508,7 @@ async fn fire(app: &AppHandle, firing: Firing, by_user: bool) -> AppResult<()> {
         format!("Sending a continue message after the usage limit (try {attempt} of {MAX_ATTEMPTS})")
     };
     crate::events::record(&db, chat_id, None, None, "limit_resume", label, None).await;
-    let sent = send_continue(app, chat_id, attempt, stops, row.for_lead).await;
+    let sent = send_continue(app, chat_id, attempt, stops, row.for_lead, row.run_id).await;
     if let Err(e) = &sent {
         if let Some(over) = not_sent(&db, chat_id, attempt).await? {
             if over {
@@ -539,7 +544,8 @@ async fn not_sent(db: &SqlitePool, chat_id: &str, attempt: i64) -> AppResult<Opt
 }
 
 /// Send the continue message into the chat; `attempt` counts towards the cap
-/// if the limit refuses it again. `stops`: [`stops_so_far`] when it was decided; a Stop since then is for it.
+/// if the limit refuses it again. `stops`: [`stops_so_far`] when it was decided; a Stop since then is for it. `run`: the automation
+/// run the chat worked for, which pays for this too.
 /// Boxed: a refused continue comes back through `on_turn_error`, which may send
 /// another, and the recursive future needs a known size.
 fn send_continue<'a>(
@@ -548,6 +554,7 @@ fn send_continue<'a>(
     attempt: i64,
     stops: u64,
     for_lead: bool,
+    run: Option<String>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppResult<()>> + Send + 'a>> {
     Box::pin(async move {
         if stopped_since(chat_id, stops) {
@@ -575,7 +582,11 @@ fn send_continue<'a>(
             sandbox: crate::sandbox::last_for(chat_id),
             ..Default::default()
         };
-        run_send_entry(&ctx, &sink, chat_id, parts, ov).await
+        let turn = run_send_entry(&ctx, &sink, chat_id, parts, ov);
+        match run {
+            Some(run) => crate::triggers::goes_on_for(app, chat_id, &run, turn).await,
+            None => turn.await,
+        }
     })
 }
 

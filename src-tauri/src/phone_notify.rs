@@ -45,6 +45,7 @@ fn wanted(settings: Option<&str>, kind: Kind) -> (bool, bool) {
     (on, flag("notifyPreview"))
 }
 
+/// `chat_id`: the chat it is about, or the automation where a run has none yet: tapping it opens that (`openNoticed`).
 pub async fn notify(app: &tauri::AppHandle, db: &sqlx::SqlitePool, chat_id: &str, kind: Kind, title: &str, body: &str) {
     #[cfg(mobile)]
     {
@@ -81,7 +82,7 @@ pub async fn notify(app: &tauri::AppHandle, db: &sqlx::SqlitePool, chat_id: &str
                 .await
                 .ok()
                 .flatten();
-            format!("{title} · {}", name.unwrap_or_default())
+            name.map_or_else(|| title.to_string(), |n| format!("{title} · {n}"))
         } else {
             title.to_string()
         };

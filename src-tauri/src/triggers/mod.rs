@@ -29,6 +29,8 @@ mod cap_tests;
 mod path_tests;
 #[cfg(test)]
 mod schedule_tests;
+#[cfg(test)]
+mod watch_tests;
 pub mod restart;
 #[cfg(test)]
 pub mod fakes;
@@ -1102,9 +1104,10 @@ fn changed(app: &AppHandle, payload: Value) {
 /// Runs of the last hour, for the cap an hour. Manual firings count but are never held.
 async fn last_hour(db: impl sqlx::SqliteExecutor<'_>, trigger_id: &str) -> AppResult<i64> {
     // Not one of a time still to come: the clock was ahead, and was put back.
-    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped' AND fired_at > ?2 AND fired_at < ?2 + 7200000")
+    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped' AND source != ?3 AND fired_at > ?2 AND fired_at < ?2 + 7200000")
         .bind(trigger_id)
         .bind(now_ts() - 3_600_000)
+        .bind(LOOKED)
         .fetch_one(db)
         .await?)
 }
@@ -1362,6 +1365,7 @@ fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
         let capped = match result.unwrap_or_else(|_| Err(AppError::Other("the run stopped unexpectedly (a bug in MultiZone)".into()))) {
             Ok(capped) => capped,
             Err(e) => {
+                let _ = written(|| restart::book(&db, &run_id, at)).await; // what it spent until then
                 if let Err(w) = written(|| step_failed(&db, &run_id, at, e.to_string())).await {
                     return give_up(&app, &run_id, &w).await;
                 }
@@ -1373,11 +1377,22 @@ fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
     });
 }
 
-/// Write entry `at` of a run's log, leaving the others to their own paths. False, and nothing written: the step was stopped
-/// meanwhile, or the run is gone.
+/// Write entry `at` of a run's log, leaving the others to their own paths, and what is booked of it (`restart::book`) as it is
+/// there. False, and nothing written: the step was stopped meanwhile, or the run is gone.
 async fn put_entry(db: &SqlitePool, run_id: &str, at: usize, entry: &Value) -> AppResult<bool> {
-    let sql = "UPDATE trigger_runs SET steps_log = json_set(steps_log, ?1, json(?2)) WHERE id = ?3 AND json_extract(steps_log, ?1 || '.status') IN ('running', 'retrying')";
+    let sql = "UPDATE trigger_runs SET steps_log = json_set(steps_log, ?1, json_patch(json(?2), json_object('charged', json_extract(steps_log, ?1 || '.charged')))) WHERE id = ?3 AND json_extract(steps_log, ?1 || '.status') IN ('running', 'retrying')";
     Ok(sqlx::query(sql).bind(format!("$[{at}]")).bind(entry.to_string()).bind(run_id).execute(db).await?.rows_affected() > 0)
+}
+
+/// Entry `e` begins its next try in a chat that was there, which had cost `before` by then; `carried`: it goes on with the one a
+/// close cut off. The tries it has had stay in it, and `try` tells this one from them: they are all in the same chat.
+fn begins_try(e: &mut Value, attempts: &[Value], before: i64, carried: bool) {
+    e["costBefore"] = json!(before);
+    e["attempts"] = json!(attempts);
+    e["try"] = json!(attempts.len());
+    if !carried {
+        e.as_object_mut().map(|o| o.remove("chatId")); // until it is taken up
+    }
 }
 
 /// Entry `at` is at work in `chat` from now on, which Stop then ends: until here it ends the step itself (`end_tries`).
@@ -1386,6 +1401,13 @@ async fn take_up(db: &SqlitePool, run_id: &str, at: usize, chat: &str) -> AppRes
     let sql = "UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1), steps_log = json_remove(json_set(steps_log, ?2 || '.chatId', ?1), ?2 || '.retryAt')
                 WHERE id = ?3 AND json_extract(steps_log, ?2 || '.status') IN ('running', 'retrying')";
     Ok(sqlx::query(sql).bind(chat).bind(format!("$[{at}]")).bind(run_id).execute(db).await?.rows_affected() > 0)
+}
+
+/// The run is to add to `chat`, which is locked: it is that chat's from now on, so what set it off is encrypted while it waits, and
+/// unlocking the chat is what it waits for.
+async fn wait_for_chat(db: &SqlitePool, run_id: &str, chat: &str) -> AppResult<()> {
+    sqlx::query("UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1) WHERE id = ?2").bind(chat).bind(run_id).execute(db).await?;
+    Ok(())
 }
 
 async fn at_work(db: &SqlitePool, run_id: &str, at: usize) -> bool {
@@ -1418,21 +1440,35 @@ fn day_start_ms<Tz: chrono::TimeZone>(now: &chrono::DateTime<Tz>) -> i64 {
     at(midnight).or_else(|| at(midnight + chrono::Duration::hours(1))).map_or_else(|| now.timestamp_millis(), |d| d.timestamp_millis())
 }
 
-/// Millionths of a dollar spent today: by the runs this trigger started today, and by the tries older runs made
-/// today (one that waited for an answer, or was picked up after a restart). With those of the schedules that count towards it.
-/// The longest day has 25 hours: what is later was run while the clock was ahead.
+/// Millionths of a dollar spent today towards this trigger's cap, by its runs and those of the schedules that count towards it:
+/// what was booked today (migration 810), and what the steps at work, and the chats that spend for a run outside its steps
+/// ([`put_aside`]), have spent since they were last booked. The one sum: whatever asks what is used, or left, asks here.
 async fn spent_today(db: &SqlitePool, trigger_id: &str) -> i64 {
-    sqlx::query_scalar(
-        "WITH family(id) AS (SELECT ?1 UNION SELECT id FROM triggers WHERE made_by = ?1)
-         SELECT (SELECT COALESCE(SUM(cost_micros), 0) FROM trigger_runs WHERE trigger_id IN family AND fired_at >= ?2 AND fired_at < ?2 + 90000000)
-              + (SELECT COALESCE(SUM(json_extract(a.value, '$.costMicros')), 0) FROM trigger_runs r, json_each(r.steps_log) s, json_each(s.value, '$.attempts') a
-                  WHERE r.trigger_id IN family AND r.fired_at < ?2 AND r.fired_at > ?2 - 2592000000 AND json_extract(a.value, '$.at') >= ?2 AND json_extract(a.value, '$.at') < ?2 + 90000000)",
-    )
-        .bind(trigger_id)
-        .bind(local_midnight_ms())
-        .fetch_one(db)
-        .await
-        .unwrap_or(0)
+    const FAMILY: &str = "WITH family(id) AS (SELECT ?1 UNION SELECT id FROM triggers WHERE made_by = ?1)";
+    let read = async {
+        // As at one moment: what is booked meanwhile must be in neither, or it counts twice. It only reads, so it waits for no turn.
+        let mut tx = db.begin_with("BEGIN").await?;
+        let booked: i64 = sqlx::query_scalar(&format!("{FAMILY} SELECT COALESCE(SUM(micros), 0) FROM trigger_spend_daily WHERE trigger_id IN family AND day = date('now', 'localtime')")).bind(trigger_id).fetch_one(&mut *tx).await?;
+        let runs: Vec<RunRow> = sqlx::query_as(&format!("{FAMILY} SELECT {RUN_COLS} FROM trigger_runs WHERE trigger_id IN family AND status IN ('running', 'waiting')")).bind(trigger_id).fetch_all(&mut *tx).await?;
+        let aside: Vec<(String, String, i64)> = sqlx::query_as(&format!("{FAMILY} SELECT a.chat_id, a.run_id, a.before FROM trigger_aside a JOIN trigger_runs r ON r.id = a.run_id WHERE r.trigger_id IN family")).bind(trigger_id).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        AppResult::Ok((booked, runs, aside))
+    };
+    let Ok((mut sum, runs, aside)) = read.await else { return 0 };
+    for e in runs.iter().flat_map(|r| r.log()).filter(flow::working) {
+        sum += (restart::spent_of(db, &e).await.0 - e["charged"].as_i64().unwrap_or(0)).max(0);
+    }
+    for (chat, run, before) in aside {
+        if !runs.iter().any(|r| r.id == run && in_step(r, &chat)) {
+            sum += (chat_cost(db, &chat).await.micros - before).max(0);
+        }
+    }
+    sum
+}
+
+/// Is a step of this run at work in `chat`? Then all of what it costs is the step's.
+fn in_step(run: &RunRow, chat: &str) -> bool {
+    run.log().iter().any(|e| flow::working(e) && restart::cut_off_chat(e).as_deref() == Some(chat))
 }
 
 /// Has some of what [`spent_today`] adds up no price? Apart from it: the cap must not hang on this.
@@ -1451,43 +1487,150 @@ async fn unpriced_today(db: &SqlitePool, trigger_id: &str) -> bool {
     .unwrap_or(false)
 }
 
-/// Has a handed-on turn spent its room (what the cap left when it began) since `before`?
-pub(crate) async fn over_budget(db: &SqlitePool, chat_id: &str, before: i64, room: i64) -> bool {
-    chat_cost(db, chat_id).await.micros - before >= room
-}
-
-/// What the steps its runs are on, and those of the schedules that count towards it, have cost and is not booked yet: a
-/// step's cost is, when it ends.
-async fn not_booked(db: &SqlitePool, id: &str) -> i64 {
-    let runs: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE trigger_id IN (SELECT id FROM triggers WHERE id = ?1 OR made_by = ?1) AND status IN ('running', 'waiting')")).bind(id).fetch_all(db).await.unwrap_or_default();
-    let mut sum = 0;
-    for e in runs.iter().flat_map(|r| r.log()).filter(flow::working) {
-        sum += e["attempts"].as_array().into_iter().flatten().filter_map(|a| a["costMicros"].as_i64()).sum::<i64>() - e["charged"].as_i64().unwrap_or(0);
-        if let Some(chat) = restart::cut_off_chat(&e) {
-            sum += (chat_cost(db, &chat).await.micros - e["costBefore"].as_i64().unwrap_or(0)).max(0);
-        }
-    }
-    sum
-}
-
-/// Why the turn of an automation's step, or of a sub-agent of it, must stop here, between its requests: the daily limit is
-/// used up, counting what the steps at work have spent so far. A run started by hand is never held.
-pub(crate) async fn step_over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
-    let run: RunRow = sqlx::query_as(&format!(
-        "WITH RECURSIVE up(id) AS (SELECT ?1 UNION SELECT c.parent_chat_id FROM chats c JOIN up ON c.id = up.id WHERE c.parent_chat_id IS NOT NULL)
-         SELECT {RUN_COLS} FROM trigger_runs WHERE status IN ('running', 'waiting') AND EXISTS (
+/// The run that what this chat (or the one it is a sub-agent of) spends now counts as: as a step of it, or else outside its
+/// steps ([`put_aside`]): then whether the limit holds it.
+async fn spends_for(db: &SqlitePool, chat_id: &str) -> Option<(RunRow, Option<bool>)> {
+    const UP: &str = "WITH RECURSIVE up(id) AS (SELECT ?1 UNION SELECT c.parent_chat_id FROM chats c JOIN up ON c.id = up.id WHERE c.parent_chat_id IS NOT NULL)";
+    let step: Option<RunRow> = sqlx::query_as(&format!(
+        "{UP} SELECT {RUN_COLS} FROM trigger_runs WHERE status IN ('running', 'waiting') AND EXISTS (
             SELECT 1 FROM json_each(CASE WHEN json_valid(steps_log) THEN steps_log ELSE '[]' END) s
              WHERE json_extract(s.value, '$.status') = 'running' AND json_extract(s.value, '$.chatId') IN (SELECT id FROM up)) LIMIT 1"
     ))
     .bind(chat_id)
     .fetch_optional(db)
     .await
-    .ok()??;
-    if run.by_hand() {
+    .ok()?;
+    if let Some(run) = step {
+        return Some((run, None));
+    }
+    let (run, held): (String, bool) = sqlx::query_as(&format!("{UP} SELECT run_id, held FROM trigger_aside WHERE chat_id IN (SELECT id FROM up) ORDER BY held DESC LIMIT 1")).bind(chat_id).fetch_optional(db).await.ok()??;
+    Some((run_row(db, &run).await.ok()?, Some(held)))
+}
+
+/// The same, for a wait that goes on in the chat later (`limit_resume`): the run's id.
+pub(crate) async fn run_spending_in(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    spends_for(db, chat_id).await.map(|(run, _)| run.id)
+}
+
+/// Why the turn of an automation's step, of a chat its answer was handed to, or of a sub-agent of either, must stop here,
+/// between its requests: the daily limit is used up. A run started by hand is never held.
+pub(crate) async fn step_over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    let (run, aside) = spends_for(db, chat_id).await?;
+    if !aside.unwrap_or(!run.by_hand()) {
         return None;
     }
-    let cap = used_up_now(db, &run.trigger_id).await?;
-    Some(at_cap_words((cap.id != run.trigger_id).then_some(cap.name.as_str())))
+    let cap = used_up(db, &run.trigger_id).await?;
+    Some(match aside {
+        // Said in a chat that isn't the automation's own.
+        Some(_) => format!("Stopped: the automation \"{}\" reached its daily limit of ${:.2}. You can change it in Settings → Automations", cap.name, cap.micros as f64 / 1e6),
+        None => at_cap_words((cap.id != run.trigger_id).then_some(cap.name.as_str())),
+    })
+}
+
+/// From here on what `chat` spends is the run's too, outside its steps, until [`book_aside`] says it is over. In the database,
+/// so that a close loses none of it. `before`: what it had cost by now. False: it spends for a run already, or the run is gone.
+async fn put_aside(db: &SqlitePool, chat: &str, run_id: &str, before: i64, held: bool) -> bool {
+    sqlx::query("INSERT INTO trigger_aside (chat_id, run_id, before, held) SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM trigger_aside WHERE chat_id = ?1)")
+        .bind(chat).bind(run_id).bind(before).bind(held).execute(db).await.is_ok_and(|r| r.rows_affected() > 0)
+}
+
+/// Book on the run what such a chat spent since it was last booked; `over`: and forget it.
+async fn book_aside(db: &SqlitePool, chat: &str, over: bool) -> AppResult<()> {
+    let now = chat_cost(db, chat).await.micros;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let rows: Vec<(String, i64)> = sqlx::query_as("SELECT run_id, before FROM trigger_aside WHERE chat_id = ?1").bind(chat).fetch_all(&mut *tx).await?;
+    for (run_id, before) in rows {
+        let run: RunRow = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE id = ?1")).bind(&run_id).fetch_one(&mut *tx).await?;
+        if now > before && !in_step(&run, chat) {
+            sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + ?1 WHERE id = ?2").bind(now - before).bind(&run_id).execute(&mut *tx).await?;
+        }
+    }
+    let sql = if over { "DELETE FROM trigger_aside WHERE chat_id = ?1 AND ?2 = ?2" } else { "UPDATE trigger_aside SET before = MAX(before, ?2) WHERE chat_id = ?1" };
+    sqlx::query(sql).bind(chat).bind(now).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Book what the app closed on. Before any run goes on: the chat is free for the next.
+async fn book_left_aside(db: &SqlitePool) -> AppResult<()> {
+    for chat in sqlx::query_scalar::<_, String>("SELECT DISTINCT chat_id FROM trigger_aside").fetch_all(db).await? {
+        book_aside(db, &chat, true).await?;
+    }
+    Ok(())
+}
+
+/// How often what is spent is booked while it is being spent: a step or a chat that then waits for days holds nothing of the
+/// days after, and a crash has little left to find.
+const BOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Keep booking what `chat` spends outside the run's steps, while `turn` goes on in it and then until it and its sub-agents
+/// rest. Then pause the automation, where that used up its limit and holds it.
+async fn while_aside<T>(app: &AppHandle, chat: &str, run_id: &str, turn: impl std::future::Future<Output = T>) -> T {
+    let db = app.state::<AppState>().db.clone();
+    let along = async {
+        loop {
+            tokio::time::sleep(BOOK_EVERY).await;
+            if let Err(e) = book_aside(&db, chat, false).await {
+                tracing::warn!("automation run {run_id}: what chat {chat} spends is not booked yet: {e}");
+            }
+        }
+    };
+    let rest = async {
+        let done = turn.await;
+        while !rests(app, chat).await {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+        done
+    };
+    let done = tokio::select! { done = rest => done, () = along => unreachable!() };
+    let held: Option<bool> = sqlx::query_scalar("SELECT held FROM trigger_aside WHERE chat_id = ?1").bind(chat).fetch_optional(&db).await.ok().flatten();
+    if let Err(e) = written(|| book_aside(&db, chat, true)).await {
+        tracing::warn!("automation run {run_id}: what chat {chat} spent is not booked: {e}");
+    }
+    if let (Some(true), Ok(run)) = (held, run_row(&db, run_id).await) {
+        if let Some(t) = get_row(&db, &run.trigger_id).await.ok().flatten().filter(|_| !run.by_hand()) {
+            pause_at_cap(app, &t, run_id, run.chat_id.as_deref()).await;
+        }
+        changed(app, json!({ "id": run.trigger_id, "runId": run_id }));
+    }
+    done
+}
+
+/// Is no turn going in this chat, nor in a sub-agent of it?
+async fn rests(app: &AppHandle, chat: &str) -> bool {
+    let state = app.state::<AppState>();
+    let all = with_sub_agents(&state.db, chat).await;
+    let streams = state.active_streams.read().await;
+    !all.iter().any(|c| streams.contains_key(c) || !crate::tools::subchat::running_children(c).is_empty())
+}
+
+/// Take a chat that was there before for one turn of a run's, if it is free: two that come at once go one after the other.
+async fn take_chat(app: &AppHandle, chat: &str) -> Option<Checking> {
+    let taken = Checking::new(chat)?;
+    is_free(app, chat).await.then_some(taken)
+}
+
+/// Can a run add to this chat now, and tell what that costs from what else does? Not while a turn goes on in it (the message
+/// would only be queued, and its cost counted nowhere) or it still spends for a run.
+async fn is_free(app: &AppHandle, chat: &str) -> bool {
+    let state = app.state::<AppState>();
+    let spends: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM trigger_aside WHERE chat_id = ?1)").bind(chat).fetch_one(&state.db).await.unwrap_or(false);
+    let at_work = state.active_streams.read().await.contains_key(chat);
+    !spends && !at_work
+}
+
+/// What MultiZone sends to go on in a chat after a usage limit stopped it there while it spent for `run_id`: that is the run's
+/// money still.
+pub(crate) async fn goes_on_for<T>(app: &AppHandle, chat: &str, run_id: &str, turn: impl std::future::Future<Output = T>) -> T {
+    let db = app.state::<AppState>().db.clone();
+    let Ok(run) = run_row(&db, run_id).await else { return turn.await };
+    while !put_aside(&db, chat, run_id, chat_cost(&db, chat).await.micros, !run.by_hand()).await {
+        if is_free(app, chat).await {
+            return turn.await; // not that it is taken: it can't be written, or the run was deleted
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    while_aside(app, chat, run_id, turn).await
 }
 
 /// A daily cap, whose it is, and what was spent towards it today.
@@ -1520,16 +1663,6 @@ async fn used_up(db: &SqlitePool, id: &str) -> Option<Cap> {
     caps(db, id).await.unwrap_or_default().into_iter().find(|c| c.spent >= c.micros)
 }
 
-/// The same, with what the steps at work have spent so far.
-async fn used_up_now(db: &SqlitePool, id: &str) -> Option<Cap> {
-    for c in caps(db, id).await.unwrap_or_default() {
-        if c.spent + not_booked(db, &c.id).await >= c.micros {
-            return Some(c);
-        }
-    }
-    None
-}
-
 /// The other automation whose daily cap this one counts towards, as the API shows it.
 pub(crate) async fn counts_towards(db: &SqlitePool, id: &str) -> Option<Value> {
     let c = caps(db, id).await.unwrap_or_default().into_iter().find(|c| c.id != id)?;
@@ -1541,20 +1674,13 @@ async fn others_cap(db: impl sqlx::SqliteExecutor<'_>, t: &Row) -> AppResult<Opt
     Ok(sqlx::query_scalar("SELECT name FROM triggers WHERE id = ?1 AND ?2 IS NULL").bind(&t.made_by).bind(t.daily_cap_micros).fetch_optional(db).await?)
 }
 
-/// The chats that work on an answer handed over from an automation now, and that automation (`hand_on`).
-fn handed() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
-    static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::OnceLock::new();
-    MAP.get_or_init(Default::default)
-}
-
 /// The automation (or schedule) this chat works for, or the chat it is a sub-agent of: the first of the line that made it. A
 /// chat that was there before, which a run only adds to, does so while that run is going; after it, it is the user's again.
 pub(crate) async fn works_for(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> {
     const UP: &str = "WITH RECURSIVE up(id) AS (SELECT ?1 UNION SELECT c.parent_chat_id FROM chats c JOIN up ON c.id = up.id WHERE c.parent_chat_id IS NOT NULL)";
-    let up: Vec<String> = sqlx::query_scalar(&format!("{UP} SELECT id FROM up")).bind(chat_id).fetch_all(db).await?;
-    let given = handed().lock().ok().and_then(|h| up.iter().find_map(|c| h.get(c).cloned()));
-    if let Some(id) = given {
-        return Ok(sqlx::query_scalar("SELECT COALESCE(made_by, id) FROM triggers WHERE id = ?1").bind(id).fetch_optional(db).await?);
+    let aside = format!("{UP} SELECT COALESCE(t.made_by, t.id) FROM trigger_aside a JOIN trigger_runs r ON r.id = a.run_id JOIN triggers t ON t.id = r.trigger_id WHERE a.chat_id IN (SELECT id FROM up) LIMIT 1");
+    if let Some(id) = sqlx::query_scalar(&aside).bind(chat_id).fetch_optional(db).await? {
+        return Ok(Some(id));
     }
     Ok(sqlx::query_scalar(&format!(
         "{UP} SELECT COALESCE(t.made_by, t.id) FROM trigger_runs r JOIN triggers t ON t.id = r.trigger_id
@@ -1568,9 +1694,9 @@ pub(crate) async fn works_for(db: &SqlitePool, chat_id: &str) -> AppResult<Optio
     .await?)
 }
 
-/// Is a run of it going, or waiting for the user? What that costs is counted when its step ends.
+/// Is a run of it going, or waiting for the user, or does a chat still spend for one?
 pub(crate) async fn is_going(db: &SqlitePool, id: &str) -> AppResult<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM trigger_runs WHERE trigger_id = ?1 AND status IN ('running', 'waiting'))").bind(id).fetch_one(db).await?)
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM trigger_runs WHERE trigger_id = ?1 AND (status IN ('running', 'waiting') OR id IN (SELECT run_id FROM trigger_aside)))").bind(id).fetch_one(db).await?)
 }
 
 async fn cap_reached(db: &SqlitePool, t: &Row) -> bool {
@@ -1640,24 +1766,38 @@ async fn cost_since(db: &SqlitePool, chat_id: &str, before: Cost) -> Cost {
     Cost { micros: (now.micros - before.micros).max(0), tokens: now.tokens - before.tokens, unpriced: now.unpriced && now.tokens > before.tokens }
 }
 
-/// Pause a trigger that reached its daily cap, or the one it counts towards, say so, and tell the user.
+/// Tell the user what an automation wants of them: the window and a paired phone hear it as an event, a phone that is its own
+/// computer posts it itself. About a chat of the run where there is one yet, else about the automation, which it then opens.
+pub(crate) async fn tell_user(app: &AppHandle, id: &str, run_id: &str, chat_id: Option<&str>, title: &str, message: &str) {
+    changed(app, json!({ "id": id, "runId": run_id, "approval": { "title": title, "message": message, "chatId": chat_id } }));
+    let db = app.state::<AppState>().db.clone();
+    crate::phone_notify::notify(app, &db, chat_id.unwrap_or(id), crate::phone_notify::Kind::Waiting, title, message).await;
+}
+
+/// Pause a trigger that reached its daily cap, or the one it counts towards, say so, and tell the user: once, however many of
+/// its paths, runs and chats come here.
 async fn pause_at_cap(app: &AppHandle, t: &Row, run_id: &str, chat_id: Option<&str>) {
     let db = app.state::<AppState>().db.clone();
     let Some(c) = used_up(&db, &t.id).await else { return }; // raised meanwhile, or a new day
     let (title, message, why) = said_at_cap(t, &c, c.micros as f64 / 1e6, &spent_words(&db, &c).await, counted_with(&db, &t.id).await, &Local::now().format("%a %-d %b").to_string());
-    let _ = sqlx::query("UPDATE triggers SET enabled = 0, last_error = ?1, updated_at = MAX(?2, updated_at + 1) WHERE id = ?3")
-        .bind(why)
-        .bind(now_ts())
-        .bind(&t.id)
-        .execute(&db)
-        .await;
+    if !paused(&db, &t.id, &why).await {
+        return;
+    }
     // Its folder is no longer watched. Not awaited: the folder watch itself may be what came here.
     let folders = app.clone();
     tauri::async_runtime::spawn(async move { folder::sync(&folders).await });
-    changed(app, json!({ "id": t.id, "runId": run_id, "approval": { "title": title, "message": message, "chatId": chat_id } }));
-    if let Some(chat) = chat_id {
-        crate::phone_notify::notify(app, &db, chat, crate::phone_notify::Kind::Waiting, &title, &message).await;
-    }
+    tell_user(app, &t.id, run_id, chat_id, &title, &message).await;
+}
+
+/// Pause it for `why`. False: it was already, or it is gone.
+async fn paused(db: &SqlitePool, id: &str, why: &str) -> bool {
+    sqlx::query("UPDATE triggers SET enabled = 0, last_error = ?1, updated_at = MAX(?2, updated_at + 1) WHERE id = ?3 AND (enabled OR last_error IS NOT ?1)")
+        .bind(why)
+        .bind(now_ts())
+        .bind(id)
+        .execute(db)
+        .await
+        .is_ok_and(|r| r.rows_affected() > 0)
 }
 
 /// What was spent towards a cap today, in words: "$1.20", or "$1.20+" when some of it has no price.
@@ -1688,19 +1828,28 @@ fn said_at_cap(t: &Row, c: &Cap, cap: f64, spent: &str, with_others: bool, on: &
     )
 }
 
-/// Does a step's condition hold? Returns the verdict and what to show for it.
-async fn condition_holds(db: &SqlitePool, http: &reqwest::Client, c: &Value, answer: &str) -> AppResult<(bool, Value)> {
+/// Does a step's condition hold? Returns the verdict and what to show for it. What a model's judging cost is booked on the run
+/// at once, whatever it said. Is that without a price? Then the condition says so.
+async fn condition_holds(db: &SqlitePool, http: &reqwest::Client, run_id: &str, c: &Value, answer: &str) -> AppResult<(bool, Value)> {
     let kind = c["type"].as_str().unwrap_or("");
+    let mut shown = json!({ "type": kind, "text": c["text"], "question": c["question"], "step": c["step"] });
     let held = if kind == "model" {
         let question = c["question"].as_str().unwrap_or("");
         let s = crate::brain::setting(db).await;
         let (provider, model) = crate::brain::ask_model(db, &s).await.ok_or_else(|| AppError::Other("no model to judge a condition".into()))?;
-        let reply = crate::brain::complete(db, http, &provider, &model, "You judge text against a question.", chain::model_prompt(question, answer)).await?;
+        let (reply, cost) = crate::brain::complete_at_cost(db, http, &provider, &model, "You judge text against a question.", chain::model_prompt(question, answer)).await?;
+        if cost.micros > 0 {
+            written(|| async { Ok(sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + ?1 WHERE id = ?2").bind(cost.micros).bind(run_id).execute(db).await?) }).await?;
+        }
+        if cost.unpriced {
+            shown["unpriced"] = json!(true);
+        }
         chain::parse_yes(&reply).ok_or_else(|| AppError::Other(format!("The model didn't answer yes or no to the condition (it said: {})", reply.chars().take(80).collect::<String>())))?
     } else {
         chain::text_holds(kind, c["text"].as_str().unwrap_or(""), answer)
     };
-    Ok((held, json!({ "type": kind, "text": c["text"], "question": c["question"], "step": c["step"], "result": held })))
+    shown["result"] = json!(held);
+    Ok((held, shown))
 }
 
 /// Runs entry `at` of the run's log (0 is the trigger's own run, `steps[i]` is entry i + 1): its condition, its question,
@@ -1745,7 +1894,13 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
             Some(s) => outs.get(s as usize - 1).cloned().unwrap_or_default(),
             None => previous.clone(),
         };
-        let (held, shown) = condition_holds(&db, &http, &spec["if"], &looked_at).await.map_err(|e| AppError::Other(format!("Step {n}'s condition: {e}")))?;
+        // A model that judges it costs money too.
+        let judged = spec["if"]["type"] == "model" && !manual;
+        if judged && cap_reached(&db, t).await {
+            pause_at_cap(app, t, &run.id, run.chat_id.as_deref()).await;
+            return Err(AppError::Other(at_cap_words(others_cap(&db, t).await?.as_deref())));
+        }
+        let (held, shown) = condition_holds(&db, &http, &run.id, &spec["if"], &looked_at).await.map_err(|e| AppError::Other(format!("Step {n}'s condition: {e}")))?;
         entry["condition"] = shown;
         entry["at"] = json!(now_ts());
         if spec["type"] == "split" {
@@ -1755,8 +1910,15 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
             entry["status"] = json!("skipped");
         }
         if entry["status"] != "running" {
+            if entry["condition"]["unpriced"] == true {
+                entry["unpriced"] = json!(true);
+            }
             put_entry(&db, &run.id, at, &entry).await?;
-            return Ok(false);
+            let capped = judged && cap_reached(&db, t).await;
+            if capped {
+                pause_at_cap(app, t, &run.id, run.chat_id.as_deref()).await;
+            }
+            return Ok(capped);
         }
     }
     let asks = spec["ask"].as_str().filter(|_| !begun && entry["answeredAt"].is_null());
@@ -1774,10 +1936,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         if crate::chat_lock::results::ensure_run_unlocked(&db, &run.id).await.is_err() {
             short = crate::chat_lock::results::RUN_LOCKED.into();
         }
-        changed(app, json!({ "id": t.id, "runId": run.id, "approval": { "title": title, "message": short, "chatId": run.chat_id } }));
-        if let Some(chat) = &run.chat_id {
-            crate::phone_notify::notify(app, &db, chat, crate::phone_notify::Kind::Waiting, &title, &short).await;
-        }
+        tell_user(app, &t.id, &run.id, run.chat_id.as_deref(), &title, &short).await;
         return Ok(false);
     }
     let zone = if at == 0 { t.zone_id.clone() } else { spec["zoneId"].as_str().map(String::from).or(t.zone_id.clone()) };
@@ -1794,33 +1953,69 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
     }
     let mut attempts: Vec<Value> = entry["attempts"].as_array().cloned().unwrap_or_default();
     let mut cost: i64 = attempts.iter().filter_map(|a| a["costMicros"].as_i64()).sum();
-    // Booked when the run was picked up.
-    let charged = entry["charged"].as_i64().unwrap_or(0);
     let mut carry = restart::cut_off_chat(&entry);
     if let Some(when) = entry["retryAt"].as_i64().filter(|_| carry.is_none()) {
         if !wait_for_try(&db, &run.id, at, (when - now_ts()).min(3_600_000)).await {
             return Ok(false);
         }
     }
+    // A goal's clock runs in the lead's chat, which was there before too.
+    let lead = match at == 0 && t.as_schedule {
+        true => match crate::goals::for_schedule(&db, &t.id).await {
+            Some(goal) => crate::goals::get(&db, &goal).await?.lead_chat_id,
+            None => None,
+        },
+        false => None,
+    };
     let mut offline = 0;
     let (chat_id, answer, failed) = loop {
         let nth = attempts.len() as u32 + 1;
+        let mut _taken = None;
+        if let Some(c) = into.as_ref().filter(|_| carry.is_none() && cannot.is_none() && lead.is_none()) {
+            while _taken.is_none() {
+                _taken = take_chat(app, c).await;
+                if _taken.is_none() {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    if !at_work(&db, &run.id, at).await {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        // A chat that was there is locked, and nobody has it open: it waits, as the run's own chats do below, and goes on once.
+        // A goal's clock looks at that itself.
+        let opener = match into.as_ref().filter(|_| carry.is_none() && lead.is_none()) {
+            Some(c) => match results::chat_holder(&db, c).await {
+                Some(who) => Some(who),
+                None => {
+                    wait_for_chat(&db, &run.id, c).await?;
+                    results::park(&run.id, Some(at));
+                    changed(app, json!({ "id": t.id, "runId": run.id }));
+                    return Ok(false);
+                }
+            },
+            None => None,
+        };
         // What a chat that was there has cost before isn't this run's. Kept, for when a close cuts it off.
         let before = match &into {
             // Taken up again: as when the step began.
             Some(_) if carry.is_some() && !entry["costBefore"].is_null() => Cost { micros: entry["costBefore"].as_i64().unwrap_or(0), ..Default::default() },
             Some(c) => chat_cost(&db, c).await,
-            None => Cost::default(),
+            None => match &lead {
+                Some(c) => chat_cost(&db, c).await,
+                None => Cost::default(),
+            },
         };
         if into.is_some() {
-            entry["costBefore"] = json!(before.micros);
+            begins_try(&mut entry, &attempts, before.micros, carry.is_some());
             if !put_entry(&db, &run.id, at, &entry).await? {
                 return Ok(false);
             }
         }
         // While a chat of this run is closed to everyone, its words go into no other: it waits, as after a close.
-        let who = match into {
-            Some(_) if carry.is_none() => Some(current_holder()),
+        let who = match (opener, &into) {
+            (Some(who), _) => Some(who),
+            (None, Some(_)) if carry.is_none() => Some(current_holder()),
             _ => results::run_holder(&db, &run.id).await?,
         };
         let Some(who) = who else {
@@ -1850,6 +2045,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
                         while streams.read().await.contains_key(&chat) {
                             tokio::time::sleep(std::time::Duration::from_millis(20)).await; // it lets go of its chat first
                         }
+                        written(|| restart::book(&db, &run.id, at)).await?; // it may wait for days, and holds none of their money
                         results::park(&run.id, Some(at));
                         changed(app, json!({ "id": t.id, "runId": run.id }));
                         return Ok(false);
@@ -1885,10 +2081,23 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
                 continue;
             }
         }
-        let spent = match &chat {
+        // Sub-agents it left at work go on after it: from here on that is booked as it goes.
+        let lingers = match &chat {
+            Some(c) => lead.is_none() && !rests(app, c).await, // a goal's have the goal's own limit
+            None => false,
+        };
+        let mut spent = match &chat {
             Some(c) => cost_since(&db, c, before).await,
             None => Cost::default(),
         };
+        if let Some(c) = chat.as_ref().filter(|_| lingers) {
+            if put_aside(&db, c, &run.id, before.micros + spent.micros, !manual).await {
+                let (app, c, run) = (app.clone(), c.clone(), run.id.clone());
+                tauri::async_runtime::spawn(async move { while_aside(&app, &c, &run, async {}).await });
+            }
+        }
+        // Never less than is booked of it already: its chat may be gone, or it broke off.
+        spent.micros = spent.micros.max(written(|| restart::book(&db, &run.id, at)).await? - cost);
         cost += spent.micros;
         attempts.push(json!({ "chatId": chat, "error": failed, "costMicros": spent.micros, "at": now_ts() }));
         if spent.unpriced {
@@ -1910,7 +2119,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
             return Ok(false);
         }
         // Retries cost money too: a failing step can't spend past the cap, nor can two paths together.
-        let broke = !manual && used_up_now(&db, &t.id).await.is_some();
+        let broke = !manual && cap_reached(&db, t).await;
         if broke {
             break (chat, answer, failed);
         }
@@ -1929,16 +2138,16 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
             over[k] = entry[k].clone();
         }
     }
-    if unpriced_tries(&attempts) {
+    if unpriced_tries(&attempts) || entry["condition"]["unpriced"] == true {
         over["unpriced"] = json!(true);
     }
-    let ended = sqlx::query("UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1), output = ?2, steps_log = json_set(steps_log, ?3, json(?4)), cost_micros = cost_micros + ?5, resumes = 0, error = COALESCE(?6, error)
+    let ended = sqlx::query("UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1), output = ?2, steps_log = json_set(steps_log, ?3, json(?4)), cost_micros = cost_micros + MAX(?5 - COALESCE(json_extract(steps_log, ?3 || '.charged'), 0), 0), resumes = 0, error = COALESCE(?6, error)
                               WHERE id = ?7 AND json_extract(steps_log, ?3 || '.status') IN ('running', 'retrying')")
         .bind(&chat_id)
         .bind(&cut)
         .bind(format!("$[{at}]"))
         .bind(over.to_string())
-        .bind(cost - charged)
+        .bind(cost)
         .bind(failed.as_deref().filter(|f| *f != STOPPED))
         .bind(&run.id)
         .execute(&db)
@@ -2008,30 +2217,37 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, over: bool,
     if !(on || once || over) || cap_reached(&db, t).await {
         return;
     }
-    // What the cap leaves now; each turn stops between its steps once it has spent that (parallel turns each get the whole room).
-    let mut room = None;
-    for c in caps(&db, &t.id).await.unwrap_or_default() {
-        let left = (c.micros - c.spent - not_booked(&db, &c.id).await).max(0);
-        room = room.into_iter().chain([(left, c.micros)]).min();
-    }
     for (chat, key) in targets {
-        let (app, db, run_id, trigger, name, which, text) = (app.clone(), db.clone(), run_id.to_string(), t.id.clone(), t.name.clone(), which.clone(), answer.to_string());
+        let (app, db, run_id, t, which, text) = (app.clone(), db.clone(), run_id.to_string(), t.clone(), which.clone(), answer.to_string());
         tauri::async_runtime::spawn(async move {
-            let before = chat_cost(&db, &chat).await;
-            let parts = vec![
-                InputPart::HiddenText { text: crate::handover::step_material(&name, &which, &text) },
-                InputPart::Text { text: format!("\"{name}\" handed over {which}'s answer.") },
-            ];
-            let state = app.state::<AppState>();
-            let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|(r, cap)| (before.micros, r, cap)), asks_first: once, ..Default::default() };
-            let _ = handed().lock().map(|mut h| h.insert(chat.clone(), trigger.clone()));
-            if let Err(e) = run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &chat, parts, ov).await {
-                tracing::warn!("automation {trigger}: handing {which} to chat {chat} failed: {e}");
+            // They share what the cap leaves: `step_over_cap` looks at what all of them have spent, before each request.
+            let (_taken, before) = loop {
+                if let Some(taken) = take_chat(&app, &chat).await {
+                    let now = chat_cost(&db, &chat).await;
+                    if put_aside(&db, &chat, &run_id, now.micros, true).await {
+                        break (taken, now);
+                    }
+                    if run_row(&db, &run_id).await.is_err() {
+                        return; // deleted meanwhile
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            };
+            if cap_reached(&db, &t).await {
+                // Used up while the chat was busy: the answer goes with the chat's next message.
+                while_aside(&app, &chat, &run_id, async {}).await;
+                return;
             }
-            let _ = handed().lock().map(|mut h| h.remove(&chat));
-            let spent = cost_since(&db, &chat, before).await;
-            let _ = sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + ?1 WHERE id = ?2").bind(spent.micros).bind(&run_id).execute(&db).await;
-            if spent.unpriced {
+            let parts = vec![
+                InputPart::HiddenText { text: crate::handover::step_material(&t.name, &which, &text) },
+                InputPart::Text { text: format!("\"{}\" handed over {which}'s answer.", t.name) },
+            ];
+            let (ctx, sink) = (EngineCtx::from_state(&app.state::<AppState>()), StreamSink::tauri(app.clone()));
+            let ov = TurnOverride { unattended: true, autonomous: true, handed: true, asks_first: once, ..Default::default() };
+            if let Err(e) = while_aside(&app, &chat, &run_id, run_send_entry(&ctx, &sink, &chat, parts, ov)).await {
+                tracing::warn!("automation {}: handing {which} to chat {chat} failed: {e}", t.id);
+            }
+            if cost_since(&db, &chat, before).await.unpriced {
                 let _ = sqlx::query("UPDATE trigger_runs SET steps_log = json_set(steps_log, ?1, json('true')) WHERE id = ?2 AND json_type(steps_log, ?3) = 'object'")
                     .bind(format!("$[{}].handedUnpriced", n - 1))
                     .bind(&run_id)
@@ -2044,7 +2260,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, over: bool,
                 let went: Vec<Value> = all["items"].as_array().into_iter().flatten().filter(|i| i["key"] == key.as_str()).cloned().collect();
                 let _ = crate::handover::mark(&db, &chat, &went, "sent").await;
             }
-            changed(&app, json!({ "id": trigger, "runId": run_id }));
+            changed(&app, json!({ "id": t.id, "runId": run_id }));
         });
     }
 }
@@ -2423,7 +2639,7 @@ async fn end_tries(db: &SqlitePool, run_id: &str) -> AppResult<Vec<String>> {
         } else {
             // Its tries are booked as when it ends by itself.
             let cost: i64 = e["attempts"].as_array().into_iter().flatten().filter_map(|a| a["costMicros"].as_i64()).sum();
-            spent += cost - e["charged"].as_i64().unwrap_or(0);
+            spent += (cost - e["charged"].as_i64().unwrap_or(0)).max(0);
             e["costMicros"] = json!(cost);
             if e["attempts"].as_array().is_some_and(|a| unpriced_tries(a)) {
                 e["unpriced"] = json!(true);
@@ -2583,6 +2799,9 @@ async fn go_on(app: &AppHandle, run: RunRow) -> AppResult<()> {
         Some(held) => held,
         None if in_a_chat => Held::new(&run.id),
         None => {
+            for at in 0..run.log().len() {
+                restart::book(db, &run.id, at).await?; // it may wait for days, and holds none of their money
+            }
             results::park(&run.id, None);
             changed(app, json!({ "id": t.id, "runId": run.id }));
             return Ok(());
@@ -2647,6 +2866,9 @@ pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let db = app.state::<AppState>().db.clone();
         crate::usage_history::restore(&db).await;
+        if let Err(e) = book_left_aside(&db).await {
+            tracing::warn!("booking what chats spent for a run at the last close: {e}");
+        }
         if let Err(e) = crate::schedule::note_cut_off(&db).await {
             tracing::warn!("naming the scheduled runs cut off before the update: {e}");
         }
@@ -2734,6 +2956,14 @@ fn realigned(c: &Value, due: i64, last: Option<i64>, now: i64) -> i64 {
 
 const STILL_ASKS: &str = "Skipped: a run is still waiting for your answer.";
 const STILL_GOES: &str = "Skipped: the run before it was still going.";
+const STILL_LOCKED: &str = "Skipped: a run is still waiting for its chat to be unlocked.";
+
+/// Does a run of a schedule that adds to a chat wait until that is unlocked? One is enough: it goes on once then.
+async fn waits_for_its_chat(db: &SqlitePool, t: &Row) -> bool {
+    let parked = results::parked_runs();
+    !parked.is_empty() && t.chat_id.as_deref().is_some_and(|c| !c.is_empty())
+        && sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM trigger_runs WHERE trigger_id = ?1 AND id IN (SELECT value FROM json_each(?2)))").bind(&t.id).bind(json!(parked).to_string()).fetch_one(db).await.unwrap_or(false)
+}
 
 /// Why a schedule's time passes without a run while one is going, for the history; None when it says so already since
 /// that run began, so one that comes round every minute doesn't fill it. `asking`: the chats that wait for the user.
@@ -2748,11 +2978,19 @@ async fn skipped_for(db: &SqlitePool, trigger_id: &str, asking: &[String]) -> Ap
         if log.is_empty() { r.status == "running" } else { !log.iter().all(aside) }
     };
     let going: Vec<&RunRow> = open.iter().filter(|r| at_work(r) && !parked.contains(&r.id)).collect();
-    let Some(since) = going.iter().map(|r| r.fired_at).min() else { return Ok(None) };
-    let said: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM trigger_runs WHERE trigger_id = ?1 AND status = 'skipped' AND fired_at >= ?2 AND error IN (?3, ?4))")
-        .bind(trigger_id).bind(since).bind(STILL_ASKS).bind(STILL_GOES).fetch_one(db).await?;
+    let shut = match get_row(db, trigger_id).await? {
+        Some(t) => waits_for_its_chat(db, &t).await,
+        None => false,
+    };
+    let since = going.iter().map(|r| r.fired_at).min().or_else(|| open.iter().filter(|r| shut && parked.contains(&r.id)).map(|r| r.fired_at).min());
+    let Some(since) = since else { return Ok(None) };
+    let said: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM trigger_runs WHERE trigger_id = ?1 AND status = 'skipped' AND fired_at >= ?2 AND error IN (?3, ?4, ?5))")
+        .bind(trigger_id).bind(since).bind(STILL_ASKS).bind(STILL_GOES).bind(STILL_LOCKED).fetch_one(db).await?;
     if said {
         return Ok(None);
+    }
+    if going.is_empty() {
+        return Ok(Some(STILL_LOCKED));
     }
     // A sub-agent of a step asks for it too.
     let above: Vec<String> = sqlx::query_scalar(
@@ -2835,7 +3073,7 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
                 t.project_id.as_deref(),
             )
             .await;
-            let running = busy(&t.id);
+            let running = busy(&t.id) || waits_for_its_chat(&db, &t).await;
             let mut asking: Vec<String> = vec![];
             if running {
                 asking.extend(app.state::<AppState>().tool_approvals.lock().await.values().map(|a| a.chat_id.clone()));
@@ -2897,7 +3135,8 @@ fn coming_back(t: &Row, now: i64) -> Option<usize> {
     (t.catch_up > 0 && long_gap(t, now)).then_some(t.catch_up as usize)
 }
 
-/// The triggers being checked now. One check at a time: two from the same bookmark would find the same things.
+/// The triggers being checked now. One check at a time: two from the same bookmark would find the same things. And the chats
+/// a run adds to now ([`take_chat`]).
 static CHECKING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
 
 struct Checking(String);
@@ -2943,7 +3182,7 @@ pub fn left_out(names: Vec<String>, most: usize, when: &str) -> (Happened, Strin
 async fn not_since_its_run(db: &SqlitePool, t: &mut Row) {
     let mut state = t.state();
     let Some(last) = state["lastPollAt"].as_i64().filter(|l| *l >= started()) else { return };
-    let ended: Option<i64> = sqlx::query_scalar("SELECT MAX(finished_at) FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped'").bind(&t.id).fetch_one(db).await.unwrap_or_default();
+    let ended: Option<i64> = sqlx::query_scalar("SELECT MAX(finished_at) FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped' AND source != ?2").bind(&t.id).bind(LOOKED).fetch_one(db).await.unwrap_or_default();
     if let Some(ended) = ended.filter(|e| *e > last) {
         state["lastPollAt"] = json!(ended);
         t.state = state.to_string();
@@ -2974,6 +3213,10 @@ async fn poll(app: &AppHandle, mut t: Row) {
     let done = match result {
         Ok(mut found) => {
             found.bookmark["lastPollAt"] = json!(now);
+            found.bookmark["failingSince"] = Value::Null;
+            if let Err(e) = works_again(&db, &t.id).await {
+                tracing::warn!("trigger {}: that it works again is not noted: {e}", t.name);
+            }
             let mark = Mark::State(found.bookmark.take());
             let (events, skipped) = match newest {
                 Some(n) => newest_first(found, n),
@@ -2987,13 +3230,68 @@ async fn poll(app: &AppHandle, mut t: Row) {
     if let Err(e) = done {
         tracing::warn!("trigger {} poll failed: {e}", t.name);
         // The network often comes back a moment after the computer wakes: the first failure is tried again in a minute.
-        let _ = sqlx::query("UPDATE triggers SET last_error = ?1, state = CASE WHEN ?3 THEN json_set(state, '$.nextPollAt', ?4) ELSE state END WHERE id = ?2")
-            .bind(e.to_string()).bind(&t.id).bind(t.last_error.is_none()).bind(now_ts() + 60_000).execute(&db).await;
+        let _ = sqlx::query("UPDATE triggers SET last_error = ?1, state = json_set(CASE WHEN ?3 THEN json_set(state, '$.nextPollAt', ?4) ELSE state END, '$.failingSince', COALESCE(json_extract(state, '$.failingSince'), ?5)) WHERE id = ?2")
+            .bind(e.to_string()).bind(&t.id).bind(t.last_error.is_none()).bind(now_ts() + 60_000).bind(now).execute(&db).await;
+        if let Some(run) = outage(&db, &t, &e, now).await {
+            let message = format!("{}. It keeps trying. See Settings → Automations.", e.to_string().trim_end_matches('.'));
+            tell_user(app, &t.id, &run, None, &format!("\"{}\" can't look for anything new", t.name), &message).await;
+        }
     }
     // A run that starts says so itself, and a look that found nothing changed nothing anyone sees.
     if error != t.last_error {
         changed(app, json!({ "id": t.id }));
     }
+}
+
+/// The source of the history's line for an outage: no run, but told and listed as a failed one is.
+const LOOKED: &str = "it looked for anything new";
+
+/// Did the look fail on the way, and not by what it was told there? So it does on a computer that is offline, only just awake,
+/// or on a hotel's network.
+fn on_the_way(e: &AppError) -> bool {
+    let said = e.to_string();
+    matches!(e, AppError::Http(_) | AppError::Db(_) | AppError::Io(_)) || ["didn't answer", "couldn't reach", "broke off", "stopped answering", "closed the connection", "answer can't be read"].iter().any(|w| said.contains(w))
+}
+
+/// Was this computer online since then? Another automation found its service there, or a model on the internet answered.
+async fn was_online(db: &SqlitePool, but: &str, since: i64) -> bool {
+    let there: Vec<String> = sqlx::query_scalar(
+        "SELECT COALESCE('http://' || json_extract(config, '$.host'), json_extract(config, '$.icsUrl'), '') FROM triggers WHERE id != ?1 AND enabled AND json_extract(state, '$.lastPollAt') >= ?2
+         UNION SELECT p.base_url FROM chat_usage u JOIN chats c ON c.id = u.chat_id JOIN zones z ON z.id = c.zone_id JOIN providers p ON p.id = z.provider_id WHERE u.updated_at >= ?2 / 1000", // seconds, those
+    )
+    .bind(but).bind(since).fetch_all(db).await.unwrap_or_default();
+    there.iter().any(|at| !crate::llm::context_window::is_private_host(at))
+}
+
+/// A look at `now` failed. When the owner is to hear of it, the id of the line in the history that says so: once for as long as
+/// it goes on failing, also after a restart, as that line stands until [`works_again`]. Not for the first failure, which a
+/// minute later is often over, nor while it may only be this computer that is offline.
+/// shortcut: a service that is gone for good is told of only where something else shows that this computer is online.
+async fn outage(db: &SqlitePool, t: &Row, e: &AppError, now: i64) -> Option<String> {
+    let due = match on_the_way(e) {
+        true => {
+            let since = t.state()["failingSince"].as_i64().filter(|s| now - s >= 900_000)?;
+            was_online(db, &t.id, since.max(now - 300_000)).await
+        }
+        false => t.last_error.is_some(),
+    };
+    if !due {
+        return None;
+    }
+    let id = crate::commands::new_id();
+    let told = sqlx::query(
+        "INSERT INTO trigger_runs (id, trigger_id, fired_at, finished_at, source, event, status, error)
+         SELECT ?1, ?2, ?3, ?3, ?4, '{\"leftOut\":0}', 'failed', ?5 WHERE NOT EXISTS (SELECT 1 FROM trigger_runs WHERE trigger_id = ?2 AND source = ?4 AND status = 'failed')",
+    )
+    .bind(&id).bind(&t.id).bind(now).bind(LOOKED).bind(e.to_string()).execute(db).await;
+    told.is_ok_and(|r| r.rows_affected() > 0).then_some(id)
+}
+
+/// The outage is over: its line stays in the history, and is no longer something that failed.
+async fn works_again(db: &SqlitePool, id: &str) -> AppResult<()> {
+    sqlx::query("UPDATE trigger_runs SET status = 'skipped', error = rtrim(error, '.') || '. It has worked again since ' || ?3 || '.' WHERE trigger_id = ?1 AND source = ?2 AND status = 'failed'")
+        .bind(id).bind(LOOKED).bind(Local::now().format("%a %-d %b, %H:%M").to_string()).execute(db).await?;
+    Ok(())
 }
 
 async fn poll_imap(db: &SqlitePool, t: &Row, newest: Option<usize>) -> AppResult<Found> {
@@ -3189,17 +3487,6 @@ mod tests {
         let none = upsert(&db, TriggerInput { id: Some(t.id.clone()), kind: "webhook".into(), prompt: "p".into(), daily_cap_usd: Some(0.0), ..Default::default() }).await.unwrap();
         assert_eq!(none.daily_cap_usd, None, "0 is no cap");
         assert!(upsert(&db, TriggerInput { kind: "github".into(), prompt: "p".into(), config: Some(json!({ "repo": "o/r" })), ..Default::default() }).await.is_err(), "needs a token");
-    }
-
-    #[tokio::test]
-    async fn a_handed_on_turn_stops_once_it_has_spent_what_the_cap_left() {
-        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        crate::db::MIGRATOR.run(&db).await.unwrap();
-        sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, reported_cost_micros, updated_at) VALUES ('c', 1, 1, 300000, 0)").execute(&db).await.unwrap();
-        // The chat had cost 100000 before the turn: it has spent 200000 since.
-        assert!(!over_budget(&db, "c", 100_000, 250_000).await);
-        assert!(over_budget(&db, "c", 100_000, 200_000).await);
-        assert!(over_budget(&db, "c", 300_000, 0).await, "no room left: stops at once");
     }
 
     #[tokio::test]

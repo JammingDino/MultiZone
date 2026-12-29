@@ -217,7 +217,7 @@ mod tests {
     use crate::db::models::Chat;
     use sqlx::sqlite::SqlitePoolOptions;
 
-    /// Every transaction in this app writes, so each takes its turn up front, whatever its first statement is ([`super::WRITE`]).
+    /// A transaction that writes takes its turn up front, whatever its first statement is ([`super::WRITE`]). One that only reads says so: `begin_with("BEGIN")`.
     #[test]
     fn every_transaction_waits_its_turn_up_front() {
         fn plain(dir: &std::path::Path, found: &mut Vec<String>) {
