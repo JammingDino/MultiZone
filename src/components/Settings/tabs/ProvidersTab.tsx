@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { EmptyState } from "@/components/common/EmptyState";
 import { Plug, Plus, Trash2, RefreshCw, ChevronRight, Search } from "lucide-react";
-import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
