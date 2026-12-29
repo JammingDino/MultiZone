@@ -9,6 +9,7 @@ import { backToComposer } from "@/lib/keyboard";
 import { failedAnswer, midLine } from "@/lib/errors";
 import { cannotResume, goOnWords, keptSteps, stoppedCommand, turnCards } from "@/lib/errorCards";
 import { reportError } from "@/lib/reportError";
+import { useToday } from "@/lib/today";
 import { laneZone } from "@/lib/grouping";
 import type { Chat, InterruptedRun } from "@/lib/types";
 import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
@@ -215,6 +216,7 @@ function helps(chats: Chat[], id: string, lead: string): boolean {
 
 /** A helper's wait for the plan limit, said in its lead's chat. */
 function HelperWaitLine({ chatId }: { chatId: string }) {
+  useToday(); // `whenLocal`
   const at = useApp((s) => s.limitResumeByChat[chatId]?.resetsAt);
   const title = useApp((s) => s.chats.find((c) => c.id === chatId)?.title ?? "A helper").replace(/^↳ /, "");
   const cancel = useApp((s) => s.cancelLimitResume);
@@ -287,6 +289,7 @@ function whenLocal(ms: number): string {
  * sends a continue message, so the model carries on from what is above.
  */
 function LimitResumeCard({ chatId, at, attempts, error }: { chatId: string; at: number; attempts: number; error?: string }) {
+  useToday(); // `whenLocal`
   const details = useDetails(error);
   const runNow = useApp((s) => s.runLimitResumeNow);
   const cancel = useApp((s) => s.cancelLimitResume);
