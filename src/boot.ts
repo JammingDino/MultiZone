@@ -3,6 +3,7 @@
 import "@/lib/plainHttp";
 import { browserRemoteOrigin, needsPairing, readAhead } from "@/lib/remote/transport";
 import { insist } from "@/lib/insist";
+import { phoneNow } from "@/lib/mobileLayout";
 import { startSplash } from "@/lib/bootSplash";
 import { chatOf, focusedGroup, parseLayout, TAB_LAYOUT_KEY } from "@/lib/tabLayout";
 
@@ -19,4 +20,6 @@ if (location.hash !== "#quick" && !needsPairing()) {
   } catch { /* no layout kept: the app asks once it knows */ }
 }
 const main = () => import("./main");
+// Fetched beside main, not after it: a wide window draws the tiles first (main.tsx waits for them).
+if (!phoneNow()) void import("@/components/Chat/Tiles").catch(() => {});
 void (browserRemoteOrigin() ? insist(main) : main()); // a link that drops here left the start picture up for good

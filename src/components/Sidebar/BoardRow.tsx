@@ -6,7 +6,7 @@ import type { Board } from "@/lib/types";
 import { boardTab, focusedGroup, navigate } from "@/lib/tabLayout";
 import { phoneNow } from "@/lib/mobileLayout";
 import { reportError } from "@/lib/reportError";
-import { dragIntoTiles } from "@/components/Chat/Tiles";
+import { dragIntoTiles } from "@/lib/tilesBridge";
 import { openBoard } from "./BoardList";
 import { openBoardMenu } from "./BoardOptions";
 import { openOnPress, openedByPress, undoPress } from "./press";

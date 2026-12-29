@@ -9,7 +9,7 @@ import { useBackDismiss } from "@/lib/useBackDismiss";
 import { useStripSnap } from "@/lib/useStripSnap";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import { CHROME_QUIET } from "@/lib/chrome";
-import { nameOf } from "./Tiles";
+import { nameOf } from "@/lib/tilesBridge";
 
 const EverythingView = lazy(() => far(() => import("@/components/Everything/EverythingView")));
 

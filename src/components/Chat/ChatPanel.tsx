@@ -24,7 +24,8 @@ import { reportError } from "@/lib/reportError";
 import { notifyWaiting } from "@/lib/notify";
 import { MessageThread } from "./MessageThread";
 import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
-import { Tiles, maximizeTab } from "./Tiles";
+import "@danfessler/trellis/style.css"; // here, before styles.css, so ours still win though the tiles load later
+import { maximizeTab } from "@/lib/tilesBridge";
 import { afterPaint } from "@/lib/afterPaint";
 import { MobileTiles } from "./MobileTiles";
 import { widthsAsked } from "@/lib/sideWidths";
@@ -71,6 +72,8 @@ import { foldedPanels, phoneNow } from "@/lib/mobileLayout";
 import { SectionBody } from "@/components/Workspace/WorkspacePanel";
 import { windowOf } from "@/lib/gridCards";
 
+/** Not loaded by a phone before it has drawn: main.tsx waits for it in a wide window. */
+export const Tiles = part(() => import("./Tiles").then((m) => m.Tiles));
 const SettingsModal = part(() => import("@/components/Settings/SettingsModal").then((m) => m.SettingsModal), () => useApp.getState().closeSettings());
 const BoardTab = part(() => import("@/components/Board/BoardTab").then((m) => m.BoardTab));
 const FileViewer = part(() => import("@/components/Workspace/FileViewer").then((m) => m.FileViewer));

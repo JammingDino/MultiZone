@@ -1,6 +1,8 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { Tiles } from "@/components/Chat/ChatPanel";
+import { phoneNow } from "@/lib/mobileLayout";
 import { QuickApp, isQuickWindow } from "@/components/Quick/QuickApp";
 import { BootSplash } from "@/components/BootSplash";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
@@ -73,4 +75,8 @@ const mount = () => ReactDOM.createRoot(document.getElementById("root") as HTMLE
 
 // A phone or browser still to be paired has no backend to wait for.
 if (isQuickWindow() || needsPairing()) mount();
-else void Promise.race([primeAppData(), new Promise((r) => setTimeout(r, WAIT_MS))]).then(mount);
+// A wide window draws the tiles at once, so they are waited for however long: a phone has no use for them yet.
+else void Promise.all([
+  Promise.race([primeAppData(), new Promise((r) => setTimeout(r, WAIT_MS))]),
+  phoneNow() ? null : Tiles.load().catch(() => {}), // failed: ChatPanel asks again
+]).then(mount);

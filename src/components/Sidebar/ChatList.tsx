@@ -15,7 +15,7 @@ import { useChatExport } from "@/lib/useChatExport";
 import { reportError } from "@/lib/reportError";
 import { loadOptouts, optedOut, setOptout } from "@/lib/everything";
 import { phoneStandalone } from "@/lib/remote/phone";
-import { dragIntoTiles } from "@/components/Chat/Tiles";
+import { dragIntoTiles } from "@/lib/tilesBridge";
 import { boardTab, chatTab, focusedGroup, isOwnPlace, openTab } from "@/lib/tabLayout";
 import { planWaits } from "@/lib/homeFeed";
 import { shortTime, under, type SideRow } from "@/lib/sideList";
