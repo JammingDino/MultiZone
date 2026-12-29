@@ -467,7 +467,9 @@ pub(crate) async fn vacuum(db: &SqlitePool, db_path: &Path) -> AppResult<VacuumR
     // without this the main file doesn't shrink and the log grows instead.
     sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(db).await?;
     sqlx::query("PRAGMA optimize").execute(db).await?;
-    Ok(VacuumResult { bytes_before, bytes_after: on_disk(db_path) })
+    // Not the files' size: while someone reads, the log can't be emptied yet and holds all of it a second time.
+    let bytes_after: i64 = sqlx::query_scalar("SELECT page_count * page_size FROM pragma_page_count, pragma_page_size").fetch_one(db).await?;
+    Ok(VacuumResult { bytes_before, bytes_after: bytes_after as u64 })
 }
 
 fn on_disk(db_path: &Path) -> u64 {
@@ -626,6 +628,22 @@ mod vacuum_tests {
         assert!(r.bytes_after + 2_000_000 < r.bytes_before, "{r:?}");
         let (left,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM t").fetch_one(&db).await.unwrap();
         assert_eq!(left, 0);
+    }
+
+    /// The log can't be emptied while someone reads: the library was counted twice, in the file and in the log.
+    #[tokio::test]
+    async fn a_reader_at_work_does_not_double_the_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("multizone.db");
+        let db = crate::db::init(dir.path()).await.unwrap();
+        sqlx::query("CREATE TABLE t (v TEXT)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO t WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400) SELECT hex(randomblob(5000)) FROM n").execute(&db).await.unwrap();
+        let calm = vacuum(&db, &path).await.unwrap().bytes_after;
+        let mut reader = db.begin().await.unwrap();
+        sqlx::query("SELECT COUNT(*) FROM t").execute(&mut *reader).await.unwrap();
+        let r = vacuum(&db, &path).await.unwrap();
+        assert!(on_disk(&path) > calm * 3 / 2, "the log was emptied: nothing tested");
+        assert!(r.bytes_after < calm * 11 / 10, "{r:?}, alone {calm}");
     }
 }
 
