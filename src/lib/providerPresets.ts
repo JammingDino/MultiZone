@@ -7,8 +7,10 @@
  * the old way — type a name and a URL.
  *
  * `suggestedModel` is a hint for the model field, not a guarantee: model names
- * move faster than releases do, so it is only pre-filled when the provider's
- * model list can't be fetched without a key, and the user can always override.
+ * move faster than releases do, so one the provider doesn't list is passed over
+ * (`pickModel`), and the user can always override. From each maker's own pages,
+ * December 2026: its all-round model, not its dearest; the free one where a key
+ * without credit has only those.
  */
 
 import { samePlace } from "@/lib/connect";
@@ -46,6 +48,7 @@ const ALL_PRESETS: ProviderPreset[] = [
     baseUrl: "https://api.openai.com/v1",
     keyUrl: "https://platform.openai.com/api-keys",
     needsKey: true,
+    suggestedModel: "gpt-6.2-sol",
     blurb: "GPT models",
   },
   {
@@ -54,7 +57,7 @@ const ALL_PRESETS: ProviderPreset[] = [
     baseUrl: "https://api.anthropic.com/v1",
     keyUrl: "https://console.anthropic.com/settings/keys",
     needsKey: true,
-    suggestedModel: "claude-sonnet-4-5",
+    suggestedModel: "claude-sonnet-5-6",
     blurb: "Claude models (OpenAI-compatible endpoint)",
   },
   {
@@ -63,7 +66,7 @@ const ALL_PRESETS: ProviderPreset[] = [
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     keyUrl: "https://aistudio.google.com/apikey",
     needsKey: true,
-    suggestedModel: "gemini-2.5-flash",
+    suggestedModel: "gemini-3.8-flash",
     blurb: "Gemini via AI Studio",
     freeTier: "1,500 requests a day on Flash, no card",
   },
@@ -73,6 +76,7 @@ const ALL_PRESETS: ProviderPreset[] = [
     baseUrl: "https://openrouter.ai/api/v1",
     keyUrl: "https://openrouter.ai/keys",
     needsKey: true,
+    suggestedModel: "openrouter/free",
     blurb: "One key, hundreds of models",
     freeTier: "50 requests a day across its free models, no card",
   },
@@ -91,6 +95,7 @@ const ALL_PRESETS: ProviderPreset[] = [
     baseUrl: "https://api.x.ai/v1",
     keyUrl: "https://console.x.ai",
     needsKey: true,
+    suggestedModel: "grok-4.7",
     blurb: "Grok models",
   },
   {
@@ -99,6 +104,7 @@ const ALL_PRESETS: ProviderPreset[] = [
     baseUrl: "https://api.groq.com/openai/v1",
     keyUrl: "https://console.groq.com/keys",
     needsKey: true,
+    suggestedModel: "openai/gpt-oss-120b",
     blurb: "Very fast open-weight hosting",
     freeTier: "1,000 requests a day, no card",
   },
@@ -108,6 +114,7 @@ const ALL_PRESETS: ProviderPreset[] = [
     baseUrl: "https://api.mistral.ai/v1",
     keyUrl: "https://console.mistral.ai/api-keys",
     needsKey: true,
+    suggestedModel: "mistral-large-latest",
     blurb: "Mistral and Codestral",
     freeTier: "A free tier on La Plateforme, no card",
   },
@@ -117,6 +124,7 @@ const ALL_PRESETS: ProviderPreset[] = [
     baseUrl: "https://integrate.api.nvidia.com/v1",
     keyUrl: "https://build.nvidia.com",
     needsKey: true,
+    suggestedModel: "nvidia/nemotron-3-super-120b-a12b",
     blurb: "NVIDIA-hosted open models",
     freeTier: "Free credits on signup, no card",
   },
@@ -126,6 +134,7 @@ const ALL_PRESETS: ProviderPreset[] = [
     baseUrl: "https://api.together.xyz/v1",
     keyUrl: "https://api.together.ai/settings/api-keys",
     needsKey: true,
+    suggestedModel: "moonshotai/Kimi-K3.1-Pro",
     blurb: "Open-weight model hosting",
   },
   {
@@ -154,6 +163,7 @@ const ALL_PRESETS: ProviderPreset[] = [
     baseUrl: "https://api.cohere.ai/compatibility/v1",
     keyUrl: "https://dashboard.cohere.com/api-keys",
     needsKey: true,
+    suggestedModel: "command-a-plus-05-2026",
     blurb: "Command models, strong at retrieval",
     freeTier: "Trial key, ~1,000 calls a month",
   },
