@@ -1924,9 +1924,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Other devices can reach MultiZone. Anything that can reach",
       "your computer",
       "and is paired can read your chats and run your tools. Pair only devices you own, and sign out ones you no longer carry.",
+      "What they send over your network is not encrypted; over Tailscale HTTPS, below, it is.",
+      "can be reached from the internet, by anyone, and nothing sent to it is encrypted. Choose another network or turn this off; Tailscale HTTPS, below, is the safe way from outside.",
       "Switched on, but not listening",
       "Which network",
       "Pick automatically",
+      "Automatic is using Tailscale, so a device without Tailscale can't connect. For one, pick your home network here; devices paired over Tailscale then have to pair again.",
       "Show your computer to nearby devices",
       "They find it without typing its address.",
       "Not showing nearby (",
@@ -1948,7 +1951,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Change this on the computer itself.",
       "Only your Tailscale devices can reach it, never the public internet. Each browser must pair; unused for 30 days, it signs out.",
       "Asking Tailscale…",
-      "Open on a Tailscale device, then pair below:"
+      "Open on a Tailscale device, then pair below:",
+      "Try again"
     ]
   },
   {

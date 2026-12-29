@@ -22,3 +22,8 @@ test("a saved local server is known by either address", () => {
   for (const other of [null, "", "http://localhost:9999/v1", "http://192.168.1.3:11434/v1", "https://localhost:11434/v1"]) assert.equal(presetForBaseUrl(other), null);
   for (const p of PROVIDER_PRESETS) assert.equal(presetForBaseUrl(p.baseUrl)?.id, p.id, "each preset is its own");
 });
+
+test("every hosted maker but OpenRouter has a model to start on, and it chats", async () => {
+  const { chats } = await import("../src/components/Onboarding/pick.ts");
+  for (const p of PROVIDER_PRESETS.filter((p) => p.needsKey && p.id !== "openrouter")) assert.ok(p.suggestedModel && chats(p.suggestedModel), p.id);
+});

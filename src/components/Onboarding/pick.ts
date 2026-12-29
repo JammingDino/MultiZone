@@ -1,11 +1,19 @@
-/** Not a chat model by its name: an embedder, a reranker, speech, pictures, a safety filter. */
-const NOT_CHAT = /embed|rerank|whisper|tts|moderation|dall|image|speech|transcri|diffusion|sdxl|\bflux|kokoro|parakeet|colbert|minilm|guard|(^|[/_-])(bge|gte|e5|clip)[-_]/i;
+/** Not a chat model by its name: an embedder, a reranker, speech, sound, pictures, video, a page reader, a translator, a safety filter, or one that only completes text. */
+const NOT_CHAT = new RegExp(
+  [
+    /embed|rerank|colbert|minilm|(^|[/_-])(bge|gte|e5|clip)[-_]/,
+    /whisper|tts|speech|transcri|translat|audio|voice|realtime|kokoro|parakeet|orpheus|lyria|(^|[/_-])(asr|live|sonic)([-_.]|$)/,
+    /dall|image|imagine|diffusion|sdxl|\bflux|cogv|(^|[/_-])(sora|veo)([-_.]|$)|(^|[/_-])ocr([-_.]|$)/,
+    /moderation|guard|content-safety/,
+    /babbage|davinci|gpt-3\.5-turbo-instruct|deep-research|computer-use|gliner|(^|\/)(aqa$|parse-)|[-_:]base([-_:]|$)|:(\S*-)?text(-|$)/,
+  ].map((r) => r.source).join("|"),
+  "i",
+);
 export const chats = (model: string): boolean => !NOT_CHAT.test(model);
 
-/** The model to start on (null when nothing listed chats, so the model step shows): the preset's suggestion if the server lists it, else the first that chats (not an embedder, a speech or an image model). */
+/** The model to start on (null when nothing listed chats, so the model step shows): the preset's suggestion if the server lists it (Google's list says "models/…"), else the first that chats. */
 export function pickModel(list: string[], suggested?: string): string | null {
-  if (suggested && list.includes(suggested)) return suggested;
-  return list.find(chats) ?? null;
+  return (suggested && list.find((m) => m === suggested || m === `models/${suggested}`)) || (list.find(chats) ?? null);
 }
 
 export interface Found { kind: "models" | "search"; name: string; url: string; models: string[]; needsKey: boolean }

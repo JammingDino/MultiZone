@@ -946,6 +946,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::memory::recall_memories,
         commands::library::list_library_entries,
         commands::library::upsert_library_entry,
+        commands::library::fetch_zone_link,
         commands::library::delete_library_entry,
         commands::files::read_output_file,
         preview::allow_preview,

@@ -312,8 +312,9 @@ pub async fn rename(db: &SqlitePool, id: &str, name: &str) -> AppResult<PairedDe
 
 /// A device names itself at pairing time, and the name is drawn in the device
 /// list — so it is untrusted display text. Trimmed, bounded, and stripped of
-/// control characters, which is the whole of the threat here.
-fn clean_name(name: &str) -> String {
+/// control characters, which is the whole of the threat here. The pairing card
+/// and the log of attempts clean what an asking device calls itself with it too.
+pub fn clean_name(name: &str) -> String {
     let cleaned: String = name.trim().chars().filter(|c| !c.is_control()).take(60).collect();
     if cleaned.is_empty() {
         "Unnamed device".to_string()

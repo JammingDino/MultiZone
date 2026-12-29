@@ -27,7 +27,7 @@ const MARKER: &str = "tailnet-serve-on";
 pub const NOT_INSTALLED: &str =
     "Tailscale isn't installed on this computer. Install it from tailscale.com, sign in, and try again.";
 pub const API_OFF: &str = "Waiting for the API server: it switches on with this, or turn it on in Settings → API.";
-pub const PORT_TAKEN: &str = "Tailscale already serves something else on port 443 of this computer, so MultiZone left it alone. Remove that (tailscale serve status shows it) and switch this on again.";
+pub const PORT_TAKEN: &str = "Tailscale already serves something else on port 443 of this computer, so MultiZone left it alone. Remove that (tailscale serve status shows it) and try again.";
 pub const NO_HTTPS: &str = "Your tailnet doesn't have HTTPS certificates turned on. Turn them on in the Tailscale admin console (DNS, HTTPS Certificates) and try again.";
 pub const FUNNELED: &str = "Tailscale Funnel is on for port 443, which would put MultiZone on the public internet, so it was switched off again. Turn Funnel off for port 443 and try again.";
 
@@ -145,7 +145,7 @@ fn port_use(json: &str) -> Result<(Port, bool), String> {
 fn explain(out: &str) -> String {
     // A link to the admin console is the most useful answer there is.
     if let Some(link) = out.split_whitespace().find(|w| w.starts_with("https://login.tailscale.com/")) {
-        return format!("Tailscale needs you to allow serving on your tailnet first: open {link}, then switch this on again.");
+        return format!("Tailscale needs you to allow serving on your tailnet first: open {link}, then try again.");
     }
     let lower = out.to_lowercase();
     if lower.contains("https") && (lower.contains("not enabled") || lower.contains("disabled")) {
@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn complaints_read_as_what_to_do() {
         assert_eq!(explain("error: HTTPS is not enabled for your tailnet"), NO_HTTPS);
-        assert!(explain("Serve is not enabled on your tailnet.\nTo enable, visit:\n\n  https://login.tailscale.com/f/serve?node=abc\n").ends_with("open https://login.tailscale.com/f/serve?node=abc, then switch this on again."));
+        assert!(explain("Serve is not enabled on your tailnet.\nTo enable, visit:\n\n  https://login.tailscale.com/f/serve?node=abc\n").ends_with("open https://login.tailscale.com/f/serve?node=abc, then try again."));
         assert!(explain("weird\nthing").starts_with("Tailscale refused the web address: weird"));
         assert_eq!(explain("failed to connect to local tailscaled"), crate::remote::funnel::NOT_RUNNING);
     }

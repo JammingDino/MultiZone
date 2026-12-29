@@ -76,16 +76,6 @@ enum State {
     },
 }
 
-/// A name a device gave itself, made safe to draw.
-///
-/// Same treatment as a paired device's name and for the same reason: this is
-/// text that arrived over the network and is about to be rendered next to a
-/// code the user is deciding whether to trust.
-pub fn clean_display_name(name: &str) -> String {
-    let cleaned: String = name.trim().chars().filter(|c| !c.is_control()).take(60).collect();
-    if cleaned.is_empty() { "An unnamed device".to_string() } else { cleaned }
-}
-
 /// Who asked. Display text off the network, so it is cleaned before it is kept.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,6 +94,11 @@ pub struct Requester {
 /// await point.
 static WINDOW: Mutex<Option<State>> = Mutex::new(None);
 
+/// A panic under the lock leaves the window as it was: every change to it is one assignment.
+fn window() -> std::sync::MutexGuard<'static, Option<State>> {
+    WINDOW.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// What the desktop shows, and what the phone's wizard reacts to.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,7 +116,7 @@ pub struct PairingOffer {
 /// Arm the desktop: from now until it expires, one device may ask for a code.
 pub fn arm() -> PairingOffer {
     let expires_at = now_ts() + CODE_TTL_MS;
-    *WINDOW.lock().unwrap() = Some(State::Armed { expires_at, ends: ends() });
+    *window() = Some(State::Armed { expires_at, ends: ends() });
     tracing::info!("pairing armed for {}s", CODE_TTL_MS / 1000);
     PairingOffer { code: None, expires_at, attempts_remaining: MAX_FAILURES, requester: None }
 }
@@ -132,7 +127,7 @@ pub fn arm() -> PairingOffer {
 pub fn open() -> PairingOffer {
     let expires_at = now_ts() + CODE_TTL_MS;
     let code = generate_code();
-    *WINDOW.lock().unwrap() = Some(State::Offered {
+    *window() = Some(State::Offered {
         code: code.clone(),
         expires_at,
         ends: ends(),
@@ -154,21 +149,21 @@ pub fn open() -> PairingOffer {
 /// endpoint is unauthenticated, so without the arming step anyone on the network
 /// could make a code appear on somebody else's screen.
 pub fn request_code(requester: Requester) -> Result<PairingOffer, &'static str> {
-    let mut guard = WINDOW.lock().unwrap();
+    let mut guard = window();
     let now = Moment::now();
 
     match guard.as_ref() {
         Some(State::Armed { ends, .. }) if now < *ends => {}
-        // The same device asking again (its wizard went Back and on, or reloaded): the code it is being
-        // shown still stands, so say so. Refused, its code field stayed shut until the code ran out.
-        Some(State::Offered { code, expires_at, ends, failures, requester: Some(r) })
-            if now < *ends && r.address == requester.address && r.name == requester.name =>
+        // The same device asking again (its wizard went Back and on, or reloaded), or a code shown by hand, which
+        // is for whoever types it: that code still stands, so say so. Refused, the code field stayed shut until it ran out.
+        Some(State::Offered { code, expires_at, ends, failures, requester: shown_for })
+            if now < *ends && shown_for.as_ref().is_none_or(|r| r.address == requester.address && r.name == requester.name) =>
         {
             return Ok(PairingOffer {
                 code: Some(code.clone()),
                 expires_at: *expires_at,
                 attempts_remaining: MAX_FAILURES.saturating_sub(*failures),
-                requester: Some(r.clone()),
+                requester: shown_for.clone(),
             });
         }
         // A code is already out for somebody else. Answering with a fresh one
@@ -206,13 +201,13 @@ pub fn request_code(requester: Requester) -> Result<PairingOffer, &'static str> 
 /// Close the pairing window. Idempotent — closing the dialog and the code
 /// expiring are the same outcome and should not be two code paths.
 pub fn close() {
-    *WINDOW.lock().unwrap() = None;
+    *window() = None;
 }
 
 /// The live window, or `None`. Expiry is evaluated here rather than by a timer,
 /// so a window nobody asked about simply is not open.
 pub fn status() -> Option<PairingOffer> {
-    let mut guard = WINDOW.lock().unwrap();
+    let mut guard = window();
     if matches!(guard.as_ref(), Some(State::Armed { ends, .. } | State::Offered { ends, .. }) if Moment::now() >= *ends) {
         *guard = None;
     }
@@ -271,7 +266,7 @@ impl Refusal {
 /// the way that goes wrong is a check and a consume with a suspension point
 /// between them.
 fn take_window(presented: &str) -> Result<(), Refusal> {
-    let mut guard = WINDOW.lock().unwrap();
+    let mut guard = window();
 
     // Armed is not offered: the desktop is waiting to be asked, and nothing has
     // been. Reported as "no window" rather than "wrong code", because guessing
@@ -387,7 +382,7 @@ async fn record_attempt(
     )
     .bind(new_id())
     .bind(address)
-    .bind(device_name.map(clean_display_name))
+    .bind(device_name.map(devices::clean_name))
     .bind(ok)
     .bind(reason)
     .bind(now_ts())
@@ -486,7 +481,7 @@ mod tests {
     fn an_expired_window_is_not_open() {
         let _g = guard();
         open();
-        if let Some(State::Offered { ends, .. }) = WINDOW.lock().unwrap().as_mut() {
+        if let Some(State::Offered { ends, .. }) = window().as_mut() {
             *ends = Moment::now();
         }
         assert!(status().is_none(), "an expired code must not still be on offer");
@@ -573,11 +568,36 @@ mod tests {
         assert!(take_window(&first).is_ok());
     }
 
+    /// "Show a code now instead": the device that then asks may type that code. It gets no other code, more time or tries.
+    #[test]
+    fn a_code_shown_by_hand_is_for_the_device_that_asks() {
+        let _g = guard();
+        let shown = open();
+        let _ = take_window("not it");
+        let asked = request_code(requester()).unwrap();
+        assert_eq!((&asked.code, asked.expires_at, asked.attempts_remaining), (&shown.code, shown.expires_at, MAX_FAILURES - 1));
+        assert!(status().unwrap().requester.is_none(), "asking doesn't make it that device's");
+        assert!(take_window(shown.code.as_ref().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn a_panic_under_the_lock_does_not_end_pairing() {
+        let _g = guard();
+        let _ = std::thread::spawn(|| {
+            let _held = window();
+            panic!("on purpose");
+        })
+        .join();
+        arm();
+        assert!(status().is_some());
+        close();
+    }
+
     #[test]
     fn an_expired_arm_is_not_armed() {
         let _g = guard();
         arm();
-        if let Some(State::Armed { ends, .. }) = WINDOW.lock().unwrap().as_mut() {
+        if let Some(State::Armed { ends, .. }) = window().as_mut() {
             *ends = Moment::now();
         }
         assert!(status().is_none());

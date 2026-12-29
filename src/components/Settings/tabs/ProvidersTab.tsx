@@ -316,7 +316,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
   // Done within the debounce, or after a failed save, would otherwise drop the last edit.
   useEffect(() => {
     closed.current = false;
-    return () => { closed.current = true; if (timer.current || failed.current) void save(); };
+    return () => { closed.current = true; if (!onConnected && (timer.current || failed.current)) void save(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [askDelete, setAskDelete] = useState(false);
@@ -351,7 +351,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
     } finally { setTesting(false); }
   }
 
-  /** Connect: save it, ask it for its models, and hand over once it answers. Cancel leaves nothing behind. */
+  /** Connect: save it, ask it for its models, and hand over once it answers. One that doesn't is not kept, whichever way this is left. */
   async function onConnect() {
     setTesting(true);
     setTestResult(null);
@@ -361,6 +361,14 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
       onConnected!(id, await api.fetchModels(id));
     } catch (e) {
       setTestResult(rawError(e));
+      // What was typed stays in the form; the next Connect makes it anew.
+      const gone = await goneIsDone(api.deleteProvider(id)).then(() => true, () => false);
+      if (gone) {
+        saves.current = Promise.resolve(null);
+        newId.current = crypto.randomUUID();
+        setId(null);
+        await refreshProviders().catch(() => {});
+      }
       setTesting(false);
     }
   }
@@ -370,7 +378,9 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
     setPresetId(p.id);
     setName(p.name);
     setBaseUrl(p.baseUrl);
-    if (p.suggestedModel && !defaultModel.trim()) setDefaultModel(p.suggestedModel);
+    // Another service's suggestion is no choice of the user's. Connections picks once it has the list (`pickModel`).
+    const typed = defaultModel.trim();
+    if (!onConnected && (!typed || typed === preset?.suggestedModel)) setDefaultModel(p.suggestedModel ?? "");
   }
 
   const canConnect = !testing && !!name.trim() && !!baseUrl.trim();

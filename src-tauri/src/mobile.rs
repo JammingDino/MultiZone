@@ -29,6 +29,8 @@ use std::time::Duration;
 pub struct FoundDesktop {
     /// `http://192.168.1.5:8765` — what the transport is handed verbatim.
     pub base_url: String,
+    /// What the computer calls itself, from the same health check.
+    pub machine: Option<String>,
     pub address: String,
     pub port: u16,
     /// The app's version, from its own health check, so a phone can say "that
@@ -144,6 +146,7 @@ fn probe(ip: Ipv4Addr, port: u16) -> Option<FoundDesktop> {
 
     Some(FoundDesktop {
         base_url: format!("http://{ip}:{port}"),
+        machine: value.get("machine").and_then(|v| v.as_str()).map(|m| m.trim_end_matches(".local")).filter(|m| !m.trim().is_empty()).map(crate::remote::devices::clean_name),
         address: ip.to_string(),
         port,
         version: value.get("version").and_then(|v| v.as_str()).map(str::to_string),

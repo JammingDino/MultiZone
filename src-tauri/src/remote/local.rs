@@ -357,7 +357,7 @@ fn asset_response(bytes: Vec<u8>, mime_type: String, csp_header: Option<String>,
 /// one never runs), no plugins, no `<base>` and no framing by another site.
 /// Styles may be inline (React and Mermaid write them). Inter is our own; a
 /// font picked in Settings → Appearance comes from Google Fonts. Images may come from any https site
-/// (a model's Markdown, favicons) and `fetch` too (a zone imported by URL),
+/// (a model's Markdown, favicons) and `fetch` too,
 /// so this is about running code, not about where data can go.
 /// shortcut: a cheat sheet shown in a `srcdoc` frame inherits it, so a sheet's
 /// own scripts do not run in a browser. An HTML file in the viewer is served

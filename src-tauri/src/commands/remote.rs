@@ -272,8 +272,7 @@ pub async fn advertise(app: &AppHandle, address: &str, port: u16) {
         return;
     }
 
-    let instance = hostname();
-    match discovery::Advertisement::start(&instance, ip, port, env!("CARGO_PKG_VERSION")) {
+    match discovery::Advertisement::start(crate::remote::local::machine_name(), mdns_instance(), ip, port, env!("CARGO_PKG_VERSION")) {
         Ok(handle) => slot.handle = Some(handle),
         Err(e) => {
             tracing::warn!("mDNS advertisement failed (the app is still reachable): {e}");
@@ -288,19 +287,16 @@ pub async fn stop_advertising(app: &AppHandle) {
     *state.mdns.lock().await = Discovery::default();
 }
 
-/// This machine's name, for the mDNS instance label. Falls back rather than
-/// failing: an unnamed machine should still be discoverable.
-/// The mDNS instance name `advertise` publishes (its host is this plus
-/// `.local`), so the host check can accept it.
+/// The mDNS host `advertise` publishes (this plus `.local`), so the host check
+/// can accept it. Not `machine_name`: a Mac answers for that name itself, and
+/// two answers for one name make it rename itself; and a device may have been
+/// paired at this one.
 pub fn mdns_instance() -> &'static str {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    NAME.get_or_init(|| discovery::sanitize_instance(&hostname()))
-}
-
-fn hostname() -> String {
-    std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "MultiZone".to_string())
+    NAME.get_or_init(|| {
+        let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default();
+        discovery::sanitize_instance(&name)
+    })
 }
 
 #[cfg(test)]

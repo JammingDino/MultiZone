@@ -150,6 +150,8 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
 
   const lanOn = appSettings.apiLan;
   const canGoLan = status?.lanAvailable ?? false;
+  const at = status?.bound ? status.interfaces.find((i) => i.address === status.address && !i.loopback) : undefined;
+  const overTailscale = (i: { name: string }) => i.name.startsWith("Tailscale"); // named by remote/discovery.rs
 
   return (
     <>
@@ -185,6 +187,17 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
               <span className="font-mono">{status?.baseUrl ?? "your computer"}</span> and is
               paired can read your chats and run your tools. Pair only devices you own, and
               sign out ones you no longer carry.
+              {at?.private && !overTailscale(at) && " What they send over your network is not encrypted; over Tailscale HTTPS, below, it is."}
+            </span>
+          </div>
+        )}
+
+        {lanOn && at && !at.private && (
+          <div role="alert" className="mt-2 flex items-start gap-2 rounded border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-2.5 py-2 text-xs">
+            <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger-ink)]" />
+            <span>
+              <span className="font-mono">{at.address}</span> can be reached from the internet, by anyone, and nothing sent to it
+              is encrypted. Choose another network or turn this off; Tailscale HTTPS, below, is the safe way from outside.
             </span>
           </div>
         )}
@@ -229,6 +242,12 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
                   </option>
                 ))}
             </select>
+            {!appSettings.apiBindAddress && at && overTailscale(at) && status.interfaces.some((i) => i.private && !i.loopback && !overTailscale(i) && !i.address.startsWith("169.254.")) && (
+              <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
+                Automatic is using Tailscale, so a device without Tailscale can't connect. For one, pick your home network here; devices
+                paired over Tailscale then have to pair again.
+              </p>
+            )}
           </div>
         )}
 
@@ -314,10 +333,12 @@ function TailnetWeb({
   const url = on ? status?.tailnetUrl : null;
   const why = on ? status?.tailnetError : null;
 
-  async function toggle(v: boolean) {
+  /** Tailscale is asked once each time this is switched on, so trying again is off and on. */
+  async function toggle(v: boolean, again = false) {
     if (readOnly || busy) return;
     setBusy(true);
     try {
+      if (again) await setAppSettings({ apiTailnetHttps: false });
       await setAppSettings({ apiTailnetHttps: v });
       // It serves the API, so it switches the API on, as remote access does.
       if (v && !apiEnabled) await apply({ apiEnabled: true });
@@ -359,7 +380,15 @@ function TailnetWeb({
       {!busy && why && (
         <div className="mt-2 flex items-start gap-2 rounded border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-2.5 py-2 text-xs">
           <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger-ink)]" />
-          <ErrorNote error={why} className="min-w-0" />
+          <ErrorNote error={why} className="min-w-0 flex-1" />
+          {!readOnly && (
+            <button
+              onClick={() => void toggle(true, true)}
+              className="flex shrink-0 items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)]"
+            >
+              <RefreshCw size={12} /> Try again
+            </button>
+          )}
         </div>
       )}
     </section>

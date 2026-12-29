@@ -16,6 +16,16 @@ test("models that only search, rank, listen, speak or draw are not for chat", ()
   for (const m of ["llama3.2:latest", "qwen3:8b", "gemma-3-4b-it", "deepseek-r1:14b", "openai/gpt-oss-20b", "mistral-nemo", "llava:7b", "phi4-mini"]) assert.equal(chats(m), true, m);
 });
 
+test("what a maker lists beside its chat models is never started on", () => {
+  for (const m of ["babbage-002", "davinci-002", "gpt-3.5-turbo-instruct", "gpt-audio-1.5", "gpt-live-1.2", "gpt-realtime-2.1", "gpt-transcribe", "gpt-image-2.6-flare", "sora-2", "o3-deep-research", "omni-moderation-latest",
+    "models/veo-3.1-generate", "models/gemini-3-flash-native-audio", "models/imagen-4", "models/aqa", "grok-imagine-video-1.5", "grok-voice-3.0", "mistral-ocr-4-0", "voxtral-mini-tts-2603", "canopylabs/orpheus-v1-english", "openai/gpt-oss-safeguard-20b",
+    "command-a-translate-08-2025", "parse-v5.1", "nvidia/gliner-pii", "GLM-ASR-2512", "CogVideoX-3", "llama3:8b-text-q4_0", "granite-4-base"]) assert.equal(chats(m), false, m);
+  for (const m of ["gpt-6.2-sol", "chat-latest", "meta/llama-3.3-70b-instruct", "claude-sonnet-5-6", "command-a-vision-07-2025", "openrouter/free", "olive-7b", "qwen2.5-vl:7b", "mistral-large-latest", "GLM-4.7-Flash"]) assert.equal(chats(m), true, m);
+  assert.equal(pickModel(["babbage-002", "gpt-6-luna", "gpt-6.2-sol"], "gpt-6.2-sol"), "gpt-6.2-sol");
+  assert.equal(pickModel(["babbage-002", "gpt-6-luna"], "gone"), "gpt-6-luna");
+  assert.equal(pickModel(["models/gemini-a", "models/gemini-b"], "gemini-b"), "models/gemini-b", "Google's names");
+});
+
 test("what was found: ready servers list only chat models, the rest say what they need", () => {
   const f = (name, models, needsKey = false, kind = "models") => ({ kind, name, url: name, models, needsKey });
   const { ready, stuck } = sortFound([f("Ollama", ["bge-m3", "qwen3:8b"]), f("LM Studio", []), f("Jan", ["bge-m3"]), f("oMLX", [], true), f("SearXNG", [], false, "search")]);

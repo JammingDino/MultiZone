@@ -28,6 +28,7 @@ import { resolveBaseProvider } from "@/lib/baseZone";
 import { installEntry, installTeam, updateFromLibrary, saveZoneToLibrary, importEntryFromJson } from "@/lib/zoneLibrary";
 import { ZoneForm } from "./ZoneForm";
 import { openPacks, packFromText } from "@/lib/packs";
+import { openConnections } from "@/lib/connections";
 import { PackLibrary, Warn } from "./PackLibrary";
 import { InstalledZones, useZoneActions } from "./InstalledZones";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
@@ -381,11 +382,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
     if (!url || busy) return;
     setBusy(true);
     try {
-      const res = await fetch(url).catch(() => null);
-      // A 404 page used to be read as the zone and fail as "Not valid JSON";
-      // a file that was fetched but isn't a zone said the link couldn't be fetched.
-      if (!res?.ok) return flash(`Couldn't fetch that link${res ? ` (HTTP ${res.status})` : ""}`, false);
-      const text = await res.text();
+      const text = await api.fetchZoneLink(url);
       const pack = packFromText(text);
       if (pack) return openPacks({ install: pack });
       const name = url.split("/").pop()?.replace(/\.json.*$/i, "") ?? "Imported zone";
@@ -431,12 +428,15 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
                 label="New zone"
                 onClick={() => openEditor(null)}
               />
-              <NavItem
-                active={view === "claude"}
-                icon={<Download size={14} />}
-                label="From Claude Code"
-                onClick={() => setView("claude")}
-              />
+              {/* A phone on its own has no Claude Code to read. */}
+              {!phoneStandalone() && (
+                <NavItem
+                  active={view === "claude"}
+                  icon={<Download size={14} />}
+                  label="From Claude Code"
+                  onClick={() => setView("claude")}
+                />
+              )}
               <InstalledZones
                 compact
                 actions={zoneActions}
@@ -694,6 +694,7 @@ function LibraryView(props: {
 
       {/* scroll content */}
       <div onDragOver={p.onDragOver} onDragLeave={p.onDragLeave} onDrop={p.onDrop} className="mz-fade-end relative flex-1 overflow-y-auto px-5 pt-3">
+        {!p.canInstall && <NeedsModel />}
         {p.teams.length > 0 && (
           <>
             <SectionLabel>Teams</SectionLabel>
@@ -773,6 +774,16 @@ function LibraryView(props: {
         </div>
       </div>
     </>
+  );
+}
+
+/** Why every Install is greyed out: a zone needs a model to run on. */
+function NeedsModel() {
+  return (
+    <p className="mb-4 text-xs text-[var(--color-text-muted)]">
+      To install a zone, first{" "}
+      <button type="button" onClick={() => openConnections("models")} className="text-[var(--color-accent)] hover:underline coarse:min-h-10">connect a model service</button>.
+    </p>
   );
 }
 
@@ -1058,6 +1069,7 @@ function DetailView({
       </div>
 
       <div className="flex-1 overflow-y-auto px-7 py-6">
+        {!installed && !canInstall && <NeedsModel />}
         <div className="mb-4 flex items-start gap-4">
           <span className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-2xl shadow-md" style={{ background: accent }}>
             <Icon size={28} color="white" />
