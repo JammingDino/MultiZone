@@ -1,4 +1,5 @@
 import { liveChats } from "@/lib/archive";
+import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { isolated, titled } from "@/lib/scripts";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
@@ -416,14 +417,15 @@ const FILE_MANAGER = IS_MAC ? "Finder" : /Win/.test(navigator.userAgent) ? "Expl
 /**
  * A file or folder's right-click menu: copy its path, show it in the file
  * manager, or hand it to another recent chat (the same grant a drop makes,
- * `POST /api/chats/:id/paths`). The chat it is handed from is not offered.
+ * `POST /api/chats/:id/paths`). The chat it is handed from is not offered, nor one that is locked.
  */
 function FileMenu({ path, x, y, onClose }: { path: string; x: number; y: number; onClose: () => void }) {
   const here = useContext(PanelChat);
   const allChats = useApp((s) => s.chats);
   const [giving, setGiving] = useState(false);
+  const unlocked = useChatLocks((s) => s.unlocked);
   const recent = liveChats(allChats, useApp.getState().projects)
-    .filter((c) => c.id !== here && !c.initiatedByZoneId)
+    .filter((c) => c.id !== here && !c.initiatedByZoneId && !isLockedNow(allChats, c.id, unlocked))
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 8);
   const act = (f: () => Promise<unknown>, failed: string) => () => { onClose(); void f().catch(reportError(failed)); };

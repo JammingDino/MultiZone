@@ -60,6 +60,7 @@ pub async fn grant_chat_path(
     path: String,
     source: Option<String>,
 ) -> AppResult<ChatPath> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let out = crate::grants::grant(&state.db, &chat_id, &path, source.as_deref().unwrap_or("picker")).await?;
     paths_changed(&app, &chat_id);
     Ok(out)
