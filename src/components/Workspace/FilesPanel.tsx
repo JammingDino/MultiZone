@@ -23,6 +23,7 @@ import { formatBytes } from "@/lib/format";
 import type { DirEntry } from "@/lib/types";
 import { MiddlePath } from "@/components/common/MiddlePath";
 import { ErrorNote } from "@/components/common/ErrorNote";
+import { appActivity, onAppActivity } from "@/lib/appActivity";
 import { isShowing } from "@/lib/tabLayout";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { grantAll, pickFolders, useChatPaths } from "@/components/Chat/GrantChip";
@@ -95,14 +96,21 @@ export function FilesPanel({ chatId }: { chatId: string }) {
     // This panel's own watch, asked again while it is open so a closed tab's runs out.
     // (Not randomUUID: a phone on plain http has none.) The focus re-read covers a refusal.
     const id = Math.random().toString(36).slice(2);
-    const watch = () => void api.watchDir(id, treeRoot).catch(() => {});
+    // Nobody reads the tree of a hidden window: its watch runs out, and coming back asks again and re-reads.
+    const watch = () => { if (!appActivity().hidden) void api.watchDir(id, treeRoot).catch(() => {}); };
     watch();
     const beat = window.setInterval(watch, 30_000);
     const off = api.onFilesChanged((dirs) => refresh(new Set(dirs.map(norm))));
     const onFocus = () => refresh("all");
     window.addEventListener("focus", onFocus);
+    let hidden = appActivity().hidden;
+    const offSeen = onAppActivity((a) => {
+      if (hidden && !a.hidden) { watch(); refresh("all"); }
+      hidden = a.hidden;
+    });
     return () => {
       window.clearInterval(beat);
+      offSeen();
       api.watchDir(id, null).catch(() => {});
       off.then((f) => f());
       window.removeEventListener("focus", onFocus);
