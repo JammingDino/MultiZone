@@ -30,7 +30,7 @@ let known: Known[] = [];
 export const knowProviders = (providers: Known[]) => { known = providers; };
 
 function isLocalHost(host: string): boolean {
-  return isTailscaleHost(host) || /^(localhost|\[::1\]|0\.0\.0\.0|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|\.local$|^[^.\[]+$/i.test(host);
+  return isTailscaleHost(host) || /^(localhost|\[::1\]|0\.0\.0\.0|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|\.(local|lan)$|^[^.\[]+$/i.test(host);
 }
 
 /** The provider an address belongs to: the longest base URL it starts under, none if two names tie. */

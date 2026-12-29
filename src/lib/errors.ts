@@ -70,8 +70,9 @@ function classify(s: string, body: string): Fallback | null {
   // Our own words (error.rs `no_web_page`): who was asked, by name where it is a provider.
   const page = /^(?:[a-z0-9 ]+ error: )?(.+?) didn't answer: a web page came back/i.exec(body);
   if (page) {
-    const at = classifyUnreachable(body);
-    return rule(`${at?.name ?? at?.host ?? page[1]} didn't answer: a web page came back instead`, `${SIGN_IN} Otherwise check the address.`, "retry");
+    // An MCP server is named by its host alone.
+    const at = classifyUnreachable(/^(localhost|[^\s:/]+\.[^\s:/]+)$/i.test(page[1]) ? body.replace(page[1], `http://${page[1]}`) : body);
+    return rule(`${at?.name ?? at?.host ?? page[1]} didn't answer: a web page came back instead`, at?.local ? "Something else may be running at that address." : `${SIGN_IN} Otherwise check the address.`, "retry");
   }
   if (FROM_PROVIDER.test(s)) {
     const known = classifyProvider(s);

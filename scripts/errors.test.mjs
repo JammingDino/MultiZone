@@ -142,3 +142,9 @@ test("a server that never finishes loading its model says so, and what to look a
   assert.equal(`${f.headline}. ${f.hint}`, said);
   assert.equal(f.action, "retry");
 });
+
+test("a web page from a server of one's own speaks of no hotel", () => {
+  const said = (whom) => errorText(`${whom} didn't answer: a web page came back instead. On a hotel, train or café network, open a browser and sign in to it first.`);
+  for (const local of ["http://localhost:1234/v1", "http://100.101.2.3:8000/v1/chat/completions", "http://box.lan/v1", "127.0.0.1", "mini.tail1234.ts.net"]) assert.doesNotMatch(said(local), /hotel/, local);
+  for (const far of ["https://api.example.com/v1", "mcp.example.com", "Google", "The download"]) assert.match(said(far), /hotel/, far);
+});
