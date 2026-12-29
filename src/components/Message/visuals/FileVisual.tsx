@@ -1,6 +1,7 @@
 import { FileText, FolderPlus, MoveRight, Copy, Trash2 } from "lucide-react";
 import { isolated, titled } from "@/lib/scripts";
 import { revealPath } from "@/lib/tauri";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { reportError } from "@/lib/reportError";
 import { Shaped } from "./Shaped";
 
@@ -146,8 +147,9 @@ function Card({
         )}
         <button
           onClick={() => revealPath(path).catch(reportError("Couldn't show it in its folder"))}
-          title={`${path}\nClick to show in folder`}
-          className={`min-w-0 truncate text-left hover:underline ${
+          disabled={phoneStandalone()}
+          title={`${path}\n${phoneStandalone() ? "On your computer" : "Click to show in folder"}`}
+          className={`min-w-0 truncate text-left enabled:hover:underline ${
             struck ? "text-[var(--color-text-muted)] line-through" : "text-[var(--color-text)]"
           }`}
         >
