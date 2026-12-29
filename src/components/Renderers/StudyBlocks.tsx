@@ -301,17 +301,22 @@ export function Flashcard({
 // ─── The deck, inline ────────────────────────────────────────────────────────
 
 export function FlashcardDeckBlock({ setId, title, cards, inStudy }: DeckData & { /** Drawn in the Study tab itself. */ inStudy?: boolean }) {
-  const [idx, setIdx] = useState(0);
+  // The card being read, by id: one deleted elsewhere before it must not move the person on.
+  const [at, setAt] = useState({ id: cards[0]?.id, i: 0 });
+  const found = cards.findIndex((c) => c.id === at.id);
+  const idx = found >= 0 ? found : Math.max(0, Math.min(at.i, cards.length - 1));
   const [flipped, setFlipped] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const openStudy = useOpenStudyTab();
   const { missing } = useQuizAnswers(setId); // whether the set is still there, as a quiz asks
-  const card = cards[Math.min(idx, cards.length - 1)];
+  const card = cards[idx];
+  useEffect(() => setFlipped(false), [card?.id]);
 
   const go = (to: number) => {
-    setIdx(Math.max(0, Math.min(cards.length - 1, to)));
+    const i = Math.max(0, Math.min(cards.length - 1, to));
+    setAt({ id: cards[i]?.id, i });
     setFlipped(false);
   };
 

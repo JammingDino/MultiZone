@@ -22,6 +22,7 @@ import { onComputer } from "@/lib/remote/transport";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
+import { isNotFound } from "@/lib/goneIsDone";
 import { useApp } from "@/store/app";
 import type { SourceCoverage, StudyCard, StudyGrade, StudyOverview, StudySet, StudySetDetail } from "@/lib/types";
 import { boardTab, deskLayout, studyReviewTab, studySetTab } from "@/lib/tabLayout";
@@ -553,7 +554,15 @@ function SetRow({ set }: { set: StudySet }) {
 
   useEffect(() => {
     if (!open) return;
-    api.getStudySet(set.id).then(setDetail).catch(() => setDetail(null));
+    let live = true;
+    // Read again when it changes elsewhere; a read that fails leaves what is shown.
+    const load = () => void api.getStudySet(set.id).then((d) => live && setDetail(d), (e) => live && isNotFound(e) && setDetail(null));
+    load();
+    const un = api.onStudyChanged(load);
+    return () => {
+      live = false;
+      void un.then((f) => f());
+    };
   }, [open, set.id]);
 
   const badge =
