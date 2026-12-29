@@ -114,6 +114,8 @@ export function watchIdle() {
   const active = (e: Event) => {
     // A layout shift under a still mouse fires moves with no movement in them.
     if (e instanceof PointerEvent && e.type === "pointermove" && !e.movementX && !e.movementY) return;
+    // The first touch after a sleep comes before the timer: it must not count as never having left.
+    if (Date.now() - lastActive > 1000) check();
     lastActive = Date.now();
     if (!anyOpen()) return;
     if (Math.abs(lastActive - lastShared) > 1000) try { localStorage.setItem(ACTIVE, String((lastShared = lastActive))); } catch { /* storage is off */ }
@@ -126,7 +128,7 @@ export function watchIdle() {
     window.addEventListener(type, active, { capture: true, passive: true });
   }
   // The password was typed just now, maybe in another window.
-  useChatLocks.subscribe((s, was) => { if (s.unlocked.length > was.unlocked.length) lastActive = Date.now(); });
+  useChatLocks.subscribe((s, was) => { if (s.unlocked.length > was.unlocked.length) lastActive = Date.now(); look(); });
   const relock = () => {
     if (!anyOpen()) return;
     for (const root of useChatLocks.getState().unlocked) dropTranscripts(root);
@@ -135,7 +137,10 @@ export function watchIdle() {
   const check = () => {
     if (idleExpired(usedAnywhere(), Date.now(), minutes())) relock();
   };
-  setInterval(check, 15_000);
+  // Often, as a timer stands still in sleep and what was open shows until it goes off; only while something is open.
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const look = () => { if (anyOpen()) timer ??= setInterval(check, 3_000); else timer = void clearInterval(timer); };
+  look();
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") check();
     else if (isRemote() && !isLocalBrowser() && minutes() > 0) relock();
