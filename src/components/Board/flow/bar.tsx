@@ -5,10 +5,12 @@ import { Popover } from "@/components/common/Popover";
 import { Toggle } from "@/components/common/Toggle";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { IS_MAC } from "@/lib/shortcuts";
+import { useMinute } from "@/lib/today";
 import { replyWords } from "@/lib/errors";
 import { cardScale } from "@/store/app";
 import type { TriggerRun } from "@/lib/types";
 import { newAlso } from "@/lib/triggerSwitch";
+import { whoseTime } from "@/lib/automationRows";
 import { NO_PRICE, costText, runCost, spentToday } from "@/lib/goals";
 import { GoneNote } from "@/components/Settings/controls";
 import { AddPanel } from "../AddPanel";
@@ -46,6 +48,7 @@ function useInView(on: boolean) {
 export function FlowBar({ rows, phone, tidy }: { rows: 1 | 2; phone?: boolean; tidy?: () => void }) {
   const F = useF(), s = useFlow((x) => x), { t, flow: f, runs } = s, run = useRun(), wrong = useMemo(F.wrong, [f, t, F])[0];
   const bar = useInView(!phone && !!t);
+  useMinute(runs.length > 0);
   if (!t) return null;
   const cap = t.dailyCapUsd, on = t.enabled;
   const still = (!s.back.length && !s.fwd.length && !Object.keys(f.at).length) || undefined; // nothing to undo, redo or tidy yet: together, so none of them moves under the hand
@@ -67,7 +70,7 @@ export function FlowBar({ rows, phone, tidy }: { rows: 1 | 2; phone?: boolean; t
         {!phone && <RunOnce />}
       </div>
       {rows === 2 && <div className="fe-bar-row fe-bar-2">
-        {phone && <span className="fe-sets">{onWords(f)}</span>}
+        {phone && <span className="fe-sets">{onWords(f)}{whoseTime(t)}</span>}
         <span className="fe-spend" title={cap != null ? `Spent today: ${costText(t.spentTodayUsd, t.unpriced, money)} of ${money(cap)}. At the limit it turns itself off.${t.unpriced ? ` ${NO_PRICE}.` : ""}` : "Spent today. It has no limit for a day: set one in Settings, Automations"}>
           {cap != null && cap > 0 && <span className="fe-meter" aria-hidden><i style={{ width: `${Math.min(1, t.spentTodayUsd / cap) * 100}%` }} data-near={t.spentTodayUsd / cap > 0.8 || undefined} /></span>}{spentToday(t, money)}</span>
         <span className="fe-last"><span className="fe-label">Last runs</span>{runs.length ? <span className="mz-auto-dots">{[...runs].reverse().map((r) => { const it = r.id === run?.id, says = `${ago(r.firedAt)}: ${RUN_WORD[r.status] ?? r.status}`; return <button key={r.id} type="button" className="mz-auto-dot" data-s={r.status} data-on={it ? "1" : undefined} aria-label={`Run ${says}${it ? " (shown)" : ""}`} title={says} onClick={() => F.set({ shown: it ? null : r.id })} />; })}</span> : <span>none yet</span>}</span>

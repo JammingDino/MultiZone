@@ -199,10 +199,10 @@ async fn a_schedule_the_cap_stops_says_whose_it_is() {
     ran(&db, "night", "done", 2_000_000).await;
     let t = row(&db, "a").await;
     let c = used_up(&db, "a").await.unwrap();
-    let (title, message, why) = said_at_cap(&t, &c, 2.0, &spent_words(&db, &c).await, false);
+    let (title, message, why) = said_at_cap(&t, &c, 2.0, &spent_words(&db, &c).await, false, "Tue 29 Dec");
     assert_eq!(title, "\"a\" was paused at the spending limit of \"night\"");
     assert!(message.contains("daily cap of \"night\": $2.00 was spent today, that cap is $2.00. Turn it on again to carry on"), "{message}");
-    assert_eq!(why, "Paused: reached the daily spending limit of $2.00 of \"night\", which it counts towards. Raise that limit, or turn it on tomorrow.");
+    assert_eq!(why, "Paused: reached the daily spending limit of $2.00 of \"night\", which it counts towards, on Tue 29 Dec. Raise that limit, or turn it on again the next day.");
     let (ids, start) = record(&db, &t, vec![("s".into(), json!({}))], vec![], Mark::None, true, false).await.unwrap();
     assert!(start.is_empty());
     assert_eq!(run_row(&db, &ids[0]).await.unwrap().error.as_deref(), Some("Skipped: it counts towards the daily spending limit of \"night\", and that was reached."));
@@ -215,8 +215,8 @@ async fn a_schedule_the_cap_stops_says_whose_it_is() {
     let night = row(&db, "night").await;
     let c = used_up(&db, "night").await.unwrap();
     for (others, who) in [(false, "It has spent $2.00 today, its cap is $2.00."), (true, "It and the schedules it made have spent $2.00 today, its cap is $2.00.")] {
-        let (title, message, why) = said_at_cap(&night, &c, 2.0, &spent_words(&db, &c).await, others);
-        assert!(title == "\"night\" was paused at its spending limit" && message.starts_with(who) && why == "Paused: reached its daily spending limit of $2.00. Raise the limit, or turn it on tomorrow.", "{message}");
+        let (title, message, why) = said_at_cap(&night, &c, 2.0, &spent_words(&db, &c).await, others, "Tue 29 Dec");
+        assert!(title == "\"night\" was paused at its spending limit" && message.starts_with(who) && why == "Paused: reached its daily spending limit of $2.00 on Tue 29 Dec. Raise the limit, or turn it on again the next day.", "{message}");
     }
     assert!(counted_with(&db, "night").await && !counted_with(&db, "a").await);
 }
@@ -371,4 +371,18 @@ async fn a_step_stops_in_the_middle_at_the_daily_limit() {
     // The chat's own token limit ends a step as before.
     crate::events::record(&db, "sub", Some("t"), None, "spend_limit", "x", Some(json!({ "spent": 5, "cap": 5 }))).await;
     assert_eq!(outcome(&db, "sub".into(), 0, 0).await.unwrap().2, None);
+}
+
+/// The clock was a month ahead, and was put right: what ran meanwhile is of days still to come, not of this one, for weeks.
+#[tokio::test]
+async fn a_clock_put_back_does_not_leave_it_held() {
+    let db = db().await;
+    ran(&db, "night", "done", 2_000_000).await;
+    assert!(held(&db, "night").await && last_hour(&db, "night").await.unwrap() == 2);
+    sqlx::query("UPDATE trigger_runs SET fired_at = fired_at + 30 * 86400000").execute(&db).await.unwrap();
+    assert!(!held(&db, "night").await);
+    assert_eq!((spent_today(&db, "night").await, last_hour(&db, "night").await.unwrap()), (0, 0));
+    // Put back by a little: still what was spent, and still this hour's.
+    sqlx::query("UPDATE trigger_runs SET fired_at = ?1").bind(now_ts() + 60_000).execute(&db).await.unwrap();
+    assert_eq!(last_hour(&db, "night").await.unwrap(), 2);
 }

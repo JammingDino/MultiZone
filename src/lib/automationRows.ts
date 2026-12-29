@@ -12,6 +12,14 @@ export function atTime(hhmm: string | null | undefined): string {
   return Number.isInteger(h) && Number.isInteger(m) ? new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : (hhmm ?? "");
 }
 
+/** Said after a clock's time where that isn't the time here: a schedule goes by the computer's, and this may be a phone abroad. */
+export function whoseTime(t: Pick<Trigger, "kind" | "config" | "nextRunAt">): string {
+  const { repeat, timeOfDay } = t.config, next = t.nextRunAt;
+  if (t.kind !== "schedule" || (repeat !== "daily" && repeat !== "weekly") || !next) return "";
+  const [h, m] = String(timeOfDay).split(":").map(Number);
+  return new Date(next).setHours(h!, m!, 0, 0) === next ? "" : " (your computer's time)"; // setHours, as a time the clocks skip that day is an hour later here too
+}
+
 /** A time as people say it: "today 21:00", else its day and date. */
 export function when(ms: number | null | undefined, now = Date.now()): string {
   if (!ms) return "—";
@@ -24,7 +32,7 @@ export function when(ms: number | null | undefined, now = Date.now()): string {
 const every = (min: number) => (min === 1 ? "Every minute" : min === 60 ? "Every hour" : min % 60 ? `Every ${min} min` : `Every ${min / 60} hours`);
 
 /** What sets it off, in a few words. */
-export function describe(t: Pick<Trigger, "kind" | "config" | "enabled" | "lastFiredAt">): string {
+export function describe(t: Pick<Trigger, "kind" | "config" | "enabled" | "lastFiredAt" | "nextRunAt">): string {
   const c = t.config;
   switch (t.kind) {
     case "folder": {
@@ -37,7 +45,7 @@ export function describe(t: Pick<Trigger, "kind" | "config" | "enabled" | "lastF
       const days: number[] = [...(c.weekdays ?? [])].sort();
       return c.repeat === "once" ? (!t.enabled && c.runAt > (t.lastFiredAt ?? 0) ? `Once, ${when(c.runAt)}` : "Once")
         : c.repeat === "interval" ? every(c.intervalMinutes)
-        : c.repeat === "weekly" ? `${days.join() === "1,2,3,4,5" ? "Weekdays" : days.map((d) => DAYS[d]).join(", ")} at ${atTime(c.timeOfDay)}` : `Every day at ${atTime(c.timeOfDay)}`;
+        : c.repeat === "weekly" ? `${days.join() === "1,2,3,4,5" ? "Weekdays" : days.map((d) => DAYS[d]).join(", ")} at ${atTime(c.timeOfDay)}${whoseTime(t)}` : `Every day at ${atTime(c.timeOfDay)}${whoseTime(t)}`;
     }
     case "imap": return `Mail to ${c.username || "an address"} in ${c.folder || "INBOX"}${c.from ? `, from “${c.from}”` : ""}${c.subject ? `, subject “${c.subject}”` : ""}`;
     case "gmail": return `Gmail matching “${c.query || "anything"}”`;

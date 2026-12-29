@@ -482,6 +482,18 @@ pub async fn hold_goal(db: &SqlitePool, id: &str) -> AppResult<Option<Held>> {
     Ok(row.filter(|(_, title)| !is_sealed(title)).map(|(lead, _)| Held::new(lead.as_deref().unwrap_or(id))))
 }
 
+/// `work` of goal `id`, done as whoever has its chat open, like a run's ([`run_holder`]): a task of its own is else the window's.
+/// Nobody has: as the caller, who finds it shut and waits.
+pub async fn as_goal_holder<F: std::future::Future>(db: &SqlitePool, id: &str, work: F) -> F::Output {
+    let lead: Option<String> = sqlx::query_scalar("SELECT lead_chat_id FROM goals WHERE id = ?1").bind(id).fetch_optional(db).await.ok().flatten().flatten();
+    let root = match lead {
+        Some(c) => own_root(db, &c).await.ok().flatten(),
+        None => None,
+    };
+    let who = super::holder_of(root.as_slice()).unwrap_or_else(super::current_holder);
+    super::as_holder(who, work).await
+}
+
 // ─── An automation run that waits for its chat ────────────────────────────────
 
 /// What its history says meanwhile, of [`Closed`].
@@ -665,6 +677,27 @@ mod tests {
         assert_eq!(sqlx::query_scalar::<_, String>(all).fetch_one(&db).await.unwrap(), was);
         assert_eq!(title().await.unwrap(), "colorsteel");
         assert!(freed().contains("g"), "it was closed, so its goal waited, and goes on");
+    }
+
+    /// A goal works as whoever has its chat open: a phone's unlock is as good as the window's.
+    #[tokio::test]
+    async fn a_goal_goes_on_as_whoever_opened_its_chat() {
+        let db = pool("res-goal-phone").await;
+        let shut_now = || async { goal_shut(&db, &crate::goals::get(&db, "g").await.unwrap()).await };
+        assert!(as_goal_holder(&db, "g", shut_now()).await, "nobody has it open");
+        let phone = lock::Holder::Device("goal-phone".into());
+        lock::tests_support::open_for(&phone, "res-goal-phone");
+        assert!(shut_now().await, "not open in the window");
+        assert!(!as_goal_holder(&db, "g", shut_now()).await);
+        assert_eq!(as_goal_holder(&db, "g", async { lock::current_holder() }).await, phone, "and its turns are the phone's");
+        lock::sessions(|s| s.close_holder(&phone));
+        assert!(as_goal_holder(&db, "g", shut_now()).await);
+        // One without a lock, or that is gone: as whoever asks.
+        sqlx::query("UPDATE goals SET lead_chat_id = 'free'").execute(&db).await.unwrap();
+        let tab = lock::Holder::Browser("goal-tab".into());
+        for id in ["g", "gone"] {
+            assert_eq!(lock::as_holder(tab.clone(), as_goal_holder(&db, id, async { lock::current_holder() })).await, tab);
+        }
     }
 
     /// What reads a run without asking for its chat keeps its words: a step at work on any path, and what comes right after.

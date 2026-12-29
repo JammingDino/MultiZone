@@ -150,7 +150,7 @@ function EverythingBody() {
   // A slow answer to an earlier search or question must not replace what a later one shows.
   const latest = useRef({ search: 0, facts: 0, question: "" });
   latest.current.question = query;
-  const now = Date.now();
+  const [now, setNow] = useState(() => Date.now());
 
   const search = useCallback(async (q: string, keepOpen = false) => {
     const days = RANGES.find((r) => r.id === range)?.days ?? 0;
@@ -190,6 +190,8 @@ function EverythingBody() {
   }, [query, search, loadFacts]);
   // While the page is open: the index reads new changes on its own, so look again, and search again when it moved.
   const inFront = useInFront();
+  useEffect(() => setNow(Date.now()), [hits, facts, inFront]);
+  usePoll(() => setNow(Date.now()), 60_000, inFront); // "Today" and "5 min" go by the clock
   usePoll(async () => {
     const now = await api.brainStatus().catch(() => null);
     if (!now || JSON.stringify(now) === JSON.stringify(status)) return;

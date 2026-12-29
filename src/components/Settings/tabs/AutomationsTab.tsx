@@ -1,5 +1,5 @@
 import { liveProjects, pickableChats } from "@/lib/archive";
-import { asInput, byGoals, describe, formNeeds, groupRows, inAnHour, needsNewTime, newMaxPerHour, when, withLast } from "@/lib/automationRows";
+import { asInput, byGoals, describe, formNeeds, groupRows, inAnHour, needsNewTime, newMaxPerHour, when, whoseTime, withLast } from "@/lib/automationRows";
 import { mayJoinChat, newAlso, newCatchUp, switchSource, whileClosed } from "@/lib/triggerSwitch";
 import { useEffect, useRef, useState } from "react";
 import { useEditForm } from "@/lib/useEditForm";
@@ -14,6 +14,7 @@ import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle, ToggleRow } from "@/components/common/Toggle";
 import { useApp } from "@/store/app";
 import { whenSeen } from "@/lib/appActivity";
+import { useToday } from "@/lib/today";
 import { COST_UNKNOWN, NO_PRICE, runCost, spentToday } from "@/lib/goals";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
@@ -67,6 +68,7 @@ export function newAutomation(kind: TriggerKind) {
 export function AutomationsTab() {
   const [triggers, setTriggers] = useState<Trigger[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const today = useToday(); // "next tomorrow 09:00" and what was spent today
   const [waiting, setWaiting] = useState<TriggerRun[]>([]);
   const [running, setRunning] = useState<TriggerRun[]>([]);
   const { draft, changed, open: setDraft, edit, look, gone, save: send } = useEditForm<TriggerInput>("automation");
@@ -103,7 +105,7 @@ export function AutomationsTab() {
     const soon = () => { clearTimeout(due); due = setTimeout(load, 60); };
     const un = [api.onTriggersChanged(whenSeen(soon)), api.onSchedulesChanged(whenSeen(soon))];
     return () => { clearTimeout(due); un.forEach((u) => void u.then((f) => f()).catch(() => {})); };
-  }, []);
+  }, [today]);
 
   // A job ends without a word from the automations, so a list that names one is read again.
   const jobs = history?.runs.some((r) => r.background?.length) ? history.id : null;
@@ -442,7 +444,7 @@ export function AutomationsTab() {
                         <button className="line-clamp-2 min-w-0 text-left text-sm font-medium text-[var(--color-text)] hover:text-[var(--color-accent-ink)]" title={t.prompt || name} onClick={() => setDraft(asInput(t))}>{name}</button>
                         <AutoState waiting={waiting.some((r) => r.triggerId === t.id)} running={running.filter((r) => r.triggerId === t.id)} />
                       </div>
-                      <div className={t.dailyCapUsd || t.countsTowards ? undefined : "narrow:truncate"} title={(t.dailyCapUsd && t.unpriced) || t.countsTowards?.unpriced ? NO_PRICE : t.kind === "folder" ? t.config.path : undefined}>{about(t)}</div>
+                      <div className={t.dailyCapUsd || t.countsTowards || whoseTime(t) ? undefined : "narrow:truncate"} title={(t.dailyCapUsd && t.unpriced) || t.countsTowards?.unpriced ? NO_PRICE : t.kind === "folder" ? t.config.path : undefined}>{about(t)}</div>
                       {copied === t.id && <div className="text-[var(--color-text)]">Address copied</div>}
                       {t.kind === "webhook" && !settings.apiEnabled && <div className="text-amber-600 dark:text-amber-400">Its address works once the API is on (Settings → API)</div>}
                       {t.missing && <div className="text-amber-600 dark:text-amber-400">Not finished: {t.missing}</div>}

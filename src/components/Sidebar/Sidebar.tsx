@@ -24,7 +24,7 @@ import { setUi, usePersistentChoice, usePersistentSet } from "@/lib/uiState";
 import { HEADINGS, boardRow, byProject, chatTree, projectTree, holdStill, mix, pinsFirst, projectOpen, projectSections, recentSections, type SideRow, type SideSection } from "@/lib/sideList";
 import { EVERYTHING_TAB, SETTINGS_TAB, boardOf, chatOf, focusedGroup, goalOf } from "@/lib/tabLayout";
 import { byId } from "@/lib/byId";
-import { usePoll } from "@/lib/usePoll";
+import { useToday } from "@/lib/today";
 import type { Board, Chat, Project } from "@/lib/types";
 import { DeleteProjectDialog } from "@/components/common/ConfirmDelete";
 import { ErrorToasts } from "@/components/common/ErrorToasts";
@@ -439,13 +439,6 @@ function Named({ name, about, run, children }: { name: string; about: string; ru
       </Popover>
     </>
   );
-}
-
-/** Now, as far as the list's headings and times go: it changes when the day does. */
-function useToday(): number {
-  const [now, setNow] = useState(() => Date.now());
-  usePoll(() => setNow((was) => (new Date(was).toDateString() === new Date().toDateString() ? was : Date.now())), 60_000);
-  return now;
 }
 
 /**

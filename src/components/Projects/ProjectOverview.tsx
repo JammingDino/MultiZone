@@ -7,6 +7,7 @@ import { openBoard } from "@/components/Sidebar/BoardList";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { openGoals } from "@/components/Goals/openGoals";
 import { relTime } from "@/lib/homeFeed";
+import { useMinute } from "@/lib/today";
 import { goalStatus, nothingDone, type GoalSummary, waitWord } from "@/lib/goals";
 import { drawnAt } from "@/lib/sideList";
 import { chatsIn, runsIn } from "@/lib/archive";
@@ -53,6 +54,7 @@ export function ProjectWork({ project }: { project: Project }) {
   // What waits for you comes first, or it is under "Show all".
   const needFirst = (l: Row[]) => [...l.filter((r) => r.need), ...l.filter((r) => !r.need)];
   const nextRun = (at: number | null) => (at ? `Next ${new Date(at).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : "On");
+  useMinute();
   const now = Date.now();
   const go = (f: () => void) => () => { close(); f(); };
   const settings = go(() => { const s = useApp.getState(); s.setSettingsTab("automations"); s.openSettings(); });

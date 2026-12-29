@@ -3,6 +3,7 @@
  * projects. Pure, so the grouping, the times and the holding still are tested (scripts/side-list.test.mjs).
  */
 import type { Board, Chat, Project } from "@/lib/types";
+import { wallFormat } from "./format.ts";
 
 /** A chat or a board; `key` is unique across both. */
 export type SideRow = { key: string; at: number; projectId: string | null; pinned: number | null } & ({ chat: Chat; board?: undefined } | { board: Board; chat?: undefined });
@@ -85,18 +86,17 @@ export function projectSections(projects: Project[], rows: Map<string, SideRow[]
   return [...projects].sort((a, b) => used(b) - used(a) || a.name.localeCompare(b.name)).map((p) => ({ id: p.id, rows: rows.get(p.id) ?? [] }));
 }
 
-// Kept: making one of these for every row is most of what a list of thousands would cost.
-const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
-const date = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
-const dated = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
+const clock = wallFormat({ hour: "numeric", minute: "2-digit" });
+const weekday = wallFormat({ weekday: "short" });
+const date = wallFormat({ day: "numeric", month: "short" });
+const dated = wallFormat({ day: "numeric", month: "short", year: "numeric" });
 
 /** 9:40 today (in the system's own clock format), Tue this week, 18 Dec earlier. */
 export function shortTime(at: number, now: number): string {
   const days = daysAgo(at, now);
-  if (days === 0) return clock.format(at);
-  if (thisWeek(days, now)) return weekday.format(at);
-  return (new Date(at).getFullYear() === new Date(now).getFullYear() ? date : dated).format(at);
+  if (days === 0) return clock(at);
+  if (thisWeek(days, now)) return weekday(at);
+  return (new Date(at).getFullYear() === new Date(now).getFullYear() ? date : dated)(at);
 }
 
 const orderOf = (s: SideSection[]) => s.map((x) => `${x.id}\n${x.rows.map((r) => r.key).join("\n")}`).join("\n\n");
