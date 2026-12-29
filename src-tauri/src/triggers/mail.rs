@@ -4,7 +4,9 @@
 //! `format=raw` is the same message).
 
 use base64::Engine;
+use regex::Regex;
 use serde_json::{json, Value};
+use std::sync::LazyLock;
 
 /// The most of a body a run is given.
 const BODY_CAP: usize = 20_000;
@@ -155,11 +157,15 @@ pub fn decode_words(value: &str) -> String {
 }
 
 fn strip_html(html: &str) -> String {
-    let no_blocks = regex::Regex::new(r"(?is)<(script|style)[^>]*>.*?</(script|style)>").unwrap().replace_all(html, "");
-    let breaks = regex::Regex::new(r"(?i)<br\s*/?>|</p>|</div>|</tr>").unwrap().replace_all(&no_blocks, "\n");
-    let text = regex::Regex::new(r"(?s)<[^>]*>").unwrap().replace_all(&breaks, "");
+    static BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<(script|style)[^>]*>.*?</(script|style)>").unwrap());
+    static BREAK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<br\s*/?>|</p>|</div>|</tr>").unwrap());
+    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<[^>]*>").unwrap());
+    static GAP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n\s*\n\s*\n+").unwrap());
+    let no_blocks = BLOCK.replace_all(html, "");
+    let breaks = BREAK.replace_all(&no_blocks, "\n");
+    let text = TAG.replace_all(&breaks, "");
     let text = text.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'");
-    regex::Regex::new(r"\n\s*\n\s*\n+").unwrap().replace_all(text.trim(), "\n\n").into_owned()
+    GAP.replace_all(text.trim(), "\n\n").into_owned()
 }
 
 /// A part's bytes with its transfer encoding undone.
