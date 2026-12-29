@@ -28,6 +28,7 @@ import { usePdfReadBridge } from "./lib/usePdfReadBridge";
 import { useBoardSnapshotBridge } from "./lib/useBoardSnapshotBridge";
 import { CURATED_LIBRARY_VERSION, SKILL_SEED_VERSION } from "./lib/seedVersions";
 import { part, warmParts } from "./lib/part";
+import { carriesKeys } from "./lib/settingsBundleFile";
 import { resolveBaseProvider } from "./lib/baseZone";
 import * as api from "./lib/tauri";
 import { installPerfHandle, mark, markInteractive } from "./lib/perf";
@@ -38,9 +39,12 @@ import { dropTaps } from "./lib/mobileLayout";
 import { useLaunchPath } from "./lib/useLaunchPath";
 import { useAppData } from "./lib/useAppData";
 
-const NotebookElsewhere = part(null, () => import("./components/Board/notebook/now").then((m) => m.NotebookElsewhere), undefined, undefined, "Couldn't load the notebook's recording bar"); // a recording with its board out of view
+const NotebookElsewhere = part(null, () => import("./components/Board/notebook/now").then((m) => m.NotebookElsewhere), undefined, undefined, undefined, "Couldn't load the notebook's recording bar"); // a recording with its board out of view
 const Onboarding = part("Setup", () => import("./components/Onboarding/Onboarding").then((m) => m.Onboarding));
-const ImportSettingsDialog = part("Import settings", () => import("./components/Settings/ImportSettingsDialog").then((m) => m.ImportSettingsDialog), () => useApp.getState().clearImport());
+const ImportSettingsDialog = part("Import settings", () => import("./components/Settings/ImportSettingsDialog").then((m) => m.ImportSettingsDialog), () => useApp.getState().clearImport(),
+  (kept) => useApp.getState().stageImport(JSON.parse(kept)),
+  // A file with keys or passwords in it isn't written down to outlive the page: it has to be picked again.
+  () => { const p = useApp.getState().pendingImport; return p && !carriesKeys(p.bundle) ? JSON.stringify(p) : null; });
 const ShortcutsHelpModal = part("Keyboard shortcuts", () => import("./components/common/ShortcutsHelpModal").then((m) => m.ShortcutsHelpModal), () => useApp.getState().closeShortcutsHelp(), () => useApp.getState().openShortcutsHelp());
 const HelpModal = part("Help", () => import("./components/common/HelpModal").then((m) => m.HelpModal), () => useApp.getState().closeHelp(), () => useApp.getState().openHelp());
 const CommandPalette = part("The command palette", () => import("@/components/CommandPalette").then((m) => m.CommandPalette), () => useApp.getState().closeCommandPalette(), () => useApp.getState().openCommandPalette());

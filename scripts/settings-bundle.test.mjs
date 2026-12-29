@@ -1,7 +1,7 @@
 // A settings export is a file someone else may have written: the import takes only what an export would write.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseSettingsBundle } from "../src/lib/settingsBundleFile.ts";
+import { carriesKeys, parseSettingsBundle } from "../src/lib/settingsBundleFile.ts";
 
 const file = (appSettings) => JSON.stringify({ kind: "multizone.settings", version: 2, appSettings });
 
@@ -89,4 +89,11 @@ test("a zone's page says what it lets run past the user's own rules, and only th
   for (const app of [{}, { autoApproveLevel: "all", approvals: { categories: {} } }]) {
     assert.deepEqual(pastYourRules(zone({ categories: { submit: true, web: true } }), app), ["Submits forms, signs in and pays in its browser without asking."], "a submit asks unless you said otherwise");
   }
+});
+
+test("a file with a key or a value in it is never written down for after a reload", () => {
+  const b = (more) => ({ includesSecrets: false, providers: [{ apiKey: null }], mcpServers: [{ env: '{"TOKEN":""}', headers: null }], ...more });
+  assert.equal(carriesKeys(b()), false);
+  for (const more of [{ includesSecrets: true }, { providers: [{ apiKey: "k" }] }, { mcpServers: [{ env: '{"TOKEN":"t"}' }] }, { mcpServers: [{ headers: "not json" }] }])
+    assert.equal(carriesKeys(b(more)), true, JSON.stringify(more));
 });

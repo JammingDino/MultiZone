@@ -83,7 +83,7 @@ const AutomationsTab = part("Automations", () => import("@/components/Settings/t
 const EverythingView = part("Everything", () => import("@/components/Everything/EverythingView").then((m) => m.default));
 const PlanTab = part("The plan", () => import("./PlanTab").then((m) => m.PlanTab));
 const ProjectsPanel = part("Projects", () => import("@/components/Projects/ProjectsPanel").then((m) => m.ProjectsPanel), () => useApp.getState().closeProjectsPanel(), () => useApp.getState().openProjectsPanel());
-const ReplayView = part("Replay", () => import("@/components/Chat/ReplayView").then((m) => m.ReplayView), () => useApp.getState().closeReplay());
+const ReplayView = part("Replay", () => import("@/components/Chat/ReplayView").then((m) => m.ReplayView), () => useApp.getState().closeReplay(), (id) => useApp.getState().openReplay(id), () => useApp.getState().replayChatId);
 
 
 // One empty list each, so a pane with nothing of the kind isn't handed a new one on every store change.

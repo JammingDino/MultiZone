@@ -54,6 +54,14 @@ export function parseSettingsBundle(raw: string): SettingsBundle {
   };
 }
 
+/** Whether a parsed file holds a key, a password or another value that is better not copied anywhere. */
+export function carriesKeys(b: SettingsBundle): boolean {
+  const filled = (json?: string | null) => {
+    try { return Object.values(JSON.parse(json || "{}") as object).some((v) => v !== ""); } catch { return true; }
+  };
+  return b.includesSecrets || b.providers.some((p) => !!p?.apiKey) || b.mcpServers.some((s) => filled(s?.env) || filled(s?.headers));
+}
+
 const LEVELS = ["none", "safe", "safe_moderate", "all"];
 const LEVEL_WORDS: Record<string, string> = {
   none: "ask about every tool",
