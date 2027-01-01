@@ -275,10 +275,10 @@ export function ChartBlock({ data, caption, height }: { data: ChartData; caption
 }
 
 /** The error state for a call that named a chart but gave nothing chartable. */
-export function ChartError({ message }: { message: string }) {
+export function ChartError({ message, title = "Chart error:" }: { message: string; title?: string }) {
   return (
     <div className="my-2 rounded border border-[var(--color-danger)] bg-[var(--color-panel)] p-3 text-xs">
-      <div className="mb-1 text-[var(--color-danger-ink)]">Chart error:</div>
+      <div className="mb-1 text-[var(--color-danger-ink)]">{title}</div>
       <pre className="whitespace-pre-wrap">{message}</pre>
     </div>
   );
