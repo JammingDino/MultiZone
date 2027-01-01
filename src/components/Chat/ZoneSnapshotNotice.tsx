@@ -6,6 +6,7 @@ import type { ZoneSnapshot } from "@/lib/types";
 import { DiffView } from "@/components/common/DiffView";
 import { reportError } from "@/lib/reportError";
 import { zoneById } from "@/lib/zoneById";
+import { parseTools } from "@/lib/zoneTools";
 
 const FIELD_LABELS: Record<string, string> = {
   systemPrompt: "Prompt", toolsEnabled: "Tools", toolConfig: "Tool settings", approvals: "Approvals",
@@ -34,7 +35,7 @@ export function ZoneSnapshotNotice({ chatId, zoneId }: { chatId: string; zoneId:
   }, [chatId, zoneId, keep, zoneUpdated]);
 
   if (!snap?.stale) return null;
-  const tools = (s: string) => new Set<string>(JSON.parse(s || "[]"));
+  const tools = (s: string) => new Set(parseTools(s)); // a list that can't be read is empty, not a crash
   const update = () => {
     setBusy(true);
     api.refreshZoneSnapshot(chatId).then(setSnap).catch(reportError("Couldn't update the chat's zone")).finally(() => setBusy(false));
