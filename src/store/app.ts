@@ -2100,6 +2100,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       set((s) => ({ chats: s.chats.map((c) => (c.id === chatId ? { ...c, planMode: true } : c)) }));
     }
 
+    // The list was read as the question was sent: the answer's end moves the chat on, as the computer has it. Without it the
+    // chat kept the older time and place here, and after a reload its card on a board called a read answer new.
+    if (event.type === "assistant_saved" && !hasToolCalls(event.message)) {
+      const at = event.message.createdAt;
+      if (get().chats.some((c) => c.id === chatId && c.updatedAt < at)) set((s) => ({ chats: s.chats.map((c) => (c.id === chatId ? { ...c, updatedAt: at } : c)) }));
+    }
+
     // The retry countdown is a chat-level condition, not a participant's, so it
     // is handled ahead of the primary/perspective split — and cleared by the
     // next event of any kind. A retry that succeeded goes on to emit tokens and

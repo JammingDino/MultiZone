@@ -262,3 +262,15 @@ test("a stopped answer keeps its own time and size, whatever words were still on
     assert.equal(app().streamingByChat[c].content, "more");
   } finally { Date.now = now; delete answers.cancel_stream; }
 });
+
+test("the end of an answer moves its chat on in the list; a step of it, or an older word, doesn't (T495)", () => {
+  const c = chat([]), time = () => app().chats.find((x) => x.id === c).updatedAt;
+  const saved = (createdAt, more) => app().applyStreamEvent(c, { type: "assistant_saved", message: msg(`m${createdAt}`, "assistant", { createdAt, ...more }) });
+  useApp.setState((s) => ({ chats: s.chats.map((x) => (x.id === c ? { ...x, updatedAt: 100 } : x)) }));
+  saved(200, { toolCalls: '[{"id":"1"}]' });
+  assert.equal(time(), 100);
+  saved(300);
+  assert.equal(time(), 300);
+  saved(250);
+  assert.equal(time(), 300);
+});
