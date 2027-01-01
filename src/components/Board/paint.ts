@@ -468,6 +468,8 @@ function head(ctx: CanvasRenderingContext2D, x: number, y: number, ang: number, 
 let placed: [number, number, number, number][] | null = null;
 export const startLabels = (on: boolean) => { placed = on ? [] : null; };
 
+export function givenUp(stop?: () => boolean) { if (stop?.()) throw new Error("export given up"); }
+
 /**
  * For a long export: call it between items. Every 30 ms of painting it hands the screen a turn, then puts back what the
  * board's own drawing may have changed meanwhile. Throws once `stop` says the export was given up.
@@ -479,7 +481,7 @@ export function breather(stop?: () => boolean) {
     const mine = placed, fill = paperFill.c;
     placed = null; // the board's own drawing starts clean, also once the export is given up
     await new Promise((ok) => setTimeout(ok));
-    if (stop?.()) throw new Error("export given up");
+    givenUp(stop);
     placed = mine; paperFill.c = fill; at = performance.now();
   };
 }
