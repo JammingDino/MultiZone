@@ -77,6 +77,8 @@ export interface SettingsBundle {
    * side resolve a reference by name instead of dropping it on the floor.
    */
   providerNames: Record<string, string>;
+  /** The knowledge base's embedding model; files before 0.23.3 carry none. */
+  knowledge?: { providerId?: string | null; embeddingModel?: string | null } | null;
 }
 
 // ─── Export ───────────────────────────────────────────────────────────────────
@@ -196,6 +198,8 @@ export interface ImportPlan {
   appSettings: Partial<AppSettings>;
   /** Machine-local settings the file carried, kept from this machine (the API's, openIn, restoreWindow, paths). */
   keptLocal: string[];
+  /** The knowledge base's embedding model as the file names it, when the import would set it. */
+  knowledge?: SettingsBundle["knowledge"];
   /** What the file says in its own words, to be read before it goes in. */
   words: { kind: string; name: string; texts: ItemText[] }[];
 }

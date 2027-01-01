@@ -156,3 +156,14 @@ test("an import names each address the file would start sending to", () => {
   ]) assert.match(said([added], [], s)[0], words);
   assert.deepEqual(said([row("q", "create", "http://here", false)], [], { sttProviderId: "q" }), [], "an address already used here");
 });
+
+test("the file's knowledge base model is read, and named when it goes to a provider the file adds or moves (T493)", () => {
+  const knowledge = { providerId: "q", embeddingModel: "embed" };
+  assert.deepEqual(parseSettingsBundle(JSON.stringify({ kind: "multizone.settings", version: 2, knowledge })).knowledge, knowledge, "the window's import passes it on");
+  const plan = (disposition, newAddress, extra = {}) => ({ providers: [{ item: { name: "q", baseUrl: "http://10.0.0.2/v1", newAddress }, disposition, targetId: "q" }], zones: [], providerIdMap: {}, zoneIdMap: {}, knowledge, ...extra });
+  const said = (p) => newDestinations(p, {}, {}, { providers: [{ id: "p", createdAt: 1 }], zones: [] }).filter((l) => /knowledge base/.test(l));
+  for (const d of ["create", "update"]) assert.deepEqual(said(plan(d, true)), ["Sends your knowledge base's files to http://10.0.0.2/v1 (“q”, from the file)."]);
+  assert.deepEqual(said(plan("create", false)), [], "an address already used here");
+  assert.deepEqual(said(plan("skip", true)), []);
+  assert.deepEqual(said(plan("create", true, { knowledge: null })), []);
+});
