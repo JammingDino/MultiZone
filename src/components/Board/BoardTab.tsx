@@ -90,7 +90,7 @@ import { blankConfig } from "@/components/Settings/AutomationSource";
 import { byGoals } from "@/lib/automationRows";
 import { anchor as flowAnchor, fromTrigger, needs as flowSize, places as flowPlaces } from "./flow/model";
 import type { FlowApi, FlowBoard } from "./flow/store";
-import { firstView, halfSeen, leaveIn, leftFar, leftIn, placesOf, placeView, wholeCards } from "@/lib/boardPlaces";
+import { firstView, halfSeen, leaveIn, leftFar, leftIn, openingView, placesOf, placeView, wholeCards } from "@/lib/boardPlaces";
 import { reachable } from "@/lib/approvalHere";
 import { ChatCards, autoFor, goalFor, type FlowHost, dressCard, markSeen, restage, type CardRow, type LiveCard, type NoteHost, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
@@ -859,7 +859,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   /** `to`, with the cards round `keep` (what it goes to) whole or out of sight: for a jump the app makes, never for a view moved by hand or by the zoom buttons. It comes no further out than `keep` reads at, or `least`. */
   const land = (to: View, keep: { x: number; y: number; w: number; h: number }, least = 0, opening = false): View => {
     const cv = canvasRef.current, c = cards.current, k = openZoom();
-    return cv && c && !presenting.current ? wholeCards(to, c.boxes(to.z), cv.clientWidth, cv.clientHeight, clear.current(), keep, Math.min(to.z, Math.max(least, (READ_MIN[0] * k) / keep.w, (READ_MIN[1] * k) / keep.h)), opening) : to;
+    return cv && c && !presenting.current ? (opening ? openingView : wholeCards)(to, c.boxes(to.z), cv.clientWidth, cv.clientHeight, clear.current(), keep, Math.min(to.z, Math.max(least, (READ_MIN[0] * k) / keep.w, (READ_MIN[1] * k) / keep.h))) : to;
   };
   /** Zoom by `f` about the middle, on from where the last press will have got to. */
   const zoomMid = (f: number) => { const cv = canvasRef.current; if (cv) go(zoomAt(view.end, cv.clientWidth / 2, cv.clientHeight / 2, f)); };

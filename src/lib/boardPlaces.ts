@@ -115,10 +115,9 @@ function cardCosts(stops: Float64Array, cards: Card[], z: number, a: Axis, o: Ax
  * out of sight. What it goes to (`keep`) stays whole and clear of the bars, and it may come further out for the cards
  * round it, to 60% of the zoom asked for but not under `least`.
  * Never for a view someone moves by hand or with the zoom buttons: that stays about its middle.
- * `opening`: `keep` is the first thing on the board, so it goes no further right or down: that shows only empty board, and
- * the cards it pushed out to save one from a bar were the ones to open on.
+ * `held`: `keep` goes no further right or down.
  */
-export function wholeCards(v: View, cards: Card[], w: number, h: number, clear: Clear, keep: Card, least = v.z, opening = false): View {
+export function wholeCards(v: View, cards: Card[], w: number, h: number, clear: Clear, keep: Card, least = v.z, held = false): View {
   const c = w - clear.l - clear.r <= 84 || h - clear.t - clear.b <= 84 ? { l: 0, t: 0, r: 0, b: 0 } : clear;
   // One axis at a time: where the view is, how long the window is, and what of it the bars leave free.
   const axes = [{ at: "x", len: "w", full: w, lo: c.l, hi: w - c.r }, { at: "y", len: "h", full: h, lo: c.t, hi: h - c.b }] as const;
@@ -130,7 +129,7 @@ export function wholeCards(v: View, cards: Card[], w: number, h: number, clear: 
     const from = { x: v.x + mid[0] * (v.z - z), y: v.y + mid[1] * (v.z - z) };
     const range = axes.map((a) => {
       const lo = a.lo + GAP - keep[a.at] * z, hi = a.hi - GAP - (keep[a.at] + keep[a.len]) * z;
-      return lo <= hi ? [Math.min(lo, from[a.at]), opening ? from[a.at] : Math.max(hi, from[a.at])] : [from[a.at], from[a.at]]; // no room to spare: it stays where it was put
+      return lo <= hi ? [Math.min(lo, from[a.at]), held ? from[a.at] : Math.max(hi, from[a.at])] : [from[a.at], from[a.at]]; // no room to spare: it stays where it was put
     }) as [number, number][];
     // Inside a frame bigger than the window, what counts is the cards in it.
     const round = (b: Card) => (b.w * z > w || b.h * z > h) && mid[0] >= b.x && mid[0] <= b.x + b.w && mid[1] >= b.y && mid[1] <= b.y + b.h;
@@ -164,4 +163,13 @@ export function wholeCards(v: View, cards: Card[], w: number, h: number, clear: 
     if (!(z > end)) break;
   }
   return best;
+}
+/**
+ * `wholeCards` for a board as it opens on `keep`, its first thing. Moved right or down, that shows only empty board: done
+ * where it puts a neighbour neatly out of sight, not where it pushes away whole cards to save one from a bar.
+ */
+export function openingView(v: View, cards: Card[], w: number, h: number, clear: Clear, keep: Card, least = v.z): View {
+  const whole = (at: View) => cards.filter((b) => { const x = at.x + b.x * at.z, y = at.y + b.y * at.z; return x >= clear.l && y >= clear.t && x + b.w * at.z <= w - clear.r && y + b.h * at.z <= h - clear.b; }).length;
+  const free = wholeCards(v, cards, w, h, clear, keep, least), held = wholeCards(v, cards, w, h, clear, keep, least, true);
+  return whole(held) > whole(free) ? held : free;
 }
