@@ -788,11 +788,16 @@ function sent(url: string, init: Sent, moved: () => void): Promise<Response> {
   });
 }
 
+/** One question for everyone who waits: a page that opens waits for fifty answers, and each asking for itself held up the way back. */
+let question: { baseUrl: string; answer: Promise<boolean> } | null = null;
+
 async function stillThere(baseUrl: string): Promise<boolean> {
   if (Date.now() - streamHeard < QUIET_MS) return true;
+  if (question?.baseUrl === baseUrl) return question.answer;
   // Twice: a link full of an upload can be slow to answer one question.
   const ask = () => heard(`${baseUrl}/api/health`).then(({ res }) => res.ok, () => false);
-  return (await ask()) || ask();
+  const mine = (question = { baseUrl, answer: ask().then((yes) => yes || ask()) });
+  return mine.answer.finally(() => { if (question === mine) question = null; });
 }
 
 /**
@@ -1004,6 +1009,24 @@ function ensureEventStream() {
  */
 const CONNECT_TIMEOUT_MS = 8000;
 
+/** The last try found nobody, or the stream broke: the next one asks the way first. */
+let lost = false;
+
+/**
+ * Whether the computer answers, asked six times at once. A browser keeps up to six connections to it, and after a silence it
+ * still gives each new request one of those, dead or not: one at a time they took a try each, and a link long back was found
+ * after a minute or more. Asked together they are all used up, and what comes next gets a new one.
+ */
+async function wayBack(baseUrl: string) {
+  const all = new AbortController(), timer = setTimeout(() => all.abort(), CONNECT_TIMEOUT_MS);
+  try {
+    await Promise.any(Array.from({ length: 6 }, () => fetch(`${baseUrl}/api/health`, { cache: "no-store", signal: all.signal }).then((r) => r.text())));
+  } finally {
+    clearTimeout(timer);
+    all.abort();
+  }
+}
+
 async function runEventStream() {
   // Backs off on repeated failure — a desktop that is asleep is the expected
   // case, not an error to hammer at. The cap is ten seconds rather than thirty:
@@ -1020,8 +1043,11 @@ async function runEventStream() {
     first = false;
     // Only the *connect* is deadlined. Once the headers are in, the stream is
     // meant to stay open for hours with nothing but keep-alives on it.
-    const deadline = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
+      if (lost) await wayBack(session.baseUrl);
+      if (!session || run !== streamRun) return;
+      deadline = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
       const res = await fetch(`${session.baseUrl}/api/events`, {
         headers: { Authorization: `Bearer ${session.token}`, Accept: "text/event-stream" },
         cache: "no-store",
@@ -1054,6 +1080,7 @@ async function runEventStream() {
       if (!noPage(res).ok || !res.body) throw new Error(`events: ${res.status}`);
 
       void refreshMac();
+      lost = false;
       delay = 1000;
       await consumeEventStream(res.body);
       // Ended politely (the API restarted, a proxy closed it): events are missed all the same, so it is a drop too.
@@ -1061,6 +1088,7 @@ async function runEventStream() {
     } catch {
       // Includes the ordinary case of the connection being closed by a router,
       // a sleeping laptop, or a Wi-Fi handover.
+      lost = true;
       if (run === streamRun) setConnectionState("offline");
     } finally {
       clearTimeout(deadline);

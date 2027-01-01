@@ -137,6 +137,32 @@ test("a read carries no key and is not asked again by itself", async (ctx) => {
   assert.equal(asked, 1);
 });
 
+test("fifty answers awaited ask once whether the computer is there, not fifty times (T494)", async (ctx) => {
+  clock(ctx);
+  let asked = 0;
+  route = (url, init) => { if (url.endsWith("/api/health")) asked++; return silent(url, init); };
+  const reads = Array.from({ length: 50 }, (_, i) => watch(t.invoke("get_messages", { chatId: `c${i}` })));
+  await pass(ctx, 30);
+  assert.ok(reads.every((r) => r.error));
+  assert.ok(asked <= 2 + 12, `${asked}`); // the stream's own tries ask six at a time
+});
+
+test("a link that is back is found in one try, though the browser still holds six connections that died (T494)", async (ctx) => {
+  clock(ctx);
+  let dead = Infinity;
+  const onOne = (answer) => (url, init) => (dead > 0 ? (dead--, silent(url, init)) : answer());
+  route = onOne(() => Response.json({ version: "0.23.20" }));
+  stream = onOne(() => new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode("event: ready\ndata: {}\n\n")) })));
+  await t.listen("x", () => {});
+  t.retryNow();
+  await pass(ctx, 30);
+  assert.equal(t.connection(), "offline");
+  dead = 6;
+  await pass(ctx, 30); // at most the try under way, the longest pause, and one try
+  assert.equal(t.connection(), "live");
+  stream = silent;
+});
+
 test("frames ended with CRLF are read, one cut across two reads too", async () => {
   const bytes = (s) => new TextEncoder().encode(s), heard = [];
   stream = (url) => url.endsWith("/api/events")
