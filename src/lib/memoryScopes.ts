@@ -9,10 +9,14 @@ type Titled = { id: string; title: string };
 export const scopeKey = (scope: Memory["scope"], scopeId: string | null) =>
   scope === "global" ? "global:" : `${scope}:${scopeId ?? ""}`;
 
+/** A project deleted here leaves its memories; a phone and a computer share memories, not projects. Nothing stored says which it
+ *  was, so the words are true of both. */
+const NOT_HERE = "not on this device";
+
 export function scopeLabel(m: Pick<Memory, "scope" | "scopeId">, projects: Named[], chats: Titled[]): string {
   if (m.scope === "global") return "App · every chat";
-  if (m.scope === "project") return `Project · ${projects.find((p) => p.id === m.scopeId)?.name ?? "unknown"}`;
-  return `Chat · ${chats.find((c) => c.id === m.scopeId)?.title ?? "unknown"}`;
+  if (m.scope === "project") return `Project · ${projects.find((p) => p.id === m.scopeId)?.name ?? NOT_HERE}`;
+  return `Chat · ${chats.find((c) => c.id === m.scopeId)?.title ?? NOT_HERE}`;
 }
 
 export interface MemoryGroup {
@@ -58,7 +62,7 @@ export function moveTargets(m: Memory, projects: Named[], chats: Titled[]): Move
   for (const id of new Set(chatIds.filter((x): x is string => !!x))) {
     const known = chats.find((c) => c.id === id);
     if (!known && id !== m.scopeId) continue;
-    out.push({ value: scopeKey("chat", id), label: `Chat · ${known?.title ?? "unknown"}`, scope: "chat", scopeId: id });
+    out.push({ value: scopeKey("chat", id), label: `Chat · ${known?.title ?? NOT_HERE}`, scope: "chat", scopeId: id });
   }
   return out;
 }
