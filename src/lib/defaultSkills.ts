@@ -19,15 +19,9 @@ export const DEFAULT_SKILLS: DefaultSkillDef[] = [
   {
     name: "about-this-app",
     description:
-      "Use when the question is about MultiZone — the app this conversation is happening " +
-      "inside — whether the user names it or just says \"this app\" or \"this harness\": what " +
-      "it is, what it can do, how providers, zones, projects, sub-agents, tools, skills, " +
-      "memory or knowledge work, how to configure or troubleshoot any of it, and how to get " +
-      "better answers out of it. Covers \"tell me about MultiZone\", \"what is this app\", " +
-      "\"how does MultiZone mode work\", \"how should I set up a project\", \"set up a project " +
-      "for me\", \"why can't you " +
-      "read that file\", \"which zone should answer this\". Load it before explaining the " +
-      "environment rather than guessing at it.",
+      "Use for questions about MultiZone, \"this app\" or \"this harness\" (projects, zones, agents, tools, memory, " +
+      "setup, problems), including \"set up a project for me\", \"which zone should answer this\" and " +
+      "\"why can't you read that file\". Load before answering.",
     content: `# The app you are running in
 
 MultiZone is a desktop chat app for LLMs. It talks to any OpenAI-compatible endpoint — a frontier API, a self-hosted server, a model on the user's own GPU — and stores every chat in a local SQLite database. Nothing is sent anywhere except to the providers the user configured.
