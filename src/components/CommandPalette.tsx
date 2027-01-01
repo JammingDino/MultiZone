@@ -54,7 +54,7 @@ import { TABS } from "@/components/Workspace/WorkspacePanel";
 import { EmptyState } from "@/components/common/EmptyState";
 import { openSettingAt } from "@/lib/openSetting";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
-import { headingMatch, namedScore, scoreSetting } from "@/lib/settingsSearch";
+import { detailScore, namedScore, scoreSetting } from "@/lib/settingsSearch";
 import { importWorkings, newBoard, newNotebook, openBoard, openTheGrid } from "@/components/Sidebar/BoardList";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { reportError } from "@/lib/reportError";
@@ -97,9 +97,6 @@ type Item = {
   /** Its own matcher, in place of the label and detail. */
   score?: (query: string) => number | null;
 };
-
-/** The palette's match score (lower is better), or null: Settings search's matcher, so letters strewn over a long line are no match. */
-const fuzzyScore = (query: string, text: string): number | null => headingMatch(query, text)?.score ?? null;
 
 // Portalled to the body like every Modal, so it can stack over one: ⌘K opens
 // it over the Settings dialog (0.22), which would otherwise cover it.
@@ -339,8 +336,8 @@ function Palette() {
         // two, so a zone found by its model name still ranks on that match
         // rather than on a poor read of its title.
         const a = namedScore(q, it.label, it.name);
-        const b = it.detail ? fuzzyScore(q, it.detail) : null;
-        const best = Math.min(a ?? Infinity, b === null ? Infinity : b + 3);
+        const b = it.detail ? detailScore(q, it.detail) : null;
+        const best = Math.min(a ?? Infinity, b ?? Infinity);
         return best === Infinity ? null : { it, score: best };
       })
       .filter((r): r is { it: Item; score: number } => r !== null)

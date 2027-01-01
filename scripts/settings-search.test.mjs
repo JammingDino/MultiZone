@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { OUTPUT, generate } from "./gen-settings-index.mjs";
 import { SETTINGS_INDEX } from "../src/lib/settingsIndex.generated.ts";
-import { fuzzyMatch, groupByTab, headingMatch, markRuns, namedScore, scoreSetting, searchSettings, wordPrefixAt } from "../src/lib/settingsSearch.ts";
+import { detailScore, fuzzyMatch, groupByTab, headingMatch, markRuns, namedScore, scoreSetting, searchSettings, wordPrefixAt } from "../src/lib/settingsSearch.ts";
 
 test("the checked-in settings index matches the Settings tabs", () => {
   assert.equal(readFileSync(OUTPUT, "utf8"), generate(), `${OUTPUT} is stale — run: node scripts/gen-settings-index.mjs`);
@@ -162,6 +162,17 @@ test("the palette puts a board's exact name before a chat that begins with it, a
   assert.ok(namedScore("goal", "New goal…") < board("goal", "Goals") && namedScore("chat", "New chat") < board("chat", "Chat ideas"));
   assert.ok(board("goals", "Goals") < namedScore("goals", "Goals for the year"));
   assert.equal(board("xyz", "Plans"), null);
+});
+
+test("in the palette a word typed whole comes before its letters scattered over another row (T495)", () => {
+  const chat = namedScore("peas", "How to store the dried peas from the shed");
+  assert.ok(chat < detailScore("peas", "Paste a share link to draw on someone's board live"));
+  assert.ok(chat < namedScore("peas", "Help: The agent's browser"));
+  // A setting of that name, and what does the thing, stay first.
+  const setting = (q, heading) => headingMatch(q, heading).score + 4.5;
+  assert.ok(setting("appearance", "Appearance") < namedScore("appearance", "Change the appearance of a map"));
+  assert.ok(namedScore("notebook", "New notebook") < namedScore("notebook", "Ideas for the notebook"));
+  assert.ok(detailScore("gpt5", "gpt-5 mini") !== null); // letters over a model's name still find its zone
 });
 
 test("an accent stored as one character or two matches both ways, and the marks stay on their letters", () => {

@@ -136,9 +136,16 @@ export function headingMatch(q: string, heading: string): { score: number; indic
  * begins with it. Part of the name stays behind what does the thing: "goal" is New goal before a board called Goals.
  */
 export function namedScore(q: string, label: string, name?: string): number | null {
-  const l = headingMatch(q, label)?.score ?? Infinity, n = headingMatch(q, name ?? "")?.score ?? Infinity;
+  // A word typed whole counts wherever it stands in the name: "peas" is "How to store dried peas" before letters scattered over another.
+  const l = Math.min(headingMatch(q, label)?.score ?? Infinity, wordPrefixAt(q, label) === -1 ? Infinity : 4.6 + label.length * 0.01), n = headingMatch(q, name ?? "")?.score ?? Infinity;
   const best = Math.min(l, fold(name?.trim() ?? "") === fold(q) ? n : n + 4.5);
   return best === Infinity ? null : best;
+}
+
+/** A palette row by its second line: below the same match in a name, and last of all where the letters are only scattered over it. */
+export function detailScore(q: string, detail: string): number | null {
+  const m = headingMatch(q, detail);
+  return m && m.score + (wordPrefixAt(q, detail) === -1 ? 15 : 3);
 }
 
 /** Long lines are cut to start near their first mark, so the mark is on screen. */
