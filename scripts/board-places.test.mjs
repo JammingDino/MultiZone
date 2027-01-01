@@ -97,3 +97,14 @@ test("on a laptop, a column of goals opens with the third clear of the bars (T37
   assert.ok(halfSeen(to, goals, 856, 950, bars) <= 1);
   assert.ok(to.y + goals[2].y * to.z >= bars.t && to.y + (goals[2].y + 900) * to.z <= 950 - bars.b);
 });
+
+test("a grid of cards opens on a full window, not on its first column pushed aside to save a card from the toolbar (T492)", () => {
+  for (const [w, h, gx, gy] of [[320, 240, 20, 20], [440, 320, 40, 40]]) for (const [W, H] of [[888, 996], [856, 950], [1200, 900], [1900, 1000]]) for (const b of [0, 73]) {
+    const cards = Array.from({ length: 300 }, (_, i) => c((i % 20) * (w + gx), Math.floor(i / 20) * (h + gy), w, h)), bars = { l: 0, t: 46, r: 0, b };
+    const { v, first } = firstView(cards, W, H, bars), to = wholeCards(v, cards, W, H, bars, first, Math.min(v.z, Math.max(300 / w, 220 / h)), true);
+    const whole = (u) => cards.filter((q) => { const x = u.x + q.x * u.z, y = u.y + q.y * u.z; return x >= 0 && y >= bars.t && x + q.w * u.z <= W && y + q.h * u.z <= H - b; }).length;
+    const mid = (u) => [u.x + (w / 2) * u.z, u.y + (h / 2) * u.z]; // of the first card
+    assert.ok(mid(to).every((n, i) => n <= mid(v)[i] + 1), `${W}x${H} bar ${b}: the first card goes no further in`);
+    assert.ok(whole(to) >= 2 && whole(to) >= whole(v), `${W}x${H} bar ${b}: ${whole(v)} whole before, ${whole(to)} after`);
+  }
+});

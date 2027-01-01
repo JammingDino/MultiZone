@@ -857,9 +857,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     redraw();
   };
   /** `to`, with the cards round `keep` (what it goes to) whole or out of sight: for a jump the app makes, never for a view moved by hand or by the zoom buttons. It comes no further out than `keep` reads at, or `least`. */
-  const land = (to: View, keep: { x: number; y: number; w: number; h: number }, least = 0): View => {
+  const land = (to: View, keep: { x: number; y: number; w: number; h: number }, least = 0, opening = false): View => {
     const cv = canvasRef.current, c = cards.current, k = openZoom();
-    return cv && c && !presenting.current ? wholeCards(to, c.boxes(to.z), cv.clientWidth, cv.clientHeight, clear.current(), keep, Math.min(to.z, Math.max(least, (READ_MIN[0] * k) / keep.w, (READ_MIN[1] * k) / keep.h))) : to;
+    return cv && c && !presenting.current ? wholeCards(to, c.boxes(to.z), cv.clientWidth, cv.clientHeight, clear.current(), keep, Math.min(to.z, Math.max(least, (READ_MIN[0] * k) / keep.w, (READ_MIN[1] * k) / keep.h)), opening) : to;
   };
   /** Zoom by `f` about the middle, on from where the last press will have got to. */
   const zoomMid = (f: number) => { const cv = canvasRef.current; if (cv) go(zoomAt(view.end, cv.clientWidth / 2, cv.clientHeight / 2, f)); };
@@ -1697,9 +1697,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const o = opened.current, cv = canvasRef.current;
     if (!o || !cv || view.current !== o.v || performance.now() - o.at > 5000) return;
     const { v, fit, first, column } = firstView(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), openZoom(), boardPhone());
-    let to = fit ? fitAll(24, fit) : first ? land(v, first) : v;
+    let to = fit ? fitAll(24, fit) : first ? land(v, first, 0, true) : v;
     if (column) { // the first with what stands under it, where that leaves fewer half seen: a column of goals on a laptop
-      const under = land(column.v, column.first), n = (at: View) => halfSeen(at, cards.current?.boxes(at.z) ?? [], cv.clientWidth, cv.clientHeight, clear.current());
+      const under = land(column.v, column.first, 0, true), n = (at: View) => halfSeen(at, cards.current?.boxes(at.z) ?? [], cv.clientWidth, cv.clientHeight, clear.current());
       if (n(under) < n(to)) to = under;
     }
     o.v = view.current = to; cards.current?.arrive(to); redraw();
@@ -4287,6 +4287,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const style = (f: (b: DOMRect) => number) => reach('aside[aria-label="Style"]', f); // at the right; on a phone across the bottom
     return { l: 0, t: (over + (needs.length && !narrow ? 34 : 0)) * uiK, r: phone ? 0 : style((b) => at.right - b.left), b: Math.max(under * uiK, phone ? style((b) => at.bottom - b.top) : 0) };
   };
+  useEffect(() => reopen.current(), [up, under, over, needs.length > 0, narrow]); // eslint-disable-line react-hooks/exhaustive-deps -- a board that opened before the bars were measured opens clear of them
   const line = roomLine(room, refused);
   /** Raise the size limit to the next step that holds the board (0: the next step above this limit) and save what was refused. */
   const raiseNow = (to = line?.raise ?? 0) => {
