@@ -171,3 +171,17 @@ test("a hotel's sign-in page is not the computer's answer: nothing counts as sen
     assert.deepEqual(await t.invoke("list_tags"), []);
   } finally { t.disconnect(); }
 });
+
+test("a text answer arrives as text, also when it is empty or reads as JSON (T495)", async () => {
+  let diff = "";
+  globalThis.fetch = async (url, init) => {
+    if (url.endsWith("/api/pair")) return Response.json({ token: "tok", deviceId: "d", deviceName: "Phone" });
+    return url.endsWith("/diff") ? new Response(diff, { headers: { "Content-Type": "text/x-diff; charset=utf-8" } }) : silent(url, init);
+  };
+  await t.pair({ ...computer, code: "777777" });
+  const ask = () => t.invoke("compete_diff", { id: "r", k: 1 });
+  assert.equal(await ask(), "", "a candidate that changed nothing");
+  diff = "42";
+  assert.equal(await ask(), "42");
+  t.disconnect();
+});

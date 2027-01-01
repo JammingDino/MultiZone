@@ -728,7 +728,8 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
   if (same) text = had.text;
   answered();
   if (method === "GET" && !same) keepAnswer(url, res.ok ? res.headers.get("ETag") : null, text);
-  const parsed = parseBody(text);
+  // Text stays text, also when there is none of it (a change of nothing) or it happens to read as JSON.
+  const parsed = res.ok && res.headers.get("Content-Type")?.startsWith("text/") ? text : parseBody(text);
   if (!res.ok && !same) throw new Error(errorMessage(parsed, res.status));
   return unwrapValue(binding, parsed) as T;
 }
