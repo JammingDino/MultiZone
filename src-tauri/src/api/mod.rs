@@ -2368,7 +2368,8 @@ mod tests {
 
     #[test]
     fn windows_hear_of_writes_that_worked_and_not_of_a_folder_watch() {
-        use axum::http::Method;
+        use super::is_news;
+        use axum::http::{Method, StatusCode};
         assert!(is_news(&Method::POST, "/api/zones", StatusCode::CREATED) && is_news(&Method::PUT, "/api/fs/file", StatusCode::OK));
         assert!(!is_news(&Method::GET, "/api/zones", StatusCode::OK) && !is_news(&Method::POST, "/api/zones", StatusCode::BAD_REQUEST));
         assert!(!is_news(&Method::POST, "/api/fs/watch", StatusCode::OK), "asked again every 30 s by each Files panel");
