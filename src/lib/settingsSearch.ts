@@ -115,10 +115,10 @@ const atWordStart = (t: string, i: number) => i === 0 || !/[\p{L}\p{N}]/u.test(t
  * find "Typography". Tried from every place the first letter occurs, because
  * the leftmost one is often the wrong word ("chat" in "Clicking a chat").
  */
-export function headingMatch(q: string, heading: string): { score: number; indices: number[] } | null {
+export function headingMatch(q: string, heading: string): { score: number; indices: number[]; /** Letters passed over inside words. */ skipped: number } | null {
   const f = folded(heading), t = f.t, wanted = fold(q);
   if (!wanted) return null;
-  let best: { score: number; indices: number[] } | null = null;
+  let best: { score: number; indices: number[]; skipped: number } | null = null;
   for (let at = t.indexOf(wanted[0]!); at !== -1; at = t.indexOf(wanted[0]!, at + 1)) {
     const m = subsequence(wanted, t, at);
     if (!m) break;
@@ -126,10 +126,12 @@ export function headingMatch(q: string, heading: string): { score: number; indic
     for (let i = 1; i < m.indices.length; i++) {
       if (!atWordStart(t, m.indices[i])) skipped += m.indices[i] - m.indices[i - 1] - 1;
     }
-    if (skipped <= wanted.length && (!best || m.score < best.score)) best = m;
+    if (skipped <= wanted.length && (!best || m.score < best.score)) best = { ...m, skipped };
   }
-  return best && { score: best.score, indices: placed(f, best.indices) };
+  return best && { ...best, indices: placed(f, best.indices) };
 }
+/** A name's score, behind every whole word when letters inside its words were passed over: "compete" is not first "Compare the…". */
+const nameMatch = (q: string, name: string) => { const m = headingMatch(q, name); return m ? m.score + (m.skipped ? 6 : 0) : Infinity; };
 
 /**
  * A palette row such as "Open board: Plans", by the name a person knows it by: its exact name comes before whatever only
@@ -137,7 +139,7 @@ export function headingMatch(q: string, heading: string): { score: number; indic
  */
 export function namedScore(q: string, label: string, name?: string): number | null {
   // A word typed whole counts wherever it stands in the name: "peas" is "How to store dried peas" before letters scattered over another.
-  const l = Math.min(headingMatch(q, label)?.score ?? Infinity, wordPrefixAt(q, label) === -1 ? Infinity : 4.6 + label.length * 0.01), n = headingMatch(q, name ?? "")?.score ?? Infinity;
+  const l = Math.min(nameMatch(q, label), wordPrefixAt(q, label) === -1 ? Infinity : 4.6 + label.length * 0.01), n = nameMatch(q, name ?? "");
   const best = Math.min(l, fold(name?.trim() ?? "") === fold(q) ? n : n + 4.5);
   return best === Infinity ? null : best;
 }

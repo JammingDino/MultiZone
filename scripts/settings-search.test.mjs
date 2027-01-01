@@ -168,6 +168,8 @@ test("in the palette a word typed whole comes before its letters scattered over 
   const chat = namedScore("peas", "How to store the dried peas from the shed");
   assert.ok(chat < detailScore("peas", "Paste a share link to draw on someone's board live"));
   assert.ok(chat < namedScore("peas", "Help: The agent's browser"));
+  assert.ok(namedScore("compete", "Help: Compete") < namedScore("compete", "Compare the shed roof"));
+  assert.ok(namedScore("nwc", "New chat") < namedScore("nwc", "New chat in Everyday")); // letters alone still find it, the shortest first
   // A setting of that name, and what does the thing, stay first.
   const setting = (q, heading) => headingMatch(q, heading).score + 4.5;
   assert.ok(setting("appearance", "Appearance") < namedScore("appearance", "Change the appearance of a map"));
