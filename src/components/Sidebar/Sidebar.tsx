@@ -241,7 +241,7 @@ export function Sidebar() {
     </>
   );
 
-  const newChat = (projectId?: string) => { void onNewChat(projectId); };
+  const newChat = (projectId?: string) => { letGo(); void onNewChat(projectId); }; // its row shows though the pointer is still here
   const inMenu = (label: string, icon: React.ReactNode, run: (p: Project) => void) => ({
     label, icon, onClick: () => { const p = byId(projects, projectMenu?.projectId); setProjectMenu(null); if (p) run(p); },
   });
