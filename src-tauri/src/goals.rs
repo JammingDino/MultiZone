@@ -2139,7 +2139,7 @@ async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
         let why = match end {
             Lead::None(Some(_)) => return Ok(()),
             Lead::None(None) => {
-                set_live_note(&db, &goal.id, "The lead was stopped before it wrote a plan. **Check in now** to go on, or add the items yourself.").await;
+                set_live_note(&db, &goal.id, "The lead was stopped before it wrote a plan. **Check in now** to go on, or say more in the lead's chat.").await;
                 changed(app, &goal.id);
                 return Ok(());
             }
@@ -2152,10 +2152,10 @@ async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
             lead_misses().lock().unwrap().remove(&goal.id);
             return stop_for(app, goal, "The lead has written no plan", &format!("It was asked {MAX_LEAD_MISSES} times. {why}"), "Try another lead model or other words, or press Resume to let it try again.").await;
         }
-        set_live_note(&db, &goal.id, &format!("{why} It tries again at the next check-in; or add items yourself.")).await;
+        set_live_note(&db, &goal.id, &format!("{why} It tries again at the next check-in. You can say more in the lead's chat.")).await;
         let said: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_cards WHERE goal_id = ?1 AND id LIKE 'own-%' AND answered_at IS NULL").bind(&goal.id).fetch_one(&db).await?;
         if said == 0 {
-            own_question(&db, &goal.id, "No plan yet", &why, "Check in now to try again, edit the goal's items, or cancel it.").await?;
+            own_question(&db, &goal.id, "No plan yet", &why, "Check in now to try again, say more in the lead's chat, or cancel it.").await?;
         }
         announce(app, &db, goal, (said == 0).then(|| (format!("{}: no plan yet", goal.title), "The lead's first try gave no plan. It tries again at the next check-in.".into()))).await;
         return Ok(());

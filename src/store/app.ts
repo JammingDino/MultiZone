@@ -1,4 +1,5 @@
 import { inOrder } from "@/lib/inOrder";
+import { seeShown } from "@/lib/chatSeen";
 import { setPictureRules } from "@/lib/webPictures";
 import { knowProviders } from "@/lib/unreachable";
 import { withoutStale } from "@/lib/errorCards";
@@ -1237,6 +1238,9 @@ function editPlan(chatId: string, planId: string, change: (steps: PlanStep[]) =>
 
 /** When each chat's last turn ended in this window, so a stale "running" turn-state can't revive it. */
 const turnEndedAt: Record<string, number> = {};
+/** Lanes stopped here a moment ago: what they had written, for the answer that is saved after it. */
+const stopping: Record<string, { stats: MessageStats; at: number }> = {};
+const laneKey = (chatId: string, zoneId?: string | null) => `${chatId}|${zoneId ?? ""}`;
 
 export type BackgroundEffect =
   | "none" | "particles" | "orbs" | "aurora" | "grid" | "stars" | "shooting"
@@ -2000,11 +2004,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // stop button — and the composer — until it did; whatever the backend
     // saves on its way out still lands in the thread when it gets there, and
     // anything sent meanwhile is queued behind it rather than lost.
-    const s = get();
-    for (const zoneId of Object.keys(s.perspectiveStreamsByChat[chatId] ?? {})) {
-      s.applyStreamEvent(chatId, { type: "cancelled" }, zoneId);
-    }
+    const s = get(), at = Date.now();
+    const lanes = Object.entries(s.perspectiveStreamsByChat[chatId] ?? {});
+    for (const [zoneId] of lanes) s.applyStreamEvent(chatId, { type: "cancelled" }, zoneId);
     s.applyStreamEvent(chatId, { type: "cancelled" });
+    for (const [zoneId, live] of lanes) stopping[laneKey(chatId, zoneId)] = { at, stats: statsFromTurn(s.perspectiveTurnByChat[chatId]?.[zoneId], live, at) };
+    const live = s.streamingByChat[chatId];
+    if (live) stopping[laneKey(chatId)] = { at, stats: statsFromTurn(s.turnByChat[chatId], live, at) };
     set((st) => {
       const retryByChat = { ...st.retryByChat };
       delete retryByChat[chatId];
@@ -2012,7 +2018,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       delete queuedByChat[chatId];
       return { retryByChat, queuedByChat, routingByChat: { ...st.routingByChat, [chatId]: null } };
     });
-    await api.cancelStream(chatId);
+    try {
+      await api.cancelStream(chatId);
+    } catch (e) {
+      // Not stopped, so what it goes on writing is shown again.
+      for (const k of Object.keys(stopping)) if (k.startsWith(`${chatId}|`)) delete stopping[k];
+      throw e;
+    }
   },
 
   applyStreamEvent(chatId, event, perspectiveZoneId) {
@@ -2089,6 +2101,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       set((s) => ({ chats: s.chats.map((c) => (c.id === chatId ? { ...c, planMode: true } : c)) }));
     }
 
+    // The list was read as the question was sent: the answer's end moves the chat on, as the computer has it. Without it the
+    // chat kept the older time and place here, and after a reload its card on a board called a read answer new.
+    if (event.type === "assistant_saved" && !hasToolCalls(event.message)) {
+      const at = event.message.createdAt;
+      if (get().chats.some((c) => c.id === chatId && c.updatedAt < at)) set((s) => ({ chats: s.chats.map((c) => (c.id === chatId ? { ...c, updatedAt: at } : c)) }));
+    }
+
     // The retry countdown is a chat-level condition, not a participant's, so it
     // is handled ahead of the primary/perspective split — and cleared by the
     // next event of any kind. A retry that succeeded goes on to emit tokens and
@@ -2126,6 +2145,14 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         return had ? { messagesByChat: { ...s.messagesByChat, [chatId]: had.filter((m) => !event.ids.includes(m.id)) } } : {};
       });
       return;
+    }
+
+    // The last words of an answer stopped here are in the one that is saved: on their own they began it anew, clock and all.
+    const lane = laneKey(chatId, perspectiveZoneId), stopped = stopping[lane];
+    if (stopped) {
+      if (joinsStep(event.type) && Date.now() - stopped.at < 5000) return;
+      if (event.type === "assistant_saved") set((s) => { const statsByMessage = { ...s.statsByMessage }; keepStats(statsByMessage, event.message.id, stopped.stats); return { statsByMessage }; });
+      else if (event.type !== "tool_message_saved") delete stopping[lane];
     }
 
     // Route perspective events to the separate perspective streams map. A
@@ -3640,3 +3667,4 @@ if (typeof window !== "undefined") {
 if (api.WINDOW === "main") useApp.subscribe((s, was) => {
   if (s.activeChatId && s.activeChatId !== was.activeChatId) try { localStorage.setItem(LAST_CHAT_KEY, s.activeChatId); } catch { /* storage off */ }
 });
+useApp.subscribe((s, was) => { if (s.chats !== was.chats || s.tabLayout !== was.tabLayout) seeShown(s.chats, (id) => isShowing(s.tabLayout, chatTab(id))); });

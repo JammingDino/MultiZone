@@ -599,7 +599,7 @@ function GoalView({ id }: { id: string }) {
         {allGood.length > 0 && results.length === 0 && (
           <p role="status" className="mb-3 flex items-center gap-2 text-xs text-[var(--color-text-muted)]">Marked {allGood.length} cards as looking good. <button type="button" className={BTN} onClick={undoAll}>Undo</button></p>
         )}
-        {goal.cards.length === 0 && <p className="text-sm text-[var(--color-text-muted)]">Cards appear here as items finish and the lead checks in.</p>}
+        {goal.cards.every((c) => questions.includes(c)) && <p className="text-sm text-[var(--color-text-muted)]">Cards appear here as items finish and the lead checks in.</p>}
         {cardsByDay(goal.cards.filter((c) => !questions.includes(c))).map((g) => (
           <div key={g.label} className="mb-4">
             <h3 className="mb-1.5 text-xs font-medium text-[var(--color-text-muted)]">{g.label}</h3>

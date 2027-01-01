@@ -230,3 +230,47 @@ test("reads side by side are one stretch of tool time, and what still runs is na
     assert.deepEqual([app().turnByChat[c].toolMs, app().turnByChat[c].toolStartedAt], [1800, null]);
   } finally { Date.now = now; }
 });
+
+test("a stopped answer keeps its own time and size, whatever words were still on their way (T495)", async () => {
+  const c = chat([]), now = Date.now;
+  let at = now();
+  Date.now = () => at;
+  const on = (event, zone) => app().applyStreamEvent(c, event, zone);
+  const word = (delta, zone) => on({ type: "token", delta, at: 0 }, zone);
+  try {
+    on({ type: "user_message_saved", message: msg("q", "user") });
+    for (const z of [undefined, "z"]) { on({ type: "assistant_start", messageId: "a" }, z); word("x".repeat(400), z); }
+    at += 8000;
+    await app().stopChat(c);
+    at += 60;
+    for (const z of [undefined, "z"]) {
+      word("late", z);
+      assert.equal(app().streamingByChat[c], undefined);
+      assert.deepEqual(app().perspectiveStreamsByChat[c], {});
+      on({ type: "assistant_saved", message: msg(`saved${z ?? ""}`, "assistant", { zoneId: z ?? null }) }, z);
+      const { durationMs, contentChars } = app().statsByMessage[`saved${z ?? ""}`];
+      assert.deepEqual([durationMs, contentChars], [8000, 400]);
+      on({ type: "cancelled" }, z);
+    }
+    // The next answer, also one this window joins part-way, is shown.
+    word("next");
+    assert.equal(app().streamingByChat[c].content, "next");
+    // A stop that never reached the computer: the answer goes on, and so does the screen.
+    answers.cancel_stream = async () => { throw new Error("offline"); };
+    await assert.rejects(app().stopChat(c));
+    word("more");
+    assert.equal(app().streamingByChat[c].content, "more");
+  } finally { Date.now = now; delete answers.cancel_stream; }
+});
+
+test("the end of an answer moves its chat on in the list; a step of it, or an older word, doesn't (T495)", () => {
+  const c = chat([]), time = () => app().chats.find((x) => x.id === c).updatedAt;
+  const saved = (createdAt, more) => app().applyStreamEvent(c, { type: "assistant_saved", message: msg(`m${createdAt}`, "assistant", { createdAt, ...more }) });
+  useApp.setState((s) => ({ chats: s.chats.map((x) => (x.id === c ? { ...x, updatedAt: 100 } : x)) }));
+  saved(200, { toolCalls: '[{"id":"1"}]' });
+  assert.equal(time(), 100);
+  saved(300);
+  assert.equal(time(), 300);
+  saved(250);
+  assert.equal(time(), 300);
+});

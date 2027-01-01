@@ -13,6 +13,7 @@ import type { DropPathResult } from "@/lib/dropPaths";
 import { parseTools } from "@/lib/zoneTools";
 import type { ChatPath, ChatPathSource, PathContext, Project, Zone } from "@/lib/types";
 import { CHROME_QUIET } from "@/lib/chrome";
+import { lastPress } from "@/lib/keyboard";
 
 /**
  * Folders and files handed to a chat (0.19.3) — see `src-tauri/src/grants.rs`
@@ -122,16 +123,18 @@ export function FilesNeedZone({ quick, project, onUse }: { quick: Zone | null; p
   const openZoneEditor = useApp((s) => s.openZoneEditor);
   const reads = (z: Zone) => parseTools(z.toolsEnabled).includes("file_system");
   if (quick && reads(quick)) return null;
+  // The button goes with the line it is in: on to the message box, for someone at the keyboard.
+  const use = (id: string) => { onUse(id); if (lastPress.key) useApp.getState().focusComposer(); };
   const able = zones.find((z) => reads(z) && parseTools(z.toolsEnabled).includes("file_manage")) ?? zones.find(reads);
   return (
     <div className="my-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-[var(--color-text-muted)]">
       Quick chat can't open the files in this folder.
-      <button type="button" onClick={() => (able ? onUse(able.id) : openZoneEditor(null))} className="text-[var(--color-accent)] hover:underline coarse:min-h-10 coarse:px-2">
+      <button type="button" onClick={() => (able ? use(able.id) : openZoneEditor(null))} className="text-[var(--color-accent)] hover:underline coarse:min-h-10 coarse:px-2">
         {able ? `Use ${able.name}` : "Make a zone that can"}
       </button>
       {able && project && !project.defaultZoneId && (
         <button type="button" title={`New chats in ${project.name} start with ${able.name}. Change it on the project's page`} className="text-[var(--color-accent)] hover:underline coarse:min-h-10 coarse:px-2"
-          onClick={() => { onUse(able.id); void api.upsertProject({ id: project.id, defaultZoneId: able.id }).then(() => useApp.getState().refreshProjects(), reportError("Couldn't change the project")); }}>
+          onClick={() => { use(able.id); void api.upsertProject({ id: project.id, defaultZoneId: able.id }).then(() => useApp.getState().refreshProjects(), reportError("Couldn't change the project")); }}>
           Always in {project.name}
         </button>
       )}

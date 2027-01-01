@@ -30,6 +30,7 @@ import { bounds, rowsOf, type View } from "@/lib/board";
 import { isPlace } from "@/lib/boardPlaces";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardNotebook, BoardWidget, BoardWindow, Chat, Message, StagedEdit, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
 import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, namesBeside, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, plannedCount, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, waitingSize, whenWord, widgetRows, sameWidgets, widgetTitle, windowChat, windowOf, winPicturesToDrop, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
+import { saveSeen, seenOf } from "@/lib/chatSeen";
 import { askedOf, onePress, wantsTo } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
 import { reportError } from "@/lib/reportError";
@@ -173,10 +174,6 @@ const DRAW_GAP_MS = 12, THREAD_GAP_MS = 1000 / THREAD_DRAWS;
 const RUN = [{ transform: "translateX(-100%)" }, { transform: "translateX(250%)" }], SPIN = [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }];
 /** How bright one of the three dots is at `p` turns: up and down in the first 60%, then dim. */
 const dotGlow = (p: number) => { const x = p - Math.floor(p); return x < 0.3 ? 0.35 + (0.65 * x) / 0.3 : x < 0.6 ? 1 - (0.65 * (x - 0.3)) / 0.3 : 0.35; };
-const SEEN_KEY = "multizone.grid.seen";
-let seen: Record<string, number> | null = null;
-const seenOf = (): Record<string, number> => { if (!seen) { try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}") ?? {}; } catch { seen = {}; } } return seen!; };
-const saveSeen = () => { try { localStorage.setItem(SEEN_KEY, JSON.stringify(seenOf())); } catch { /* private window */ } };
 /** Chats that finished while a card watched and haven't been used since (this session). */
 const fresh = new Set<string>();
 /** Marks the chat used: its card is no longer "done · new". */

@@ -1,7 +1,5 @@
 import { useEffect, type RefObject } from "react";
-import { stripPlace } from "./stripSnap";
-
-const ARROW = 20; // px at the right end the arrow takes
+import { ARROW, stripPlace } from "./stripSnap";
 
 /** Keeps a sideways strip on whole items (styles.css `.mz-strip` holds a swipe to them) with the one in front in
  *  sight. A strip standing upright, as the Settings rail on a wide window, is left alone. */

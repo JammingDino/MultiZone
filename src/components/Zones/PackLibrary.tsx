@@ -220,7 +220,7 @@ export function PackItems({ preview }: { preview: PackPreview }) {
         {preview.items.map((it, i) => (
           <li key={i} className="min-w-0"><Tag>{KIND_LABEL[it.kind]}</Tag> <span className="font-medium">{plainly(it.installAs)}</span>
             {it.installAs !== it.name.trim() && <span className="text-[var(--color-text-muted)]"> (you already have “{plainly(it.name)}”)</span>}
-            <LongText name={it.installAs} texts={it.texts} line={it.detail} command={it.kind === "mcpServer"} onCut={(v) => setCut(String(i), v)} />
+            <LongText name={it.installAs} texts={it.texts} line={it.detail.replace(/ · $/, "")} command={it.kind === "mcpServer"} onCut={(v) => setCut(String(i), v)} />
             {!!it.needs?.length && <div className="text-amber-600">Fill in afterwards in Settings → MCP: {plainly(it.needs.join(", "))}</div>}</li>
         ))}
       </ul>
