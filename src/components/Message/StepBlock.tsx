@@ -21,7 +21,7 @@ import { useToolName } from "@/lib/useToolName";
 import { useAppWords } from "@/lib/useAppWords";
 import { useThrottledStreaming } from "@/lib/useThrottledStreaming";
 import { MathPlotBlock, toMathPlotData } from "@/components/Renderers/MathPlotBlock";
-import { ChartBlock } from "@/components/Renderers/ChartBlock";
+import { ChartBlock, ChartError } from "@/components/Renderers/ChartBlock";
 import { toChartData } from "@/lib/chart";
 import { MermaidBlock, type MermaidAutoFix } from "@/components/Renderers/MermaidBlock";
 import { SavedFileChip } from "@/components/Renderers/SavedFileChip";
@@ -496,7 +496,7 @@ function renderToolOutput(
   if (name === "plot_function") {
     // The result carries the normalised expressions (0.18.1); older calls only echo.
     const data = toMathPlotData(parsed?.functions ? parsed : args);
-    if (!data) return null;
+    if (!data) return <ChartError title="Plot error:" message="There is nothing here that can be drawn as a plot." />;
     return (
       <>
         <MathPlotBlock data={data} />
@@ -509,8 +509,8 @@ function renderToolOutput(
     );
   }
   if (name === "render_chart") {
-    const data = toChartData(args ?? parsed);
-    if (!data) return null;
+    const data = toChartData(args) ?? toChartData(parsed);
+    if (!data) return <ChartError message="There is nothing here that can be drawn as a chart." />;
     const caption = typeof parsed.caption === "string" ? parsed.caption : undefined;
     return <ChartBlock data={data} caption={caption} />;
   }
@@ -526,7 +526,7 @@ function renderToolOutput(
   }
   if (name === "update_plan") {
     const data = toPlanData(parsed);
-    return data ? <PlanBlock {...data} /> : null;
+    return data ? <PlanBlock {...data} /> : <ChartError title="Plan error:" message="There is nothing here that can be shown as a plan." />;
   }
   if (name === "make_flashcards") {
     const deck = toDeckData(parsed);

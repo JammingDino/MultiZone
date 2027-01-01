@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { KeptScope, useKept } from "@/lib/kept";
 import { readJson } from "@/lib/exactJson";
 import { Disclosure } from "@/components/common/Disclosure";

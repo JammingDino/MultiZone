@@ -40,6 +40,7 @@ export function parseSettingsBundle(raw: string): SettingsBundle {
     // Machine-local keys and an old file's defaults are dropped by the backend, which the plan reports.
     appSettings: b.appSettings && typeof b.appSettings === "object" && !Array.isArray(b.appSettings) ? b.appSettings : {},
     theme: (b.theme ?? {}) as Partial<ThemePrefs>,
+    knowledge: b.knowledge && typeof b.knowledge === "object" ? b.knowledge : undefined,
     providers: Array.isArray(b.providers) ? b.providers : [],
     // A file written before migration 074 has no libraryEntryId on any zone: those zones match the
     // library by name, as 075 marks the ones that were already here ("by-name"). null is a 074+ hand-made zone.
@@ -255,7 +256,7 @@ interface PlanZone { item: { name: string; providerId?: string | null; toolConfi
  * goes to a provider the file adds with an address nothing here has. The window shows them with the rest of the risks.
  */
 export function newDestinations(
-  plan: { providers: PlanProvider[]; zones: PlanZone[]; providerIdMap: Record<string, string>; zoneIdMap: Record<string, string> },
+  plan: { providers: PlanProvider[]; zones: PlanZone[]; providerIdMap: Record<string, string>; zoneIdMap: Record<string, string>; knowledge?: SettingsBundle["knowledge"] },
   incoming: Partial<AppSettings>,
   current: Partial<AppSettings>,
   here: { providers: { id: string; createdAt: number }[]; zones: { id: string; providerId?: string | null }[] },
@@ -291,6 +292,10 @@ export function newDestinations(
   send("your chats, to read decisions out of them,", incoming.brain?.extractProviderId);
   send("your search index's text", incoming.brain?.embedProviderId);
   send("answers to be reviewed", incoming.reviewDefault?.providerId);
+  // The knowledge base is rebuilt from your files, so a provider the file only moves is named too.
+  const kb = plan.knowledge?.providerId, kbAt = kb ? plan.providerIdMap[kb] ?? kb : undefined;
+  const moved = written.find((r) => r.targetId === kbAt && r.item.newAddress)?.item;
+  if (moved) out.push(`Sends your knowledge base's files to ${moved.baseUrl} (“${moved.name}”, from the file).`);
   return out;
 }
 

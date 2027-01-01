@@ -55,7 +55,8 @@ import { toPlanData } from "@/components/Renderers/PlanBlock";
 import { toDeckData, toQuizData, toSheetData } from "@/components/Renderers/StudyBlocks";
 import { frameDoc, sheetFrame } from "@/lib/sheetFrame";
 import { renderMermaidSvg } from "@/components/Renderers/MermaidBlock";
-import { parseSpec, renderPlotSvg, toMathPlotData } from "@/components/Renderers/MathPlotBlock";
+import { renderPlotSvg, toMathPlotData } from "@/components/Renderers/MathPlotBlock";
+import { parseSpec } from "@/lib/mathplotSpec";
 import { parseChartFence } from "@/components/Renderers/CodeBlock";
 import { renderChartSvg, toChartData, type ChartTheme } from "@/lib/chart";
 import { ownMacros, rehypeKatexHtml } from "@/lib/markdownMath";
@@ -793,7 +794,7 @@ async function renderVisuals(
         // Charts are strings all the way down, so the export draws them itself
         // rather than lifting them out of the live document — which is what
         // lets a chart survive into a PDF printed at a width the chat never had.
-        const chart = toChartData(item.args ?? body);
+        const chart = toChartData(item.args) ?? toChartData(body);
         if (!chart) continue;
         cache.set(
           key,

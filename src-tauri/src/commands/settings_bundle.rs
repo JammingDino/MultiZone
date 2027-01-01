@@ -563,6 +563,8 @@ pub struct ImportPlan {
     pub app_settings: Value,
     /// Machine-local settings the file carried, kept from this machine instead.
     pub kept_local: Vec<String>,
+    /// The knowledge base's embedding model as the file names it (`providerId`, `embeddingModel`), when the import would set it.
+    pub knowledge: Value,
     /// What the file says in its own words, to be read before it goes in ([`to_read`]).
     pub words: Vec<Words>,
 }
@@ -750,6 +752,7 @@ pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
         include_theme: non_empty("theme"),
         app_settings: settings,
         kept_local: bundle.get("keptLocal").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
+        knowledge: bundle.get("knowledge").filter(|k| non_empty("appSettings") && str_in(k, "providerId").is_some() && str_in(k, "embeddingModel").is_some()).cloned().unwrap_or(Value::Null),
         unset,
         words: Vec::new(),
     };
@@ -1118,6 +1121,16 @@ mod tests {
             sqlx::query(q).execute(&db).await.unwrap();
         }
         db
+    }
+
+    /// The preview says where the knowledge base would go, and only when the import would set it (T493).
+    #[test]
+    fn the_plan_names_the_knowledge_base_only_when_it_would_be_set() {
+        let kb = json!({ "providerId": "p9", "embeddingModel": "embed" });
+        let local = Local::default();
+        assert_eq!(plan_against(&json!({ "appSettings": { "fontSize": 19 }, "knowledge": kb }), &local).knowledge, kb);
+        assert_eq!(plan_against(&json!({ "knowledge": kb }), &local).knowledge, Value::Null, "preferences not in the file");
+        assert_eq!(plan_against(&json!({ "appSettings": { "fontSize": 19 }, "knowledge": { "providerId": "p9" } }), &local).knowledge, Value::Null);
     }
 
     /// What the preview shows and what the import then does, side by side (T490).

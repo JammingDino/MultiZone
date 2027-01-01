@@ -5,7 +5,7 @@ import { pictureItems } from "@/lib/gridCards";
 import { inlineTex, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
 import { mathImage } from "./mathImage";
-import { paintItem, paintJunctions, paintPaper, paperFill, picturesIn, startLabels } from "./paint";
+import { breather, paintItem, paintJunctions, paintPaper, paperFill, picturesIn, startLabels } from "./paint";
 import { SvgCtx } from "./svgCtx";
 
 const f2 = (v: number) => +v.toFixed(2);
@@ -100,7 +100,23 @@ class PdfCtx extends SvgCtx {
   }
 }
 
-const deflate = async (b: Uint8Array) => new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+const squeeze = async (s: ReadableStream) => new Uint8Array(await new Response(s.pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+const deflate = (b: Uint8Array) => squeeze(new Blob([b as BlobPart]).stream());
+/** A page's operators, compressed four million letters at a time (smaller pieces were far slower) with a turn for the screen between: a big board's are hundreds of megabytes. */
+function deflateLines(lines: string[], stop?: () => boolean) {
+  const enc = new TextEncoder();
+  let i = 0;
+  return squeeze(new ReadableStream<Uint8Array>({
+    async pull(c) {
+      await new Promise((ok) => setTimeout(ok));
+      if (stop?.()) throw new Error("export given up");
+      let s = "";
+      while (i < lines.length && s.length < 1 << 22) s += `${lines[i++]}\n`;
+      c.enqueue(enc.encode(s));
+      if (i >= lines.length) c.close();
+    },
+  }));
+}
 
 export interface PdfSheet { items: BoardItem[]; box: [number, number, number, number]; /** the page in points, when fitted to paper; the box at its own size when absent */ paper?: [number, number] }
 
@@ -111,7 +127,7 @@ export function pageFit({ box, paper }: Pick<PdfSheet, "box" | "paper">) {
 }
 
 /** The sheets as one vector PDF: each its own page, the drawing at actual size (1 px = 0.75 pt) or fitted to `paper`, centred. */
-export async function boardPdf(sheets: PdfSheet[], look: { paper: BoardPaper; background: string; ink: string; units: Units; dpi?: number }): Promise<Uint8Array> {
+export async function boardPdf(sheets: PdfSheet[], look: { paper: BoardPaper; background: string; ink: string; units: Units; dpi?: number; stop?: () => boolean }): Promise<Uint8Array> {
   sheets = sheets.map((s) => ({ ...s, items: pictureItems(s.items) }));
   const enc = new TextEncoder(), objs: (string | Uint8Array[])[] = [], add = (o: string | Uint8Array[]) => (objs.push(o), objs.length);
   const pagesId = 2, kids: number[] = [];
@@ -127,14 +143,15 @@ export async function boardPdf(sheets: PdfSheet[], look: { paper: BoardPaper; ba
     ctx.save(); ctx.beginPath(); ctx.rect(s.box[0], s.box[1], s.box[2] - s.box[0], s.box[3] - s.box[1]); ctx.clip();
     paintPaper(c, look.paper, { x: ox - s.box[0] * k, y: oy - s.box[1] * k, z: k }, W, H, look.ink);
     startLabels(true);
+    const breathe = breather(look.stop);
     const maths = s.items.flatMap((it) => { const t = it.t === "math" ? it : inlineTex(it); return t ? [[it, t] as const] : []; }), typeset = new Set(maths.map(([it]) => it));
-    for (const it of s.items) if (it.t === "stroke" && it.e) paintItem(c, it, look.ink, look.units);
-    for (const it of s.items) if (!(it.t === "stroke" && it.e) && (it.t === "note" || !typeset.has(it))) paintItem(c, it, look.ink, look.units);
+    for (const it of s.items) if (it.t === "stroke" && it.e) { paintItem(c, it, look.ink, look.units); await breathe(); }
+    for (const it of s.items) if (!(it.t === "stroke" && it.e) && (it.t === "note" || !typeset.has(it))) { paintItem(c, it, look.ink, look.units); await breathe(); }
     paintJunctions(c, s.items, look.ink);
     startLabels(false);
     for (const [, t] of maths) { const pic = await mathImage(t, look.ink); if (pic) ctx.drawImage(pic.img, t.x, t.y, pic.w, pic.h); }
     ctx.restore();
-    const content = await deflate(enc.encode(ctx.ops.join("\n")));
+    const content = await deflateLines(ctx.ops, look.stop);
     const res: string[] = [];
     const imgIds = [];
     for (const im of ctx.imgs) {

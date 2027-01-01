@@ -16,5 +16,6 @@ export const CURATED_LIBRARY_VERSION = 13;
  * 4 — `about-this-app` tells of Archive and usage by project.
  * 5 — `about-this-app` tells of goals' Merge and Try again, automations' Try again, a quiet model and the looks.
  * 6 — `about-this-app` has one Automations page, with the schedules in it.
+ * 7 — `about-this-app` has a short description.
  */
-export const SKILL_SEED_VERSION = 6;
+export const SKILL_SEED_VERSION = 7;

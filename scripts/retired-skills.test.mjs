@@ -19,7 +19,7 @@ test("frontend-design is retired and no longer seeded", () => {
   assert.equal(RETIRED_SKILLS["frontend-design"].length, 1);
   const src = readFileSync(new URL("../src/lib/defaultSkills.ts", import.meta.url), "utf8");
   assert.doesNotMatch(src, /name: "frontend-design"/);
-  assert.match(readFileSync(new URL("../src/lib/seedVersions.ts", import.meta.url), "utf8"), /SKILL_SEED_VERSION = 6/);
+  assert.match(readFileSync(new URL("../src/lib/seedVersions.ts", import.meta.url), "utf8"), /SKILL_SEED_VERSION = 7/);
 });
 
 test("an unedited older copy gets the new text and keeps its switch; an edited one stays", async () => {
@@ -29,4 +29,12 @@ test("an unedited older copy gets the new text and keeps its switch; an edited o
   const n = await refreshDefaultSkills([old, { ...old, id: "b", content: "# Mine" }], [{ name: "s", description: "d2", content: "# New" }], async (s) => saved.push(s), table);
   assert.equal(n, 1);
   assert.deepEqual(saved, [{ ...old, description: "d2", content: "# New" }]);
+});
+
+test("about-this-app's description is short and still names what loads it (T493)", () => {
+  const src = readFileSync(new URL("../src/lib/defaultSkills.ts", import.meta.url), "utf8");
+  const from = src.indexOf("description:", src.indexOf('name: "about-this-app"'));
+  const said = [...src.slice(from, src.indexOf("content:", from)).matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(m[0])).join("");
+  assert.ok(said.split(/\s+/).length <= 40, said);
+  for (const words of ["MultiZone", "this app", "this harness", "set up a project for me", "which zone should answer this", "read that file"]) assert.ok(said.includes(words), words);
 });

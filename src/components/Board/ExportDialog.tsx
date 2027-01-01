@@ -4,7 +4,7 @@
 // settings (`boardExport…`), kept as the original keeps them in Settings → Export; a region is a box dragged out on the
 // board with the dialog out of the way, remembered while the app is open.
 import { fileBase } from "@/lib/exportText";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { type Box, type Units } from "@/lib/board";
 import { inkBox, printBox } from "./paint";
 import type { BoardChat, BoardItem, BoardPaper } from "@/lib/types";
@@ -111,6 +111,8 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
   const [shots, setShots] = useState<string[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const closed = useRef(false); // Cancel or Escape while a big board is being written: stop, and ask nothing
+  useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
   const usable = (area === "board" || area === "frames") && format !== "pdf" ? "page" : area; // one picture is one page
   // Chat cards go out as "Private chat" unless you choose to include what they show.
   const hasChats = useMemo(() => host.pages.some((p) => p.some((it) => it.t === "chat")), [host]);
@@ -142,7 +144,7 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
       for (const [i, s] of shown.entries()) {
         const on = paperFor(s.box, fitted);
         let b: Blob | null;
-        if (format === "svg") { const t = await boardSvg(s.items, clear ? null : look.background, look.ink, host.units, s.box); b = t ? new Blob([t], { type: "image/svg+xml" }) : null; }
+        if (format === "svg") { const t = await boardSvg(s.items, clear ? null : look.background, look.ink, host.units, s.box, 0, host.paper, () => gone); b = t ? new Blob([t], { type: "image/svg+xml" }) : null; }
         else b = await boardPng(s.items, host.paper, bg, look.ink, host.units, { box: s.box, maxSide: grid ? 800 : 2000 });
         if (b && on) b = await onPaper(b, s.box, on);
         if (gone) return;
@@ -160,14 +162,15 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
     setBusy(true);
     try {
       const s = sheets[0]!; let bytes: Uint8Array;
-      if (format === "pdf") bytes = await boardPdf(sheets.map((x) => ({ ...x, paper: paperFor(x.box, paper) })), { paper: host.paper, ...look, units: host.units, dpi });
+      if (format === "pdf") bytes = await boardPdf(sheets.map((x) => ({ ...x, paper: paperFor(x.box, paper) })), { paper: host.paper, ...look, units: host.units, dpi, stop: () => closed.current });
       else {
-        const made = format === "svg" ? await boardSvg(s.items, clear ? null : look.background, look.ink, host.units, s.box) : await boardPng(s.items, host.paper, bg, look.ink, host.units, { box: s.box, maxSide: 0, scale });
+        const made = format === "svg" ? await boardSvg(s.items, clear ? null : look.background, look.ink, host.units, s.box, 0, host.paper, () => closed.current) : await boardPng(s.items, host.paper, bg, look.ink, host.units, { box: s.box, maxSide: 0, scale });
         if (!made) throw new Error("the board could not be drawn");
         bytes = typeof made === "string" ? new TextEncoder().encode(made) : new Uint8Array(await made.arrayBuffer());
       }
+      if (closed.current) return;
       if (await saveBytesFile(`${file}.${format}`, bytes, [{ name: format.toUpperCase(), extensions: [format] }])) { say("Saved"); onClose(); }
-    } catch (e) { reportError("Couldn't save the board")(e); } finally { setBusy(false); }
+    } catch (e) { if (!closed.current) reportError("Couldn't save the board")(e); } finally { setBusy(false); }
   };
 
   /** One choice of a few, side by side. */
@@ -181,6 +184,7 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
   );
   const row = (label: string, body: ReactNode) => <div className="flex flex-col gap-1.5"><span className="text-[var(--color-text-muted)]">{label}</span>{body}</div>;
   const pdf = format === "pdf", framed = pdf && host.pages.some((p) => p.some((it) => it.t === "frame"));
+  const plain = pdf && sheets.some((s) => s.items.some((it) => it.t === "note" || (it.t === "text" && it.font === "hand"))); // what a PDF can't carry over from the preview
   const areas: [Area, string, string?][] = [...(pdf && many ? [["board", "Every page"] as [Area, string]] : []), ...(framed ? [["frames", "Frames"] as [Area, string]] : []), ["page", many ? "This page" : "Whole board"],
     ["selection", "Selection", host.selection.length ? undefined : "Select something on the board first"], ["view", "On screen"], ...(host.pickRegion ? [["region", "Region"] as [Area, string]] : [])];
   const check = isLight(look.ink) ? ["#2b2f37", "#22262d"] : ["#d9dbe0", "#f4f5f7"]; // under a transparent picture: light squares for dark ink, and the other way round
@@ -218,7 +222,7 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
             {!pdf && row("Theme", seg("Theme", THEMES, theme, (boardExportTheme) => set({ boardExportTheme })))}
             {!pdf && row("Background", seg("Background", [["clear", "Transparent"], ["paper", "Paper"]], clear ? "clear" : "paper", (v) => set({ boardExportClear: v === "clear" })))}
             {hasChats && host.dress && row("Chat cards", seg("Chat cards", [["private", "Private"], ["shown", "Include what they say"]], withChats ? "shown" : "private", (v) => setWithChats(v === "shown")))}
-            {pdf && <p className="leading-relaxed text-[var(--color-text-muted)]">Light pages, as they print. Ink, lines and words stay sharp at any zoom.</p>}
+            {pdf && <p className="leading-relaxed text-[var(--color-text-muted)]">Light pages, as they print. Ink, lines and words stay sharp at any zoom.{plain && " Hand text comes out in a plain font, and notes lose their shadow."}</p>}
             <p aria-live="polite" className="font-medium tabular-nums leading-relaxed">{sizeOf(format, sheets, scale, paper)}</p>
             <label className="mt-auto flex flex-col gap-1.5"><span className="text-[var(--color-text-muted)]">File name</span>
               <input value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} autoComplete="off" className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-[var(--color-text)] outline-none focus:border-[var(--color-accent)] coarse:min-h-11" />

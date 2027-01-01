@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
-import { useApp } from "@/store/app";
 import { openSettingAt } from "@/lib/openSetting";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
-import { groupByTab, markRuns, searchSettings, type SettingsEntry } from "@/lib/settingsSearch";
-import { smoothScroll } from "@/lib/smoothScroll";
+import { groupByTab, markRuns, searchSettings } from "@/lib/settingsSearch";
 
 function Marked({ text, marks }: { text: string; marks: number[] }) {
   return (
