@@ -27,13 +27,13 @@ import {
   PathOffers,
   PendingPaths,
   addPending,
-  baseName,
   contextsFor,
   grantAll,
   missedFoldersNotice,
   usePasteOffers,
   type PendingPath,
 } from "./GrantChip";
+import { baseName } from "@/lib/folderOf";
 import { useDictation, MicButton, DictationMeter } from "@/components/Chat/useDictation";
 import { resolveMediaCapable } from "@/lib/media";
 import { resolveVisionCapable } from "@/lib/vision";
