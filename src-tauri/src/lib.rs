@@ -1086,6 +1086,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::checkpoints::rewind_forward,
         commands::checkpoints::rewind_status,
         commands::review::list_staged_edits,
+        commands::review::chats_with_staged_edits,
         commands::review::apply_staged_edit,
         commands::review::discard_staged_edit,
         commands::review::apply_all_staged_edits,

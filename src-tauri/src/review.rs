@@ -702,6 +702,17 @@ pub async fn discard(db: &SqlitePool, id: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// The chats with changes queued, of those the caller may read: which of a board's many cards to ask about, in one go.
+pub async fn chats_waiting(db: &SqlitePool) -> AppResult<Vec<String>> {
+    let chats: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT e.chat_id FROM staged_edits e JOIN chats c ON c.id = e.chat_id
+          WHERE e.applied_at IS NULL AND e.discarded_at IS NULL AND c.deleting_at IS NULL",
+    )
+    .fetch_all(db)
+    .await?;
+    crate::chat_lock::of_open_chats(db, chats, |c| c).await
+}
+
 /// Every queued edit in a chat, oldest first — the order they were proposed in,
 /// which is the order they have to be applied in when they build on each other.
 /// One id per change: applying or discarding it takes the change's other files.
@@ -1068,6 +1079,16 @@ mod tests {
             let out = apply(&db, "linked", None, true).await.unwrap();
             assert!(out.outcome == "failed" && out.detail.unwrap().contains("queued before an update") && !dir.join("real/b.txt").exists());
         }
+    }
+
+    #[tokio::test]
+    async fn chats_waiting_names_only_open_chats_with_changes_queued() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO chats (id, title, lock_kind, deleting_at, created_at, updated_at) VALUES ('w-two', 't', NULL, NULL, 0, 0), ('w-none', 't', NULL, NULL, 0, 0), ('w-done', 't', NULL, NULL, 0, 0), ('w-shut', 't', 'chat', NULL, 0, 0), ('w-gone', 't', NULL, 1, 0, 0)").execute(&db).await.unwrap();
+        for (id, chat, applied) in [("1", "w-two", None), ("2", "w-two", None), ("3", "w-done", Some(1)), ("4", "w-shut", None), ("5", "w-gone", None)] {
+            sqlx::query("INSERT INTO staged_edits (id, chat_id, path, display_path, tool, existed, content, created_at, applied_at) VALUES (?1, ?2, 'p', 'p', 'write', 0, '', 0, ?3)").bind(id).bind(chat).bind(applied).execute(&db).await.unwrap();
+        }
+        assert_eq!(chats_waiting(&db).await.unwrap(), ["w-two"]);
     }
 
     /// An edit whose one file is named only on its blocks still names that

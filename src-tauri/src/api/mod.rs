@@ -820,6 +820,7 @@ fn build_router(state: ApiState) -> Router {
             get(h::list_staged).delete(h::discard_all_staged),
         )
         .route("/api/chats/:id/staged-edits/apply", post(h::apply_all_staged))
+        .route("/api/staged-edits", get(h::chats_with_staged))
         .route("/api/staged-edits/:id/apply", post(h::apply_staged))
         .route("/api/staged-edits/:id", axum::routing::delete(h::discard_staged))
         .route("/api/chats/:id/team", get(h::team_board))

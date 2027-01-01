@@ -77,6 +77,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   chat_share_presence: { method: "POST", path: "/api/chats/:id/share/presence" },
   chat_turn_state: { method: "GET", path: "/api/chats/:id/turn-state" },
   chat_working_dir: { method: "GET", path: "/api/chats/:id/working-dir", unwrap: "directory" },
+  chats_with_staged_edits: { method: "GET", path: "/api/staged-edits" },
   check_connection: { method: "POST", path: "/api/connections/check" },
   check_in_goal: { method: "POST", path: "/api/goals/:id/checkin" },
   checkpoint_usage: { method: "GET", path: "/api/checkpoints/usage" },

@@ -234,8 +234,17 @@ function stagedOf(chat: string): number {
   const e = staged.get(chat);
   if (e) return e.n;
   staged.set(chat, { n: 0 });
-  restage(chat);
+  if (!firstAsked.length) queueMicrotask(askStaged);
+  firstAsked.push(chat);
   return 0;
+}
+/** Chats never asked about: a board of hundreds asks once which of them have any, and reads only those. */
+let firstAsked: string[] = [];
+function askStaged() {
+  const chats = firstAsked; firstAsked = [];
+  const read = (l: string[]) => { for (const c of l) restage(c); };
+  if (chats.length === 1) return read(chats);
+  api.chatsWithStagedEdits().then((l) => { const any = new Set(l); read(chats.filter((c) => any.has(c))); }, () => read(chats)); // also a computer on an older version, which doesn't know the question
 }
 const planOf = (chat: string, row = useApp.getState().chats.find((c) => c.id === chat)) => planWaits(useApp.getState().pendingPlanByChat, row);
 /** What waits for a yes in chat `chat` but a question: its tool approvals and its changes staged for review. */

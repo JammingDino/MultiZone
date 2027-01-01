@@ -1212,6 +1212,9 @@ export const respondToolApproval = (
 export const listStagedEdits = (chatId: string) =>
   goneIsDone(invoke<StagedEdit[]>("list_staged_edits", { chatId })).then((r) => r ?? []);
 
+/** The chats that have changes queued; `listStagedEdits` reads each. */
+export const chatsWithStagedEdits = () => invoke<string[]>("chats_with_staged_edits");
+
 /** Write one queued change to disk; `hunks` applies only part of it. */
 export const applyStagedEdit = (id: string, hunks?: number[], force?: boolean) =>
   settledIsDone(invoke<ApplyOutcome>("apply_staged_edit", { id, hunks: hunks ?? null, force: force ?? false }));
