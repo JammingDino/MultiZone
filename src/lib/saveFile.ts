@@ -37,9 +37,6 @@ export async function saveTextFile(
 
 /** Save bytes (a PNG or PDF) to a user-chosen location; false when cancelled. */
 export async function saveBytesFile(defaultName: string, bytes: Uint8Array, filters?: { name: string; extensions: string[] }[]): Promise<boolean> {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  const b64 = btoa(bin);
   let path: string | null;
   try { path = await save({ defaultPath: defaultName, filters }); } catch (e) {
     if (isTauri()) throw e;
@@ -49,7 +46,9 @@ export async function saveBytesFile(defaultName: string, bytes: Uint8Array, filt
     return true;
   }
   if (!path) return false;
-  await invoke("write_export_bytes", { path, b64 });
+  let bin = ""; // made only now: a browser or a cancel never needs the text
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  await invoke("write_export_bytes", { path, b64: btoa(bin) });
   return true;
 }
 
