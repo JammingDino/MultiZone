@@ -52,7 +52,6 @@ const CHANGE_LABEL = {
   deleted: "deleted",
 } as const;
 
-/** Everything after the last separator — the part the user recognises. */
 /** What an undo left as it was, and why. The files it put back say so on their own rows. */
 function notUndone(report: RestoreReport): string | null {
   const left = report.files.filter((f) => !["restored", "deleted", "unchanged"].includes(f.outcome));
