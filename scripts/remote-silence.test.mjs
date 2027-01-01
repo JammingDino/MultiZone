@@ -28,7 +28,13 @@ function watch(p) {
   p.then((v) => Object.assign(at, { done: true, value: v }), (e) => Object.assign(at, { done: true, error: e }));
   return at;
 }
-const clock = (ctx) => ctx.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1e12 });
+/** Node's fake clock clears by place in its queue: a timer left from the test before, cleared late, takes out one of this test's. */
+function clock(ctx) {
+  ctx.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1e12 });
+  const { setTimeout: set, clearTimeout: clear } = globalThis, mine = new WeakSet();
+  globalThis.setTimeout = (...a) => { const timer = set(...a); mine.add(timer); return timer; };
+  globalThis.clearTimeout = (timer) => { if (timer && mine.has(timer)) clear(timer); };
+}
 
 test("an ordinary request to a computer that says nothing is given up, a save of a board too", async (ctx) => {
   clock(ctx);
