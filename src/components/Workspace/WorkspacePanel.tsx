@@ -1,5 +1,5 @@
 import { phoneStandalone } from "@/lib/remote/phone";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ChevronLeft, ClipboardCheck, ClipboardList, FolderTree, Gauge, Globe, GraduationCap, Lock, MessageSquare, PanelRightClose, Telescope, TerminalSquare } from "lucide-react";
 import { useApp, type WorkspaceSection } from "@/store/app";
 import { byId } from "@/lib/byId";

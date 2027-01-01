@@ -75,7 +75,8 @@ export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost;
       bc.setTransform(b.mag * d, 0, 0, b.mag * d, -b.x * b.mag * d, -b.y * b.mag * d);
       bc.lineCap = bc.lineJoin = "round";
       const [x1, y1] = [b.x + W / d / b.mag, b.y + H / d / b.mag];
-      for (const it of items) { const q = boxOf(it); if (q[2] >= b.x && q[0] <= x1 && q[3] >= b.y && q[1] <= y1) paintItem(bc, it, host.ink(), host.units()); }
+      const near = items.filter((it) => { const q = boxOf(it); return q[2] >= b.x && q[0] <= x1 && q[3] >= b.y && q[1] <= y1; }), hl = (it: BoardItem) => it.t === "stroke" && !!it.e;
+      for (const it of [...near.filter(hl), ...near.filter((it) => !hl(it))]) paintItem(bc, it, host.ink(), host.units()); // highlighter under the ink, as on the board
       c = under.current = { bmp, items, key };
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
