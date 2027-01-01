@@ -3,30 +3,31 @@
 // through the current transform, so curves come out as many short lines, not as SVG arcs.
 import { pictureItems } from "@/lib/gridCards";
 import { inlineTex, type Units } from "@/lib/board";
-import type { BoardItem } from "@/lib/types";
+import type { BoardItem, BoardPaper } from "@/lib/types";
 import { mathImage } from "./mathImage";
-import { paintItem, paintJunctions, paperFill, picturesIn, printBox, startLabels } from "./paint";
+import { breather, paintItem, paintJunctions, paintPaper, paperFill, picturesIn, printBox, startLabels } from "./paint";
 
 type M = [number, number, number, number, number, number]; // a, b, c, d, e, f as DOMMatrix
 const mul = (m: M, n: M): M => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const n2 = (v: number) => +v.toFixed(2);
 
-interface State { m: M; fillStyle: string; strokeStyle: string; lineWidth: number; globalAlpha: number; font: string; textAlign: CanvasTextAlign; textBaseline: CanvasTextBaseline; dash: number[]; lineCap: string; lineJoin: string; clip: string }
+interface State { m: M; fillStyle: string; strokeStyle: string; lineWidth: number; globalAlpha: number; font: string; textAlign: CanvasTextAlign; textBaseline: CanvasTextBaseline; dash: number[]; lineCap: string; lineJoin: string; clip: string; filter: string }
 
 export class SvgCtx {
   out: string[] = [];
   defs: string[] = [];
-  s: State = { m: [1, 0, 0, 1, 0, 0], fillStyle: "#000", strokeStyle: "#000", lineWidth: 1, globalAlpha: 1, font: "10px sans-serif", textAlign: "start", textBaseline: "alphabetic", dash: [], lineCap: "butt", lineJoin: "miter", clip: "" };
+  s: State = { m: [1, 0, 0, 1, 0, 0], fillStyle: "#000", strokeStyle: "#000", lineWidth: 1, globalAlpha: 1, font: "10px sans-serif", textAlign: "start", textBaseline: "alphabetic", dash: [], lineCap: "butt", lineJoin: "miter", clip: "", filter: "none" };
   stack: State[] = [];
   d = "";
   at: [number, number] | null = null;
   measure = document.createElement("canvas").getContext("2d")!;
   // what the painting code sets and this ignores
-  shadowColor = ""; shadowBlur = 0; shadowOffsetY = 0; imageSmoothingQuality = "high"; filter = "none";
+  shadowColor = ""; shadowBlur = 0; shadowOffsetY = 0; imageSmoothingQuality = "high";
   canvas = { width: 0, height: 0 };
   direction: CanvasDirection = "ltr"; // paint.ts `say` sets it for one line and puts it back
 
+  get filter() { return this.s.filter; } set filter(v: string) { this.s.filter = v; }
   get fillStyle() { return this.s.fillStyle; } set fillStyle(v: string) { this.s.fillStyle = v; }
   get strokeStyle() { return this.s.strokeStyle; } set strokeStyle(v: string) { this.s.strokeStyle = v; }
   get lineWidth() { return this.s.lineWidth; } set lineWidth(v: number) { this.s.lineWidth = v; }
@@ -85,7 +86,11 @@ export class SvgCtx {
   private attrs() { return `${this.faint}${this.s.clip ? ` clip-path="url(#${this.s.clip})"` : ""}`; }
   /** An element with a transform of its own, clipped: the clip goes round it, or it would be moved by that transform as well. */
   private clipped(el: string) { this.out.push(this.s.clip ? `<g clip-path="url(#${this.s.clip})">${el}</g>` : el); }
-  fill() { if (this.d) this.out.push(`<path d="${this.d}" fill="${esc(this.s.fillStyle)}"${this.attrs()}/>`); }
+  fill() {
+    if (!this.d) return;
+    const shadow = this.shadowColor && this.shadowColor !== "transparent" ? ` style="filter:drop-shadow(0 ${n2(this.shadowOffsetY)}px ${n2(this.shadowBlur / 2)}px ${esc(this.shadowColor)})"` : ""; // a sticky note's
+    this.out.push(`<path d="${this.d}" fill="${esc(this.s.fillStyle)}"${shadow}${this.attrs()}/>`);
+  }
   stroke() {
     if (!this.d) return;
     const k = this.k, dash = this.s.dash.length ? ` stroke-dasharray="${this.s.dash.map((v) => n2(v * k)).join(" ")}"` : "";
@@ -104,10 +109,13 @@ export class SvgCtx {
   }
   drawImage(img: CanvasImageSource, ...v: number[]) {
     const [x, y, w, h] = v.length >= 8 ? v.slice(4, 8) : v.length >= 4 ? v : [v[0]!, v[1]!, (img as HTMLImageElement).width, (img as HTMLImageElement).height];
-    let href = img instanceof HTMLImageElement ? img.src : "";
-    if (!href || v.length >= 8) { // a canvas, or part of a picture (a crop): as a PNG of what is drawn
+    const filtered = this.s.filter !== "none"; // a PDF page on a dark board: turned dark in its own pixels, as SVG viewers differ on filters
+    let href = img instanceof HTMLImageElement && !filtered ? img.src : "";
+    if (!href || v.length >= 8) { // a canvas, part of a picture (a crop) or a filtered one: as a PNG of what is drawn
       const c = document.createElement("canvas"), g = c.getContext("2d")!;
-      c.width = Math.max(1, Math.round(Math.abs(w! * this.k))); c.height = Math.max(1, Math.round(Math.abs(h! * this.k)));
+      const own = img as HTMLImageElement, [sw, sh] = !filtered ? [w! * this.k, h! * this.k] : v.length >= 8 ? [v[2]!, v[3]!] : [own.naturalWidth || own.width, own.naturalHeight || own.height];
+      c.width = Math.max(1, Math.round(Math.abs(sw))); c.height = Math.max(1, Math.round(Math.abs(sh)));
+      g.filter = this.s.filter;
       try { if (v.length >= 8) g.drawImage(img, v[0]!, v[1]!, v[2]!, v[3]!, 0, 0, c.width, c.height); else g.drawImage(img, 0, 0, c.width, c.height); href = c.toDataURL("image/png"); } catch { return; }
     }
     const [a, b, c, d, e, f] = this.s.m;
@@ -116,7 +124,7 @@ export class SvgCtx {
 }
 
 /** The items as an SVG document, `margin` round them (or exactly `box`); null when there is nothing to draw. */
-export async function boardSvg(items: BoardItem[], background: string | null, ink: string, units: Units, box?: [number, number, number, number], margin = 24): Promise<string | null> {
+export async function boardSvg(items: BoardItem[], background: string | null, ink: string, units: Units, box?: [number, number, number, number], margin = 24, paper: BoardPaper = "plain", stop?: () => boolean): Promise<string | null> {
   items = pictureItems(items);
   const b = box ?? printBox(items);
   if (!b) return null;
@@ -126,11 +134,13 @@ export async function boardSvg(items: BoardItem[], background: string | null, in
   paperFill.c = background ?? "";
   ctx.setTransform(1, 0, 0, 1, -x0, -y0);
   ctx.lineCap = ctx.lineJoin = "round";
+  if (background) paintPaper(c, paper, { x: -x0, y: -y0, z: 1 }, w, h, ink); // "Background: Paper" brings the paper's lines or dots
   startLabels(true);
+  const breathe = breather(stop);
   const maths = items.flatMap((it) => { const t = it.t === "math" ? it : inlineTex(it); return t ? [[it, t] as const] : []; });
   const typeset = new Set(maths.map(([it]) => it));
-  for (const s of items) if (s.t === "stroke" && s.e) paintItem(c, s, ink, units);
-  for (const s of items) if (!(s.t === "stroke" && s.e) && (s.t === "note" || !typeset.has(s))) paintItem(c, s, ink, units);
+  for (const s of items) if (s.t === "stroke" && s.e) { paintItem(c, s, ink, units); await breathe(); }
+  for (const s of items) if (!(s.t === "stroke" && s.e) && (s.t === "note" || !typeset.has(s))) { paintItem(c, s, ink, units); await breathe(); }
   paintJunctions(c, items, ink);
   startLabels(false);
   for (const [, t] of maths) { const pic = await mathImage(t, ink); if (pic) ctx.drawImage(pic.img, t.x, t.y, pic.w, pic.h); }

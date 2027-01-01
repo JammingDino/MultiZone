@@ -468,6 +468,21 @@ function head(ctx: CanvasRenderingContext2D, x: number, y: number, ang: number, 
 let placed: [number, number, number, number][] | null = null;
 export const startLabels = (on: boolean) => { placed = on ? [] : null; };
 
+/**
+ * For a long export: call it between items. Every 30 ms of painting it hands the screen a turn, then puts back what the
+ * board's own drawing may have changed meanwhile. Throws once `stop` says the export was given up.
+ */
+export function breather(stop?: () => boolean) {
+  let at = performance.now();
+  return async () => {
+    if (performance.now() - at < 30) return;
+    const mine = placed, fill = paperFill.c;
+    await new Promise((ok) => setTimeout(ok));
+    if (stop?.()) throw new Error("export given up");
+    placed = mine; paperFill.c = fill; at = performance.now();
+  };
+}
+
 /** Text along a direction, kept upright (never upside down), centred on (x, y). `nudge`: slide it out until it clears the labels placed before it. */
 function labelAlong(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, ang: number, size: number, lift: number, nudge = false) {
   const a = Math.cos(ang) < 0 ? ang + Math.PI : ang;
