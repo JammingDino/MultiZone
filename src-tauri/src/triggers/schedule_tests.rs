@@ -230,6 +230,7 @@ async fn a_schedule_waits_for_the_plan_and_says_what_it_skipped() {
     schedule::upsert(&db, ScheduleInput { run_at: Some(now - 1), ..input("s") }).await.unwrap();
     let notice = || async { schedule::get(&db, "s").await.unwrap().unwrap().notice };
     let row = || async { get_row(&db, "s").await.unwrap().unwrap() };
+    assert!(row().await.waits_for_plan(now) && !row().await.waits_for_plan(now - 2), "asked for once it is due");
     assert!(clock(&db, &row().await, now, false, Some("Waiting: the plan"), &[]).await.unwrap().is_none());
     assert_eq!((notice().await.as_deref(), get(&db, "s").await.unwrap().unwrap().next_run_at), (Some("Waiting: the plan"), Some(now - 1)), "still due");
     // It says why it came late, whether by a minute or by days.
@@ -242,7 +243,9 @@ async fn a_schedule_waits_for_the_plan_and_says_what_it_skipped() {
     let a = |c: Value| TriggerInput { kind: "schedule".into(), prompt: "p".into(), config: Some(c), ..Default::default() };
     let t = upsert(&db, a(json!({ "repeat": "interval", "intervalMinutes": 5, "runAt": now + MIN }))).await.unwrap();
     assert_eq!(t.next_run_at, Some(now + MIN), "an interval may start at a time");
-    assert!(clock(&db, &get_row(&db, &t.id).await.unwrap().unwrap(), now + MIN, false, Some("Waiting: the plan"), &[]).await.unwrap().is_some());
+    let told = get_row(&db, &t.id).await.unwrap().unwrap();
+    assert!(!told.waits_for_plan(now + MIN));
+    assert!(clock(&db, &told, now + MIN, false, Some("Waiting: the plan"), &[]).await.unwrap().is_some());
     // Going still: skipped, with a notice, and the next time that goes ahead clears it.
     let (what, _, mark) = clock(&db, &row().await, now, true, None, &[]).await.unwrap().unwrap();
     assert!(what.is_empty() && notice().await.unwrap().ends_with("the previous run was still going."));

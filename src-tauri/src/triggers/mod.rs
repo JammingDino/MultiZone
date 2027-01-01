@@ -113,6 +113,10 @@ impl Row {
     fn state(&self) -> Value {
         serde_json::from_str(&self.state).unwrap_or_else(|_| json!({}))
     }
+    /// Due, and told to wait while the plan's weekly use is high: only then is that use asked for.
+    fn waits_for_plan(&self, now: i64) -> bool {
+        self.state()["nextRunAt"].as_i64().is_some_and(|due| due <= now) && self.config()["waitForPlan"] == true
+    }
 }
 
 /// A trigger as the window and the API see it.
@@ -3135,13 +3139,11 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
     for t in rows {
         let state = t.state();
         if t.kind == "schedule" {
-            let plan = crate::limit_resume::plan_pause(
-                &db,
-                t.zone_id.as_deref(),
-                t.chat_id.as_deref(),
-                t.project_id.as_deref(),
-            )
-            .await;
+            let plan = if t.waits_for_plan(now) {
+                crate::limit_resume::plan_pause(&db, t.zone_id.as_deref(), t.chat_id.as_deref(), t.project_id.as_deref()).await
+            } else {
+                None
+            };
             let running = busy(&t.id) || waits_for_its_chat(&db, &t).await;
             let mut asking: Vec<String> = vec![];
             if running {

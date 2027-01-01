@@ -820,6 +820,7 @@ fn build_router(state: ApiState) -> Router {
             get(h::list_staged).delete(h::discard_all_staged),
         )
         .route("/api/chats/:id/staged-edits/apply", post(h::apply_all_staged))
+        .route("/api/staged-edits", get(h::chats_with_staged))
         .route("/api/staged-edits/:id/apply", post(h::apply_staged))
         .route("/api/staged-edits/:id", axum::routing::delete(h::discard_staged))
         .route("/api/chats/:id/team", get(h::team_board))
@@ -1107,6 +1108,11 @@ async fn json_errors_mw(mut req: axum::extract::Request, next: Next) -> Response
 ///
 /// Writes only, successes only — a GET changes nothing, and a rejected write
 /// changed nothing either.
+fn is_news(method: &axum::http::Method, path: &str, status: StatusCode) -> bool {
+    // A Files panel asks for its folder watch again every 30 s, and saying so woke every window for seconds each time.
+    method != axum::http::Method::GET && status.is_success() && path != "/api/fs/watch"
+}
+
 async fn notify_gui_mw(
     State(st): State<ApiState>,
     req: axum::extract::Request,
@@ -1115,7 +1121,7 @@ async fn notify_gui_mw(
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let response = next.run(req).await;
-    if method != axum::http::Method::GET && response.status().is_success() {
+    if is_news(&method, &path, response.status()) {
         let _ = st.app.emit(
             "app-data-changed",
             json!({ "method": method.as_str(), "path": path }),
@@ -2358,6 +2364,15 @@ mod tests {
         assert_eq!(status(Some(device("gate-phone")), "/api/chats/%64l/messages").await, 200, "still open to who opened it");
         // The unlock route itself is reachable while locked, or nothing could unlock.
         assert_eq!(status(Some(device("gate-tablet")), "/api/chats/other/unlock").await, 405, "past the gate (GET on a POST route)");
+    }
+
+    #[test]
+    fn windows_hear_of_writes_that_worked_and_not_of_a_folder_watch() {
+        use super::is_news;
+        use axum::http::{Method, StatusCode};
+        assert!(is_news(&Method::POST, "/api/zones", StatusCode::CREATED) && is_news(&Method::PUT, "/api/fs/file", StatusCode::OK));
+        assert!(!is_news(&Method::GET, "/api/zones", StatusCode::OK) && !is_news(&Method::POST, "/api/zones", StatusCode::BAD_REQUEST));
+        assert!(!is_news(&Method::POST, "/api/fs/watch", StatusCode::OK), "asked again every 30 s by each Files panel");
     }
 
     /// And so is what a chat owns, reached by its own id, whatever the route does with it.

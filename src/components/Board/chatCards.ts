@@ -231,8 +231,17 @@ function stagedOf(chat: string): number {
   const e = staged.get(chat);
   if (e) return e.n;
   staged.set(chat, { n: 0 });
-  restage(chat);
+  if (!firstAsked.length) queueMicrotask(askStaged);
+  firstAsked.push(chat);
   return 0;
+}
+/** Chats never asked about: a board of hundreds asks once which of them have any, and reads only those. */
+let firstAsked: string[] = [];
+function askStaged() {
+  const chats = firstAsked; firstAsked = [];
+  const read = (l: string[]) => { for (const c of l) restage(c); };
+  if (chats.length === 1) return read(chats);
+  api.chatsWithStagedEdits().then((l) => { const any = new Set(l); read(chats.filter((c) => any.has(c))); }, () => read(chats)); // also a computer on an older version, which doesn't know the question
 }
 const planOf = (chat: string, row = useApp.getState().chats.find((c) => c.id === chat)) => planWaits(useApp.getState().pendingPlanByChat, row);
 /** What waits for a yes in chat `chat` but a question: its tool approvals and its changes staged for review. */
@@ -850,6 +859,12 @@ export class ChatCards {
     this.closer = closer;
     this.kinds = closer ? [() => this.placeGoals(), () => this.placeAutos(), () => this.placeNotes(), () => this.placeReviews(), () => this.placeWidgets(), () => this.placeWins()] : [];
     this.kick();
+  }
+  /** The board opens at `view`: put there by the app, not on the move, so the cards don't wait for it to settle. */
+  arrive(view: View) {
+    this.scale();
+    const to = this.own(view);
+    if (!same(this.laid, to)) this.aim = to;
   }
   /** The view the notebooks are laid out for while a big zoom is under way, when it is no longer the layer's. */
   private noteS: View | null = null;

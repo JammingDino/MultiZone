@@ -336,6 +336,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/checkpoints/:id/restore", "Put a turn's files back ({paths?: only these, force?}; force: true overwrites a file changed since, or that may have been as its turn was cut off, which is otherwise reported as a conflict and left as found)"),
     r("GET", "/api/checkpoints/usage", "What the checkpoint store is holding"),
     r("POST", "/api/checkpoints/prune", "Apply the configured retention limits now"),
+    r("GET", "/api/staged-edits", "The ids of the chats with file changes queued for review, locked ones left out; GET /api/chats/:id/staged-edits reads each"),
     r("GET", "/api/chats/:id/staged-edits", "File changes queued for review in this chat"),
     r("POST", "/api/chats/:id/staged-edits/apply", "Apply every queued change in this chat ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found); one outcome per file, a multi-file change's files listed together"),
     r("DELETE", "/api/chats/:id/staged-edits", "Discard every queued change in this chat"),
@@ -957,6 +958,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("checkpoints::checkpoint_usage", Route("GET /api/checkpoints/usage")),
     ("checkpoints::prune_checkpoints", Route("POST /api/checkpoints/prune")),
     ("review::list_staged_edits", Route("GET /api/chats/:id/staged-edits")),
+    ("review::chats_with_staged_edits", Route("GET /api/staged-edits")),
     ("review::apply_all_staged_edits", Route("POST /api/chats/:id/staged-edits/apply")),
     ("review::discard_all_staged_edits", Route("DELETE /api/chats/:id/staged-edits")),
     ("review::apply_staged_edit", Route("POST /api/staged-edits/:id/apply")),
@@ -3142,6 +3144,10 @@ pub async fn checkpoint_usage(State(st): State<ApiState>) -> ApiResult<Response>
 
 pub async fn prune_checkpoints(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::checkpoints::prune_checkpoints(app_state(&st)).await?).into_response())
+}
+
+pub async fn chats_with_staged(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::review::chats_with_staged_edits(app_state(&st)).await?).into_response())
 }
 
 pub async fn list_staged(

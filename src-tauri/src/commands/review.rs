@@ -22,6 +22,12 @@ pub async fn list_staged_edits(
     review::list(&state.db, &chat_id).await
 }
 
+/// The chats that have changes queued, the locked ones left out: [`list_staged_edits`] reads each.
+#[tauri::command(root = "crate")]
+pub async fn chats_with_staged_edits(state: State<'_, AppState>) -> AppResult<Vec<String>> {
+    review::chats_waiting(&state.db).await
+}
+
 /// Write one queued change to disk.
 ///
 /// `hunks` applies only part of it; `force` proceeds past a file that changed

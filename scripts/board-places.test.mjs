@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { firstView, halfSeen, leaveIn, leftFar, leftIn, placesOf, placeView, wholeCards } from "../src/lib/boardPlaces.ts";
+import { firstView, halfSeen, leaveIn, leftFar, leftIn, openingView, placesOf, placeView, wholeCards } from "../src/lib/boardPlaces.ts";
 import { fitClear } from "../src/lib/board.ts";
 import { emptyFills } from "../src/components/Board/emptyFills.ts";
 
@@ -96,4 +96,17 @@ test("on a laptop, a column of goals opens with the third clear of the bars (T37
   assert.ok(halfSeen(wholeCards(v, goals, 856, 950, bars, first, 0.24), goals, 856, 950, bars) > 0, "the first alone leaves one half seen");
   assert.ok(halfSeen(to, goals, 856, 950, bars) <= 1);
   assert.ok(to.y + goals[2].y * to.z >= bars.t && to.y + (goals[2].y + 900) * to.z <= 950 - bars.b);
+});
+
+test("a grid of cards opens on a full window, not on its first column pushed aside to save a card from the toolbar (T492)", () => {
+  const whole = (u, cards, W, H, { t, b }) => cards.filter((q) => { const x = u.x + q.x * u.z, y = u.y + q.y * u.z; return x >= 0 && y >= t && x + q.w * u.z <= W && y + q.h * u.z <= H - b; }).length;
+  for (const [w, h, gx, gy] of [[320, 240, 20, 20], [440, 320, 40, 40]]) for (const [W, H] of [[888, 996], [856, 950], [1200, 900], [1900, 1000]]) for (const b of [0, 73]) {
+    const cards = Array.from({ length: 300 }, (_, i) => c((i % 20) * (w + gx), Math.floor(i / 20) * (h + gy), w, h)), bars = { l: 0, t: 46, r: 0, b };
+    const { v, first } = firstView(cards, W, H, bars), to = openingView(v, cards, W, H, bars, first, Math.min(v.z, Math.max(300 / w, 220 / h)));
+    assert.ok(whole(to, cards, W, H, bars) >= 2 && whole(to, cards, W, H, bars) >= whole(v, cards, W, H, bars), `${W}x${H} bar ${b}: ${whole(to, cards, W, H, bars)} whole`);
+  }
+  // A narrow pane has room for one column: its neighbour goes out of sight, as in any jump.
+  const cards = Array.from({ length: 300 }, (_, i) => c((i % 20) * 340, Math.floor(i / 20) * 260, 320, 240)), bars = { l: 0, t: 88, r: 0, b: 73 }, { v, first } = firstView(cards, 480, 690, bars);
+  const to = openingView(v, cards, 480, 690, bars, first);
+  assert.ok(v.x + 340 * v.z < 480 && to.x + 340 * to.z >= 480, "no sliver of the second column");
 });
