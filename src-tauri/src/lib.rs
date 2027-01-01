@@ -413,13 +413,7 @@ pub fn run() {
                 quick::sync(&handle, &handle.state::<AppState>().db).await;
                 chat_lock::sync_idle(&handle.state::<AppState>().db).await;
                 commands::boards::sync_limits(&handle.state::<AppState>().db).await;
-                if let Err(e) = commands::messages::partial::recover(&handle.state::<AppState>().db).await {
-                    tracing::warn!("answers cut off by the last close were not kept: {e}");
-                }
-                if let Err(e) = plans::settle_after_restart(&handle.state::<AppState>().db).await {
-                    tracing::warn!("plans cut off by the last close still read as running: {e}");
-                }
-                commands::pending::restore(&handle.state::<AppState>().db).await;
+                take_up(&handle.state::<AppState>().db).await;
                 {
                     let st = handle.state::<AppState>();
                     commands::skills::warn_duplicate_names(&st.db).await;
@@ -691,20 +685,7 @@ fn close_up(app: &tauri::AppHandle) {
     tauri::async_runtime::block_on(browser::close_all());
     // A chat left unlocked must not stay decrypted on disk after quitting.
     if let Some(st) = app.try_state::<AppState>() {
-        tauri::async_runtime::block_on(commands::messages::partial::save_now(&st.db));
-        if let Err(e) = tauri::async_runtime::block_on(commands::messages::partial::recover(&st.db)) {
-            tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
-        }
-        tauri::async_runtime::block_on(undelete::finish_quitting(app));
-        let db = tauri::async_runtime::block_on(db::only_ours(&st.db, std::time::Duration::from_secs(2)));
-        tauri::async_runtime::block_on(chat_lock::seal_on_exit(&db));
-        // In a very large library the rest is done after the next start.
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        let _ = tauri::async_runtime::block_on(db::words::clear(&db, commands::now_ts() + db::words::SOON, Some(end)));
-        // Last, so that a copy of multizone.db alone holds everything. Cut short it is harmless: the next start goes on from the log.
-        tauri::async_runtime::block_on(async {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), db::empty_log(&db)).await;
-        });
+        tauri::async_runtime::block_on(put_away(&st.db, undelete::finish_quitting(app)));
     }
     local_stt::shutdown();
     util::children::stop_all();
@@ -712,6 +693,91 @@ fn close_up(app: &tauri::AppHandle) {
     remote::funnel::off_on_exit();
     // Nor the web app's tailnet address: only the serve config the app added.
     remote::tailnet::off_on_exit();
+}
+
+/// At start, on the computer and on a phone: what the last close cut off. An answer as far as it was saved, a plan that still
+/// read as running, and messages that waited for their turn.
+async fn take_up(db: &sqlx::SqlitePool) {
+    if let Err(e) = commands::messages::partial::recover(db).await {
+        tracing::warn!("answers cut off by the last close were not kept: {e}");
+    }
+    if let Err(e) = plans::settle_after_restart(db).await {
+        tracing::warn!("plans cut off by the last close still read as running: {e}");
+    }
+    commands::pending::restore(db).await;
+}
+
+/// What quitting has left to do in the database, on the computer and on a phone, once turns add nothing more
+/// (`util::children::quitting`). `deleting`: what waited for its Undo. Nobody else can write afterwards.
+async fn put_away(db: &sqlx::SqlitePool, deleting: impl std::future::Future<Output = ()>) {
+    use std::time::{Duration, Instant};
+    commands::messages::partial::save_now(db).await;
+    if let Err(e) = commands::messages::partial::recover(db).await {
+        tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
+    }
+    deleting.await;
+    let db = db::only_ours(db, Duration::from_secs(2)).await;
+    chat_lock::seal_on_exit(&db).await;
+    // In a very large library the rest is done after the next start.
+    let _ = db::words::clear(&db, commands::now_ts() + db::words::SOON, Some(Instant::now() + Duration::from_secs(2))).await;
+    // Last, so that a copy of multizone.db alone holds everything. Cut short it is harmless: the next start goes on from the log.
+    let _ = tokio::time::timeout(Duration::from_secs(2), db::empty_log(&db)).await;
+}
+
+#[cfg(test)]
+mod close_tests {
+    use crate::chat_lock::{tests_support, unlock_as, Holder};
+    use crate::commands::messages::partial::{keep, Answer, Said};
+
+    /// Quitting closes every unlock there is and takes every answer being written, so this has a process of its own.
+    #[tokio::test]
+    async fn a_close_loses_no_words_and_leaves_none_readable() {
+        let out = crate::util::program::quiet(std::env::current_exe().unwrap()).args(["--exact", "close_tests::alone", "--ignored"]).output().await.unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "run by the test above"]
+    async fn alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 'x', 0, 0)").execute(&db).await.unwrap();
+        tests_support::lock_and_seal(&db, "c", "pw").await;
+        assert!(unlock_as(&db, &Holder::Window, "c", "pw").await.unwrap());
+        let said = Said::default();
+        let answer = Answer { message_id: "a".into(), chat_id: "c".into(), turn_id: "t".into(), zone_id: None, active_zone_id: None };
+        let _keeper = keep(&db, answer, said.clone());
+        said.lock().unwrap().0.push_str("the last wordsteel");
+        let writer = tokio::spawn({
+            let db = db.clone();
+            async move {
+                for n in 0.. {
+                    let step = sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'c', 'assistant', '[{\"type\":\"text\",\"text\":\"wordsteel\"}]', 0)");
+                    if step.bind(format!("s{n}")).execute(&db).await.is_err() {
+                        return;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
+            }
+        });
+        super::put_away(&db, async {}).await;
+        writer.await.unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        let readable: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM messages WHERE content LIKE '%wordsteel%') + (SELECT COUNT(*) FROM partial_answers)").fetch_one(&db).await.unwrap();
+        assert_eq!(readable, 0);
+        assert!(unlock_as(&db, &Holder::Window, "c", "pw").await.unwrap());
+        let words: String = sqlx::query_scalar("SELECT content FROM messages WHERE id = 'a'").fetch_one(&db).await.unwrap();
+        assert!(words.contains("the last wordsteel"));
+
+        // Ended by force instead: the next start takes up what was saved.
+        sqlx::query("INSERT INTO partial_answers (message_id, chat_id, turn_id, content, reasoning, at) VALUES ('b', 'c', 't2', 'as far as it came', '', 1)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO pending_messages (id, chat_id, text, hidden, mode, asks_first, seq, state) VALUES ('p', 'c', 'and then', '[]', 'next', 0, 1, 'queued')").execute(&db).await.unwrap();
+        super::take_up(&db).await;
+        let words: String = sqlx::query_scalar("SELECT content FROM messages WHERE id = 'b'").fetch_one(&db).await.unwrap();
+        assert!(words.contains("as far as it came"));
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT state FROM pending_messages").fetch_one(&db).await.unwrap(), "held");
+    }
 }
 
 /// Runs its closure when tauri clears its resources. On Windows the updater ends the app without `RunEvent::Exit`,

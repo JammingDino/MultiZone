@@ -667,15 +667,15 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
   // minute-long TCP timeout. Only turn-starting commands are deadlined: they
   // answer as soon as the run is spawned, where other commands may legitimately wait.
   const controller = new AbortController();
-  const deadline = STREAMING.has(command)
-    // Pictures ride in the body: the clock gets a second per 100 KB (a slow link must not cut an upload that is
-    // arriving, which then sends twice when the held message is retried).
-    ? setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS + (typeof body === "string" ? Math.ceil(body.length / 100_000) * 1000 : 0))
-    : null;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  // Pictures ride in the body: a slow link must not cut an upload that is arriving, which then sends twice when the held
+  // message is retried.
+  const wait = () => { clearTimeout(deadline); deadline = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS + underway(body)); };
+  if (STREAMING.has(command)) wait();
   const had = method === "GET" ? answers.get(url) : undefined;
   let res: Response, text = "";
   const { token, baseUrl } = session;
-  const ask = (signal: AbortSignal) => fetch(url, {
+  const ask = (signal: AbortSignal, moved: () => void) => sent(url, {
     method,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -688,21 +688,21 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
     signal,
     // A page that is going drops what it asked, unless told to keep it; browsers keep up to 64 KB.
     keepalive: leaving && typeof body === "string" && body.length < 20_000,
-  }).then(noPage);
+  }, moved).then(noPage);
   // The computer does a change once for each key, so one whose answer was lost can be asked again. A turn is held and sent
   // again by the outbox.
   const what = makes(command, args) ? `${url}\n${String(body)}` : null, before = unheard.get(command);
   const once = method === "GET" ? null : what && before?.what === what ? before.key : crypto.randomUUID();
   if (what) unheard.set(command, { what, key: once! });
   try {
-    if (STREAMING.has(command)) res = await ask(controller.signal);
-    else ({ res, text } = await onceMore(baseUrl, once, ask));
+    if (STREAMING.has(command)) res = await ask(controller.signal, wait);
+    else ({ res, text } = await onceMore(baseUrl, once, body, ask));
   } catch (e) {
     if (method === "GET") missed = true; // a list that didn't come is read again once the stream is up
     // Worded as the browser words a dead network, which `classifyUnreachable` reads.
     throw controller.signal.aborted ? new TypeError("Failed to fetch") : e;
   } finally {
-    if (deadline) clearTimeout(deadline);
+    clearTimeout(deadline);
   }
   // It answered, so the stream need not sit out the rest of its wait.
   if (connectionState === "offline" && res.status !== 401) retryNow();
@@ -750,7 +750,7 @@ export async function invokeJson<T>(command: string, raw: string, path: Record<s
   if (!binding) throw new Error(`That can't be used from here. Use it on the computer (${command}).`);
   const { method, url } = buildRequest(binding, command, path, session.baseUrl);
   const headers = { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json", "X-Once-Key": crypto.randomUUID() };
-  const { res, text } = await onceMore(session.baseUrl, headers["X-Once-Key"], (signal) => fetch(url, { method, headers, body: json, signal }).then(noPage));
+  const { res, text } = await onceMore(session.baseUrl, headers["X-Once-Key"], json, (signal, moved) => sent(url, { method, headers, body: json, signal }, moved).then(noPage));
   const parsed = parseBody(text);
   if (!res.ok) throw new Error(errorMessage(parsed, res.status));
   return unwrapValue(binding, parsed) as T;
@@ -761,33 +761,66 @@ const QUIET_MS = 10_000, STOPPED_MS = 20_000;
 /** When the event stream last said anything, its keep-alives included. */
 let streamHeard = 0;
 
+type Sent = { method: string; headers: Record<string, string>; body?: string | Blob; signal: AbortSignal; cache?: RequestCache; keepalive?: boolean };
+const sizeOf = (body?: string | Blob) => (typeof body === "string" ? body.length : body?.size ?? 0);
+
+/**
+ * How long a body may still be on its way with no word of it: what was handed over last lies in buffers, where a slow link
+ * (20 kB/s) needs this long for it. Measured: the browser counts about 2.4 MB before a slow link has taken them.
+ */
+const underway = (body?: string | Blob) => Math.min(sizeOf(body), 2_500_000) / 20;
+
+/** `fetch`. For a body larger than those buffers `moved` is told as it goes, which only XMLHttpRequest can say. */
+function sent(url: string, init: Sent, moved: () => void): Promise<Response> {
+  if (sizeOf(init.body) < 1_000_000) return fetch(url, init);
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest(), type = () => x.getResponseHeader("Content-Type") ?? "";
+    const answer = (text: string | null) => ok(new Response(text, { status: x.status, headers: { "Content-Type": type() } }));
+    x.open(init.method, url);
+    for (const [name, value] of Object.entries(init.headers)) x.setRequestHeader(name, value);
+    x.upload.onprogress = moved;
+    // A turn's answer is a copy of its events, which end with the turn: nobody reads it.
+    x.onreadystatechange = () => { if (x.readyState === 2 && type().startsWith("text/event-stream")) { answer(null); x.abort(); } };
+    x.onload = () => answer(x.responseText || null);
+    x.onerror = x.onabort = () => no(new TypeError("Failed to fetch"));
+    init.signal.addEventListener("abort", () => x.abort());
+    x.send(init.body);
+  });
+}
+
+/** One question for everyone who waits: a page that opens waits for fifty answers, and each asking for itself held up the way back. */
+let question: { baseUrl: string; answer: Promise<boolean> } | null = null;
+
 async function stillThere(baseUrl: string): Promise<boolean> {
   if (Date.now() - streamHeard < QUIET_MS) return true;
+  if (question?.baseUrl === baseUrl) return question.answer;
   // Twice: a link full of an upload can be slow to answer one question.
   const ask = () => heard(`${baseUrl}/api/health`).then(({ res }) => res.ok, () => false);
-  return (await ask()) || ask();
+  const mine = (question = { baseUrl, answer: ask().then((yes) => yes || ask()) });
+  return mine.answer.finally(() => { if (question === mine) question = null; });
 }
 
 /**
  * A request and the words of its answer, given up when the computer falls silent, never for being slow. Until the answer
  * starts (a model's work there can take minutes, and so can an upload on a slow link) the computer is asked now and then
- * whether it is there; once it starts, the words must keep coming.
+ * whether it is there, a large body not before its last progress is long enough ago; once it starts, the words must keep coming.
  * shortcut: a connection that dies while the computer stays reachable still waits for the system to give it up; to end that
  * one too, the computer has to say something while it works.
  */
-async function inTouch(baseUrl: string, ask: (signal: AbortSignal) => Promise<Response>) {
+async function inTouch(baseUrl: string, body: string | Blob | undefined, ask: Ask) {
   const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout>, waiting = true;
+  let timer: ReturnType<typeof setTimeout>, waiting = true, last = Date.now();
+  const left = () => last + QUIET_MS + underway(body) - Date.now();
   const watch = () => {
     timer = setTimeout(async () => {
-      const there = await stillThere(baseUrl);
+      const there = left() > 0 || (await stillThere(baseUrl)) || left() > 0;
       if (!waiting) return;
       if (there) watch(); else controller.abort();
-    }, QUIET_MS);
+    }, left() > 0 ? left() : QUIET_MS);
   };
   watch();
   try {
-    const res = await ask(controller.signal);
+    const res = await ask(controller.signal, () => { last = Date.now(); });
     waiting = false;
     clearTimeout(timer!);
     return { res, text: await readText(res) };
@@ -799,13 +832,14 @@ async function inTouch(baseUrl: string, ask: (signal: AbortSignal) => Promise<Re
     clearTimeout(timer!);
   }
 }
+type Ask = (signal: AbortSignal, moved: () => void) => Promise<Response>;
 /** Given up because the computer itself says nothing: asking again at once is no use. */
 class Gone extends TypeError {}
 
 /** `inTouch`, and once more if the answer was lost on the way: only a change with a key, to a computer that keeps them. */
-async function onceMore(baseUrl: string, once: string | null, ask: (signal: AbortSignal) => Promise<Response>) {
+async function onceMore(baseUrl: string, once: string | null, body: string | Blob | undefined, ask: Ask) {
   try {
-    return await inTouch(baseUrl, ask);
+    return await inTouch(baseUrl, body, ask);
   } catch (e) {
     if (!once || e instanceof Gone) throw e;
     await sleep(700);
@@ -815,7 +849,7 @@ async function onceMore(baseUrl: string, once: string | null, ask: (signal: Abor
       const has = (await aboutComputer(baseUrl).catch(() => ({ version: undefined }))).version;
       if (!has || olderVersion(has, "0.23.14")) throw e;
     }
-    return inTouch(baseUrl, ask);
+    return inTouch(baseUrl, body, ask);
   }
 }
 
@@ -975,6 +1009,24 @@ function ensureEventStream() {
  */
 const CONNECT_TIMEOUT_MS = 8000;
 
+/** The last try found nobody, or the stream broke: the next one asks the way first. */
+let lost = false;
+
+/**
+ * Whether the computer answers, asked six times at once. A browser keeps up to six connections to it, and after a silence it
+ * still gives each new request one of those, dead or not: one at a time they took a try each, and a link long back was found
+ * after a minute or more. Asked together they are all used up, and what comes next gets a new one.
+ */
+async function wayBack(baseUrl: string) {
+  const all = new AbortController(), timer = setTimeout(() => all.abort(), CONNECT_TIMEOUT_MS);
+  try {
+    await Promise.any(Array.from({ length: 6 }, () => fetch(`${baseUrl}/api/health`, { cache: "no-store", signal: all.signal }).then((r) => r.text())));
+  } finally {
+    clearTimeout(timer);
+    all.abort();
+  }
+}
+
 async function runEventStream() {
   // Backs off on repeated failure — a desktop that is asleep is the expected
   // case, not an error to hammer at. The cap is ten seconds rather than thirty:
@@ -991,8 +1043,11 @@ async function runEventStream() {
     first = false;
     // Only the *connect* is deadlined. Once the headers are in, the stream is
     // meant to stay open for hours with nothing but keep-alives on it.
-    const deadline = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
+      if (lost) await wayBack(session.baseUrl);
+      if (!session || run !== streamRun) return;
+      deadline = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
       const res = await fetch(`${session.baseUrl}/api/events`, {
         headers: { Authorization: `Bearer ${session.token}`, Accept: "text/event-stream" },
         cache: "no-store",
@@ -1025,6 +1080,7 @@ async function runEventStream() {
       if (!noPage(res).ok || !res.body) throw new Error(`events: ${res.status}`);
 
       void refreshMac();
+      lost = false;
       delay = 1000;
       await consumeEventStream(res.body);
       // Ended politely (the API restarted, a proxy closed it): events are missed all the same, so it is a drop too.
@@ -1032,6 +1088,7 @@ async function runEventStream() {
     } catch {
       // Includes the ordinary case of the connection being closed by a router,
       // a sleeping laptop, or a Wi-Fi handover.
+      lost = true;
       if (run === streamRun) setConnectionState("offline");
     } finally {
       clearTimeout(deadline);

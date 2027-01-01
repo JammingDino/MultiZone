@@ -24,6 +24,8 @@ test("a memory can move to the app, any project, or its own chat", () => {
   assert.deepEqual(values(mem("y", "global", null, { originChatId: "b" })), ["global:", "project:p2", "project:p1", "chat:b"]);
   // A deleted origin chat is not offered; a project not in the list still shows as where it is.
   assert.deepEqual(values(mem("z", "project", "gone", { originChatId: "deleted" })), ["global:", "project:p2", "project:p1", "project:gone"]);
+  // Deleted here, or one that is only on the phone or the computer: true of both.
+  assert.equal(moveTargets(mem("z", "project", "gone"), projects, chats).at(-1).label, "Project · not on this device");
 });
 
 test("a scope's memories nest under their topics, with counts and stale flags", () => {

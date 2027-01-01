@@ -57,6 +57,48 @@ test("a computer that is there is waited for, however long the work or the answe
   assert.deepEqual(read.value, [{ id: "a" }]);
 });
 
+test("a large save still on its way is waited for on a link too slow for any question, and given up once it stands still (T494)", async (ctx) => {
+  clock(ctx);
+  let x;
+  globalThis.XMLHttpRequest = class {
+    upload = {}; status = 200; responseText = "{}";
+    constructor() { x = this; }
+    open() {} setRequestHeader() {} send() {}
+    getResponseHeader() { return this.type ?? "application/json"; }
+    abort() { this.onabort?.(); }
+  };
+  route = silent;
+  const big = "x".repeat(6_000_000), save = () => watch(t.invokeJson("update_board", "update_board_raw", { id: "b" }, new Blob([big])));
+  const slow = save();
+  for (let i = 0; i < 5; i++) { await pass(ctx, 120); x.upload.onprogress(); } // ten minutes of it
+  await pass(ctx, 120);
+  assert.equal(slow.done, false, String(slow.error));
+  x.onload();
+  await pass(ctx, 1);
+  assert.deepEqual([slow.done, slow.error], [true, undefined]);
+  const dead = save();
+  await pass(ctx, 160);
+  assert.match(String(dead.error), /Failed to fetch/);
+  // One that fits in the buffers on the way has the time it takes from there.
+  const small = watch(t.invokeJson("update_board", "update_board_raw", { id: "b" }, new Blob([big.slice(0, 400_000)])));
+  await pass(ctx, 29);
+  assert.equal(small.done, false);
+  await pass(ctx, 20);
+  assert.ok(small.error);
+
+  // A message with pictures: held when it stands still, not while it moves; its answer is a stream nobody reads.
+  const message = () => watch(t.invoke("send_message", { chatId: "c", parts: [{ type: "text", text: big }] }));
+  const sent = message();
+  for (let i = 0; i < 5; i++) { await pass(ctx, 120); x.upload.onprogress(); }
+  assert.equal(sent.done, false, String(sent.error));
+  x.type = "text/event-stream"; x.readyState = 2; x.onreadystatechange();
+  await pass(ctx, 1);
+  assert.deepEqual([sent.done, sent.error], [true, undefined]);
+  const held = message();
+  await pass(ctx, 135);
+  assert.match(String(held.error), /Failed to fetch/);
+});
+
 test("words that stop coming end the wait", async (ctx) => {
   clock(ctx);
   route = (url) => url.endsWith("/api/health") ? Response.json({ version: "0.23.18" }) : new Response(new ReadableStream({}));
@@ -95,6 +137,32 @@ test("a read carries no key and is not asked again by itself", async (ctx) => {
   assert.equal(asked, 1);
 });
 
+test("fifty answers awaited ask once whether the computer is there, not fifty times (T494)", async (ctx) => {
+  clock(ctx);
+  let asked = 0;
+  route = (url, init) => { if (url.endsWith("/api/health")) asked++; return silent(url, init); };
+  const reads = Array.from({ length: 50 }, (_, i) => watch(t.invoke("get_messages", { chatId: `c${i}` })));
+  await pass(ctx, 30);
+  assert.ok(reads.every((r) => r.error));
+  assert.ok(asked <= 2 + 12, `${asked}`); // the stream's own tries ask six at a time
+});
+
+test("a link that is back is found in one try, though the browser still holds six connections that died (T494)", async (ctx) => {
+  clock(ctx);
+  let dead = Infinity;
+  const onOne = (answer) => (url, init) => (dead > 0 ? (dead--, silent(url, init)) : answer());
+  route = onOne(() => Response.json({ version: "0.23.20" }));
+  stream = onOne(() => new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode("event: ready\ndata: {}\n\n")) })));
+  await t.listen("x", () => {});
+  t.retryNow();
+  await pass(ctx, 30);
+  assert.equal(t.connection(), "offline");
+  dead = 6;
+  await pass(ctx, 30); // at most the try under way, the longest pause, and one try
+  assert.equal(t.connection(), "live");
+  stream = silent;
+});
+
 test("frames ended with CRLF are read, one cut across two reads too", async () => {
   const bytes = (s) => new TextEncoder().encode(s), heard = [];
   stream = (url) => url.endsWith("/api/events")
@@ -102,7 +170,7 @@ test("frames ended with CRLF are read, one cut across two reads too", async () =
     : Response.json({});
   await t.listen("x", (e) => heard.push(e.payload.n));
   t.retryNow(); // pairing started the stream already, and it waits between tries
-  await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 100 && heard.length < 2; i++) await new Promise((r) => setTimeout(r, 50)); // a busy machine takes longer
   t.disconnect();
   assert.deepEqual(heard, [1, 2]);
 });
