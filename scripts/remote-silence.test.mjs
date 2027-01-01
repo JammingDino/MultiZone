@@ -57,6 +57,48 @@ test("a computer that is there is waited for, however long the work or the answe
   assert.deepEqual(read.value, [{ id: "a" }]);
 });
 
+test("a large save still on its way is waited for on a link too slow for any question, and given up once it stands still (T494)", async (ctx) => {
+  clock(ctx);
+  let x;
+  globalThis.XMLHttpRequest = class {
+    upload = {}; status = 200; responseText = "{}";
+    constructor() { x = this; }
+    open() {} setRequestHeader() {} send() {}
+    getResponseHeader() { return this.type ?? "application/json"; }
+    abort() { this.onabort?.(); }
+  };
+  route = silent;
+  const big = "x".repeat(6_000_000), save = () => watch(t.invokeJson("update_board", "update_board_raw", { id: "b" }, new Blob([big])));
+  const slow = save();
+  for (let i = 0; i < 5; i++) { await pass(ctx, 120); x.upload.onprogress(); } // ten minutes of it
+  await pass(ctx, 120);
+  assert.equal(slow.done, false, String(slow.error));
+  x.onload();
+  await pass(ctx, 1);
+  assert.deepEqual([slow.done, slow.error], [true, undefined]);
+  const dead = save();
+  await pass(ctx, 160);
+  assert.match(String(dead.error), /Failed to fetch/);
+  // One that fits in the buffers on the way has the time it takes from there.
+  const small = watch(t.invokeJson("update_board", "update_board_raw", { id: "b" }, new Blob([big.slice(0, 400_000)])));
+  await pass(ctx, 29);
+  assert.equal(small.done, false);
+  await pass(ctx, 20);
+  assert.ok(small.error);
+
+  // A message with pictures: held when it stands still, not while it moves; its answer is a stream nobody reads.
+  const message = () => watch(t.invoke("send_message", { chatId: "c", parts: [{ type: "text", text: big }] }));
+  const sent = message();
+  for (let i = 0; i < 5; i++) { await pass(ctx, 120); x.upload.onprogress(); }
+  assert.equal(sent.done, false, String(sent.error));
+  x.type = "text/event-stream"; x.readyState = 2; x.onreadystatechange();
+  await pass(ctx, 1);
+  assert.deepEqual([sent.done, sent.error], [true, undefined]);
+  const held = message();
+  await pass(ctx, 135);
+  assert.match(String(held.error), /Failed to fetch/);
+});
+
 test("words that stop coming end the wait", async (ctx) => {
   clock(ctx);
   route = (url) => url.endsWith("/api/health") ? Response.json({ version: "0.23.18" }) : new Response(new ReadableStream({}));
