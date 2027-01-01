@@ -477,6 +477,7 @@ export function breather(stop?: () => boolean) {
   return async () => {
     if (performance.now() - at < 30) return;
     const mine = placed, fill = paperFill.c;
+    placed = null; // the board's own drawing starts clean, also once the export is given up
     await new Promise((ok) => setTimeout(ok));
     if (stop?.()) throw new Error("export given up");
     placed = mine; paperFill.c = fill; at = performance.now();
