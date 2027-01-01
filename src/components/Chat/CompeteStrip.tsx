@@ -217,7 +217,7 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
   return (
     <div
       data-testid="compete-strip"
-      className="mx-auto mb-2 max-w-3xl rounded-lg border border-[var(--color-accent)]/35 bg-[var(--color-panel)] px-3 py-2 text-sm"
+      className="@container mx-auto mb-2 max-w-3xl rounded-lg border border-[var(--color-accent)]/35 bg-[var(--color-panel)] px-3 py-2 text-sm"
     >
       <div className="flex items-center gap-2 narrow:flex-wrap narrow:gap-y-0">
         <button
@@ -237,7 +237,7 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
           {/* The lead has finished without picking: it is the user's turn. */}
           {run.status === "ranked" && !streaming ? "Yours to pick" : STATUS[run.status]}
         </span>
-        {!expanded && cost}
+        {!expanded && <span className="@max-[26rem]:hidden">{cost}</span>}
         <span className="ml-auto" />
         {open(run) && (
           <button

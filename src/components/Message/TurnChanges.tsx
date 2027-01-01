@@ -152,7 +152,7 @@ function TurnCard({ chatId, checkpoint, changeSet }: { chatId: string; checkpoin
       className="mt-2 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] text-xs"
       data-testid="turn-changes"
     >
-      <div className="@container flex items-center gap-2 px-3 py-1.5">
+      <div className="@container flex flex-wrap items-center gap-x-2 px-3 py-1.5">
         <button
           onClick={() => setOpen((v) => !v)}
           disabled={shown.length === 0}
