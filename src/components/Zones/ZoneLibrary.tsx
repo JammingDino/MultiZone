@@ -1007,7 +1007,7 @@ function EditorView({
               isDefault ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"
             }`}
           >
-            <Star size={13} className={isDefault ? "fill-current" : ""} /> {isDefault ? "Default" : "Make default"}
+            <Star size={13} className={isDefault ? "fill-current" : ""} /> <span className="narrow:sr-only">{isDefault ? "Default" : "Make default"}</span>
           </button>
         )}
       />
