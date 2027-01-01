@@ -1,23 +1,23 @@
 {
-  "version": "0.23.14",
+  "version": "0.23.20",
   "notes": "",
-  "pub_date": "2026-12-27T05:04:11.361Z",
+  "pub_date": "2027-01-01T07:30:05.200Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSYnU4bm5Tb212dzNkdVNwck04S0g5R3dETS9WNlgzeVRFRS9qK2gwUUk5OG5xVlpUSVU5amkrcDVpTWh4cVJ4dVRjOGRkbDcyYUNxRTg1NUNTSytjQ25CMG90bWpvM1E4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzQ3MDcwCWZpbGU6TXVsdGlab25lXzAuMjMuMTRfeDY0LXNldHVwLmV4ZQpDYlRBMTlxWmQxaDVmUEp1cVMxSTA2TVZtTEg5UmtQRmJrYlcyaTNKamVURVNKdHhLNTVReU82djhNY0R5QWEvd2xaNUplcktrSkNhV2tQWlZwaXRDQT09Cg==",
-      "url": "https://api.github.com/repos/JammingDino/MultiZone/releases/assets/950371131"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSYnU4bm5Tb212dzJpb1hUL0taUnY0bXdscHh1ME5jN2d6YTdGWFVpVzZuQ3d6T0xjaGtKVlVNN0JHN3J4bkIrSVJxMWl1T0s0UWV4Z3VCbkJKdGZ4YVFEbmVIdDlqcXc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Nzg4MjM1CWZpbGU6TXVsdGlab25lXzAuMjMuMjBfeDY0LXNldHVwLmV4ZQplQ1lhVVJzbFFHZ3R4T21sM2lXTUhlTmREbUZZSUhZdzhRU1pIYzdzblFDdmt4N09RQTZSN1pORzBSelRYQTAvaTVIMHhaZzZkdERuWWJ0YWVIS0pEdz09Cg==",
+      "url": "https://api.github.com/repos/JammingDino/MultiZone/releases/assets/982433509"
     },
     "windows-x86_64-nsis": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSYnU4bm5Tb212dzNkdVNwck04S0g5R3dETS9WNlgzeVRFRS9qK2gwUUk5OG5xVlpUSVU5amkrcDVpTWh4cVJ4dVRjOGRkbDcyYUNxRTg1NUNTSytjQ25CMG90bWpvM1E4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzQ3MDcwCWZpbGU6TXVsdGlab25lXzAuMjMuMTRfeDY0LXNldHVwLmV4ZQpDYlRBMTlxWmQxaDVmUEp1cVMxSTA2TVZtTEg5UmtQRmJrYlcyaTNKamVURVNKdHhLNTVReU82djhNY0R5QWEvd2xaNUplcktrSkNhV2tQWlZwaXRDQT09Cg==",
-      "url": "https://api.github.com/repos/JammingDino/MultiZone/releases/assets/950371131"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSYnU4bm5Tb212dzJpb1hUL0taUnY0bXdscHh1ME5jN2d6YTdGWFVpVzZuQ3d6T0xjaGtKVlVNN0JHN3J4bkIrSVJxMWl1T0s0UWV4Z3VCbkJKdGZ4YVFEbmVIdDlqcXc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Nzg4MjM1CWZpbGU6TXVsdGlab25lXzAuMjMuMjBfeDY0LXNldHVwLmV4ZQplQ1lhVVJzbFFHZ3R4T21sM2lXTUhlTmREbUZZSUhZdzhRU1pIYzdzblFDdmt4N09RQTZSN1pORzBSelRYQTAvaTVIMHhaZzZkdERuWWJ0YWVIS0pEdz09Cg==",
+      "url": "https://api.github.com/repos/JammingDino/MultiZone/releases/assets/982433509"
     },
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSYnU4bm5Tb212dzZrTlE2STM1NUJQeFd6RVBsaUF5MzZkblphNEpXZFg5YlQwN2VJTzFpUWo1WHZSK3RUUFdpM1VJRVZjKzdRUzVKZjNSNVYyRVdyY2NFalJjVjd1OEFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzQ3NTYwCWZpbGU6TXVsdGlab25lLmFwcC50YXIuZ3oKcnJKTTVCcG1qdnhIOXBSWE1hajBGK0FjMXlGWXFoa2JIYW5LbWVwYldEdkxnVkVuVS94bFBwTk5KcUpuOGpZWXR6S3RHbXBoaG1ybWpzNlN2Y0l2Q0E9PQo=",
-      "url": "https://api.github.com/repos/JammingDino/MultiZone/releases/assets/950401414"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSYnU4bm5Tb212dzhrSGdoOGF1Q1BGOFBtVXpxaXMwV0dPRzBzN2pib3JzQTlkb1pMS1J3TXVGVWV6blVBdzZrd3ppOTNvYklPTk01dDF2MThRbXRQUzRNOVJTOEFNR0FJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Nzg4NTMwCWZpbGU6TXVsdGlab25lLmFwcC50YXIuZ3oKTThPdkNWQ2xxdGVhdDVCZ3ZIWTViWG9uRjJ4R1lrTVQxS2hmN28yUWRoQThMaU0yRDI4SnRPTk5NSm9jRW92T3J4Ujh1SkU0YlEzK2FXSm9sd2d5RGc9PQo=",
+      "url": "https://api.github.com/repos/JammingDino/MultiZone/releases/assets/982450887"
     },
     "darwin-aarch64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSYnU4bm5Tb212dzZrTlE2STM1NUJQeFd6RVBsaUF5MzZkblphNEpXZFg5YlQwN2VJTzFpUWo1WHZSK3RUUFdpM1VJRVZjKzdRUzVKZjNSNVYyRVdyY2NFalJjVjd1OEFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzQ3NTYwCWZpbGU6TXVsdGlab25lLmFwcC50YXIuZ3oKcnJKTTVCcG1qdnhIOXBSWE1hajBGK0FjMXlGWXFoa2JIYW5LbWVwYldEdkxnVkVuVS94bFBwTk5KcUpuOGpZWXR6S3RHbXBoaG1ybWpzNlN2Y0l2Q0E9PQo=",
-      "url": "https://api.github.com/repos/JammingDino/MultiZone/releases/assets/950401414"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSYnU4bm5Tb212dzhrSGdoOGF1Q1BGOFBtVXpxaXMwV0dPRzBzN2pib3JzQTlkb1pMS1J3TXVGVWV6blVBdzZrd3ppOTNvYklPTk01dDF2MThRbXRQUzRNOVJTOEFNR0FJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Nzg4NTMwCWZpbGU6TXVsdGlab25lLmFwcC50YXIuZ3oKTThPdkNWQ2xxdGVhdDVCZ3ZIWTViWG9uRjJ4R1lrTVQxS2hmN28yUWRoQThMaU0yRDI4SnRPTk5NSm9jRW92T3J4Ujh1SkU0YlEzK2FXSm9sd2d5RGc9PQo=",
+      "url": "https://api.github.com/repos/JammingDino/MultiZone/releases/assets/982450887"
     }
   }
 }
