@@ -205,6 +205,7 @@ pub fn run() {
                         let st = handle.state::<AppState>();
                         crate::chat_lock::sync_idle(&st.db).await;
                         crate::commands::boards::sync_limits(&st.db).await;
+                        crate::take_up(&st.db).await;
                         let h = handle.clone();
                         // Deleted, and the app was closed by force before the time for Undo was over.
                         tauri::async_runtime::spawn(async move { crate::undelete::finish(&h, None).await });
@@ -227,10 +228,11 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                // A chat left unlocked must not stay decrypted on disk.
+                // The process ends right after this (tao's `run`). The page went with its activity, so nothing of it is waited for.
+                crate::util::children::quitting();
                 if let Some(st) = app.try_state::<AppState>() {
-                    tauri::async_runtime::block_on(crate::undelete::finish_quitting(app));
-                    tauri::async_runtime::block_on(crate::chat_lock::seal_on_exit(&st.db));
+                    tauri::async_runtime::block_on(crate::checkpoints::settled(None));
+                    tauri::async_runtime::block_on(crate::put_away(&st.db, crate::undelete::finish_quitting(app)));
                 }
             }
         });

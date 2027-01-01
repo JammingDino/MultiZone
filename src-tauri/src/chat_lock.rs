@@ -455,14 +455,8 @@ pub async fn seal_on_exit(db: &SqlitePool) {
 }
 
 async fn seal_last(db: &SqlitePool) {
-    // What is at work ends here, so it holds nothing open. Not on a phone, where the app may live on.
-    let busy = if cfg!(desktop) { HashSet::new() } else { at_work().collect() };
-    let sealed = seal_closed_with(db, async { busy });
-    if cfg!(desktop) {
-        results::QUITTING.scope((), sealed).await;
-    } else {
-        sealed.await;
-    }
+    // What is at work ends here, so it holds nothing open.
+    results::QUITTING.scope((), seal_closed_with(db, async { HashSet::new() })).await;
 }
 
 /// Bumped whenever which chats are locked changes, so a cache of lock roots
@@ -2296,7 +2290,6 @@ mod tests {
     }
 
     /// What a goal or an undo is at work on stays readable for it, but not once the app quits.
-    #[cfg(desktop)]
     #[tokio::test]
     async fn quitting_encrypts_what_is_still_at_work() {
         let (db, dir) = enc_pool("atw").await;
