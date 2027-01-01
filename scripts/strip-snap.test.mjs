@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { stripPlace } from "../src/lib/stripSnap.ts";
+import { ARROW, stripPlace } from "../src/lib/stripSnap.ts";
 
 const row = (...widths) => widths.map((width, i) => ({ width, start: widths.slice(0, i).reduce((a, b) => a + b, 0) }));
 
@@ -22,4 +22,10 @@ test("whatever is in front, nothing is cut at the left and it is all in sight", 
     assert.ok(scroll <= a.start && a.start + a.width <= scroll + view, `${i} is whole`);
     assert.ok(scroll <= max + pad, `${i} can be reached`);
   });
+});
+
+test("the one in front is never under the arrow that says there are more (T495)", () => {
+  const items = row(139, 176, 161, 154); // the third would end exactly at the right edge from the second's start, and be hidden
+  const { scroll } = stripPlace(items, 338, 630 - 338, 2);
+  assert.ok(items[2].start + items[2].width <= scroll + 338 - ARROW, `at ${scroll}`);
 });
