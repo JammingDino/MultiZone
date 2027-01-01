@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, GripVertical, LayoutList, MoveLeft, MoveRight, Pencil, Plus, Trash2 } from "lucide-react";
 import { rovingKeyDown } from "@/lib/keyboard";
+import { useBackDismiss } from "@/lib/useBackDismiss";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { dropIndex, pageName, type BoardPage } from "@/lib/boardPages";
 
@@ -68,6 +69,7 @@ function PagesList({ pages, cur, thumb, onGo, onReorder, onClose, down }: { down
   const rows = useRef<(HTMLLIElement | null)[]>([]);
   const box = useRef<HTMLDivElement>(null);
   useDialogFocus(box);
+  useBackDismiss(true, onClose);
   const key = pages.map((p) => p.id).join();
   useEffect(() => {
     let gone = false;

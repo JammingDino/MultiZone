@@ -42,7 +42,6 @@ import { askForTemplates } from "@/components/Goals/GoalTemplates";
 import { openPacks } from "@/lib/packs";
 import { inStudyProject, useApp } from "@/store/app";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
-import { useBackDismiss } from "@/lib/useBackDismiss";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import * as api from "@/lib/tauri";
@@ -140,7 +139,6 @@ function Palette() {
   };
 
   useDismissOnEscape(open, close);
-  useBackDismiss(open, close);
   // Tab stays in the palette, and focus goes back where it was on close.
   const panelRef = useRef<HTMLDivElement>(null);
   useDialogFocus(panelRef, open);

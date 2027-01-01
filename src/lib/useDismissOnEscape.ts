@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useBackDismiss } from "./useBackDismiss";
 
 /**
  * Escape closes the top layer — one shared stack for every dismissable surface
@@ -53,6 +54,7 @@ export function layerOpen(): boolean {
 export function useDismissOnEscape(active: boolean, onDismiss: () => void) {
   const cb = useRef(onDismiss);
   cb.current = onDismiss;
+  useBackDismiss(active, onDismiss); // what Escape closes, a phone's Back closes: never one without the other
 
   useEffect(() => {
     if (!active) return;

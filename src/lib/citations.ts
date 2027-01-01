@@ -4,6 +4,7 @@
 // collapsible source list at the bottom of the message.
 
 import { CODE } from "./normalizeMath.ts";
+import { baseName } from "./folderOf.ts";
 import type { ContentPart, Message, ToolCall } from "./types";
 import type { TurnBlock } from "./grouping";
 
@@ -215,10 +216,10 @@ class CitationSink {
     this.push(`kb:${path}`, ref, {
       kind: "knowledge",
       read,
-      title: title || basename(path),
+      title: title || baseName(path),
       path,
       absPath,
-      fileName: basename(path),
+      fileName: baseName(path),
     });
   }
 
@@ -297,11 +298,6 @@ class CitationSink {
       this.pushPath(source, undefined, refOf(data), source || undefined, true);
     }
   }
-}
-
-function basename(path: string): string {
-  const parts = path.split(/[\\/]/);
-  return parts[parts.length - 1] || path;
 }
 
 /** Stable identity for a source, to reconcile the "Used" subset against the

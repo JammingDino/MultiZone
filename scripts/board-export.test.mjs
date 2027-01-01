@@ -13,10 +13,10 @@ globalThis.document = { createElement: canvas };
 globalThis.HTMLImageElement = class {};
 const root = new URL("..", import.meta.url).pathname;
 const { outputFiles } = await build({
-  stdin: { contents: `export { boardSvg, SvgCtx } from "@/components/Board/svgCtx"; export { breather } from "@/components/Board/paint"`, resolveDir: root, loader: "ts" },
+  stdin: { contents: `export { boardSvg, SvgCtx } from "@/components/Board/svgCtx"; export { breather } from "@/components/Board/paint"; export { boardPdf } from "@/components/Board/pdfCtx"`, resolveDir: root, loader: "ts" },
   bundle: true, write: false, format: "esm", alias: { "@": root + "src" }, external: ["mermaid", "function-plot"], logLevel: "silent",
 });
-const { boardSvg, SvgCtx, breather } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
+const { boardSvg, boardPdf, SvgCtx, breather } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
 
 const line = { t: "stroke", c: "ink", w: 2, p: [0, 0, 0.5, 100, 100, 0.5] };
 
@@ -43,4 +43,10 @@ test("an export given up stops at its next turn", async () => {
   await breathe(); // under 30 ms in: no turn yet
   await new Promise((ok) => setTimeout(ok, 35));
   await assert.rejects(breathe(), /given up/);
+});
+
+test("a cancelled export does no more pages or formulas, however quick the drawing was", async () => {
+  const math = { t: "math", c: "ink", x: 0, y: 0, s: "a^2", size: 18 }, units = { unit: "px", scale: 1 };
+  await assert.rejects(boardSvg([line, math], null, "#111111", units, undefined, 24, "plain", () => true), /given up/);
+  await assert.rejects(boardPdf([{ items: [line], box: [0, 0, 100, 100] }], { paper: "plain", background: "#ffffff", ink: "#111111", units, stop: () => true }), /given up/);
 });

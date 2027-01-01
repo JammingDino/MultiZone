@@ -3,7 +3,6 @@ import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useDialogFocus } from "@/lib/useDialogFocus";
-import { useBackDismiss } from "@/lib/useBackDismiss";
 import { useReported } from "@/lib/reportError";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { linkClick } from "@/lib/linkClicks";
@@ -73,12 +72,8 @@ export function Modal({
   className?: string;
 }) {
   // Escape closes the modal — or, if a popover inside it is open, that popover
-  // first (see useDismissOnEscape).
+  // first. A phone's back gesture does the same (see useDismissOnEscape).
   useDismissOnEscape(true, onClose);
-  // And the phone's back gesture does the same thing, for the same layer. Every
-  // modal in the app goes through this component, so this one line is what
-  // makes back work in Settings, the zone editor and the rest of them.
-  useBackDismiss(true, onClose);
   useLayoutEffect(() => {
     const count = (by: number) => useReported.setState((s) => ({ dialogs: s.dialogs + by }));
     count(1);

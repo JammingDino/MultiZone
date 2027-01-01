@@ -2,7 +2,8 @@ import { useEffect } from "react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { reportError } from "@/lib/reportError";
-import { baseName, queueOutcome } from "@/components/Chat/GrantChip";
+import { queueOutcome } from "@/components/Chat/GrantChip";
+import { baseName } from "@/lib/folderOf";
 
 /**
  * Open a chat on the path the app was launched on (0.19.3) — `multizone.exe

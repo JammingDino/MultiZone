@@ -36,6 +36,7 @@ import { boardPng } from "./exportPng";
 import { ExportDialog } from "./ExportDialog";
 import { boardPdf } from "./pdfCtx";
 import { saveBytesFile } from "@/lib/saveFile";
+import { useBackDismiss } from "@/lib/useBackDismiss";
 import { pdfPages, pdfWithJpeg } from "@/lib/pdfOnePage";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { splitDrop } from "@/lib/dropPaths";
@@ -4141,6 +4142,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (addMode === "side" ? shown.add !== on : !on && shown.add && !shown.addDocked) setApp({ boardAddShown: on });
     if (!on) wrapRef.current?.focus({ preventScroll: true });
   };
+  useBackDismiss(addOpen && addMode !== "side", () => showAdd(false)); // these two close on Escape by their own keys
+  useBackDismiss(chatList && narrow, () => setChatList(false));
   const dockAdd = () => { addByHand.current = true; setAddHere(true); setApp({ boardAddDocked: !shown.addDocked, boardAddShown: true }); };
   const addWas = useRef(shown.add);
   useEffect(() => { // the setting changed (the API, or another window): a pop-up follows it on the board in front; one left open last time doesn't come back

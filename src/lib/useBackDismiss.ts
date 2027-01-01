@@ -17,9 +17,9 @@ import { useEffect, useRef } from "react";
  * exits — which is correct, and is the only case the old behaviour got right.
  *
  * Modelled on [`useDismissOnEscape`] deliberately, down to the shape of the
- * stack: they answer the same question for two different input devices, and a
- * layer that registers with both closes on Escape *and* on back with no further
- * thought. Nesting works the same way — LIFO by open time, so a popover inside
+ * stack: they answer the same question for two different input devices.
+ * `useDismissOnEscape` registers here too; call this one alone only for what
+ * Escape must not close (a phone screen) or closes by its own key handler. Nesting works the same way — LIFO by open time, so a popover inside
  * a modal takes the first press and the modal takes the second.
  *
  * Harmless on the desktop: the entries are pushed either way, and nothing there

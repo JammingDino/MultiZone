@@ -5,7 +5,7 @@ import { pictureItems } from "@/lib/gridCards";
 import { inlineTex, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
 import { mathImage } from "./mathImage";
-import { breather, paintItem, paintJunctions, paintPaper, paperFill, picturesIn, printBox, startLabels } from "./paint";
+import { breather, givenUp, paintItem, paintJunctions, paintPaper, paperFill, picturesIn, printBox, startLabels } from "./paint";
 
 type M = [number, number, number, number, number, number]; // a, b, c, d, e, f as DOMMatrix
 const mul = (m: M, n: M): M => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
@@ -135,14 +135,16 @@ export async function boardSvg(items: BoardItem[], background: string | null, in
   ctx.setTransform(1, 0, 0, 1, -x0, -y0);
   ctx.lineCap = ctx.lineJoin = "round";
   if (background) paintPaper(c, paper, { x: -x0, y: -y0, z: 1 }, w, h, ink); // "Background: Paper" brings the paper's lines or dots
-  startLabels(true);
   const breathe = breather(stop);
   const maths = items.flatMap((it) => { const t = it.t === "math" ? it : inlineTex(it); return t ? [[it, t] as const] : []; });
   const typeset = new Set(maths.map(([it]) => it));
-  for (const s of items) if (s.t === "stroke" && s.e) { paintItem(c, s, ink, units); await breathe(); }
-  for (const s of items) if (!(s.t === "stroke" && s.e) && (s.t === "note" || !typeset.has(s))) { paintItem(c, s, ink, units); await breathe(); }
-  paintJunctions(c, items, ink);
-  startLabels(false);
-  for (const [, t] of maths) { const pic = await mathImage(t, ink); if (pic) ctx.drawImage(pic.img, t.x, t.y, pic.w, pic.h); }
+  startLabels(true);
+  try {
+    for (const s of items) if (s.t === "stroke" && s.e) { paintItem(c, s, ink, units); await breathe(); }
+    for (const s of items) if (!(s.t === "stroke" && s.e) && (s.t === "note" || !typeset.has(s))) { paintItem(c, s, ink, units); await breathe(); }
+    paintJunctions(c, items, ink);
+  } finally { startLabels(false); }
+  for (const [, t] of maths) { givenUp(stop); const pic = await mathImage(t, ink); if (pic) ctx.drawImage(pic.img, t.x, t.y, pic.w, pic.h); }
+  givenUp(stop);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${n2(w)}" height="${n2(h)}" viewBox="0 0 ${n2(w)} ${n2(h)}">${ctx.defs.length ? `<defs>${ctx.defs.join("")}</defs>` : ""}${background ? `<rect width="100%" height="100%" fill="${esc(background)}"/>` : ""}${ctx.out.join("")}</svg>`;
 }

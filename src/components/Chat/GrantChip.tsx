@@ -8,6 +8,7 @@ import { useApp } from "@/store/app";
 import { reportError } from "@/lib/reportError";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { findPaths } from "@/lib/pathText";
+import { baseName } from "@/lib/folderOf";
 import type { DropPathResult } from "@/lib/dropPaths";
 import { parseTools } from "@/lib/zoneTools";
 import type { ChatPath, ChatPathSource, PathContext, Project, Zone } from "@/lib/types";
@@ -42,12 +43,6 @@ export function useChatPaths(chatId: string | null): { paths: ChatPath[]; refres
     return () => { void un.then((u) => u()); };
   }, [refresh]);
   return { paths, refresh };
-}
-
-export function baseName(path: string): string {
-  const t = path.replace(/[\\/]+$/, "");
-  const i = Math.max(t.lastIndexOf("\\"), t.lastIndexOf("/"));
-  return i < 0 ? t : t.slice(i + 1) || t;
 }
 
 const CHIP =

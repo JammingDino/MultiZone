@@ -1,3 +1,4 @@
+import { baseName } from "@/lib/folderOf";
 import { useEffect, useState } from "react";
 import { isolated, titled } from "@/lib/scripts";
 import { filesAndFolders, under } from "@/lib/filesAndFolders";
@@ -51,16 +52,10 @@ const CHANGE_LABEL = {
   deleted: "deleted",
 } as const;
 
-/** Everything after the last separator — the part the user recognises. */
-function basename(path: string): string {
-  const parts = path.split(/[\\/]/);
-  return parts[parts.length - 1] || path;
-}
-
 /** What an undo left as it was, and why. The files it put back say so on their own rows. */
 function notUndone(report: RestoreReport): string | null {
   const left = report.files.filter((f) => !["restored", "deleted", "unchanged"].includes(f.outcome));
-  return left.map((f) => `${basename(f.path)}: ${f.detail ?? f.outcome}`).join("\n") || null;
+  return left.map((f) => `${baseName(f.path)}: ${f.detail ?? f.outcome}`).join("\n") || null;
 }
 
 /** A row: the diff's view of a file, with the checkpoint's when it has one. */
@@ -309,8 +304,8 @@ function FileRow({
           title={turnId ? `${file.path} : show what changed` : file.path}
         >
           {turnId && <Disclosure open={showDiff} size={12} className="-mr-1 text-[var(--color-text-muted)]" />}
-          <span className="truncate font-mono group-hover:underline group-disabled:no-underline @max-[26rem]:hidden">{titled(isolated(file.displayPath || basename(file.path), true))}</span>
-          <span className="hidden truncate font-mono @max-[26rem]:inline">{titled(isolated(basename(file.path), true))}</span>
+          <span className="truncate font-mono group-hover:underline group-disabled:no-underline @max-[26rem]:hidden">{titled(isolated(file.displayPath || baseName(file.path), true))}</span>
+          <span className="hidden truncate font-mono @max-[26rem]:inline">{titled(isolated(baseName(file.path), true))}</span>
           {/* The counts and the icon say it too: on a phone the name needs the room. */}
           <span className={`shrink-0 text-[var(--color-text-muted)] ${file.added !== undefined ? "narrow:sr-only @max-[26rem]:sr-only" : ""}`}>{CHANGE_LABEL[file.change]}</span>
           {file.added !== undefined && (
@@ -339,7 +334,7 @@ function FileRow({
               onClick={() => openPath(file.path).catch(reportError("Couldn't open it"))}
               className={`rounded p-0.5 ${CHROME_QUIET}`}
               title="Open the file"
-              aria-label={`Open ${basename(file.path)}`}
+              aria-label={`Open ${baseName(file.path)}`}
             >
               <ExternalLink size={12} />
             </button>

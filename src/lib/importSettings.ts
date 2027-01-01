@@ -12,6 +12,7 @@
  */
 import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "./tauri";
+import { baseName } from "./folderOf";
 import { parseSettingsBundle, type SettingsBundle } from "./settingsBundle";
 
 /** Extensions we'll treat as a candidate settings export when dropped. */
@@ -20,11 +21,6 @@ export const SETTINGS_FILE_EXTENSIONS = ["json", "mzsettings"];
 export function isSettingsFileName(path: string): boolean {
   const lower = path.toLowerCase();
   return SETTINGS_FILE_EXTENSIONS.some((ext) => lower.endsWith(`.${ext}`));
-}
-
-/** Last path segment, for naming the file in the dialog. */
-export function baseName(path: string): string {
-  return path.split(/[\\/]/).pop() || path;
 }
 
 /**

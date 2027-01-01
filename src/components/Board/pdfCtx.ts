@@ -5,7 +5,7 @@ import { pictureItems } from "@/lib/gridCards";
 import { inlineTex, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
 import { mathImage } from "./mathImage";
-import { breather, paintItem, paintJunctions, paintPaper, paperFill, picturesIn, startLabels } from "./paint";
+import { breather, givenUp, paintItem, paintJunctions, paintPaper, paperFill, picturesIn, startLabels } from "./paint";
 import { SvgCtx } from "./svgCtx";
 
 const f2 = (v: number) => +v.toFixed(2);
@@ -109,7 +109,7 @@ function deflateLines(lines: string[], stop?: () => boolean) {
   return squeeze(new ReadableStream<Uint8Array>({
     async pull(c) {
       await new Promise((ok) => setTimeout(ok));
-      if (stop?.()) throw new Error("export given up");
+      givenUp(stop);
       let s = "";
       while (i < lines.length && s.length < 1 << 22) s += `${lines[i++]}\n`;
       c.enqueue(enc.encode(s));
@@ -133,6 +133,7 @@ export async function boardPdf(sheets: PdfSheet[], look: { paper: BoardPaper; ba
   const pagesId = 2, kids: number[] = [];
   objs.push("<< /Type /Catalog /Pages 2 0 R >>", ""); // 1, and 2 filled in at the end
   for (const s of sheets) {
+    givenUp(look.stop);
     await picturesIn(s.items);
     const { W, H, z, x: ox, y: oy } = pageFit(s);
     const ctx = new PdfCtx(H, look.dpi ?? 200), c = ctx as unknown as CanvasRenderingContext2D, k = PT * z;
@@ -142,19 +143,21 @@ export async function boardPdf(sheets: PdfSheet[], look: { paper: BoardPaper; ba
     ctx.lineCap = ctx.lineJoin = "round";
     ctx.save(); ctx.beginPath(); ctx.rect(s.box[0], s.box[1], s.box[2] - s.box[0], s.box[3] - s.box[1]); ctx.clip();
     paintPaper(c, look.paper, { x: ox - s.box[0] * k, y: oy - s.box[1] * k, z: k }, W, H, look.ink);
-    startLabels(true);
     const breathe = breather(look.stop);
     const maths = s.items.flatMap((it) => { const t = it.t === "math" ? it : inlineTex(it); return t ? [[it, t] as const] : []; }), typeset = new Set(maths.map(([it]) => it));
-    for (const it of s.items) if (it.t === "stroke" && it.e) { paintItem(c, it, look.ink, look.units); await breathe(); }
-    for (const it of s.items) if (!(it.t === "stroke" && it.e) && (it.t === "note" || !typeset.has(it))) { paintItem(c, it, look.ink, look.units); await breathe(); }
-    paintJunctions(c, s.items, look.ink);
-    startLabels(false);
-    for (const [, t] of maths) { const pic = await mathImage(t, look.ink); if (pic) ctx.drawImage(pic.img, t.x, t.y, pic.w, pic.h); }
+    startLabels(true);
+    try {
+      for (const it of s.items) if (it.t === "stroke" && it.e) { paintItem(c, it, look.ink, look.units); await breathe(); }
+      for (const it of s.items) if (!(it.t === "stroke" && it.e) && (it.t === "note" || !typeset.has(it))) { paintItem(c, it, look.ink, look.units); await breathe(); }
+      paintJunctions(c, s.items, look.ink);
+    } finally { startLabels(false); }
+    for (const [, t] of maths) { givenUp(look.stop); const pic = await mathImage(t, look.ink); if (pic) ctx.drawImage(pic.img, t.x, t.y, pic.w, pic.h); }
     ctx.restore();
     const content = await deflateLines(ctx.ops, look.stop);
     const res: string[] = [];
     const imgIds = [];
     for (const im of ctx.imgs) {
+      givenUp(look.stop);
       const smask = im.alpha ? add([enc.encode(`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length `), ...(await (async () => { const d = await deflate(im.alpha!); return [enc.encode(`${d.length} >>\nstream\n`), d, enc.encode("\nendstream")]; })())]) : 0;
       const d = await deflate(im.rgb);
       imgIds.push(add([enc.encode(`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode${smask ? ` /SMask ${smask} 0 R` : ""} /Length ${d.length} >>\nstream\n`), d, enc.encode("\nendstream")]));

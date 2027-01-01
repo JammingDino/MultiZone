@@ -37,6 +37,21 @@ test("cancelling writes nothing and is not a failure", async () => {
   assert.equal(calls.length, 2);
 });
 
+test("bytes become text only for a chosen place: not for a cancel, not in a browser", async () => {
+  const m = await load(`export * from "@/lib/saveFile"`);
+  const real = globalThis.btoa;
+  globalThis.btoa = () => assert.fail("encoded for nothing");
+  globalThis.document = { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } };
+  try {
+    shell({ "plugin:dialog|save": null });
+    assert.equal(await m.saveBytesFile("a.png", new Uint8Array(1)), false);
+    shell({ "plugin:dialog|save": new Error("no dialog here") });
+    globalThis.isTauri = false;
+    window.setTimeout = () => {};
+    assert.equal(await m.saveBytesFile("a.png", new Uint8Array(1)), true);
+  } finally { globalThis.btoa = real; delete globalThis.document; }
+});
+
 test("a failed save is reported", async () => {
   const m = await load(`export * from "@/lib/saveFile"; export * from "@/lib/reportError"`);
   const log = console.error; console.error = () => {};

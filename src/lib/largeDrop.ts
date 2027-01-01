@@ -4,14 +4,13 @@
  * the part it needs with its read tool. Only a drop that came with real paths
  * can do this (the desktop's drop bridge); anything else is inlined as before.
  */
+import { baseName } from "./folderOf.ts";
 
 /** Text above this is referenced, not inlined: about 64K tokens of prose. */
 export const INLINE_LIMIT_BYTES = 256 * 1024;
 
 export interface DropFile { name: string; size: number }
 export interface DropPath { path: string; isDir: boolean }
-
-const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 /**
  * Which of `big` (files already judged large text) can be referenced, and by
