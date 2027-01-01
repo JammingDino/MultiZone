@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { plannedCount, askReach, USE_MIN, usedBox, farPlan, farTall, namesBeside, roomUnder, isFar, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, gistOf, goalLayout, goalLines, goalSize, WIDGET_SIZE, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText, undrawn } from "../src/lib/board.ts";
+import { seenOf, seeShown } from "../src/lib/chatSeen.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
 const facts = { exists: true, locked: false, streaming: null, approvals: 0, questions: 0, unseen: false };
@@ -383,4 +384,10 @@ test("far out, goals' names stand beside them where every cut one has room, or n
   assert.equal(beside([goal("b", 0, 0), goal("b", 0, 1000)], 856), 0, "short names are whole on them");
   const many = Array.from({ length: 900 }, (_, i) => goal("c", (i % 30) * 4000, Math.floor(i / 30) * 1000)), start = performance.now();
   namesBeside(many, 0.05, 9000, title); assert.ok(performance.now() - start < 200, "found at once on a board of 900");
+});
+
+test("an answer read in its chat is not called new on a board that was closed meanwhile; one never on screen is (T495)", () => {
+  Object.assign(seenOf(), { read: 1, behind: 1 });
+  seeShown([{ id: "read", updatedAt: 5 }, { id: "behind", updatedAt: 5 }, { id: "no-card", updatedAt: 5 }], (id) => id !== "behind");
+  assert.deepEqual({ ...seenOf() }, { read: 5, behind: 1 });
 });

@@ -1,4 +1,5 @@
 import { inOrder } from "@/lib/inOrder";
+import { seeShown } from "@/lib/chatSeen";
 import { setPictureRules } from "@/lib/webPictures";
 import { knowProviders } from "@/lib/unreachable";
 import { withoutStale } from "@/lib/errorCards";
@@ -3666,3 +3667,4 @@ if (typeof window !== "undefined") {
 if (api.WINDOW === "main") useApp.subscribe((s, was) => {
   if (s.activeChatId && s.activeChatId !== was.activeChatId) try { localStorage.setItem(LAST_CHAT_KEY, s.activeChatId); } catch { /* storage off */ }
 });
+useApp.subscribe((s, was) => { if (s.chats !== was.chats || s.tabLayout !== was.tabLayout) seeShown(s.chats, (id) => isShowing(s.tabLayout, chatTab(id))); });
