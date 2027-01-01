@@ -38,7 +38,7 @@ import { pastYourRules } from "@/lib/settingsBundleFile";
 import { approvalsSummary, moreOptionsSummary } from "@/lib/zoneMoreOptions";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
-import { rovingKeyDown } from "@/lib/keyboard";
+import { focusBack, rovingKeyDown } from "@/lib/keyboard";
 
 const SAFETY_BADGE: Record<number, { label: string; cls: string }> = {
   0: { label: "Safe",      cls: "border-green-600/40  bg-green-600/10  text-green-500" },
@@ -494,6 +494,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
     setSaving(true);
     try {
       isMade(await make());
+      focusBack("[data-zone-name]"); // Create goes, and Delete is the next button there
     } catch (e) {
       reportError("Couldn't make the zone")(e);
     } finally {
@@ -698,6 +699,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
             onChange={(e) => setName(e.target.value)}
             onBlur={() => { if (zone && !name.trim()) setName(zone.name); }} // nothing saves without a name
             aria-label="Zone name"
+            data-zone-name=""
             placeholder="Name this zone"
             className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-2 py-1 text-lg font-semibold outline-none hover:border-[var(--color-border)] focus:border-[var(--color-accent)]"
           />
